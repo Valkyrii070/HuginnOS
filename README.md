@@ -1255,6 +1255,21 @@ Also fixed, found by the fuzz: completion asked for a line below zero raised an 
 - The fuzz can now replay what a run printed: `FUZZ_SAY=1` prints each call, `FUZZ_REPLAY=<file>` calls them again
   in a fresh home, which is how these were pinned down.
 
+**The app fuzz, all 53 apps, two new seeds** (11 and 12; `scripts/tests/fuzz_round3_test.py`, 12 checks, 10 of which
+fail on the old code). The fuzz now also names the call that removed a canary (`CANARY gone after …`). Found and fixed:
+- **Notes and Photos could move any folder to the Trash.** `trash()` took whatever path it was given; the fuzz moved
+  the home's `.config` with it. Each now moves only what it shows: a note in its list, a picture in the library.
+- **Writer crashed on learning an empty word** (inside Enchant, a segfault). Empty, spaced or overlong words never reach
+  it now.
+- **Mail stalled six seconds a call when no vault agent could start** (no runtime folder): every couple of seconds it
+  started one and waited two seconds for its socket. Now an agent that can't be started isn't started, and Mail only
+  tries again after a minute.
+- A vault file that isn't JSON is now "damaged" (it was a raw JSON error, in Passwords, Authenticator and Mail).
+- Archives said nothing useful on `open("")` (tarfile's own check raises), and Screenshot's crop raised on a frame of
+  NaN or infinity: both now handled.
+- Still slow, not fixed: Tempo's first live note on some instruments renders the whole note before it sounds (up to
+  seven seconds in the fuzz).
+
 **The "grub>" prompt after installing** (seen on real hardware; `search --file` and `configfile` by hand started the
 system, so the menu was fine and the pointer to it was not). GRUB finds its menu through a small pointer file that
 names the system's disk by its id. A pointer naming an id that isn't there gives exactly that bare prompt: checked in

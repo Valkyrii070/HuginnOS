@@ -143,8 +143,11 @@ class VaultFile:
 
     def _read_header(self, fresh: bool = False) -> dict:
         if fresh or not self._header:
-            with open(self.path, encoding="utf-8") as f:
-                header = json.load(f)
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    header = json.load(f)
+            except (ValueError, UnicodeDecodeError):           # (empty, cut short, or not JSON at all)
+                raise VaultError("The password file is damaged, or isn't a Huginn vault.") from None
             if not isinstance(header, dict) or header.get("format") != VAULT_FORMAT:
                 raise VaultError("The password file isn't a Huginn vault.")
             self._header = header
@@ -519,6 +522,9 @@ def agent_ask(ask: dict, start: bool = False, path: Path = None) -> dict:
         except (OSError, ValueError):
             if attempt or not start:
                 return {}
+            home = path.parent if path.parent.exists() else path.parent.parent
+            if not os.access(home, os.W_OK):            # (no runtime folder of ours: an agent couldn't open its socket)
+                return {}
             try:
                 subprocess.Popen([sys.executable or "python3", str(Path(__file__).resolve()), "agent"], start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -534,8 +540,11 @@ def agent_ask(ask: dict, start: bool = False, path: Path = None) -> dict:
 class Session:
     """What an app does around its VaultFile to take part in "unlock once"."""
 
+    AGENT_RETRY = 60.0                          # an agent that couldn't be started isn't tried again for this long
+
     def __init__(self, vault: VaultFile):
         self.vault, self.gen = vault, None
+        self._retry_at = 0.0
 
     def try_unlock(self) -> bool:
         """Unlock from the session, if another Huginn app already did. No prompt, no error."""
@@ -554,10 +563,14 @@ class Session:
         return True
 
     def unlocked(self) -> None:
-        """This app was just unlocked with the master password: let the others in."""
-        if sharing_on() and not self.vault.locked():
+        """This app was just unlocked with the master password: let the others in.
+        (Mail asks again every couple of seconds until it works: when no agent can be started, starting one, which
+        waits up to two seconds, is only tried again after a minute, so the window doesn't stall on every tick.)"""
+        if sharing_on() and not self.vault.locked() and time.monotonic() >= self._retry_at:
             reply = agent_ask({"do": "put", "key": _b64e(self.vault.key())}, start=True)
             self.gen = reply.get("gen")
+            if self.gen is None:
+                self._retry_at = time.monotonic() + self.AGENT_RETRY
 
     def lock_everywhere(self) -> None:
         agent_ask({"do": "lock"})

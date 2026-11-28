@@ -224,13 +224,25 @@ class Speller:
             self._cache[word] = hit
         return hit
 
+    @staticmethod
+    def _one_word(word) -> str:
+        """The word itself, or "" for nothing, spaces, or more than one word (Enchant crashes on an empty word)."""
+        word = str(word or "").strip()
+        return word if word and not any(ch.isspace() for ch in word) and len(word) <= 100 else ""
+
     def suggest(self, word: str) -> list:
+        word = self._one_word(word)
+        if not word:
+            return []
         try:
             return self._dict.suggest(word)[:6] if self._dict else []
         except Exception:                                   # noqa: BLE001
             return []
 
     def add(self, word: str) -> None:
+        word = self._one_word(word)
+        if not word:
+            return
         if self._dict is not None:
             try:
                 self._dict.add(word)

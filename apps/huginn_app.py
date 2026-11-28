@@ -12,6 +12,7 @@ import argparse
 import calendar as cal
 import datetime as dt
 import json
+import math
 import os
 import shutil
 import signal
@@ -3130,6 +3131,9 @@ class Notes(QObject):
 
     @Slot(str)
     def trash(self, path: str) -> None:
+        known = {str(f) for f in self._files()} | ({str(self._extra)} if self._extra else set()) | ({str(self._path)} if self._path else set())
+        if path not in known:                     # only a note this window shows (never a folder, or a file of another app)
+            return
         if self._path and str(self._path) == path:
             self._saver.stop()
             self._path, self._text, self._dirty = None, "", False
@@ -3471,6 +3475,8 @@ class Photos(QObject):
 
     @Slot(str)
     def trash(self, path: str) -> None:
+        if not any(it["path"] == path for it in self._items):   # only a picture in the library (never a folder or another file)
+            return
         try:
             move_to_trash(path)
         except (OSError, subprocess.SubprocessError) as err:
@@ -4553,6 +4559,9 @@ class Capture(QObject):
             self._framing = False
             self._done("", "The picture couldn't be opened to cut it.")
             return
+        if not all(math.isfinite(v) for v in (x, y, w, h)):     # (a frame of nothing: keep the picture as it is)
+            self._framing = False
+            return
         left, top = round(max(0.0, min(1.0, x)) * picture.width()), round(max(0.0, min(1.0, y)) * picture.height())
         wide = max(1, min(picture.width() - left, round(w * picture.width())))
         tall = max(1, min(picture.height() - top, round(h * picture.height())))
@@ -4734,6 +4743,9 @@ class Archives(QObject):
         import tarfile
         import zipfile
         members = []
+        if not path or not os.path.isfile(path):            # (tarfile's test raises on "" rather than saying no)
+            self.failed.emit("There's no file there to open.")
+            return
         try:
             if zipfile.is_zipfile(path):
                 with zipfile.ZipFile(path) as z:
@@ -4753,7 +4765,7 @@ class Archives(QObject):
             else:
                 self.failed.emit("This file isn't an archive Huginn can open (zip and tar are supported).")
                 return
-        except (OSError, zipfile.BadZipFile, tarfile.TarError, EOFError) as err:
+        except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError, EOFError) as err:
             self.failed.emit(f"The archive is damaged or unreadable: {err}")
             return
         for m in members:

@@ -236,6 +236,7 @@ def fuzz(app):
     signal.signal(signal.SIGALRM, alarm)
     pool_s, pool_n, pool_any = set(), set(), []
     t_end = time.time() + 480
+    canary_told = False
     for step in range(STEPS):
         if time.time() > t_end:
             print(f"(out of time after {step} steps)"); break
@@ -271,6 +272,9 @@ def fuzz(app):
             signal.alarm(0); faulthandler.cancel_dump_traceback_later()
         took = time.time() - t0
         calls += 1
+        if not canary_told and ((APP != "files" and not all(f.is_file() for f in inner)) or not (canary / "keep.txt").is_file()):
+            canary_told = True                                     # (which call it was: the summary at the end can't say)
+            print(f"CANARY gone after {name}({', '.join(repr(a)[:240] for a in args)})", flush=True)
         if took > SLOW and (name not in slow or took > slow[name][0]):
             slow[name] = (took, shown)
     time.sleep(0.3)
