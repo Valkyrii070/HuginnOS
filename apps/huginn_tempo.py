@@ -350,7 +350,7 @@ class Tempo(QObject):
         self._sel_track, self._sel_region = "", ""
         self._held = {}
         self._player = Player(self)
-        QTimer.singleShot(2500, se.warm_up)                    # scipy, in the background, once the window is up
+        QTimer.singleShot(2500, lambda: (se.warm_up(), self._warm()))   # scipy and the song's instruments, in the background
         self._save_timer = QTimer(self, singleShot=True, interval=700)
         self._save_timer.timeout.connect(self._write)
         self._clock = QTimer(self, interval=33)
@@ -425,7 +425,13 @@ class Tempo(QObject):
         except Exception:                                    # noqa: BLE001  (a widget never gets in the way of a song)
             pass
 
+    def _warm(self) -> None:
+        """The song's instruments, made in the background so the first key pressed sounds at once."""
+        if self._p is not None and not self._demo:
+            se.warm_instruments([t.get("instrument") for t in self._p.get("tracks", []) if t.get("kind") != "audio"])
+
     def _keep(self) -> None:
+        self._warm()
         self._save_timer.start()
         if self._playing:                                    # the song being played follows edits
             self._restart_player()
@@ -473,6 +479,7 @@ class Tempo(QObject):
         self._sel_track = self._p["tracks"][0]["id"] if self._p["tracks"] else ""
         self._sel_region = ""
         self._write()
+        self._warm()
         self.changed.emit()
         self.clockChanged.emit()
 
@@ -489,6 +496,7 @@ class Tempo(QObject):
         self._sel_track = self._p["tracks"][0]["id"] if self._p.get("tracks") else ""
         self._sel_region = ""
         self._write()
+        self._warm()
         self.changed.emit()
         self.clockChanged.emit()
 
@@ -2530,7 +2538,7 @@ class Tempo(QObject):
         t = self._t(tid)
         if t is None or self._playing:
             return
-        a = se.instrument_note(t.get("instrument") or {"id": "grand"}, pitch, vel, 0.35, self._folder)
+        a = se.live_note(t.get("instrument") or {"id": "grand"}, pitch, vel, 0.35, self._folder)
         g = 10 ** (float(t.get("volume", 0)) / 20)
         self._player.play_live(f"aud{pitch}", a * g * 0.9)
 
@@ -2545,14 +2553,14 @@ class Tempo(QObject):
         chord = (t.get("midiFx") or {}).get("chord") or {}
         if chord.get("on"):                                  # the chord trigger plays live too
             ps = [n["p"] for n in se.apply_midi_fx([{"t": 0, "d": 1, "p": pitch, "v": vel}], {"chord": chord}, 1, int(self._p.get("key", 0)), self._p.get("mode", "major"))]
-            parts = [se.instrument_note(t.get("instrument") or {"id": "grand"}, q, vel, 6.0, self._folder) for q in ps]
+            parts = [se.live_note(t.get("instrument") or {"id": "grand"}, q, vel, 6.0, self._folder) for q in ps]
             n = max(len(x) for x in parts)
             stereo = any(x.ndim == 2 for x in parts)          # a plugin plays in stereo
             a = np.zeros((n, 2) if stereo else n, np.float32)
             for x in parts:
                 a[:len(x)] += (x if x.ndim == 2 or not stereo else x[:, None]) * 0.7
         else:
-            a = se.instrument_note(t.get("instrument") or {"id": "grand"}, pitch, vel, 6.0, self._folder)
+            a = se.live_note(t.get("instrument") or {"id": "grand"}, pitch, vel, 6.0, self._folder)
         g = 10 ** (float(t.get("volume", 0)) / 20)
         self._player.play_live(f"key{pitch}", a * g * 0.9)
         self._held[pitch] = (self._pos, vel)

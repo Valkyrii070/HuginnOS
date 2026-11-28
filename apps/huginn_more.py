@@ -932,9 +932,9 @@ END:VCARD
 BEGIN:VCARD
 VERSION:3.0
 FN:Ben Okafor
-TEL;TYPE=CELL:+1 312 555 0142
+TEL;TYPE=CELL:+1 718 555 0142
 EMAIL;TYPE=HOME:ben.okafor@example.com
-ADR:;;14 Larch Street;Chicago;IL;60614;USA
+ADR:;;14 Larch Street;Brooklyn;NY;11201;USA
 END:VCARD
 BEGIN:VCARD
 VERSION:3.0
@@ -1008,7 +1008,7 @@ class Weather(QObject):
         imperial = QLocale().measurementSystem() != QLocale.MeasurementSystem.MetricSystem
         self._unit = "f" if imperial else "c"
         if demo:
-            self._places = [{"name": "Chicago", "region": "Illinois, United States", "lat": 41.85, "lon": -87.65},
+            self._places = [{"name": "New York", "region": "New York, United States", "lat": 40.71, "lon": -74.01},
                             {"name": "Oslo", "region": "Norway", "lat": 59.91, "lon": 10.75}]
             self._unit = "f"
             self._data = {"0": demo_forecast()}

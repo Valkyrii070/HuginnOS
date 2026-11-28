@@ -6,6 +6,8 @@
   six seconds a call in all; now an agent that can't be started isn't started, and isn't tried again for a minute.
 - Passwords and the apps that share its vault: a vault file that wasn't JSON raised a raw JSON error, not "damaged".
 - Archives: open("") raised (tarfile's own test raises on ""), and Screenshot's crop raised on a frame of NaN or ∞.
+- (seeds 13 and 14) Code: a multi-cursor edit that wasn't a list of [start, end, text] raised.
+- Code's demo project sat in one /tmp folder for everyone: a second account couldn't open the demo at all.
 Usage: fuzz_round3_test.py /src"""
 import os, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -107,6 +109,24 @@ hv.agent_ask = lambda ask, start=False, path=None: (calls.append(ask.get("do")),
 session.unlocked(); session.unlocked(); session.unlocked()
 hv.agent_ask = real
 check("Session.unlocked: no agent, so it isn't asked again on every tick (once a minute)", calls == ["put"] and session.gen is None, calls)
+
+# ---- Code: odd multi-cursor edits are ignored; the demo project is the account's own
+import huginn_code as hc
+code = hc.Code(True, "", shell_class=ha.Shell, settings=None, trash=ha.move_to_trash)
+for _ in range(20):
+    QCoreApplication.processEvents()
+    time.sleep(0.05)
+try:
+    if code._docs:
+        code.multiEdit(0, [1, "a", None, {}], True)
+        code.multiEdit(0, [[0, 0]], True)
+        code.multiEdit(0, [["x", 0, "a"]], True)
+        code.multiEdit(0, "nonsense", True)
+    check("Code: edits that aren't [start, end, text] are ignored, not raised", bool(code._docs), "no file open in the demo")
+except Exception as err:                                                       # noqa: BLE001
+    check("Code: edits that aren't [start, end, text] are ignored, not raised", False, repr(err))
+check("Code's demo project is this account's own", any(f"huginn-code-demo-{os.getuid()}" in str(getattr(d, "path", "")) for d in code._docs) or f"huginn-code-demo-{os.getuid()}" in str(code.property("root") or ""),
+      [str(getattr(d, "path", "")) for d in code._docs][:2])
 
 # ---- Writer: an empty word never reaches Enchant (that crashed the app)
 child = r'''

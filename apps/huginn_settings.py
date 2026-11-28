@@ -1446,7 +1446,7 @@ def demo_state() -> dict:
                                {"sys": "event9", "name": "Travel Mouse", "touchpad": False, "tap": False, "natural": False, "left": False, "speed": 0.0, "dwt": False, "canDwt": False, "canTap": False}],
                   "repeat": True, "delay": 450, "rate": 30, "layouts": [{"id": "us", "label": "English (US)"}, {"id": "de", "label": "German"}],
                   "caps": "caps:ctrl_modifier", "compose": True, "capsChoices": [{"id": i, "label": n} for i, n in CAPS]},
-        "time": {"zone": "America/Chicago", "zoneLabel": "Chicago (America)", "ntp": True, "synced": True, "canNtp": True, "available": True},
+        "time": {"zone": "America/New_York", "zoneLabel": "New York (America)", "ntp": True, "synced": True, "canNtp": True, "available": True},
         "language": {"language": "en_US", "languageLabel": locale_label("en_US"), "formats": "en_US", "formatsLabel": locale_label("en_US"), "preview": lp,
                      "choices": [{"id": c, "label": locale_label(c), "installed": c in ("en_US", "de_DE", "en_GB")} for c in LANGUAGES[:14]]},
         "users": {"available": True, "me": {"uid": 1000, "name": "astrid", "full": "Astrid Berg", "admin": True, "picture": "", "path": "/u/1000"},

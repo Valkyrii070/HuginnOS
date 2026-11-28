@@ -404,6 +404,50 @@ def _gm_samples(program: int) -> dict:
     return out
 
 
+_WARMING = set()
+
+
+def gm_ready(program: int) -> bool:
+    """Are this General MIDI instrument's notes made (or known not to be possible)? Then a note costs nothing."""
+    return program in _GM
+
+
+def warm_gm(program: int) -> None:
+    """Make an instrument's notes in the background: the first time, FluidSynth takes two to seven seconds, which a key
+    pressed live must never wait for. Cheap when they're made or being made."""
+    if program in _GM or program in _WARMING:
+        return
+    _WARMING.add(program)
+
+    def run():
+        try:
+            gm_samples(program)
+        except Exception:                                    # noqa: BLE001  (a stand-in plays until it works)
+            pass
+        finally:
+            _WARMING.discard(program)
+    threading.Thread(target=run, daemon=True, name=f"tempo-gm-{program}").start()
+
+
+def warm_instruments(insts) -> None:
+    """Every General MIDI instrument a song uses, made in the background (a song opened, a track's instrument changed)."""
+    for inst in insts:
+        s = settings(inst or {"id": "grand"})
+        if (inst or {}).get("id") != "plugin" and s.get("engine") == "gm":
+            warm_gm(int(s.get("program", 0)))
+
+
+def live_note(inst: dict, pitch: int, vel: int, dur: float, base: Path = None) -> np.ndarray:
+    """instrument_note for a key pressed now. It never waits for an instrument still being made: until its notes are
+    ready the key plays the instrument's own stand-in (the piano's is the electric piano), and making them starts."""
+    inst = inst or {"id": "grand"}
+    s = settings(inst)
+    if inst.get("id") != "plugin" and s.get("engine") == "gm" and not gm_ready(int(s.get("program", 0))):
+        warm_gm(int(s.get("program", 0)))
+        return synth_note(dict(INSTRUMENTS[s.get("fallback", "epiano")]), pitch, vel, dur)
+    return instrument_note(inst, pitch, vel, dur, base)
+
+
 def resample(x: np.ndarray, ratio: float) -> np.ndarray:
     """x played `ratio` times faster (linear interpolation: fine across a few semitones)."""
     n = int(len(x) / ratio)

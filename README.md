@@ -1267,8 +1267,20 @@ fail on the old code). The fuzz now also names the call that removed a canary (`
 - A vault file that isn't JSON is now "damaged" (it was a raw JSON error, in Passwords, Authenticator and Mail).
 - Archives said nothing useful on `open("")` (tarfile's own check raises), and Screenshot's crop raised on a frame of
   NaN or infinity: both now handled.
-- Still slow, not fixed: Tempo's first live note on some instruments renders the whole note before it sounds (up to
-  seven seconds in the fuzz).
+- Seeds 13 and 14: Code's multi-cursor edits that weren't `[start, end, text]` raised; now ignored.
+
+**Tempo: the first note sounds at once** (`apps/huginn_tempo_engine.py`, `apps/huginn_tempo.py`;
+`scripts/tests/tempo_live_note_test.py`, 10 checks). The first note of a General MIDI instrument (the default Grand
+Piano, Strings, Guitar, Brass, Fingered Bass) made all of that instrument's notes with FluidSynth before it sounded:
+two to seven seconds with the window frozen. Now a key pressed live (`live_note`) plays the instrument's stand-in
+synth until its notes are ready (the piano's is the electric piano), they're made in the background, and a song's
+instruments start being made as soon as it opens or a track's instrument changes. Playback and export still use the
+real instrument, as before. Cached on disk as before, so this is a once-per-computer wait at most.
+
+**Every app side by side** (all 53, dark and light): they now share one look, and none stands out the way Code did.
+Small fixes from the comparison: the installer stays dark (light text over the night sky) even when asked for light,
+which left its text unreadable; Code's demo project is each account's own (one shared /tmp folder stopped a second
+account opening it); the demo data's weather, time zone and a contact's address use New York.
 
 **The "grub>" prompt after installing** (seen on real hardware; `search --file` and `configfile` by hand started the
 system, so the menu was fine and the pointer to it was not). GRUB finds its menu through a small pointer file that

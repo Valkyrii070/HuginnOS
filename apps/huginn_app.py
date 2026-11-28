@@ -6034,8 +6034,8 @@ def main() -> int:
     app = QGuiApplication(sys.argv[:1])
     app.setApplicationName(title)
     app.setDesktopFileName(f"huginn-{args.app}")
-    if args.app == "installer" and not args.light:          # the installer is always glass over the night sky
-        args.dark = True
+    if args.app == "installer":                              # the installer is always glass over the night sky: light
+        args.dark, args.light = True, False                  # text on it, whatever --light says (dark text was unreadable)
     tokens, settings, theme = make_theme(args.dark, args.light, args.realm, persist=not args.shot, app=args.app)   # each app: its own colour
 
     sp = QStandardPaths

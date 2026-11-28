@@ -260,7 +260,7 @@ class Today(QObject):
         except Exception:  # noqa: BLE001
             pass
         if self._demo:
-            self._weather = {"place": "Chicago", "temp": "−1°", "words": "Clear", "high": "4°", "low": "−3°", "code": 0, "day": True,
+            self._weather = {"place": "New York", "temp": "−1°", "words": "Clear", "high": "4°", "low": "−3°", "code": 0, "day": True,
                              "hours": [{"hour": f"{h} PM", "temp": t, "rain": 0} for h, t in ((3, "2°"), (4, "1°"), (5, "0°"), (6, "−1°"), (7, "−2°"))]}
         else:
             self._weather = self._read_weather()

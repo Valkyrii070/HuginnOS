@@ -1401,7 +1401,8 @@ class Code(QObject):
             self.openFolder(last, restore=keep_docs)
 
     def _demo_fill(self) -> None:
-        demo = Path(QStandardPaths.writableLocation(QStandardPaths.TempLocation)) / "huginn-code-demo" / "aurora-watch"
+        # one per person (/tmp is shared: another account's demo folder there can't be cleared or written into)
+        demo = Path(QStandardPaths.writableLocation(QStandardPaths.TempLocation)) / f"huginn-code-demo-{os.getuid()}" / "aurora-watch"
         shutil.rmtree(demo, ignore_errors=True)
         (demo / "aurora").mkdir(parents=True)
         (demo / "tests").mkdir()
@@ -4545,8 +4546,11 @@ def advice(sky: Sky) -> str:
         """Several cursors typing at once: one undo step for all of them (offsets as the editor counts them); a word
         typed at all of them is one step too."""
         if 0 <= i < len(self._docs):
-            edits = [list(e) for e in (edits.toVariant() if hasattr(edits, "toVariant") else edits)]
-            if any(len(e) != 3 for e in edits):
+            raw = edits.toVariant() if hasattr(edits, "toVariant") else edits
+            if not isinstance(raw, (list, tuple)) or not all(isinstance(e, (list, tuple)) and len(e) == 3 for e in raw):
+                return                                     # (each edit is [start, end, text])
+            edits = [list(e) for e in raw]
+            if not all(isinstance(a, (int, float)) and isinstance(b, (int, float)) and isinstance(t, str) for a, b, t in edits):
                 return
             if not self._doc_edit(self._docs[i], edits, qt_offsets=True, join=join):
                 self._edit_text(i, edits)
