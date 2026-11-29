@@ -5109,13 +5109,13 @@ class Library(QObject):
 CATEGORY_MAP = {"Network": "Internet", "Office": "Work", "Graphics": "Create", "Game": "Games", "AudioVideo": "Media",
                 "Audio": "Media", "Video": "Media", "Development": "Develop", "Education": "Learn", "Science": "Learn",
                 "Utility": "Utilities", "System": "Utilities"}
-CATEGORIES = [("Discover", "star"), ("Internet", "wifi"), ("Work", "doc"), ("Create", "palette"), ("Media", "music"),
-              ("Games", "apps"), ("Develop", "cpu"), ("Learn", "info"), ("Utilities", "gear")]
+CATEGORIES = [("Today", "sparkle"), ("Create", "palette"), ("Games", "gamepad"), ("Work", "doc"), ("Develop", "code"), ("Media", "music"),
+              ("Internet", "globe"), ("Learn", "book"), ("Utilities", "gear")]
 SAMPLE_APPS = [
-    ("org.libreoffice.LibreOffice", "LibreOffice", "Documents, spreadsheets and slides", "Work", "The Document Foundation", True, False, "1.3 GB"),
+    ("org.libreoffice.LibreOffice", "LibreOffice", "Documents, spreadsheets and slides", "Work", "The Document Foundation", True, True, "1.3 GB"),
     ("org.gimp.GIMP", "GIMP", "Edit photos and paint", "Create", "The GIMP team", True, False, "410 MB"),
     ("org.inkscape.Inkscape", "Inkscape", "Draw logos, icons and diagrams", "Create", "Inkscape Project", True, True, "350 MB"),
-    ("org.kde.krita", "Krita", "Digital painting, from sketch to finish", "Create", "KDE", True, False, "520 MB"),
+    ("org.kde.krita", "Krita", "Digital painting, from sketch to finish", "Create", "KDE", True, True, "520 MB"),
     ("org.blender.Blender", "Blender", "3D modelling, animation and video editing", "Create", "Blender Foundation", True, False, "1.1 GB"),
     ("org.videolan.VLC", "VLC", "Plays almost any video or audio file", "Media", "VideoLAN", True, False, "190 MB"),
     ("org.audacityteam.Audacity", "Audacity", "Record and edit sound", "Media", "Audacity Team", True, False, "120 MB"),
@@ -5124,7 +5124,16 @@ SAMPLE_APPS = [
     ("org.kde.kdenlive", "Kdenlive", "Edit video on a timeline", "Media", "KDE", True, False, "600 MB"),
     ("com.vscodium.codium", "VSCodium", "A code editor without the tracking", "Develop", "VSCodium", False, False, "390 MB"),
     ("net.ankiweb.Anki", "Anki", "Remember anything with flashcards", "Learn", "Ankitects", True, False, "310 MB"),
+    ("org.godotengine.Godot", "Godot Engine", "Make 2D and 3D games", "Develop", "Godot Engine", True, False, "160 MB"),
+    ("org.musescore.MuseScore", "MuseScore", "Write and play sheet music", "Media", "MuseScore", True, False, "250 MB"),
+    ("com.obsproject.Studio", "OBS Studio", "Record your screen and stream live", "Media", "OBS Project", True, False, "330 MB"),
+    ("net.scribus.Scribus", "Scribus", "Lay out pages for print", "Work", "Scribus team", False, False, "140 MB"),
+    ("io.lmms.LMMS", "LMMS", "Make beats and melodies", "Media", "LMMS developers", False, False, "180 MB"),
+    ("net.supertuxkart.SuperTuxKart", "SuperTuxKart", "Kart racing with friends", "Games", "SuperTuxKart team", True, False, "720 MB"),
+    ("org.darktable.Darktable", "Darktable", "Develop raw photos", "Create", "darktable team", True, False, "200 MB"),
 ]
+SAMPLE_SHELVES = {"trending": ["com.obsproject.Studio", "org.godotengine.Godot", "org.kde.krita", "net.supertuxkart.SuperTuxKart", "org.blender.Blender", "org.darktable.Darktable"],
+                  "new": ["io.lmms.LMMS", "net.scribus.Scribus", "org.musescore.MuseScore", "net.ankiweb.Anki", "org.signal.Signal", "com.vscodium.codium"]}
 
 
 SAMPLE_DEBS = {"org.kde.krita": "krita", "org.videolan.VLC": "vlc", "org.inkscape.Inkscape": "inkscape", "org.kde.kdenlive": "kdenlive",
@@ -5144,16 +5153,22 @@ class Store(QObject):
     failed = Signal(str)
     _loaded = Signal(dict)
     _debInfo = Signal(str, dict)
+    _shelvesIn = Signal(dict)
 
     def __init__(self, demo: bool):
         super().__init__()
         self._demo, self._flatpak = demo, shutil.which("flatpak")
-        self._apps, self._category, self._query, self._current = {}, "Discover", "", ""
+        self._apps, self._category, self._query, self._current = {}, "Today", "", ""
         self._queue = []
         self._busy, self._progress, self._ready = "", "", False
         self._process, self._live, self._verb = None, None, ""
         self._loaded.connect(self._adopt)
         self._debInfo.connect(self._deb_info)
+        self._shelvesIn.connect(self._take_shelves)
+        import huginn_storefront as front
+        self._front = front
+        self._kits, self._picks = front.kits(), front.picks()
+        self._shelves = dict(SAMPLE_SHELVES) if demo else front.cached()
         self._web = self._sample_web() if demo else self._scan_web()
         if demo:
             self._adopt({i: {"id": i, "name": n, "summary": s, "category": c, "developer": d, "verified": v, "installed": inst,
@@ -5166,8 +5181,13 @@ class Store(QObject):
         elif self._flatpak:
             import threading
             threading.Thread(target=self._read_catalogue, daemon=True).start()
+            threading.Thread(target=lambda: self._shelvesIn.emit(self._front.shelves()), daemon=True).start()
         else:
             self._ready = True
+
+    def _take_shelves(self, got: dict) -> None:
+        self._shelves = got or self._shelves
+        self.changed.emit()
 
     # -- web apps installed from Huginn ----------------------------------------------------------------
     WEB_KEY = "X-Huginn-WebApp"      # Huginn's "Install as app" writes a .desktop file carrying this key
@@ -5303,9 +5323,10 @@ class Store(QObject):
                                     if source and source.startswith("https://"):
                                         caption = next((c.text or "" for c in shot.findall("caption") if len(c.attrib) == 0), "")
                                         shots.append({"url": source, "caption": caption})
-                                released = ""
+                                released, released_at = "", 0
                                 if release is not None and (release.get("timestamp") or "").isdigit():
-                                    released = dt.datetime.fromtimestamp(int(release.get("timestamp"))).strftime("%b %Y")
+                                    released_at = int(release.get("timestamp"))
+                                    released = dt.datetime.fromtimestamp(released_at).strftime("%b %Y")
                                 licence = node.findtext("project_license") or ""
                                 runtime = next((b.get("runtime") or "" for b in node.findall("bundle")), "")
                                 also = [i.text for i in node.findall("provides/id") if i.text] + \
@@ -5320,7 +5341,7 @@ class Store(QObject):
                                     "verified": verified, "installed": app_id in installed, "size": "", "web": False,
                                     "version": release.get("version", "") if release is not None else "",
                                     "license": licence, "open": bool(licence) and "proprietary" not in licence.lower(),
-                                    "shots": shots[:8], "released": released,
+                                    "shots": shots[:8], "released": released, "releasedAt": released_at,
                                     "icon": QUrl.fromLocalFile(str(icon_file)).toString() if icon_file and icon_file.is_file() else ""}
                         node.clear()
             except (OSError, ET.ParseError, EOFError) as err:
@@ -5398,7 +5419,7 @@ class Store(QObject):
         elif self._category == "Installed":
             rows = [a for a in self._everything().values() if a["installed"]]
         else:
-            rows = [a for a in self._apps.values() if self._category == "Discover" or a["category"] == self._category]
+            rows = [a for a in self._apps.values() if self._category in ("Today", "Discover") or a["category"] == self._category]
         # Verified apps first, then by name; cap the page so a 3,000-app catalogue stays quick.
         return sorted(rows, key=lambda a: (not a["verified"], a.get("web", False), a["name"].lower()))[:120]
 
@@ -5413,6 +5434,75 @@ class Store(QObject):
         """Recently updated verified apps, for a second shelf on Discover."""
         rows = [a for a in self._apps.values() if a["verified"]]
         return sorted(rows, key=lambda a: a["name"].lower(), reverse=True)[:6]
+
+    # -- Today and Kits (huginn_storefront.py): nothing here needs anyone to write it each week ---------------
+    def _listed(self, ids, cap: int = 12) -> list:
+        return [self._apps[i] for i in ids if i in self._apps][:cap]
+
+    @Property("QVariantList", notify=changed)
+    def trending(self):
+        """Flathub's trending apps (fetched once a day), those this catalogue has."""
+        return self._listed(self._shelves.get("trending", []))
+
+    @Property("QVariantList", notify=changed)
+    def newest(self):
+        """New on Flathub."""
+        return self._listed(self._shelves.get("new", []))
+
+    @Property("QVariantList", notify=changed)
+    def recent(self):
+        """Verified apps with the newest releases, from the catalogue's own dates (no network)."""
+        rows = [a for a in self._apps.values() if a.get("verified") and a.get("releasedAt")]
+        return sorted(rows, key=lambda a: -a["releasedAt"])[:12] if rows else [a for a in self._apps.values() if a.get("verified")][:12]
+
+    @Property("QVariantMap", notify=changed)
+    def pick(self):
+        """App of the Week: the week's from data/store/picks.json, passing over any the catalogue hasn't."""
+        p = self._front.of_the_week(self._picks, lambda p: p["id"] in self._apps)
+        return dict(self._apps[p["id"]], line=str(p.get("line", ""))) if p else {}
+
+    def _kit(self, k: dict) -> dict:
+        own = [{"key": o, "name": APPS.get(o, (o.title(),))[0], "icon": self._front.own_icon(o)} for o in k["own"]]
+        apps = [dict(self._apps[i], optional=False, why="", available=True) for i in k["add"] if i in self._apps]
+        apps += [dict(self._apps[o["id"]], optional=True, why=o["why"], available=True) for o in k["optional"] if o["id"] in self._apps]
+        here = len(own) + sum(1 for a in apps if a["installed"])
+        missing = [a["id"] for a in apps if not a["installed"] and not a["optional"]]
+        whole = len(own) + len(apps)
+        return {**{key: k[key] for key in ("id", "tag", "name", "line", "ink", "tint")}, "own": own, "apps": apps, "missing": missing,
+                "status": "All here" if here == whole else f"{own[0]['name']} is already here" if here == 1 and own else f"{here} of {whole} already here"}
+
+    @Property("QVariantList", notify=changed)
+    def kits(self):
+        """The kits: Huginn's own apps for a kind of work, and what they add (those in the catalogue)."""
+        return [self._kit(k) for k in self._kits]
+
+    @Property("QVariantMap", notify=changed)
+    def kitOfWeek(self):
+        k = self._front.of_the_week(self._kits, lambda k: True)
+        return self._kit(k) if k else {}
+
+    @Slot("QVariantList", result=str)
+    def kitSize(self, ids) -> str:
+        """What getting these apps downloads, as flatpak says it ("" when it doesn't know)."""
+        return self._front.human(sum(self._front.size_bytes((self._apps.get(str(i)) or {}).get("size", "")) for i in ids or []))
+
+    @Slot("QVariantList")
+    def installKit(self, ids) -> None:
+        """Get each of a kit's apps that isn't here, one after the other (from where each would come by itself)."""
+        for i in [str(i) for i in ids or []]:
+            if i in self._apps and not self._apps[i]["installed"]:
+                self.install(i)
+
+    @Slot(str)
+    def openOwn(self, key: str) -> None:
+        """Start one of Huginn OS's own apps (a kit's)."""
+        if self._demo or not re.fullmatch(r"[a-z]+", key or "") or key not in APPS:
+            return
+        path = Path(f"/usr/share/applications/huginn-{key}.desktop")
+        if path.is_file() and shutil.which("gio"):
+            subprocess.Popen(["gio", "launch", str(path)], start_new_session=True)
+        else:
+            subprocess.Popen([sys.executable, str(HERE / "huginn_app.py"), key], start_new_session=True)
 
     @Property(int, notify=changed)
     def installedCount(self):

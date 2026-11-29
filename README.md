@@ -70,7 +70,7 @@ Twenty apps share the shell's theme, settings and component kit (`apps/qml`). Ru
 | Mail | Real accounts over IMAP and SMTP, always in TLS with the certificate checked; sign-in that knows the common providers, with Google and Microsoft accounts signed in on the provider's own page (OAuth 2 with PKCE, see "Mail sign-in" below) and app passwords for iCloud, Yahoo, AOL, Fastmail; every account's sign-in kept in the Passwords vault under the master password, never in a file of Mail's own; mailboxes with their roles worked out; newest 400 per mailbox with previews; read, star, unread, archive, junk, Trash, delete for good; search; write, reply, reply all, forward with quoting and threading headers; attachments both ways; address suggestions from Contacts and past mail; several accounts; an unsent message survives closing; opens email links; a local cache so it opens at once and reads offline. HTML mail is shown as text and nothing in a message is ever fetched, so trackers never load | Google and Microsoft sign-in until this copy of Huginn is registered with each (a free, one-time step only the distributor can do; see below). Tuta (it offers no IMAP); Proton only through its Bridge. Exchange without IMAP. HTML shown as designed, server-side drafts, push (it checks every 3 minutes), rules |
 | Settings | Light/dark, realm, top-bar menu style, About | Network, Displays, Sound, Notifications, Apps, Users pages |
 | System Monitor | Ring gauges and two-minute graphs for processor, memory and swap, network and disk; sortable process list with per-program processor, memory and disk use; right-click to end, pause, resume, force stop, show location or see properties | Network use per program (Linux does not expose it without extra tooling), start-up apps |
-| App Store | A featured app, shelves of app rows, search, and an app page with facts at a glance and a picture gallery (developer screenshots, loaded from Flathub when you open the page); Get / Open / Remove through Flatpak with live progress, Verified marks from Flathub. Installed list also shows web apps installed from Huginn (any .desktop file with `X-Huginn-WebApp=true`), with Open and a confirmed Remove | Updates page. Flathub has no ratings, so none are shown. The catalogue reader is tested on a hand-made file in Flathub's format, not on the real catalogue; installing through Flatpak is untested |
+| App Store | A sidebar of places; Today (the kit of the week, the App of the Week, Flathub's trending and new lists); Kits that start from Huginn's own apps; Your Apps with updates; search, and an app page with facts at a glance and a picture gallery (developer screenshots, loaded from Flathub when you open the page); Get / Open / Remove through Flatpak with live progress, Verified marks from Flathub. Installed list also shows web apps installed from Huginn (any .desktop file with `X-Huginn-WebApp=true`), with Open and a confirmed Remove | Updates page. Flathub has no ratings, so none are shown. The catalogue reader is tested on a hand-made file in Flathub's format, not on the real catalogue; installing through Flatpak is untested |
 | Media Player | Library from Videos, play/pause, seek, volume, full screen | Subtitles, playlists. Playback itself is untested (see below) |
 | Music | Library from Music, albums, search, queue through the list, seek, volume | Tags from files, artwork, playlists. Playback itself is untested |
 
@@ -2135,6 +2135,34 @@ package of the same app runs on the system's Qt, so it can. The App Store now of
   catalogues (VLC, KeePassXC, Kate, Krita and OBS found; Firefox and Thunderbird left to Flathub), and the store
   itself with stand-ins for flatpak, pkgcli and apt-cache: defaults, install, open, remove, the queue, a failure.
   The page in two pictures (preview mode). **Not tried installing a real package** from the store.
+
+## The App Store, rebuilt: a sidebar, Today, Kits and Your Apps (2026-11-29)
+
+The store's eleven sections no longer fit in one bottom island, so they moved to a sidebar (only icons in a window
+under 900 points wide), as in Settings: **Today**, **Kits**, the categories, and **Your Apps** (Installed, Updates
+with its count). Nothing on its pages needs someone writing every week (`apps/huginn_storefront.py`):
+
+- **Today**: the kit of the week (it turns each Monday), the **App of the Week** from a list written once
+  (`apps/data/store/picks.json`: 26 picks with a line each, half a year before anyone adds more; one the catalogue
+  hasn't is passed over), and Flathub's own **trending** and **new** lists, fetched at most once a day from
+  flathub.org's API (the request carries nothing about the person; kept in `~/.cache/huginn/store-shelves.json`; offline,
+  the last lists stay), with **Recently updated** from the catalogue's own release dates (no network).
+- **Kits** (`apps/data/store/kits.json`): each starts from Huginn OS's own apps, already here, and adds only what they
+  don't do, from Flathub. A Huginn app is in a kit only where it's the right tool for that work, so Make a game has Code,
+  Easel and Tempo and adds Godot and Blender; Record and produce has Tempo and adds Audacity, which edits and cleans up
+  recordings better than anything of Huginn's yet (MuseScore is there, unticked, for sheet music); Edit and stream has
+  Clips and Tempo and adds OBS Studio; Draw and lay out has Easel and Fonts and adds Scribus (Inkscape unticked). Each
+  added app can be unticked. Get asks first, naming the apps and what they download; they go in one after another
+  through the store's queue, from where each would come by itself (Flathub, or Ubuntu's package for a Qt app). Huginn's own
+  apps open from the kit.
+- **Your Apps**: every app here as a card, Open (or Update, where one is waiting), Remove; the updates ready with Update
+  All; filters for updates, Flathub, Ubuntu and web apps.
+- **An app's page**: a band in its colour with the one button beside it, Flathub or Ubuntu as a switch with a line
+  on what each means (it was two big cards), the kits it's in, then the facts, pictures and information as before.
+- Tested: `storefront_test.py` (23: the kits and picks as shipped and as odd files, the weekly turn, sizes, Flathub's
+  shelves kept a day and kept offline, Flathub alone asked) and `store_ui.py` (20: every page in the demo, a kit got
+  after the question, the narrow sidebar, no QML complaints), with `store_sources_test.py` (32) and three seeds of the
+  any-app fuzz clean. The demo catalogue gained the apps the kits add.
 
 ## Zero KDE: the sweep of 2026-11-28
 
