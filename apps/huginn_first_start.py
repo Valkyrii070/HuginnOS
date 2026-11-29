@@ -7,7 +7,8 @@ driver, game-development tools, apps from Flathub, and the person's things from 
     huginn_first_start.py --dry-run FILE    say what would be run for FILE, run nothing
 
 Each task is done once: what's finished is kept in first-start.status.json (readable by everyone, for Settings), and a
-task that fails three times is left, said so there, so one broken package doesn't hold the rest back.
+task that fails three times is left, said so there, so one broken package doesn't hold the rest back. Failing to reach
+Ubuntu's archive (no package lists, a fetch that fails) isn't one of the three: it waits and tries again.
 """
 import json
 import os
@@ -34,6 +35,11 @@ BOOKMARK_BROWSERS = [("Edge", "chromium", "AppData/Local/Microsoft/Edge/User Dat
 BROWSER_DATA = ".local/share/SafariQt/SafariQt/browser-data.json"   # Huginn's (the browser's own name for its folder)
 FOLDER_NAMES = {"documents": "Documents", "pictures": "Pictures", "music": "Music", "videos": "Videos", "desktop": "Desktop", "downloads": "Downloads"}
 OFFLINE = 75                                                     # EX_TEMPFAIL: systemd starts it again later
+LISTS = Path("/var/lib/apt/lists")                               # Ubuntu's package lists, which apt-get update fills
+# apt's words for the network or the archive letting it down (tried again later, not counted as one of the three)
+PASSING = ("Failed to fetch", "Temporary failure resolving", "Could not resolve", "Could not connect", "Connection failed",
+           "Connection timed out", "Unable to connect", "Hash Sum mismatch", "Some index files failed to download")
+APT_STEPS = ("apt-", "drivers", "build-codecs")
 
 
 def plan_steps(tasks: dict) -> list:
@@ -42,7 +48,8 @@ def plan_steps(tasks: dict) -> list:
     steps = []
     env_apt = ["env", "DEBIAN_FRONTEND=noninteractive"]
     if tasks.get("packages") or tasks.get("build") or tasks.get("drivers"):
-        steps.append(("update", "Looking for the latest packages", [env_apt + ["apt-get", "update"]]))
+        # (any list that can't be fetched is an error: apt-get update otherwise says so and succeeds, leaving no lists)
+        steps.append(("update", "Looking for the latest packages", [env_apt + ["apt-get", "update", "--error-on=any"]]))
     if tasks.get("debconf"):
         steps.append(("debconf", "Accepting the licences you agreed to", [["debconf-set-selections", "\n".join(tasks["debconf"]) + "\n"]]))
     groups = {"formats": "Media formats", "fonts": "Fonts", "printers": "Printer drivers", "tools": "Game-development tools"}
@@ -277,15 +284,44 @@ def write_status(st: dict) -> None:
     os.chmod(STATUS, 0o644)
 
 
+def lists_ready(lists: Path = None) -> bool:
+    """Whether apt has Ubuntu's package lists to install from (a fresh image has none until apt-get update works)."""
+    lists = lists or LISTS
+    try:
+        return any(p.stat().st_size > 0 for p in lists.glob("*_Packages*"))
+    except OSError:
+        return False
+
+
 def run_all(tasks: dict, runner=subprocess.run) -> int:
     steps = plan_steps(tasks)
     st = read_status()
+    st["done"] = [k for k in st["done"] if k != "update"]            # (lists from an earlier run may be stale)
     if needs_internet([s for s in steps if s[0] not in st["done"]]) and not online():
         st["now"] = "Waiting for the internet"
         write_status(st)
         return OFFLINE
+    apt_left = any(k.startswith(APT_STEPS) and k not in st["done"] and st["failed"].get(k, 0) < 3 for k, _w, _c in steps)
+    passing = False
     for key, words, cmds in steps:
         if key in st["done"] or st["failed"].get(key, 0) >= 3:
+            continue
+        if key == "update":
+            # Each run fetches Ubuntu's lists afresh while something is still to be installed from them. If the
+            # archive can't be reached (or the lists come back empty), nothing that needs them is tried, and none of
+            # it counts as failing: it waits and tries again. (A computer online but behind a broken mirror, or a
+            # moment of the archive being down, cost the media formats for good, three empty tries in 25 minutes.)
+            if not apt_left:
+                continue
+            st["now"] = words
+            write_status(st)
+            r = runner(cmds[0], capture_output=True, text=True)
+            if r.returncode != 0 or not lists_ready():
+                line = ((r.stderr or "").strip().splitlines() or ["no package lists came"])[-1][:200]
+                st["notes"] = (st["notes"] + [f"Ubuntu's archive couldn't be reached ({line}); trying again later"])[-20:]
+                st["now"] = "Waiting for Ubuntu's archive"
+                write_status(st)
+                return OFFLINE
             continue
         st["now"] = words
         write_status(st)
@@ -305,15 +341,21 @@ def run_all(tasks: dict, runner=subprocess.run) -> int:
             if r.returncode != 0:
                 ok = False
                 st["notes"].append(f"{words}: {((r.stderr or '').strip().splitlines() or ['it stopped'])[-1][:200]}")
+                if any(p in (r.stderr or "") + (r.stdout or "") for p in PASSING):
+                    passing = True                                # the network, not the task: not one of its three
+                    ok = None
                 break
         if ok:
             st["done"].append(key)
-        else:
+        elif ok is False:
             st["failed"][key] = st["failed"].get(key, 0) + 1
+        st["notes"] = st["notes"][-20:]
         write_status(st)
+        if passing:
+            break
     st["now"] = ""
     write_status(st)
-    left = [k for k, _w, _c in steps if k not in st["done"] and st["failed"].get(k, 0) < 3]
+    left = [k for k, _w, _c in steps if k != "update" and k not in st["done"] and st["failed"].get(k, 0) < 3]
     if not left:
         if TASKS.exists():
             TASKS.rename(TASKS.with_suffix(".done"))

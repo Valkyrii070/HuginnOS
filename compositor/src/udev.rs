@@ -509,6 +509,14 @@ pub fn run_udev() {
         state.backend_data.session.clone().into(),
     );
     libinput_context.udev_assign_seat(&state.seat_name).unwrap();
+    // Started behind the sign-in screen (Huginn's sign-in starts a session on its own terminal and switches to it
+    // once it's ready): the keyboard and pointer can't be opened yet, and libinput doesn't try them again by itself
+    // (resume() does nothing unless it was suspended), so the desktop came up with no keyboard or pointer. Suspended
+    // now, the switch's resume opens them all.
+    if !state.backend_data.session.is_active() {
+        info!("starting behind another session: input waits for the switch to this one");
+        libinput_context.suspend();
+    }
     let libinput_backend = LibinputInputBackend::new(libinput_context.clone());
 
     /*

@@ -112,18 +112,39 @@ check("offline: it waits (and says so), to be started again", fs.run_all(t2, run
 fs.online = lambda: True
 ran = []
 class R:
-    def __init__(self, code): self.returncode, self.stderr, self.stdout = code, "E: broken", ""
+    def __init__(self, code, err="E: broken"): self.returncode, self.stderr, self.stdout = code, err, ""
+# online, but Ubuntu's archive can't be reached (seen in a VM behind a proxy): apt-get update "works" and fetches
+# nothing, then every install says "no installation candidate". That mustn't use up the three tries.
+fs.LISTS = Path(home) / "lists"; fs.LISTS.mkdir()
+empty_runs = []
+def empty_update(cmd, **kw):
+    empty_runs.append(cmd)
+    return R(0, "W: Some index files failed to download") if "update" in cmd else R(100, "E: Package 'gstreamer1.0-plugins-bad' has no installation candidate")
+codes = [fs.run_all(t2, empty_update) for _ in range(4)]
+st = fs.read_status()
+check("archive out of reach: it waits, nothing installed is tried and nothing counts as failing", codes == [fs.OFFLINE] * 4
+      and st["failed"] == {} and all("update" in c_ for c_ in empty_runs) and st["now"] == "Waiting for Ubuntu's archive"
+      and fs.TASKS.exists(), (codes, st))
+check("…and it asks apt to fail when a list can't be fetched", all("--error-on=any" in c_ for c_ in empty_runs), empty_runs)
+fetch_fail = lambda cmd, **kw: R(0) if "update" in cmd else R(100, "E: Failed to fetch https://archive.ubuntu.com/... Connection timed out")
+(fs.LISTS / "archive.ubuntu.com_ubuntu_dists_resolute_main_binary-amd64_Packages").write_text("Package: x\n")
+codes = [fs.run_all(t2, fetch_fail) for _ in range(4)]
+check("a download cut off midway is tried again too, not counted", codes == [fs.OFFLINE] * 4 and fs.read_status()["failed"] == {}, fs.read_status())
+st = fs.read_status(); st["notes"] = []; fs.write_status(st)
 def runner(cmd, **kw):
     ran.append(cmd)
     return R(1 if "libavcodec-extra" in cmd else 0)
 code = fs.run_all(t2, runner)
 st = fs.read_status()
-check("online: what works is done, what fails is said", code == fs.OFFLINE and "update" in st["done"] and st["failed"].get("apt-formats") == 1
+check("online: what works is done, what fails is said", code == fs.OFFLINE and st["failed"].get("apt-formats") == 1
       and any("broken" in n for n in st["notes"]), st)
 codes = [fs.run_all(t2, runner) for _ in range(2)]
 check("a task that fails three times is left, and the rest finishes", fs.read_status()["failed"]["apt-formats"] == 3 and codes == [fs.OFFLINE, 0]
       and not fs.TASKS.exists() and fs.TASKS.with_suffix(".done").exists(), codes)
-check("done tasks aren't done again", sum(1 for c_ in ran if "update" in c_) == 1, [c_ for c_ in ran if "update" in c_])
+installs = [c_ for c_ in ran if "install" in c_ and "-y" in c_]
+check("done tasks aren't done again (the lists are fetched afresh each run while something waits for them)",
+      sum(1 for c_ in installs if "printer-driver-all" in c_) <= 1 and sum(1 for c_ in ran if "update" in c_) == 3, ran)
+check("the status keeps only the latest notes", len(fs.read_status()["notes"]) <= 20)
 fs.online = real_online
 check("the first-start service: after the network, again and again while offline", "After=network-online.target" in (KIT / "config/overlay/etc/systemd/system/huginn-first-start.service").read_text()
       and "RestartSec=10min" in (KIT / "config/overlay/etc/systemd/system/huginn-first-start.service").read_text() and os.access(KIT / "config/overlay/usr/libexec/huginn-first-start", os.X_OK))

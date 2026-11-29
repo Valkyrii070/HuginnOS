@@ -390,6 +390,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             let (w, loc) = self.huginn.minimised.remove(i);
             let rect = Rectangle::new(loc + w.geometry().loc, w.geometry().size);
             self.space.map_element(w.clone(), loc, true);
+            self.bring_back_fullscreen(&w);
             self.animate_hide(&w, rect, true);
         }
         // a window snapped beside it comes forward too
@@ -470,11 +471,47 @@ impl<B: Backend + 'static> HuginnState<B> {
         self.report_windows_now();
     }
 
+    /// A window filling a screen that leaves it (minimised, or off to another space): the screen stops showing it
+    /// (it showed the window's last picture, frozen, as the window got no more frames), and the window remembers
+    /// which screen it filled, to fill it again when it comes back.
+    pub fn put_away_fullscreen(&mut self, window: &WindowElement) {
+        let outputs: Vec<_> = self.space.outputs().cloned().collect();
+        for output in outputs {
+            let Some(full) = output.user_data().get::<FullscreenSurface>() else { continue };
+            if full.get().as_ref() != Some(window) {
+                continue;
+            }
+            full.clear();
+            self.backend_data.reset_buffers(&output);
+            window.user_data().insert_if_missing(WasFullscreen::default);
+            if let Some(was) = window.user_data().get::<WasFullscreen>() {
+                *was.0.borrow_mut() = Some(output.clone());
+            }
+        }
+    }
+
+    /// The other half: a window that filled a screen before it went away fills it again, if it still asks to be
+    /// full screen and that screen is still there.
+    pub fn bring_back_fullscreen(&mut self, window: &WindowElement) {
+        let Some(output) = window.user_data().get::<WasFullscreen>().and_then(|w| w.0.borrow_mut().take()) else {
+            return;
+        };
+        if !self.space.outputs().any(|o| *o == output) || !wants_fullscreen(window) {
+            return;
+        }
+        output.user_data().insert_if_missing(FullscreenSurface::default);
+        if let Some(full) = output.user_data().get::<FullscreenSurface>() {
+            full.set(window.clone());
+        }
+        self.backend_data.reset_buffers(&output);
+    }
+
     pub fn minimise_window(&mut self, window: &WindowElement) {
         let Some(loc) = self.space.element_location(window) else {
             return;
         };
         self.animate_hide(window, Rectangle::new(loc + window.geometry().loc, window.geometry().size), false);
+        self.put_away_fullscreen(window);
         self.space.unmap_elem(window);
         self.huginn.minimised.push((window.clone(), loc));
         // the keyboard goes to the window that's now in front, if any
@@ -1176,4 +1213,20 @@ impl<B: Backend + 'static> HuginnState<B> {
     pub fn output_has_fullscreen(output: &smithay::output::Output) -> bool {
         output.user_data().get::<FullscreenSurface>().and_then(|f| f.get()).is_some()
     }
+}
+
+/// On a window that filled a screen and went away (minimised, or to another space): the screen it filled.
+#[derive(Default)]
+pub struct WasFullscreen(std::cell::RefCell<Option<smithay::output::Output>>);
+
+/// Whether a window still asks to fill its screen (an app can leave full screen while it's minimised).
+pub fn wants_fullscreen(window: &WindowElement) -> bool {
+    if let Some(t) = window.0.toplevel() {
+        return t.with_committed_state(|s| s.is_some_and(|s| s.states.contains(xdg_toplevel::State::Fullscreen)));
+    }
+    #[cfg(feature = "xwayland")]
+    if let Some(x) = window.0.x11_surface() {
+        return x.is_fullscreen();
+    }
+    false
 }

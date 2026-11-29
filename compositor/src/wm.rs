@@ -310,6 +310,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             .collect();
         for w in leaving {
             if let Some(loc) = self.space.element_location(&w) {
+                self.put_away_fullscreen(&w);
                 self.space.unmap_elem(&w);
                 self.huginn.wm.away.push((w, loc));
             }
@@ -319,7 +320,8 @@ impl<B: Backend + 'static> HuginnState<B> {
         self.huginn.wm.away = staying;
         for (w, loc) in coming {
             if w.alive() {
-                self.space.map_element(w, loc, false);
+                self.space.map_element(w.clone(), loc, false);
+                self.bring_back_fullscreen(&w);
             }
         }
         let top = self.space.elements().last().cloned();
@@ -391,6 +393,7 @@ impl<B: Backend + 'static> HuginnState<B> {
                     if n != self.huginn.wm.current
                         && let Some(loc) = self.space.element_location(&w)
                     {
+                        self.put_away_fullscreen(&w);
                         self.space.unmap_elem(&w);
                         self.huginn.wm.away.push((w, loc));
                         self.focus_after_close();
