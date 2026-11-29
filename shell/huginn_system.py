@@ -171,6 +171,8 @@ def app_streams(text: str) -> list:
         props = s.get("properties") or {}
         if props.get("media.role") == "event" or not s.get("has_volume", True) or props.get("application.id") == "org.huginn.sounds":
             continue
+        if props.get("node.link-group"):                     # a filter's own stream (3D sound, Bluetooth's loopback): not an app
+            continue
         vols = [v.get("value_percent", "0%") for v in (s.get("volume") or {}).values() if isinstance(v, dict)]
         try:
             vol = round(sum(int(str(v).rstrip("%")) for v in vols) / len(vols)) if vols else 100
@@ -1197,6 +1199,37 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
         threading.Thread(target=read, daemon=True).start()
 
     _app_volumes_read = Signal(list)
+
+    # ---------------------------------------------------------------- 3D sound for headphones (the quick tile)
+    spatialChanged = Signal()
+    spatial = Property("QVariantMap", lambda self: getattr(self, "_spatial", {"on": False, "active": False}), notify=spatialChanged)
+
+    @Slot()
+    def loadSpatial(self) -> None:
+        """On (huginn-3d.service enabled: its link in pipewire.service's wants), and heard now (what the service wrote)."""
+        if self._demo:
+            self._spatial = getattr(self, "_spatial", {"on": False, "active": False})
+            self.spatialChanged.emit()
+            return
+        cfg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        on = (cfg / "systemd/user/pipewire.service.wants/huginn-3d.service").exists()
+        try:
+            live = json.loads((Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "huginn-3d.json").read_text()) if on else {}
+        except (OSError, ValueError):
+            live = {}
+        now = {"on": on, "active": bool(live.get("active")), "output": live.get("output", "")}
+        if now != getattr(self, "_spatial", None):
+            self._spatial = now
+            self.spatialChanged.emit()
+
+    @Slot(bool)
+    def setSpatial(self, on: bool) -> None:
+        self._spatial = dict(getattr(self, "_spatial", {}), on=on, active=False)
+        self.spatialChanged.emit()
+        if not self._demo:
+            # (the control centre reads it again every second and a half while it's open)
+            threading.Thread(target=lambda: subprocess.run(["python3", "/usr/share/huginn-apps/huginn_3d.py", "on" if on else "off"], capture_output=True,
+                                                           timeout=30), daemon=True).start()
 
     def _app_volumes_got(self, items: list) -> None:
         if items != getattr(self, "_app_volumes", []):

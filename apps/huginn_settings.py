@@ -542,6 +542,8 @@ def parse_endpoints(text: str, default: str, monitors: bool = False) -> list:
         name = s.get("name", "")
         if not monitors and (name.endswith(".monitor") or (s.get("properties") or {}).get("device.class") == "monitor"):
             continue
+        if name == "huginn_3d":
+            continue                                          # (3D sound: in front of headphones, not an output to pick)
         port = next((p.get("description", "") for p in s.get("ports", []) if p.get("name") == s.get("active_port")), "")
         out.append({"name": name, "label": s.get("description") or name, "port": port, "volume": _percent(s.get("volume")),
                     "mute": bool(s.get("mute")), "default": name == default})
@@ -557,8 +559,8 @@ def parse_streams(text: str) -> list:
     for s in items:
         props = s.get("properties") or {}
         app = props.get("application.name") or props.get("application.process.binary") or "Something"
-        if props.get("media.role") == "event" or not s.get("has_volume", True):
-            continue
+        if props.get("media.role") == "event" or not s.get("has_volume", True) or props.get("node.link-group"):
+            continue                                          # (a filter's own stream isn't an app)
         out.append({"index": int(s.get("index", -1)), "app": app, "icon": props.get("application.icon_name", ""),
                     "what": props.get("media.name", ""), "volume": _percent(s.get("volume")), "mute": bool(s.get("mute"))})
     return out
@@ -572,8 +574,131 @@ def load_sound() -> dict:
     _, sinks, _ = RUN(["pactl", "-f", "json", "list", "sinks"])
     _, sources, _ = RUN(["pactl", "-f", "json", "list", "sources"])
     _, streams, _ = RUN(["pactl", "-f", "json", "list", "sink-inputs"])
+    _, cards, _ = RUN(["pactl", "-f", "json", "list", "cards"])
     return {"available": True, "outputs": parse_endpoints(sinks, dsink.strip()), "inputs": parse_endpoints(sources, dsource.strip()),
-            "apps": parse_streams(streams), **load_effects()}
+            "apps": parse_streams(streams), "speakers": parse_speakers(sinks, cards, dsink.strip()), "upmix": upmix_on(),
+            "spatial": load_spatial(), **load_effects()}
+
+
+# ---------------------------------------------------------------------------------------------- speakers: layout, test, upmix, passthrough
+# PulseAudio's channel names (pactl) → PipeWire's, and what each speaker is called here
+CHANNELS = {"front-left": "FL", "front-right": "FR", "front-center": "FC", "lfe": "LFE", "rear-left": "RL", "rear-right": "RR",
+            "side-left": "SL", "side-right": "SR", "rear-center": "RC", "front-left-of-center": "FLC", "front-right-of-center": "FRC",
+            "top-center": "TC", "top-front-left": "TFL", "top-front-center": "TFC", "top-front-right": "TFR", "top-rear-left": "TRL",
+            "top-rear-center": "TRC", "top-rear-right": "TRR", "mono": "MONO"}
+SPEAKER_NAMES = {"FL": "Front left", "FR": "Front right", "FC": "Centre", "LFE": "Subwoofer", "RL": "Back left", "RR": "Back right",
+                 "SL": "Side left", "SR": "Side right", "RC": "Back centre", "FLC": "Front left of centre", "FRC": "Front right of centre",
+                 "TC": "Top", "TFL": "Top front left", "TFC": "Top front centre", "TFR": "Top front right", "TRL": "Top back left",
+                 "TRC": "Top back centre", "TRR": "Top back right", "MONO": "Mono"}
+SPEAKER_VOICES = {"FL": "Front_Left", "FR": "Front_Right", "FC": "Front_Center", "RL": "Rear_Left", "RR": "Rear_Right", "SL": "Side_Left",
+                  "SR": "Side_Right", "RC": "Rear_Center"}         # alsa-utils' recordings ("Front left"); the rest hear noise
+VOICES = "/usr/share/sounds/alsa"
+# a card profile's output part: its kind (kept when the layout changes) and its layout
+LAYOUTS = {"mono": ("Mono", 1), "stereo": ("Stereo", 2), "surround-21": ("2.1", 3), "surround-40": ("4.0", 4), "surround-41": ("4.1", 5),
+           "surround-50": ("5.0", 5), "surround-51": ("5.1", 6), "surround-71": ("7.1", 8), "surround": ("5.1", 6), "surround71": ("7.1", 8)}
+PROFILE = re.compile(r"^(?P<kind>[a-z0-9]+(?:-[a-z]+)?)-(?P<layout>mono|stereo|surround-\d\d|surround71|surround)(?P<extra>-extra\d+)?$")
+# what a receiver can be sent untouched over HDMI or S/PDIF (it decodes it, so nothing here needs a licence)
+PASSTHROUGH = [("ac3", "Dolby Digital"), ("eac3", "Dolby Digital Plus, with Atmos in it"), ("truehd", "Dolby TrueHD, with Atmos in it"),
+               ("dts", "DTS"), ("dtshd", "DTS-HD Master Audio")]
+UPMIX_FILES = ("pipewire-pulse.conf.d", "client.conf.d")
+UPMIX_NAME = "50-huginn-upmix.conf"
+
+
+def _profile_parts(name: str) -> tuple:
+    out = next((p[7:] for p in name.split("+") if p.startswith("output:")), "")
+    inp = next((p[6:] for p in name.split("+") if p.startswith("input:")), "")
+    return out, inp
+
+
+def parse_speakers(sinks_text: str, cards_text: str, default: str) -> dict:
+    """The output in use as speakers: its channels (to test one by one), the layouts its card can switch to (the same
+    connector, another number of speakers), and what it can pass to a receiver untouched."""
+    try:
+        sinks, cards = json.loads(sinks_text or "[]"), json.loads(cards_text or "[]")
+    except ValueError:
+        return {}
+    sink = next((s for s in sinks if s.get("name") == default), None)
+    if not sink or sink.get("name") == "huginn_3d":
+        return {}
+    props = sink.get("properties") or {}
+    channels = [CHANNELS.get(c.strip(), c.strip().upper()) for c in str(sink.get("channel_map", "")).split(",") if c.strip()]
+    out = {"sink": sink.get("name", ""), "index": int(sink.get("index", -1)), "channels": [{"pos": c, "label": SPEAKER_NAMES.get(c, c)} for c in channels],
+           "layouts": [], "layout": "", "card": "", "passthrough": None}
+    card = next((c for c in cards if c.get("name") and c.get("name") == props.get("device.name")), None) or \
+        next((c for c in cards if str((c.get("properties") or {}).get("object.id", "")) == str(props.get("device.id", "-")) and props.get("device.id")), None)
+    if card:
+        active = card.get("active_profile", "")
+        now_out, now_in = _profile_parts(active)
+        m = PROFILE.match(now_out)
+        if m:
+            options = {}                                          # layout → [(profile, its input part, channels)]
+            for name, info in (card.get("profiles") or {}).items():
+                o, i = _profile_parts(name)
+                mo = PROFILE.match(o)
+                if not mo or mo["kind"] != m["kind"] or mo["extra"] != m["extra"] or not (info or {}).get("available", True) or not (info or {}).get("sinks", 1):
+                    continue
+                label, count = LAYOUTS[mo["layout"]]
+                options.setdefault(label, []).append((name, i, count))
+            picked = {}
+            for label, opts in options.items():                    # keeping the microphone as it is, if that layout can
+                picked[label] = next((o for o in opts if o[1] == now_in), None) or next((o for o in opts if not o[1]), None) or opts[0]
+            out["layouts"] = [{"id": v[0], "label": k, "speakers": v[2]} for k, v in sorted(picked.items(), key=lambda kv: (kv[1][2], kv[0]))]
+            out["layout"] = LAYOUTS[m["layout"]][0]
+            out["card"] = card.get("name", "")
+    port = next((p for p in sink.get("ports") or [] if p.get("name") == sink.get("active_port")), {})
+    digital = (port.get("type") or "").lower() in ("hdmi", "spdif", "displayport") or any(w in (props.get("device.profile.name") or "") + sink.get("name", "")
+                                                                                         for w in ("hdmi", "iec958", "spdif"))
+    if digital:
+        have = {f.split("-iec61937")[0].split(",")[0].strip() for f in sink.get("formats") or [] if "iec61937" in f}
+        out["passthrough"] = [{"id": k, "label": label, "on": k in have} for k, label in PASSTHROUGH]
+    return out
+
+
+def speaker_pcm(voice: Path, positions: list, pos: str) -> bytes:
+    """A mono 16-bit recording put in one channel of the output's layout, the rest silent (48 kHz, interleaved)."""
+    import wave
+    with wave.open(str(voice)) as w:
+        if (w.getnchannels(), w.getsampwidth()) != (1, 2):
+            raise ValueError("not a mono 16-bit recording")
+        mono = w.readframes(w.getnframes())
+    n, k = len(positions), positions.index(pos)
+    out = bytearray(len(mono) * n)
+    for i in range(0, len(mono) - 1, 2):
+        o = (i // 2) * n * 2 + k * 2
+        out[o:o + 2] = mono[i:i + 2]
+    return bytes(out)
+
+
+def upmix_on() -> bool:
+    """Stereo spread over every speaker there is (on unless turned off: the person's file, else the system's)."""
+    for base in (Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "pipewire", Path("/etc/pipewire")):
+        f = base / UPMIX_FILES[0] / UPMIX_NAME
+        try:
+            return bool(re.search(r"^\s*channelmix\.upmix\s*=\s*true", f.read_text(), re.M))
+        except OSError:
+            continue
+    return False
+
+
+def upmix_conf(on: bool) -> str:
+    return ("# Huginn OS: Settings › Sound › Fill every speaker. " + ("Stereo is spread over all the speakers there are (voices in the\n"
+            "# centre, the low end to the subwoofer)." if on else "Off: stereo stays in the front two.") + "\n"
+            "stream.properties = {\n"
+            f"    channelmix.upmix        = {'true' if on else 'false'}\n"
+            "    channelmix.upmix-method = psd\n"
+            "    channelmix.lfe-cutoff   = 150\n"
+            "    channelmix.fc-cutoff    = 12000\n"
+            "    channelmix.rear-delay   = 12.0\n"
+            "}\n")
+
+
+def load_spatial() -> dict:
+    """3D sound for headphones (huginn_3d): on, heard now, and whether the output in use is headphones."""
+    try:
+        import huginn_3d
+        return dict(huginn_3d.status(), available=os.path.isfile(huginn_3d.CONF))
+    except Exception:                                            # noqa: BLE001
+        return {"available": False}
 
 
 def load_effects() -> dict:
@@ -1453,6 +1578,9 @@ def demo_state() -> dict:
                                   "rates": [{"id": "60", "label": "60 Hz"}, {"id": "30", "label": "30 Hz"}], "modes": []}]},
         "sound": {"available": True, "effects": {"alert": "bell", "alertVolume": 0.7, "volumeFeedback": True},
                   "alerts": [{"id": i, "label": l} for i, l in (("bell", "Bell"), ("chime", "Chime"), ("soft", "Soft"), ("knock", "Knock"), ("none", "None"))],
+                  "speakers": {"sink": "hp", "index": 3, "channels": [{"pos": "FL", "label": "Front left"}, {"pos": "FR", "label": "Front right"}],
+                               "layouts": [], "layout": "", "card": "", "passthrough": None},
+                  "upmix": True, "spatial": {"available": True, "on": False, "active": False, "headphones": True, "output": "Studio Headphones"},
                   "outputs": [{"name": "hp", "label": "Studio Headphones", "port": "Bluetooth", "volume": 46, "mute": False, "default": True},
                               {"name": "spk", "label": "Built-in Speakers", "port": "Speakers", "volume": 70, "mute": False, "default": False},
                               {"name": "hdmi", "label": "DP 2 (monitor)", "port": "DisplayPort", "volume": 100, "mute": False, "default": False}],
@@ -2272,6 +2400,66 @@ class SystemSettings(QObject):
         self._sound_now("apps", index, mute=mute)
         if not self._demo:
             threading.Thread(target=RUN, args=(["pactl", "set-sink-input-mute", str(index), "1" if mute else "0"],), daemon=True).start()
+
+    @Slot(str)
+    def setSpeakerLayout(self, profile: str) -> None:
+        card = ((self._state.get("sound") or {}).get("speakers") or {}).get("card", "")
+        self._act("sound", lambda: must(["pactl", "set-card-profile", card, profile], what="Changing the speakers") and "",
+                  demo_change=lambda s: s["speakers"].update(layout=next((x["label"] for x in s["speakers"].get("layouts", []) if x["id"] == profile), "")))
+
+    @Slot(str)
+    def testSpeaker(self, pos: str) -> None:
+        """One speaker says where it is (alsa-utils' recordings; noise for those without one), on the output in use.
+        It's sent in the output's own layout with silence in the other channels: a one-channel sound would be spread
+        over the others too (stereo fill, and the centre's own mixing)."""
+        sp = (self._state.get("sound") or {}).get("speakers") or {}
+        positions = [c["pos"] for c in sp.get("channels") or []]
+        if self._demo or not sp.get("sink") or pos not in positions:
+            return
+        voice = Path(VOICES) / f"{SPEAKER_VOICES.get(pos, 'Noise')}.wav"
+        if not voice.is_file():
+            return
+
+        def play():
+            try:
+                pcm = speaker_pcm(voice, positions, pos)
+                subprocess.run(["pw-play", "--target", sp["sink"], "--raw", "--rate", "48000", "--channels", str(len(positions)),
+                                "--channel-map", ",".join(positions), "--format", "s16", "-"], input=pcm, capture_output=True, timeout=20)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        threading.Thread(target=play, daemon=True).start()
+
+    @Slot(bool)
+    def setUpmix(self, on: bool) -> None:
+        """The person's own file (it wins over the system's of the same name), then the sound server again."""
+        def work():
+            base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "pipewire"
+            for d in UPMIX_FILES:
+                (base / d).mkdir(parents=True, exist_ok=True)
+                (base / d / UPMIX_NAME).write_text(upmix_conf(on))
+            must(["systemctl", "--user", "restart", "pipewire-pulse.service"], None, 30, "Restarting sound")
+            return ""
+        self._act("sound", work, ok="Stereo now fills every speaker." if on else "Stereo stays in the front two speakers now.",
+                  demo_change=lambda s: s.update(upmix=on))
+
+    @Slot("QVariantList")
+    def setPassthrough(self, codecs) -> None:
+        sp = (self._state.get("sound") or {}).get("speakers") or {}
+        codecs = [c for c in (codecs.toVariant() if hasattr(codecs, "toVariant") else codecs) if c in dict(PASSTHROUGH)]
+        formats = "; ".join(["pcm"] + [f"{c}-iec61937" for c in codecs])
+        self._act("sound", lambda: must(["pactl", "set-sink-formats", str(sp.get("index", -1)), formats], what="Changing what goes to the receiver") and "",
+                  demo_change=lambda s: [p.update(on=p["id"] in codecs) for p in (s["speakers"].get("passthrough") or [])])
+
+    @Slot(bool)
+    def setSpatial(self, on: bool) -> None:
+        def work():
+            import huginn_3d
+            if huginn_3d.switch(on) != 0:
+                raise Failed("3D sound couldn't be switched " + ("on" if on else "off"))
+            time.sleep(1.5)                                     # (so the page reads it heard, or waiting for headphones)
+            return ""
+        self._act("sound", work, ok="3D sound is on: it's used whenever headphones are." if on else "3D sound is off.",
+                  demo_change=lambda s: s["spatial"].update(on=on, active=on and s["spatial"].get("headphones", False)))
 
     @Slot()
     def testSound(self) -> None:

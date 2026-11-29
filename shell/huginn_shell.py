@@ -381,7 +381,7 @@ class Settings(QObject):
     SWITCHES = ("clock24", "barDate", "batteryPercent", "barEverywhere", "dockMakeRoom", "dockDots", "dockFollows", "frameTimes", "gameStats", "autoUpdate", "liveWallpaper", "contrast", "reduceTransparency", "reduceMotion",
                 "dockClickHides", "hotCorner", "spacesAllScreens", "fillButtonLayouts", "snapGaps", "keepSnapped", "reopenApps", "rememberPlaces", "sharpX11", "allowTearing", "gameMode",
                 "notifHistory", "keySheet", "captions", "desktopFiles", "dockEverywhere")
-    QUICK_TILES = ("dnd", "night", "dark", "captions", "mute", "shot", "lookup", "saver")
+    QUICK_TILES = ("dnd", "night", "dark", "captions", "mute", "shot", "lookup", "saver", "spatial")
     SCALES = ("1", "1.25", "1.5", "1.75", "2")
 
     def __init__(self, path: Path, realms: list, persist: bool = True):

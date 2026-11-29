@@ -2192,6 +2192,45 @@ the built codec the way PipeWire's sink drives it, gave 48 kHz / 24-bit, 100 pac
 left Ubuntu's files as `dpkg --verify` expects. `scripts/tests/lhdc_test.py` has 65 checks, and the installer and
 update tests still pass (60, 29, 86).
 
+## Surround speakers and 3D sound for headphones (2026-11-29)
+
+**Speakers** (*Settings › Sound › Speakers*, shown for surround outputs and HDMI):
+
+- **Layout:** stereo to 7.1, from the card's own profiles, on the same connector.
+- **Speaker test:** a drawing of the room. Click a speaker and it says where it should be. The sound goes in the
+  output's own layout, so no mixing spreads it to the others.
+- **Fill every speaker with stereo:** PipeWire's passive surround decoding, on by default
+  (`/etc/pipewire/*/50-huginn-upmix.conf`). Voices go to the centre, below 150 Hz to the subwoofer, and the back
+  speakers play 12 ms later. Turning it off writes the person's own file of the same name.
+- **Send to my receiver untouched:** Dolby Digital, Dolby Digital Plus and TrueHD (Atmos rides in both), DTS and
+  DTS-HD. These go over HDMI or optical for a receiver that decodes them, so there's nothing to license. Huginn's own
+  players don't send bitstreams yet; apps that do (Kodi, mpv) use it.
+
+**3D sound for headphones** (Settings › Sound, and a *3D Audio* tile for the Control Centre):
+
+- A 7.1.4 virtual speaker set. Each speaker is heard through a dummy head's ears, from where it would stand
+  (ITU-R BS.2051 System J).
+- The responses are the SADIE database's Neumann KU100 (University of York, Apache 2.0, from Google's Resonance
+  Audio), made into one file by `scripts/make-huginn-3d.py`. It's a PipeWire filter chain with 24 convolvers
+  (`/usr/share/huginn/spatial`), run by `huginn-3d.service`.
+- It's a WirePlumber smart filter, and `huginn_3d.py` steers it through the "filters" metadata. It only ever sits
+  in front of headphones: Bluetooth or USB headphones and headsets, or a jack with headphones in. It steps aside
+  for speakers, and follows WirePlumber's own Bluetooth loopback to the device behind it.
+
+**Bluetooth AAC** (AirPods and similar) is in Ubuntu's `libspa-0.2-modules-extra`. It's 73 MB because of the
+ONNX runtime it also carries, so it's not in the image.
+
+**Tests:**
+
+- `sound_test.py` (41 checks): the responses (each side's ear, the far ear later), the graph, which outputs are
+  headphones, steering, layouts from real card profiles (analog, HDMI `-extra1`), passthrough, and the speaker
+  test's sound.
+- `sound_real_check.py` (9 checks) runs PipeWire, WirePlumber and its PulseAudio server for real, with test
+  headphones and a 5.1 output. It found the first version passing sound through untouched, because recording a
+  sink's monitor gets the smart filter's input. The checks now record the sink's own ports: a click from the front
+  left comes out spread over time, the right ear 13 samples later, and later still from the side. Stereo fills all
+  six speakers, or only the front two once turned off. The back-left test plays from the back left only.
+
 ## Tested in a VM, start to finish (2026-11-29)
 
 Today's ISO in QEMU without KVM: UEFI with Secure Boot on (Microsoft's keys), 2 processors, 3.5 GB, software

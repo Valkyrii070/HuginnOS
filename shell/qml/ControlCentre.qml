@@ -97,7 +97,7 @@ Glass {
         }
         return null
     }
-    Timer { interval: 1500; repeat: true; triggeredOnStart: true; running: cc.visible && cc.opacity > 0.5; onTriggered: Status.loadAppVolumes() }
+    Timer { interval: 1500; repeat: true; triggeredOnStart: true; running: cc.visible && cc.opacity > 0.5; onTriggered: { Status.loadAppVolumes(); Status.loadSpatial() } }
     onAppLevelsChanged: if (appLevels.length === 0) appsOpen = false
     readonly property var net: Status.network
     readonly property var levels: Status.levels
@@ -233,11 +233,12 @@ Glass {
                     readonly property var all: ({
                         dnd: { label: "Do Not Disturb", glyph: "moon" }, night: { label: "Night light", glyph: "sun" }, dark: { label: "Dark", glyph: "contrast" },
                         captions: { label: "Live captions", glyph: "captions" }, mute: { label: "Mute", glyph: "mute" }, shot: { label: "Screenshot", glyph: "camera" },
-                        lookup: { label: "Look Up", glyph: "search" }, saver: { label: "Screen saver", glyph: "image" } })
+                        lookup: { label: "Look Up", glyph: "search" }, saver: { label: "Screen saver", glyph: "image" },
+                        spatial: { label: "3D Audio", glyph: "headphones" } })
                     readonly property var shown: (Settings.quickTiles || []).filter(function (k) { return !!quick.all[k] && (k !== "night" || Status.nightLight.available) })
                     readonly property var addable: (Settings.quickTileKinds || []).filter(function (k) { return (Settings.quickTiles || []).indexOf(k) < 0 && (k !== "night" || Status.nightLight.available) })
                     function isOn(k) { return k === "dnd" ? Status.dnd : k === "night" ? Status.nightLight.on : k === "dark" ? Theme.t.dark : k === "captions" ? Settings.captions
-                                              : k === "mute" ? !!cc.levels.muted : false }
+                                              : k === "mute" ? !!cc.levels.muted : k === "spatial" ? !!Status.spatial.on : false }
                     function run(k) {
                         if (k === "dnd") Status.setDnd(!Status.dnd)
                         else if (k === "night") Status.setNightLight(!Status.nightLight.on)
@@ -247,6 +248,7 @@ Glass {
                         else if (k === "shot") { cc.done(); Status.screenshot("choose") }
                         else if (k === "lookup") { cc.done(); Apps.launch("python3 /usr/share/huginn-apps/huginn_app.py lens") }
                         else if (k === "saver") { cc.done(); cc.saverWanted() }
+                        else if (k === "spatial") Status.setSpatial(!Status.spatial.on)
                     }
                     function save(list) { Settings.set("quickTiles", list.join(",")) }
                     function earlier(k) { var l = (Settings.quickTiles || []).slice(), i = l.indexOf(k); if (i > 0) { l.splice(i, 1); l.splice(i - 1, 0, k); save(l) } }
