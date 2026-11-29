@@ -35,7 +35,8 @@ jobs:
       - name: Shell scripts
         run: |
           status=0
-          for f in config/hooks/*.sh scripts/*.sh config/overlay/usr/bin/* config/overlay/usr/libexec/*; do
+          for f in config/hooks/*.sh scripts/*.sh config/overlay/usr/bin/* config/overlay/usr/libexec/* config/overlay/usr/libexec/*/*; do
+            [ -f "$f" ] || continue
             first=$(head -n1 "$f")
             case "$first" in
               *bash*) bash -n "$f" || status=1 ;;
