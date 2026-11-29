@@ -1,6 +1,7 @@
 """What was chosen while installing that needs the internet, or time, done in the background after the first start
 (huginn-first-start.service, as root): media formats from Ubuntu or built here, fonts, printer drivers, NVIDIA's
-driver, game-development tools, apps from Flathub, and the person's things from Windows.
+driver, game-development tools, LHDC for Bluetooth headphones built here, apps from Flathub, and the person's things
+from Windows.
 
     huginn_first_start.py                   do what /var/lib/huginn/first-start.json asks; exits 75 while offline,
                                             so systemd tries again later; the file becomes first-start.done at the end
@@ -8,7 +9,8 @@ driver, game-development tools, apps from Flathub, and the person's things from 
 
 Each task is done once: what's finished is kept in first-start.status.json (readable by everyone, for Settings), and a
 task that fails three times is left, said so there, so one broken package doesn't hold the rest back. Failing to reach
-Ubuntu's archive (no package lists, a fetch that fails) isn't one of the three: it waits and tries again.
+Ubuntu's archive (no package lists, a fetch that fails) isn't one of the three: it waits and tries again. Nor is a
+step that exits 75 (huginn-lhdc, when Google's source or crates.io can't be reached).
 """
 import json
 import os
@@ -39,7 +41,8 @@ LISTS = Path("/var/lib/apt/lists")                               # Ubuntu's pack
 # apt's words for the network or the archive letting it down (tried again later, not counted as one of the three)
 PASSING = ("Failed to fetch", "Temporary failure resolving", "Could not resolve", "Could not connect", "Connection failed",
            "Connection timed out", "Unable to connect", "Hash Sum mismatch", "Some index files failed to download")
-APT_STEPS = ("apt-", "drivers", "build-codecs")
+APT_STEPS = ("apt-", "drivers", "build-codecs", "build-lhdc")
+LHDC = "/usr/libexec/huginn-lhdc"
 
 
 def plan_steps(tasks: dict) -> list:
@@ -74,6 +77,9 @@ def plan_steps(tasks: dict) -> list:
             ["curl", "-fsSL", "-o", f"{work}/ffmpeg.tar.xz", FFMPEG],
             ["tar", "-xJf", f"{work}/ffmpeg.tar.xz", "-C", work, "--strip-components=1"],
             ["sh", "-c", f"cd {work} && ./configure {' '.join(CODEC_FLAGS)} && nice -n 19 make -j$(nproc) && make install && ldconfig"]]))
+    if "lhdc" in (tasks.get("build") or []):
+        # Google's encoder, checked and built here, with PipeWire's Bluetooth plugin (huginn-lhdc: Huginn ships none)
+        steps.append(("build-lhdc", "Building LHDC for Bluetooth headphones on this computer", [[LHDC, "add"]]))
     if tasks.get("flathub") is False:
         steps.append(("flathub", "Leaving out Flathub", [["flatpak", "remote-modify", "--disable", "flathub"]]))
     elif tasks.get("flatpaks"):
@@ -341,7 +347,7 @@ def run_all(tasks: dict, runner=subprocess.run) -> int:
             if r.returncode != 0:
                 ok = False
                 st["notes"].append(f"{words}: {((r.stderr or '').strip().splitlines() or ['it stopped'])[-1][:200]}")
-                if any(p in (r.stderr or "") + (r.stdout or "") for p in PASSING):
+                if r.returncode == OFFLINE or any(p in (r.stderr or "") + (r.stdout or "") for p in PASSING):
                     passing = True                                # the network, not the task: not one of its three
                     ok = None
                 break

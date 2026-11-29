@@ -324,6 +324,10 @@ def wanted_files(kit: Path, theme: Path = None) -> dict:
     for f in data.rglob("*") if data.is_dir() else []:
         if f.is_file():
             out[f"usr/share/huginn-apps/data/{f.relative_to(data)}"] = (f, 0o644)
+    lhdc = kit / "third_party/lhdc"                                # what huginn-lhdc builds with (no encoder: it downloads Google's)
+    for f in lhdc.rglob("*") if lhdc.is_dir() else []:
+        if f.is_file():
+            out[f"usr/share/huginn/lhdc/{f.relative_to(lhdc)}"] = (f, 0o644)
     out["usr/share/huginn-os/tokens.json"] = (kit / "tokens/tokens.json", 0o644)
     if theme is not None and theme.is_dir():
         for f in (theme / "color-schemes").glob("*.colors"):

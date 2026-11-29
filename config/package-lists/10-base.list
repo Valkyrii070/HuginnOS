@@ -25,6 +25,13 @@ grub-pc-bin
 pipewire
 pipewire-pulse
 wireplumber
+# Bluetooth audio (headphones, speakers, headsets): PipeWire's BlueZ plugin, with SBC, LDAC, aptX/aptX HD, LC3 and
+# Opus (AAC needs a library Ubuntu doesn't ship). Only a recommend of pipewire-audio, so without it nothing Bluetooth
+# played (wireplumber: "PipeWire's BlueZ SPA plugin is missing"). LHDC isn't shipped: a computer can build it
+# from Google's source when asked (huginn-lhdc, third_party/lhdc).
+libspa-0.2-bluetooth
+# ALSA programs to see a card's channels and test speakers
+alsa-utils
 # CLI basics
 bash-completion
 nano

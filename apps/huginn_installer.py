@@ -592,7 +592,7 @@ class Installer(QObject):
         else:
             self._power, self._secure, self._gpus, self._hw = power_state(), secure_boot(), graphics(), hardware()
         self._extras = {"codecs": "download", "msfonts": True, "scripts": False, "printers": True,
-                        "nvidia": any(g["vendor"] == "nvidia" for g in self._gpus)}
+                        "nvidia": any(g["vendor"] == "nvidia" for g in self._gpus), "lhdc": False}
         self._apps = {"gamedev": False, "flathub": True, "fromWindows": []}
         self._windows = {"state": "", "part": "", "users": [], "apps": [], "fastStartup": False, "problem": "", "counted": True}
         self._bring = {"user": "", "folders": ["documents", "pictures", "music", "videos", "desktop", "downloads"], "how": "copy", "skip": False, "bookmarks": True}
@@ -982,7 +982,7 @@ class Installer(QObject):
         value = value.toVariant() if hasattr(value, "toVariant") else value
         if key == "codecs" and value in ("download", "build", "none"):
             self._extras["codecs"] = value
-        elif key in ("msfonts", "scripts", "printers", "nvidia"):
+        elif key in ("msfonts", "scripts", "printers", "nvidia", "lhdc"):
             self._extras[key] = bool(value) and (key != "nvidia" or any(g["vendor"] == "nvidia" for g in self._gpus))
         else:
             return
@@ -1197,7 +1197,8 @@ class Installer(QObject):
                 {"label": "Extras", "value": ", ".join(x for x in (
                     {"download": "Media formats from Ubuntu", "build": "Media formats built on this computer", "none": ""}[self._extras["codecs"]],
                     "Microsoft's fonts" if self._extras["msfonts"] else "", "fonts for every script" if self._extras["scripts"] else "",
-                    "printer drivers" if self._extras["printers"] else "", "NVIDIA's driver" if self._extras["nvidia"] else "") if x) or "None"},
+                    "printer drivers" if self._extras["printers"] else "", "NVIDIA's driver" if self._extras["nvidia"] else "",
+                    "LHDC built on this computer" if self._extras["lhdc"] else "") if x) or "None"},
                 {"label": "Apps", "value": "Huginn's own" + (", game-development tools" if self._apps["gamedev"] else "")
                     + (", " + ", ".join(engine.WINDOWS_APPS[k][0] for k in self._apps["fromWindows"]) if self._apps["fromWindows"] else "")
                     + ("; Flathub on" if self._apps["flathub"] else "; Flathub off")},
@@ -1210,7 +1211,7 @@ class Installer(QObject):
         if plan_win:
             rows.insert(4, {"label": "From Windows", "value": (f"{plan_win['user']}'s " + ", ".join(engine.WINDOWS_FOLDERS[f] for f in plan_win["folders"])
                                                                + " copied after the first start" if plan_win["how"] == "copy" else f"{plan_win['user']}'s folders shown in Files, read-only")})
-        if any(self._plan().get(k) for k in ("extras",)) and (self._extras["codecs"] != "none" or self._extras["msfonts"] or self._extras["scripts"] or self._apps["gamedev"] or self._apps["fromWindows"]):
+        if any(self._plan().get(k) for k in ("extras",)) and (self._extras["codecs"] != "none" or self._extras["msfonts"] or self._extras["scripts"] or self._extras["lhdc"] or self._apps["gamedev"] or self._apps["fromWindows"]):
             rows.append({"label": "After the first start", "value": "What needs the internet comes in the background the first time Huginn is online."})
         return rows
 

@@ -11,7 +11,7 @@ disk) and writes one JSON line per step to stdout: {"step", "label", "fraction"}
                   "hostname": "…", "user": {"name", "realName", "password", "autologin"}, "timezone": "Europe/Oslo",
                   "locale": "nb_NO.UTF-8", "keyboard": {"layout": "no", "variant": ""}, "kernelArgs": "",
                   "recoveryKey": "fjord-lantern-…" (encrypted: a second key that opens the disk),
-                  "extras": {"codecs": "download" | "build" | "none", "msfonts", "scripts", "printers", "nvidia"},
+                  "extras": {"codecs": "download" | "build" | "none", "msfonts", "scripts", "printers", "nvidia", "lhdc"},
                   "apps": {"gamedev", "flathub", "fromWindows": ["discord", …]},
                   "windows": {"part": "/dev/sda3", "user": "Astrid", "folders": ["documents", …], "how": "copy" | "link"},
                   "safety": {"restorePoints", "firewall", "autoUpdates"}}
@@ -79,14 +79,16 @@ NOT_PEOPLE = {"default", "default user", "public", "all users", "defaultappool",
 
 def first_start_tasks(plan: dict, windows_uuid: str = "") -> dict:
     """What the plan asks for that is done at the first start, in the background: packages from Ubuntu (media formats,
-    fonts, printers, game-development tools), apps from Flathub, NVIDIA's driver, media formats built here, and the
-    person's things from Windows."""
+    fonts, printers, game-development tools), apps from Flathub, NVIDIA's driver, media formats and LHDC built here,
+    and the person's things from Windows."""
     ex, apps, win = plan.get("extras") or {}, plan.get("apps") or {}, plan.get("windows") or {}
     packages, debconf, flatpaks, build = [], [], [], []
     if ex.get("codecs") == "download":
         packages += CODEC_PACKAGES
     elif ex.get("codecs") == "build":
         build.append("codecs")
+    if ex.get("lhdc"):
+        build.append("lhdc")
     if ex.get("msfonts"):
         packages.append("ttf-mscorefonts-installer")
         debconf.append(MSFONTS_EULA)

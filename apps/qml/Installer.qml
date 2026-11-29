@@ -303,6 +303,11 @@ Window {
                                 text: Backend.works.length ? Backend.works[0].title + ": built into Huginn. Nothing to add." : "This computer's graphics are built into Huginn." }
                             Switch { title: "Printers and scanners"; line: "The makers' drivers, for when one is plugged in."
                                 on: !!Backend.extras.printers; onFlipped: function (v) { Backend.setExtra("printers", v) } }
+                            Item { width: 1; height: 8 }
+                            Label { text: "Bluetooth headphones"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                            Switch { objectName: "lhdc"; title: "LHDC, built on this computer"
+                                line: "For headphones that have it. Huginn doesn't include it: this computer downloads it from Google's Android source and builds it. LDAC and aptX are already in."
+                                on: !!Backend.extras.lhdc; onFlipped: function (v) { Backend.setExtra("lhdc", v) } }
                             Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; topPadding: 6; color: Backend.extras.online ? win.ink2 : win.amber
                                 text: Backend.extras.online ? "These come in the background after the first start, so installing isn't any slower."
                                                             : "Not online now: these come the first time Huginn is online, in the background." } } }

@@ -2161,6 +2161,37 @@ package of the same app runs on the system's Qt, so it can. The App Store now of
   itself with stand-ins for flatpak, pkgcli and apt-cache: defaults, install, open, remove, the queue, a failure.
   The page in two pictures (preview mode). **Not tried installing a real package** from the store.
 
+## Bluetooth audio, and LHDC built on your own computer (2026-11-29)
+
+**Bluetooth audio was missing.** PipeWire's Bluetooth plugin (`libspa-0.2-bluetooth`) is only a recommend of
+`pipewire-audio`, so the image had none: headphones paired, but nothing played (WirePlumber: "PipeWire's BlueZ SPA
+plugin is missing"). It's in `config/package-lists/10-base.list` now, with SBC, LDAC, aptX, aptX HD, LC3, Opus and
+FastStream. AAC isn't there, because Ubuntu doesn't ship the library it needs. `alsa-utils` came along too, to see a
+sound card's channels and test speakers.
+
+**LHDC, opt-in, and built on the person's computer.** Huginn OS ships no LHDC code, source or built.
+Savitech's codec is in Google's Android source under Apache 2.0, but the terms around LHDC itself are vague.
+A person who wants it ticks *LHDC, built on this computer* in the installer's Extras, or presses *Build LHDC* in
+*Settings › Bluetooth*. `huginn-lhdc` then:
+
+- downloads the encoder from Google's Android source (`platform/packages/modules/Bluetooth` at `android-17.0.0_r1`);
+- uses it only if its git tree hash is the one Google published. The GitHub copy is a fallback for when Google can't be
+  reached, and only the parts whose hashes match Google's are taken from it;
+- builds it with Rust, and builds PipeWire's Bluetooth plugin with it (1.6.2 with PipeWire's LHDC V5 commits and
+  Ubuntu's fixes, from `/usr/share/huginn/lhdc`);
+- sets Ubuntu's plugin files aside with `dpkg-divert`, so Ubuntu's updates don't overwrite them;
+- removes the build tools again.
+
+*Remove* puts Ubuntu's files back. Settings follows the build while it runs, then offers *Restart sound* so it's used
+straight away. A network failure is "try again later", not a failed try: the first start waits and tries again.
+`third_party/lhdc/README.md` has exactly what's downloaded and checked.
+
+Tested in the test root, for real, both ways (Google's folder, and the GitHub copy with Google refused), in about a
+minute each. The encoder came out at 1.6 MB, and every build tool went again. A second of a 1 kHz tone, encoded through
+the built codec the way PipeWire's sink drives it, gave 48 kHz / 24-bit, 100 packets at about 414 kbit/s. *Remove*
+left Ubuntu's files as `dpkg --verify` expects. `scripts/tests/lhdc_test.py` has 65 checks, and the installer and
+update tests still pass (60, 29, 86).
+
 ## Tested in a VM, start to finish (2026-11-29)
 
 Today's ISO in QEMU without KVM: UEFI with Secure Boot on (Microsoft's keys), 2 processors, 3.5 GB, software

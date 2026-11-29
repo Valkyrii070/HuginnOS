@@ -6,6 +6,8 @@
 #   gpu-level auto|high|low  Graphics › Performance: AMD cards' power_dpm_force_performance_level, kept in
 #                            /etc/huginn/gpu-level and set again at each start (gpu-apply, from a udev rule)
 #   gpu-apply                (udev) the kept level, onto every AMD card
+#   lhdc add|remove          Bluetooth › LHDC: build it here from Google's source, or take it out (huginn-lhdc, as a
+#                            background job; Settings follows it with `huginn-lhdc status`)
 set -eu
 conf=/etc/huginn/signin.conf.d/20-autologin.conf
 case "${1:-}" in
@@ -50,8 +52,12 @@ case "${1:-}" in
             printf '%s' "$level" > "$f" 2>/dev/null || true
         done
         ;;
+    lhdc)
+        case "${2:-}" in add|remove) ;; *) echo "huginn-system-settings: lhdc add or lhdc remove" >&2; exit 2 ;; esac
+        exec /usr/libexec/huginn-lhdc start "$2"
+        ;;
     *)
-        echo "huginn-system-settings: autologin USER|off, locale ll_CC, gpu-level auto|high|low, or gpu-apply" >&2
+        echo "huginn-system-settings: autologin USER|off, locale ll_CC, gpu-level auto|high|low, gpu-apply, or lhdc add|remove" >&2
         exit 2
         ;;
 esac

@@ -446,6 +446,11 @@ stage_customise() {
     install -d "$CHROOT/usr/share/huginn-apps/help" "$CHROOT/usr/share/huginn-apps/data"
     install -m 644 "$ROOT"/apps/help/*.md "$CHROOT/usr/share/huginn-apps/help/"
     cp -r --no-preserve=ownership "$ROOT"/apps/data/. "$CHROOT/usr/share/huginn-apps/data/"   # Characters' emoji list, Clips' wipe patterns
+    # What LHDC is built with on a computer that asks for it (the installer, or Settings › Bluetooth): PipeWire's
+    # Bluetooth plugin source and Huginn's shims. No encoder: huginn-lhdc downloads Google's there (third_party/lhdc).
+    install -d "$CHROOT/usr/share/huginn/lhdc"
+    cp -r --no-preserve=ownership "$ROOT"/third_party/lhdc/. "$CHROOT/usr/share/huginn/lhdc/"
+    chmod -R u=rwX,go=rX "$CHROOT/usr/share/huginn/lhdc"
     # Compiled once here: users can't write next to these files, so otherwise every start compiles them again (the
     # shell and the apps are large Python files; on a slow computer that alone takes seconds at every sign-in).
     in_chroot python3 -m compileall -q /usr/share/huginn-apps /usr/share/huginn-shell

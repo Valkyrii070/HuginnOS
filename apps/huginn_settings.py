@@ -328,6 +328,29 @@ def parse_bt_info(text: str) -> dict:
             "battery": int(battery.group(1)) if battery else -1}
 
 
+LHDC = "/usr/libexec/huginn-lhdc"                       # LHDC built on this computer, when asked (Huginn ships none)
+
+
+def load_lhdc() -> dict:
+    """Bluetooth › LHDC: whether it's built here (huginn-lhdc status), and whether sound has started since, so it's used."""
+    if not os.access(LHDC, os.X_OK):
+        return {"state": "unavailable"}
+    code, out, _ = RUN([LHDC, "status"])
+    try:
+        st = json.loads(out) if code == 0 else {}
+    except ValueError:
+        st = {}
+    if not isinstance(st, dict) or not st.get("state"):
+        return {"state": "unavailable"}
+    st["canChange"] = os.access(SYSTEM_HELPER, os.X_OK) and bool(HAVE("pkexec"))
+    st["needsRestart"] = False
+    if st["state"] == "ready" and st.get("when"):
+        _, show, _ = RUN(["systemctl", "--user", "show", "wireplumber.service", "-p", "ExecMainStartTimestamp", "--timestamp=unix"])
+        m = re.search(r"=@(\d+)", show or "")
+        st["needsRestart"] = bool(m) and int(m.group(1)) < int(st["when"])
+    return st
+
+
 def load_bluetooth(scan: bool = False) -> dict:
     if not HAVE("bluetoothctl"):
         return {"available": False}
@@ -346,6 +369,7 @@ def load_bluetooth(scan: bool = False) -> dict:
             if d["paired"] or scan or d["connected"]:
                 devices.append(d)
     state["devices"] = sorted(devices, key=lambda d: (not d["connected"], not d["paired"], d["name"].lower()))
+    state["lhdc"] = load_lhdc()
     return state
 
 
@@ -1414,7 +1438,8 @@ def demo_state() -> dict:
                       "devices": [{"mac": "AC:12:2F:00:11:22", "name": "Studio Headphones", "kind": "headphones", "paired": True, "trusted": True, "connected": True, "battery": 72},
                                   {"mac": "D4:22:CD:33:44:55", "name": "Raven Keyboard", "kind": "keyboard", "paired": True, "trusted": True, "connected": True, "battery": 41},
                                   {"mac": "F0:99:B6:66:77:88", "name": "Travel Mouse", "kind": "mouse", "paired": True, "trusted": True, "connected": False, "battery": -1},
-                                  {"mac": "00:1A:7D:99:88:77", "name": "Living Room Speaker", "kind": "speaker", "paired": False, "trusted": False, "connected": False, "battery": -1}]},
+                                  {"mac": "00:1A:7D:99:88:77", "name": "Living Room Speaker", "kind": "speaker", "paired": False, "trusted": False, "connected": False, "battery": -1}],
+                      "lhdc": {"state": "none", "canChange": True, "needsRestart": False}},
         "displays": {"available": True, "brightness": 70, "night": {"on": True, "mode": "Automatic", "temp": 4200, "from": "20:00", "to": "06:00",
                                                                    "sunset": "16:28", "sunrise": "06:44", "place": "Oslo"},
                      "monitors": [{"name": "DP-2", "bus": 5, "model": "DELL U2723QE", "label": "DP 2", "brightness": 60}],
@@ -1701,6 +1726,10 @@ class SystemSettings(QObject):
             self._report = data
             self.reportChanged.emit()
             return
+        if page == "!lhdc":                                      # Bluetooth › LHDC, followed while it builds
+            self._state.setdefault("bluetooth", {})["lhdc"] = data
+            self.changed.emit()
+            return
         if page == "!live":                                      # a live wallpaper saved or added
             if data.get("use"):
                 self.useLiveWallpaper(data["id"])
@@ -1930,6 +1959,34 @@ class SystemSettings(QObject):
     def unpair(self, mac: str) -> None:
         self._act("bluetooth", lambda: must(["bluetoothctl", "remove", mac], what="Forgetting the device") and "Forgotten.",
                   demo_change=lambda s: s.update(devices=[d for d in s["devices"] if d["mac"] != mac]))
+
+    @Slot()
+    def addLhdc(self) -> None:
+        """Build LHDC here (huginn-lhdc, as a background job: Settings can close)."""
+        self._act("bluetooth", lambda: must(["pkexec", SYSTEM_HELPER, "lhdc", "add"], None, 130, "Starting LHDC's build") and "",
+                  ok="Building LHDC in the background. It takes a few minutes, and carries on if Settings is closed.",
+                  demo_change=lambda s: s.update(lhdc=dict(s.get("lhdc") or {}, state="ready", when=int(time.time()), source="Google's Android source",
+                                                           needsRestart=True, outdated=False)))
+
+    @Slot()
+    def removeLhdc(self) -> None:
+        self._act("bluetooth", lambda: must(["pkexec", SYSTEM_HELPER, "lhdc", "remove"], None, 130, "Taking LHDC out") and "",
+                  ok="Taking LHDC out and putting Ubuntu's Bluetooth plugin back.",
+                  demo_change=lambda s: s.update(lhdc=dict(s.get("lhdc") or {}, state="none", when=0, needsRestart=False)))
+
+    @Slot()
+    def refreshLhdc(self) -> None:
+        if self._demo:
+            return
+        threading.Thread(target=lambda: self._back.emit("!lhdc", load_lhdc()), daemon=True).start()
+
+    @Slot()
+    def restartSound(self) -> None:
+        """So a new Bluetooth plugin is used: PipeWire and WirePlumber start again (a second of silence)."""
+        self._act("bluetooth", lambda: must(["systemctl", "--user", "restart", "pipewire.service", "pipewire-pulse.service", "wireplumber.service"],
+                                            None, 60, "Restarting sound") and "",
+                  ok="Sound restarted. If your headphones don't come back by themselves, connect them again.",
+                  demo_change=lambda s: s.update(lhdc=dict(s.get("lhdc") or {}, needsRestart=False)))
 
     # -------------------------------------------------------------- displays
     def _screen(self, name: str) -> dict:
