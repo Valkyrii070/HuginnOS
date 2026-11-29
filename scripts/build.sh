@@ -631,7 +631,9 @@ stage_image() {
     cat > "$IMAGE/boot/grub/grub.cfg" <<GRUB
 set default=0
 set timeout=3
-insmod all_video
+# The signed GRUB that UEFI starts (Secure Boot or not) has its screen drivers built in and loads nothing from the
+# disc, so all_video is for the BIOS GRUB alone.
+if [ "\${grub_platform}" = pc ]; then insmod all_video; fi
 set gfxpayload=keep
 
 menuentry "$DISTRO_NAME (live)" {
@@ -653,10 +655,10 @@ GRUB
 stage_iso() {
     log "Build ISO"
     mkdir -p "$OUT"
-    # grub-mkrescue writes a hybrid image that boots on BIOS and UEFI (not Secure Boot; see README).
-    grub-mkrescue -o "$ISO" "$IMAGE" -- \
-        -volid "$(echo "${DISTRO_ID}_${DISTRO_VERSION}" | tr '[:lower:].-' '[:upper:]__' | cut -c1-32)" \
-        -volume_date all_file_dates "=$SOURCE_DATE_EPOCH"
+    # A hybrid image that starts on BIOS and on UEFI with Secure Boot on or off: Ubuntu's Microsoft-signed shim, its
+    # signed GRUB and its signed kernel, straight from the image's own packages (scripts/iso-boot.sh says how).
+    "$ROOT/scripts/iso-boot.sh" "$CHROOT" "$IMAGE" "$ISO" \
+        "$(echo "${DISTRO_ID}_${DISTRO_VERSION}" | tr '[:lower:].-' '[:upper:]__' | cut -c1-32)" "$SOURCE_DATE_EPOCH"
     (cd "$OUT" && sha256sum "$(basename "$ISO")" > "$(basename "$ISO").sha256")
     log "Done: $ISO ($(du -h "$ISO" | cut -f1))"
 }

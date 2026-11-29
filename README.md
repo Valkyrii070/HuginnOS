@@ -188,7 +188,7 @@ commit it is. Ubuntu's own packages, Flatpak apps and firmware update as before 
 
 - Scripts are syntax-checked and the package lists are verified against the 26.04 archive,
   but the first end-to-end build has not been run yet. Expect small fixes.
-- grub-mkrescue images boot on BIOS and UEFI but not with Secure Boot enabled. Phase 2 moves to the signed shim layout.
+- (grub-mkrescue images didn't start with Secure Boot on. The ISO now does: see "Secure Boot, for real" under the installer.)
 - (Phase 1 offered two sessions, KWin + Huginn Shell and Plasma. Both are gone: the sign-in screen and the session
   are Huginn's own compositor, see "KWin's gone" below.)
 - Huginn itself is not in the image yet. It already runs on Linux through its per-user installer; Phase 2 wraps that as a system package.
@@ -1926,7 +1926,45 @@ in on its console as the person the installer made, with her password, then chec
 Norwegian, sudo, the EFI partition and the swap file. The window walked through every step in demo mode (21
 checks). Two things in this test machine stand in for a real computer's: the EFI partition goes through FUSE (no
 FAT in its kernel), and GRUB's which-disk questions are answered for it (no partition devices). Not tested here:
-real disks and a real ISO, BIOS installs, an encrypted system starting, Secure Boot with Microsoft's keys, and Wi‑Fi.
+real disks and a real ISO, BIOS installs, an encrypted system starting, Secure Boot with Microsoft's keys (since checked, below), and Wi‑Fi.
+
+**Secure Boot, for real (2026-11-28).** The ISO used to be made by grub-mkrescue, whose GRUB nobody signed, so a PC
+with Secure Boot on (the default on most PCs sold with Windows since 2012) refused it, and Huginn could only be installed after
+turning Secure Boot off in the firmware. Now `scripts/iso-boot.sh` makes the ISO (build.sh's `stage_iso` calls it):
+Ubuntu's shim, signed by Microsoft, which every Secure Boot PC trusts; Ubuntu's GRUB for CDs, signed by Canonical,
+whom shim trusts; MokManager; and the kernel, also Canonical's, which GRUB checks before starting it. All of it comes
+straight from the image's own packages (shim-signed, grub-efi-amd64-signed), never re-signed: nothing of Huginn's own
+needs a signature, because everything Huginn adds starts after the kernel. The files sit in an EFI partition appended
+to the image (for USB sticks), which El Torito also points at (for DVDs); BIOS PCs get GRUB's El Torito image and a
+hybrid MBR as before. One ISO for every PC. The installed system was already right (grub-install
+`--uefi-secure-boot` with shim, and the installer's own pointer files in `EFI/ubuntu` and `EFI/BOOT`).
+- The ISO's menu loaded `all_video`, which the signed GRUB hasn't built in and won't load from a disc: an error on
+  every UEFI start. It now loads it only on BIOS (the signed GRUB has its screen drivers built in).
+- NVIDIA's driver: the first start ran `ubuntu-drivers`, which isn't in the image, so that step could only fail. It
+  installs ubuntu-drivers-common first now. ubuntu-drivers picks Ubuntu's own build, whose kernel modules Canonical
+  signed, so the driver loads with Secure Boot on and there's no key to enrol (the installer's line says so now).
+- With encryption and a TPM, the PIN is sealed to Secure Boot's state (PCR 7). Turning Secure Boot on or off after
+  installing changes that state: the chip then won't open the disk and the password is asked instead, every start,
+  until the PIN is enrolled again (`sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7
+  --tpm2-with-pin=yes <the disk>`). Simplest: leave the setting as it was when Huginn was installed.
+- If a driver ever has to be built on the computer (DKMS, when Ubuntu has no signed build for the kernel), Secure
+  Boot wants a key enrolled once, through MokManager at the next start. MokManager is on the ISO and on installed
+  disks for that.
+
+Checked in VMs whose firmware is a PC's (OVMF with Microsoft's keys enrolled and Secure Boot on; no KVM here, so about
+five minutes), `scripts/tests/secureboot_real_check.sh` (with `scripts/tests/sbvm.sh`, which starts one VM and stops it
+as soon as the kernel has said whether Secure Boot was on). An ISO made by `iso-boot.sh` exactly as the build makes
+it, with the build's own menu and the image's kernel: started with Secure Boot on from a DVD and from a USB stick (the
+kernel says "Secure boot enabled" and locks itself down), with Secure Boot off, and on a BIOS PC from a DVD and a USB
+stick, with no GRUB errors on the way (one known message on a stick: the signed GRUB first looks for `/boot/` in the
+FAT partition it started from, which it can't read, then finds the ISO beside it; the menu's first drawing wipes it).
+The control: the same files made into an ISO by grub-mkrescue, which the firmware refuses ("Access Denied"), so the
+check can tell the two apart. And a disk laid out as the installer leaves one: GPT, the EFI partition with shim and
+the signed GRUB where grub-install `--uefi-secure-boot` puts them, the installer's own pointer files (from
+`grub_pointers`), and the system on btrfs in subvolume `@`; started under Secure Boot twice, with GRUB in `EFI/BOOT`
+(the erase mode) and with only shim's fallback there, which adds the boot entry and starts `EFI/ubuntu` (as when a
+PC loses its entry). Not checked here: a whole installed system's own menu under Secure Boot (grub-mkconfig
+can't run in this test machine), real PCs' firmware, and the TPM.
 
 ## Screen Sharing from the compositor (2026-11-27)
 

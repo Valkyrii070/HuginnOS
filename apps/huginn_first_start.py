@@ -55,7 +55,10 @@ def plan_steps(tasks: dict) -> list:
         if pkgs:
             steps.append((f"apt-{key}", f"Adding {groups[key].lower()}", [env_apt + ["apt-get", "install", "-y", "--no-install-recommends", *pkgs]]))
     if tasks.get("drivers"):
-        steps.append(("drivers", "Adding NVIDIA's driver", [["ubuntu-drivers", "install"]]))
+        # ubuntu-drivers isn't in the image, so it comes first. It picks Ubuntu's own build of the driver, whose kernel
+        # modules Canonical signed: it loads with Secure Boot on, no key to enrol.
+        steps.append(("drivers", "Adding NVIDIA's driver", [env_apt + ["apt-get", "install", "-y", "--no-install-recommends", "ubuntu-drivers-common"],
+                                                            env_apt + ["ubuntu-drivers", "install"]]))
     if "codecs" in (tasks.get("build") or []):
         work = "/var/cache/huginn/codecs"
         steps.append(("build-codecs", "Building media formats on this computer", [

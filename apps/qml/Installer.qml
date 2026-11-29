@@ -297,7 +297,7 @@ Window {
                                 on: !!Backend.extras.scripts; onFlipped: function (v) { Backend.setExtra("scripts", v) } }
                             Item { width: 1; height: 8 }
                             Label { text: "Drivers for this computer"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                            Switch { visible: !!Backend.extras.hasNvidia; title: "NVIDIA's own driver"; line: "Faster for games. With Secure Boot on, you confirm a key once at the next start."
+                            Switch { visible: !!Backend.extras.hasNvidia; title: "NVIDIA's own driver"; line: "Faster for games. Ubuntu's signed build, so Secure Boot stays on."
                                 on: !!Backend.extras.nvidia; onFlipped: function (v) { Backend.setExtra("nvidia", v) } }
                             Label { visible: !Backend.extras.hasNvidia; width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
                                 text: Backend.works.length ? Backend.works[0].title + ": built into Huginn. Nothing to add." : "This computer's graphics are built into Huginn." }
