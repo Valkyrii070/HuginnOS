@@ -43,7 +43,9 @@ Glass {
         if (!r) return
         if (r.kind === "open" && app.other) { var ws = windowsOfApp(); if (ws.length) Status.windowDo(ws[ws.length - 1].id, "activate") }
         else if (r.kind === "quit") windowsOfApp().forEach(function (w) { Status.windowDo(w.id, "close") })
-        else if (r.kind === "open") Apps.launch(app.exec)
+        // "Show" brings its window forward (minimised too); started again only when it has no window to show. (It
+        // started a second copy: a second installer, seen in a VM, beside the one still installing.)
+        else if (r.kind === "open") { if (!(info.running && Status.activateApp && Status.activateApp(app))) Apps.launch(app.exec) }
         else if (r.kind === "action") Apps.runAction(app.name, r.index)
         else if (r.kind === "file") Apps.openWith(app.name, r.path)
         else if (r.kind === "pin") Apps.setPinned(app.name, !info.pinned)

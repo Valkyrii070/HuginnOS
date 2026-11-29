@@ -2136,6 +2136,49 @@ package of the same app runs on the system's Qt, so it can. The App Store now of
   itself with stand-ins for flatpak, pkgcli and apt-cache: defaults, install, open, remove, the queue, a failure.
   The page in two pictures (preview mode). **Not tried installing a real package** from the store.
 
+## Tested in a VM, start to finish (2026-11-29)
+
+Today's ISO in QEMU without KVM: UEFI with Secure Boot on (Microsoft's keys), 2 processors, 3.5 GB, software
+drawing, an empty 40 GB disk, networking through a proxy. Then every app, and Huginn OS updating itself.
+
+**What worked**: Secure Boot from the ISO and from the disk (shim, GRUB, the signed kernel); the live session and
+the installer's windows (language, keyboard, network, Erase, Extras, Apps, You, time zone, Safety, Erase and
+Install, about 20 minutes here); "Huginn OS is ready" and Restart Now; the sign-in screen (a wrong password said
+so, then the right one); the first sign-in's welcome, Make it yours (Bifröst, light) and the five-step tour; lock
+after idle and unlock; Software Update finding the next version on GitHub, fetching and checking it in the
+background, putting it in at start-up before the sign-in screen (12 files, the compositor included), and again
+from Settings with **Finish Now** through Huginn's password prompt; a restore point before each software change;
+Ubuntu's package lists and "Everything is up to date".
+
+**Every app** opened in the signed-in session and was looked at: all 52, plus the browser and the terminal, run
+with nothing in their output but software drawing's notice. The App Store says "No catalogue yet" where Flathub
+can't be reached; Translate offers to fetch its translator; Camera, Scan, Phone and Print say there's no camera,
+scanner, phone or printer.
+
+Fixed along the way:
+
+- **No keyboard or pointer after signing in.** The session's compositor starts behind the sign-in screen, where
+  the devices can't be opened, and libinput never tried them again. It now waits for the switch to open them.
+- **"Keep Trying Huginn Meanwhile" left the installer on screen**, frozen: a full-screen window that's minimised (or
+  sent to another space) is now taken off the screen, and fills it again when it comes back.
+- **The media formats and printer drivers chosen in the installer were given up on**: with Ubuntu's archive out of
+  reach, `apt-get update` "worked" with no lists, each install failed, and three tries in 25 minutes ended it. An
+  archive out of reach now waits and tries again without counting.
+- **Updates put the installation drive's pieces back** (casper, the installer, and the live session's polkit rule
+  that lets its account do anything without a password). They're left out now, and taken away if an older update
+  brought them.
+- **Maps was blank**: the tile server reached the map after its plugin had started.
+- **"Show …" in an app's menu on the dock started a second copy** when the app was running (a second installer
+  beside the one installing); it now brings the window forward, minimised or not. The dock's window list cuts a long
+  name short instead of running it under New window.
+- The ready-built compositor in `prebuilt/` was for older sources, so updates couldn't bring it; phones over USB
+  needed `mtp-probe` (`libmtp-runtime`).
+
+Not covered by a VM: a real graphics card, Wi‑Fi, Bluetooth, a TPM, sound out of speakers, a camera. Six apps that
+use NumPy (Clips, Easel, Machines, Photos, Scan, Tempo) stopped at once on the VM's made-up processor (OpenBLAS took
+it for an old AMD chip and used instructions it doesn't have); told the processor's kind
+(`OPENBLAS_CORETYPE=Nehalem`), as a real one tells it, they open and work.
+
 ## The App Store, rebuilt: a sidebar, Today, Kits and Your Apps (2026-11-29)
 
 The store's eleven sections no longer fit in one bottom island, so they moved to a sidebar (only icons in a window

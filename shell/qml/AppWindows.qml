@@ -25,14 +25,18 @@ Glass {
         id: column
         x: 14; y: 14; spacing: 12
         Item {
+            id: header
             width: isle.width - 28; height: 32
+            // a long name ("Install Huginn OS") is cut short rather than running under New window
             Row {
                 spacing: 9; anchors.verticalCenter: parent.verticalCenter
                 AppIcon { size: 24; anchors.verticalCenter: parent.verticalCenter; name: isle.app ? isle.app.name : ""; glyph: isle.app ? isle.app.glyph : ""; image: isle.app ? isle.app.image : ""; own: isle.app ? isle.app.own || "" : ""; web: isle.app ? isle.app.web : false }
-                Label { text: isle.app ? isle.app.name : ""; font.pixelSize: 15; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: isle.wins.length === 1 ? "1 window" : isle.wins.length + " windows"; secondary: true; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: isle.app ? isle.app.name : ""; font.pixelSize: 15; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, Math.max(40, header.width - newButton.width - count.implicitWidth - 24 - 9 * 2 - 12)); elide: Text.ElideRight }
+                Label { id: count; text: isle.wins.length === 1 ? "1 window" : isle.wins.length + " windows"; secondary: true; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
             }
             Rectangle {
+                id: newButton
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                 width: nw.width + 30; height: 30; radius: 10; color: newHit.containsMouse ? Theme.t.hover : Qt.rgba(1, 1, 1, Theme.t.dark ? 0.08 : 0.5)
                 scale: newHit.pressed ? Theme.t.pressScale : 1
