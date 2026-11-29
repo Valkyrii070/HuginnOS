@@ -724,6 +724,13 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
         if code != 0:
             shutil.rmtree(hold, ignore_errors=True)
             raise Problem("This version needs packages that couldn't be installed (" + (text.strip().splitlines() or ["apt failed"])[-1][:200] + "). Nothing was changed.")
+    if str(root) == "/" and not is_live(root):
+        # the installation drive's own packages, put in by an older update: taken away again, as the installer does
+        code, out = runner(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n"] + list(LIVE_ONLY_PACKAGES), 60)
+        there = [line.split()[0] for line in out.splitlines() if line.endswith(" installed")]
+        if there:
+            log(f"Taking away what only the installation drive needs: {', '.join(there)}")
+            runner(["apt-get", "purge", "-y"] + there, 900, {"DEBIAN_FRONTEND": "noninteractive"})
     staged = {"sha": new["sha"], "date": new["date"], "title": new["title"], "news": found["news"], "kit": str(kit), "packages": need}
     save_state(root, staged=staged, checked=int(time.time()), problem="")
     return staged
