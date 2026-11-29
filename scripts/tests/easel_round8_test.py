@@ -140,13 +140,13 @@ def rich(w=320, h=240):
     e, msgs = fresh(w, h)
     l = e.doc.layer(); p = QPainter(l["image"]); g = QLinearGradient(0, 0, w, h); g.setColorAt(0, QColor("#2060E0")); g.setColorAt(1, QColor("#F0C020")); p.fillRect(0, 0, w, h, g); p.end()
     a = blob(e, "#E03060", (w // 6, h // 6, w // 2, h // 2)); e.setLayer(a["id"], "blend", "multiply")
-    b = blob(e, "#20C040", (w // 3, h // 12, w // 2, h * 2 // 3)); e.clipLayer()
+    blob(e, "#20C040", (w // 3, h // 12, w // 2, h * 2 // 3)); e.clipLayer()
     e.addLayer("pixel"); paint = e.doc.layer()
     e.setTool("select"); e.press(w // 8, h // 8, 1, 0); e.move(w * 7 // 8, h * 5 // 6, 0); e.release(w * 7 // 8, h * 5 // 6, 0); e.addMask("selection"); e.deselect()
     c = blob(e, "#8040C0", (w // 2, h // 2, w // 3, h // 3)); e.setLayer(c["id"], "blend", "luminosity")
     e.groupLayer(); e.setLayer(e.doc.active, "opacity", 0.8)
     e.selectLayer(e.doc.layers[-1]["id"]); e.addAdjustment("colour"); e.setAdjust("hue", 0.3)
-    d = blob(e, "#FFFFFF", (w // 10, h * 2 // 3, w // 4, h // 4)); e.markFx(); e.setFx("shadow", "on", True)
+    blob(e, "#FFFFFF", (w // 10, h * 2 // 3, w // 4, h // 4)); e.markFx(); e.setFx("shadow", "on", True)
     e.selectLayer(paint["id"]); e.setTool("brush"); e.setColour("fg", "#101010"); e.setBrush("size", 20); e.setBrush("opacity", 1.0)
     return e, paint
 def shrunk(img, k):

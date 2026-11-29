@@ -14,7 +14,7 @@ from PySide6.QtCore import QCoreApplication
 app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
 import numpy as np
 import cv2
-import huginn_easel as ez, huginn_easel_ui as eu, huginn_easel_more as more
+import huginn_easel_ui as eu, huginn_easel_more as more
 
 passed = failed = 0
 def ok(what, cond, extra=""):

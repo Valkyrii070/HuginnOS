@@ -115,7 +115,7 @@ ok("never opened before: no place", c.placeOf(i) == 0)
 c.setPlace(i, 8); ok("set and read back", c.placeOf(i) == 8)
 c.setPlace(i, -3); c.setPlace(99, 5); ok("senseless places are ignored", c.placeOf(i) == 8 and c.placeOf(99) == 0)
 c.close(i, True); c.reopenClosed(); ok("closed and opened again in the same sitting: still there", c.placeOf(tab(c, "a.py")) == 8)
-c.select(tab(c, "a.py")); del c
+c.select(tab(c, "a.py"))
 c2, _ = made(); c2.openFolder(str(proj), True)
 ok("the next time Code opens the folder: the same tabs, and the place", any(t["name"] == "a.py" for t in c2.tabs) and c2.placeOf(tab(c2, "a.py")) == 8)
 i = tab(c2, "a.py"); c2.edit(i, "x\n"); ok("a place past the end of a file that's shrunk is forgotten", c2.placeOf(i) == 0)

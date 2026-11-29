@@ -26,7 +26,6 @@ def heard(kind, ctx, msg):
 qInstallMessageHandler(heard)
 
 def settle(ms=150):
-    app = QGuiApplication.instance()
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
     loop.exec()

@@ -25,7 +25,7 @@ def check(name, cond, extra=""):
 
 import numpy as np
 import huginn_tempo_engine as se
-from scipy.signal import lfilter                       # (Tempo warms scipy as its window opens)
+from scipy.signal import lfilter  # noqa: F401  (Tempo warms scipy as its window opens)
 can_gm = bool(se.soundfont()) and bool(shutil.which("fluidsynth"))
 print("FluidSynth and a SoundFont here:", can_gm)
 

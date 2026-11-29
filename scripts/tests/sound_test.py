@@ -9,7 +9,7 @@
 - leaving the filter out of output and app lists.
 The real thing, with PipeWire running, is sound_real_check.sh.
 Usage: sound_test.py <kit root>   (never as root)"""
-import json, math, os, re, sys, tempfile, wave
+import json, os, re, sys, tempfile, wave
 from pathlib import Path
 
 KIT = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()

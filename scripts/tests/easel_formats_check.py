@@ -54,7 +54,7 @@ case("type")(txt)
 case("an adjustment in a group")(lambda e: (blob(e), e.groupLayer(), e.addAdjustment("colour"), e.setAdjust("hue", 0.4), blob(e, "#20C040", box=(5, 5, 30, 30))))
 case("clipped to a group")(lambda e: (blob(e), e.groupLayer(), e.selectLayer(e.doc.layers[-1]["id"]), e.addLayer("pixel"), None))
 def clip_group(e):
-    blob(e); e.groupLayer(); g = e.doc.active
+    blob(e); e.groupLayer()
     blob(e, "#20C040", box=(50, 10, 60, 70)); top = e.doc.active
     e.doc.layer(top).pop("group", None); import huginn_easel_more as more
     e.doc.layers = more.normalize(e.doc.layers); e.selectLayer(top); e.setLayer(top, "clip", True)
