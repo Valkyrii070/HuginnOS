@@ -39,6 +39,9 @@ shown with their sample content.
   Characters, Fonts, Shortcuts and Help.
 - **Gaming.** Game Mode (Steam's big-screen interface on gamescope, as on SteamOS), controllers in Settings, game stats,
   settings per game, and the screen kept on while you play.
+- **Devices**, for gaming mice and keyboards (Razer for now): DPI stages, polling rate, sleep, battery in the top bar,
+  and lighting. In games, the lights can follow a game's own Razer Chroma effects, Counter-Strike 2's and Dota 2's
+  game state, the sound, or the keys the game uses.
 - **Sound.** Bluetooth audio (SBC, LDAC, aptX, LC3, Opus, and AAC with Ubuntu's media formats), and LHDC built on your
   own computer if you ask for it. Surround speakers with a speaker test, 3D sound for headphones, and Eclipsa Audio
   (IAMF) in Music, Video, Tempo and Clips.
@@ -117,6 +120,9 @@ the repository, and under `/usr/share/doc` in the image.
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Dictation and live captions | MIT |
 | [libiamf and oar](https://github.com/AOMediaCodec/libiamf) (Alliance for Open Media) | Playing Eclipsa Audio (IAMF) | BSD-3-Clause-Clear, AOM Patent License 1.0 |
 | [PipeWire](https://pipewire.org)'s Bluetooth plugin | Rebuilt with LHDC, on the person's computer, only when asked | MIT |
+
+Devices talks to Razer devices with reports laid out as the [OpenRazer](https://github.com/openrazer/openrazer) project
+worked them out (GPL-2.0). Huginn's code is its own: OpenRazer's driver was the reference, not a part.
 
 **Built on the person's computer, only when asked (Huginn OS ships none of it)**
 

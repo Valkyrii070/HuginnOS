@@ -131,6 +131,10 @@ PICS = {
               f'<rect {W} x="42" y="118" width="172" height="94" rx="16"/>'
               + "".join(f'<rect fill="{{c}}" opacity=".35" x="{42 + 172 * i / 7 - 1.5:.1f}" y="118" width="3" height="94"/>' for i in range(1, 7))
               + "".join(f'<rect fill="{{c}}" x="{42 + 172 * i / 7 - 9:.1f}" y="118" width="18" height="54" rx="4"/>' for i in (1, 2, 4, 5, 6)),
+    "devices": f'<rect {W} x="84" y="50" width="84" height="148" rx="42"/><path fill="none" stroke="{{c}}" stroke-width="5" stroke-linecap="round" d="M126 56v50"/>'
+               f'<rect fill="{{c}}" x="120" y="74" width="12" height="26" rx="6"/><circle fill="{{c}}" opacity=".28" cx="126" cy="152" r="24"/><circle fill="{{c}}" cx="126" cy="152" r="13"/>'
+               f'<path fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".85" d="M184 78a26 26 0 0 1 0 38"/>'
+               f'<path fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".5" d="M200 64a46 46 0 0 1 0 66"/>',
     "code": f'<rect {W} x="40" y="58" width="176" height="140" rx="22"/><path fill="none" stroke="{{c}}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" d="M102 98l-30 30 30 30M154 98l30 30-30 30M138 88l-20 80"/>',
 }
 
@@ -737,11 +741,17 @@ def main() -> int:
                 made[name] = img
         return True
 
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""      # one new app's icon, the rest untouched
     for name in PICS:
+        if only and name != only:
+            continue
         if name != "calendar":          # the dock writes today's date at fixed places on it (AppIcon.qml)
             PICS[name] = fit(PICS[name])
         if not write(f"huginn-{name}", icon(name, *colours[name])):
             return 1
+    if only:
+        print(f"Drew huginn-{only} into {OUT}")
+        return 0
     # the calendar without its date: the dock and the launcher write today's over it (AppIcon.qml)
     blank = re.sub(r"<text[^>]*>[^<]*</text>", "", PICS["calendar"])
     write("huginn-calendar-blank", icon("calendar", *colours["calendar"], pic=blank), sizes=(256, 128))

@@ -2241,6 +2241,68 @@ their own channels, a stereo song, a video, the cache); `iamf_real_check.py` (9,
 speaker of a 7.1.4 output plays its own tone, a 5.1 output gets its six, and the follower's seek, pause and speed).
 Tempo's and Clips' tests now export it too (58 and 88 checks).
 
+## Devices: gaming mice and keyboards, and game lighting (2026-11-29)
+
+A new app, **Devices** (`apps/huginn_devices.py`, `apps/qml/Devices.qml`), with a background service started with
+the session. It works now with the Razer Viper Ultimate (cable and receiver), its Mouse Dock, and the DeathStalker V2
+Pro (full size and TKL, cable and receiver).
+
+**How it talks to them** (`apps/huginn_razer.py`): each setting is one 90-byte feature report to one USB interface,
+through hidraw, in user space. The layouts, transaction ids and timings are the ones the OpenRazer project worked
+out (GPL-2.0); the code is Huginn's own. No kernel module, so nothing has to be signed for Secure Boot. Only an
+allowed list of commands is ever sent: reads, DPI, polling, sleep, the battery warning and lighting. Nothing that
+changes the device's mode, pairs a receiver or writes firmware.
+
+**Access** (`/etc/udev/rules.d/70-huginn-razer.rules`): the person at the computer gets only the interface each
+model's settings go through (0 for the mouse and dock, 2 for the keyboard's receiver, 3 for its cable). The other
+interfaces carry the keys and the pointer and stay with the system.
+
+**The app:** the device drawn in its own lighting, battery, firmware; lighting (off, steady, breathing, colour cycle,
+wave, reactive, starlight, as each model has them), colours, speed, brightness, and the same lighting on every
+device; up to five DPI stages with a slider, polling rate 125/500/1000 Hz; sleep after and the battery warning.
+Changes go in at once. A sleeping wireless mouse gets them when it wakes.
+
+**The service** puts each device's settings back whenever it appears, reads batteries every minute into
+`$XDG_RUNTIME_DIR/huginn/devices.json` and warns once when one runs low. The top bar shows a device's battery when it
+reaches its warning level; the Control Centre lists every wireless device's battery.
+
+**Game lighting** (`apps/huginn_lighting.py`, Devices › Game Lighting), set for the desktop and per game:
+
+- *Their own effects*: nothing is sent; each device plays its own.
+- *Keys*: a base colour with the game's keys picked out (WASD, shooter, MOBA or arrows), on Chroma's keyboard grid.
+- *Sound*: the keyboard as a spectrum of what's playing, the mouse and dock pulsing with it (PipeWire's output,
+  analysed and thrown away, only while this mode is on).
+- *Events*: Counter-Strike 2 (health bar, flashbangs, burning, the bomb's beat) and Dota 2 (health, mana), from
+  Valve's Game State Integration. Turning it on puts a small file in each game's own cfg folder; off takes it out.
+- *Games' own Razer Chroma lighting*: Huginn answers Chroma's REST API at `http://localhost:54235/razer/chromasdk`,
+  as Razer's software does on Windows: sessions, effects made and used by id, heartbeats, static, custom and
+  custom-key grids for keyboards, the mouse's grid. While a game has a session open its lighting comes first.
+
+Moving lighting goes out as custom frames, each device by its own writer that only sends the newest frame (a
+wireless mouse takes about 60 ms a report). When a mode ends, each device gets its own effect back.
+
+**Not done yet:**
+
+- A stand-in for Razer's `RzChromaSDK64.dll` inside Proton, for games that use the native SDK rather than REST. It
+  will be off by default for games with anti-cheat.
+- Lighting from the screen's edges (the compositor has to share them).
+- Key remapping and macros through the compositor.
+- The Corsair Virtuoso Max: it's recognised, but its commands have to be recorded first. A guide for recording
+  them with Wireshark and USBPcap on Windows was written for that.
+
+**Tests:** `devices_test.py` (75 checks), without a device:
+
+- every effect's arguments, byte for byte as OpenRazer's driver builds them, and refusing anything outside the list;
+- a pretend device for battery, DPI and stages, polling, sleep, brightness, frames and sleeping;
+- finding devices in a made-up `/sys` by the right interface;
+- hidraw's 91-byte buffers with the ioctls stood in for;
+- the settings and the service;
+- Chroma's REST API for real over HTTP;
+- game state, the running game, and the engine drawing on devices then handing them back;
+- the udev rule, and the app in demo mode.
+
+**Not tried with the real devices yet.**
+
 ## Tested in a VM, start to finish (2026-11-29)
 
 Today's ISO in QEMU without KVM: UEFI with Secure Boot on (Microsoft's keys), 2 processors, 3.5 GB, software

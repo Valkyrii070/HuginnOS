@@ -5742,7 +5742,7 @@ APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"
         "recorder": ("Voice Recorder", "Recorder.qml"),
         "reminders": ("Reminders", "Reminders.qml"), "phone": ("Phone", "Phone.qml"), "print": ("Print & Scan", "PrintScan.qml"), "maps": ("Maps", "Maps.qml"), "podcasts": ("Podcasts", "Podcasts.qml"), "books": ("Books", "Books.qml"), "translate": ("Translate", "Translate.qml"), "games": ("Games", "Games.qml"),
         "authenticator": ("Authenticator", "Authenticator.qml"), "feeds": ("Feeds", "Feeds.qml"), "money": ("Money", "Money.qml"), "shortcuts": ("Shortcuts", "Shortcuts.qml"), "clips": ("Clips", "Clips.qml"), "privacy": ("Privacy Report", "Privacy.qml"), "messages": ("Messages", "Messages.qml"), "characters": ("Characters", "Characters.qml"), "fonts": ("Fonts", "Fonts.qml"), "sharing": ("Screen Sharing", "Sharing.qml"), "help": ("Help", "Help.qml"), "code": ("Code", "Code.qml"),
-        "easel": ("Easel", "Easel.qml"), "scan": ("Scan", "Scan.qml"), "machines": ("Machines", "Machines.qml"), "tempo": ("Tempo", "Tempo.qml"),
+        "easel": ("Easel", "Easel.qml"), "scan": ("Scan", "Scan.qml"), "machines": ("Machines", "Machines.qml"), "tempo": ("Tempo", "Tempo.qml"), "devices": ("Devices", "Devices.qml"),
         "installer": ("Install Huginn OS", "Installer.qml")}
 
 
@@ -6265,6 +6265,12 @@ def main() -> int:
                 backend.openProject(str(target))
             elif target.is_file():
                 backend.importFiles([str(target)])
+    elif args.app == "devices":
+        import huginn_devices
+        backend = huginn_devices.Devices(args.demo)
+        app.aboutToQuit.connect(backend.leaving)
+        if args.demo and args.page:                        # previews: a device's family, "lighting" or "headset"
+            backend.select(args.page)
     elif args.app == "machines":
         import huginn_machines
         from PySide6.QtQml import qmlRegisterType

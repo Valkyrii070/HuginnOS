@@ -953,6 +953,7 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
 
     @Slot()
     def refresh(self) -> None:
+        self.loadPeripherals()
         if self._demo:
             return
         self._read_battery()
@@ -1199,6 +1200,26 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
         threading.Thread(target=read, daemon=True).start()
 
     _app_volumes_read = Signal(list)
+
+    # ---------------------------------------------------------------- gaming mice and keyboards (huginn_devices.py)
+    peripheralsChanged = Signal()
+    peripherals = Property("QVariantList", lambda self: getattr(self, "_peripherals", []), notify=peripheralsChanged)
+
+    @Slot()
+    def loadPeripherals(self) -> None:
+        """Wireless mice and keyboards with their batteries, as the Devices service last read them (every minute)."""
+        if self._demo:
+            now = [{"family": "viper-ultimate", "name": "Razer Viper Ultimate", "kind": "mouse", "battery": 12, "charging": False, "asleep": False, "low": 15},
+                   {"family": "deathstalker-v2-pro", "name": "Razer DeathStalker V2 Pro", "kind": "keyboard", "battery": 81, "charging": True, "asleep": False, "low": 15}]
+        else:
+            try:
+                st = json.loads((Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "huginn" / "devices.json").read_text())
+            except (OSError, ValueError):
+                st = {}
+            now = [d for d in st.get("devices", []) if isinstance(d, dict) and d.get("wireless") and (d.get("battery", -1) >= 0 or d.get("asleep"))]
+        if now != getattr(self, "_peripherals", None):
+            self._peripherals = now
+            self.peripheralsChanged.emit()
 
     # ---------------------------------------------------------------- 3D sound for headphones (the quick tile)
     spatialChanged = Signal()

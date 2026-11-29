@@ -97,7 +97,7 @@ Glass {
         }
         return null
     }
-    Timer { interval: 1500; repeat: true; triggeredOnStart: true; running: cc.visible && cc.opacity > 0.5; onTriggered: { Status.loadAppVolumes(); Status.loadSpatial() } }
+    Timer { interval: 1500; repeat: true; triggeredOnStart: true; running: cc.visible && cc.opacity > 0.5; onTriggered: { Status.loadAppVolumes(); Status.loadSpatial(); Status.loadPeripherals() } }
     onAppLevelsChanged: if (appLevels.length === 0) appsOpen = false
     readonly property var net: Status.network
     readonly property var levels: Status.levels
@@ -319,6 +319,20 @@ Glass {
                                         onPositionChanged: function (m) { if (pressed) to(m) } onPressed: function (m) { to(m) } } } } } } } }
 
             // what's playing
+            Block { objectName: "peripherals"; visible: Status.peripherals.length > 0; width: parent.width; height: perCol.height + 20
+                Column { id: perCol; x: 12; y: 10; width: parent.width - 24; spacing: 6
+                    Repeater { model: Status.peripherals
+                        Item { required property var modelData; width: parent.width; height: 26
+                            Glyph { name: modelData.kind === "keyboard" ? "keyboard" : "mouse"; size: 15; anchors.verticalCenter: parent.verticalCenter }
+                            Label { x: 24; width: parent.width - 120; elide: Text.ElideRight; font.pixelSize: 12; text: modelData.name.replace(/^Razer /, ""); anchors.verticalCenter: parent.verticalCenter }
+                            Label { anchors { right: bar.left; rightMargin: 8; verticalCenter: parent.verticalCenter } font.pixelSize: 11; secondary: !(modelData.battery <= modelData.low && !modelData.charging)
+                                color: modelData.battery <= modelData.low && !modelData.charging ? Theme.t.danger : Theme.t.text_secondary
+                                text: modelData.asleep ? "asleep" : modelData.battery + "%" + (modelData.charging ? " ⚡" : "") }
+                            Rectangle { id: bar; anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 40; height: 6; radius: 3; color: Theme.t.line
+                                Rectangle { height: parent.height; radius: 3; width: parent.width * Math.max(0, Math.min(100, modelData.battery)) / 100
+                                    color: modelData.charging ? "#3DD68C" : modelData.battery <= modelData.low ? Theme.t.danger : Theme.t.accent } }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { cc.done(); Apps.launch("python3 /usr/share/huginn-apps/huginn_app.py devices") } } } } } }
+
             Block { visible: cc.playing !== null; width: parent.width; height: 68
                 Rectangle { x: 12; width: 44; height: 44; radius: 10; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.hover; clip: true
                     Glyph { anchors.centerIn: parent; visible: art.status !== Image.Ready; name: "music"; size: 18 }
