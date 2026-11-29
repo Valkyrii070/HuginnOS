@@ -475,11 +475,6 @@ stage_customise() {
     install -d "$CHROOT/usr/share/huginn-apps/help" "$CHROOT/usr/share/huginn-apps/data"
     install -m 644 "$ROOT"/apps/help/*.md "$CHROOT/usr/share/huginn-apps/help/"
     cp -r --no-preserve=ownership "$ROOT"/apps/data/. "$CHROOT/usr/share/huginn-apps/data/"   # Characters' emoji list, Clips' wipe patterns
-    # What LHDC is built with on a computer that asks for it (the installer, or Settings › Bluetooth): PipeWire's
-    # Bluetooth plugin source and Huginn's shims. No encoder: huginn-lhdc downloads Google's there (third_party/lhdc).
-    install -d "$CHROOT/usr/share/huginn/lhdc"
-    cp -r --no-preserve=ownership "$ROOT"/third_party/lhdc/. "$CHROOT/usr/share/huginn/lhdc/"
-    chmod -R u=rwX,go=rX "$CHROOT/usr/share/huginn/lhdc"
     # Compiled once here: users can't write next to these files, so otherwise every start compiles them again (the
     # shell and the apps are large Python files; on a slow computer that alone takes seconds at every sign-in).
     in_chroot python3 -m compileall -q /usr/share/huginn-apps /usr/share/huginn-shell
@@ -530,6 +525,12 @@ stage_customise() {
     if [ -d "$ROOT/config/overlay/usr/share/huginn" ]; then
         rsync -a --chown=root:root "$ROOT/config/overlay/usr/share/huginn/" "$CHROOT/usr/share/huginn/"
     fi
+    # What LHDC is built with on a computer that asks for it (the installer, or Settings › Bluetooth): PipeWire's
+    # Bluetooth plugin source and Huginn's shims. No encoder: huginn-lhdc downloads Google's there (third_party/lhdc).
+    # (Here, after the browser: its folder is emptied above.)
+    install -d "$CHROOT/usr/share/huginn/lhdc"
+    cp -r --no-preserve=ownership "$ROOT"/third_party/lhdc/. "$CHROOT/usr/share/huginn/lhdc/"
+    chmod -R u=rwX,go=rX "$CHROOT/usr/share/huginn/lhdc"
     in_chroot python3 -m compileall -q /usr/share/huginn/safari_browser.py
     # Icons: Huginn draws its own at every size; if that fails here, the 256 px picture is used.
     if in_chroot env QT_QPA_PLATFORM=offscreen HOME=/tmp python3 /usr/share/huginn/safari_browser.py --export-icon /tmp/huginn-icons \

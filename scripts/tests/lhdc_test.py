@@ -46,7 +46,9 @@ check("Ubuntu's Bluetooth fixes are noted as applied", "bluez5-require-RegisterA
 wanted = osu.wanted_files(KIT)
 check("updates carry the build files to /usr/share/huginn/lhdc", "usr/share/huginn/lhdc/pipewire-bluez5/meson.build" in wanted
       and "usr/share/huginn/lhdc/encoder/Cargo.lock" in wanted)
-check("the image puts them there too", 'cp -r --no-preserve=ownership "$ROOT"/third_party/lhdc/.' in (KIT / "scripts/build.sh").read_text())
+bs = (KIT / "scripts/build.sh").read_text()
+check("the image puts them there too, after the browser's folder (the same one) is emptied and filled",
+      bs.find('rm -rf "$CHROOT/usr/share/huginn"\n') < bs.find('cp -r --no-preserve=ownership "$ROOT"/third_party/lhdc/.') and bs.find('rm -rf "$CHROOT/usr/share/huginn"\n') > 0)
 check("the command is in the image, and Settings' helper starts it", (KIT / "config/overlay/usr/libexec/huginn-lhdc").stat().st_mode & 0o111
       and 'exec /usr/libexec/huginn-lhdc start "$2"' in (KIT / "config/overlay/usr/libexec/huginn-system-settings").read_text())
 r = subprocess.run(["sh", str(KIT / "config/overlay/usr/libexec/huginn-system-settings"), "lhdc", "steal"], capture_output=True, text=True)
