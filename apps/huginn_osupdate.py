@@ -53,6 +53,14 @@ YOURS = ("etc/xdg/", "etc/sddm.conf.d/", "etc/huginn/signin.conf", "etc/default/
 NEEDED = ("apps/huginn_app.py", "apps/qml", "shell/qml", "tokens/tokens.json", "tokens/gen_theme.py", "config/overlay/usr/bin/huginn-session", "config/package-lists")
 
 
+# The installation drive's own pieces. The installer deletes these files from the system it installs (and purges
+# casper): the live session's polkit rule lets its account do anything without a password. Updates run only on installed
+# systems (is_live), so they never put these back, though the tree's overlay and package lists carry them for the image.
+LIVE_ONLY = ("usr/share/applications/huginn-installer.desktop", "usr/share/polkit-1/actions/org.huginn.installer.policy",
+             "etc/polkit-1/rules.d/49-huginn-live-installer.rules", "usr/libexec/huginn-install-engine", "etc/casper.conf")
+LIVE_ONLY_PACKAGES = ("casper",)
+
+
 class Problem(Exception):
     """Something that stops an update, said in words for the person at the computer."""
 
@@ -266,7 +274,7 @@ def listed_packages(kit: Path) -> list:
 
 def missing_packages(kit: Path, runner=run) -> list:
     """The packages the tree's lists name that this computer doesn't have installed."""
-    want = listed_packages(kit)
+    want = [p for p in listed_packages(kit) if p not in LIVE_ONLY_PACKAGES]
     code, out = runner(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n"] + want, 120)
     have = {line.split()[0].split(":")[0] for line in out.splitlines() if line.endswith(" installed")}
     return [p for p in want if p.split(":")[0] not in have]
@@ -507,7 +515,8 @@ def make_pointers(kit: Path, out: Path, runner=run) -> bool:
 def plan(kit: Path, root, theme: Path = None) -> dict:
     """What applying a tree would do to the system under `root`, without doing it:
     {write: {path: (source, mode)}, remove: [paths], kept: [your changed settings files left alone], compositor: bytes|None, note}."""
-    root, want = Path(root), wanted_files(kit, theme)
+    root = Path(root)
+    want = {rel: f for rel, f in wanted_files(kit, theme).items() if rel not in LIVE_ONLY}
     try:
         old = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
         old = old if isinstance(old, dict) else {}
@@ -534,6 +543,9 @@ def plan(kit: Path, root, theme: Path = None) -> dict:
         for f in sorted(here.iterdir()) if here.is_dir() else []:
             if f.is_file() and f.name.endswith(endings) and f"{folder}/{f.name}" not in want:
                 remove.append(f"{folder}/{f.name}")                # a module or a page this version no longer has
+    for rel in LIVE_ONLY:                                          # put back by an earlier update: taken away again
+        if (root / rel).is_file() and rel not in remove:
+            remove.append(rel)
     looks = ("usr/share/color-schemes/", "usr/share/huginn-os/gtk/", "usr/lib/x86_64-linux-gnu/qt6/qml/org/huginn/tokens/", "usr/share/huginn-os/qt/")
     held = {rel: was for rel, was in old.items() if rel.startswith(looks)} if theme is None else {}       # the look couldn't be made: its files stay
     for rel, was in old.items():                                   # a system file this version no longer ships, still as it was put

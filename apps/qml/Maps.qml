@@ -20,8 +20,11 @@ GlassWindow {
 
     // ---------------- the map
     Rectangle { anchors { fill: parent; margins: 6 } radius: win.r - 4; color: Theme.t.island; clip: true
-        Loader { id: mapLoader; anchors.fill: parent; active: !demo; source: "MapPane.qml"
-            onLoaded: { item.tiles = Backend.tileHost; item.ink = Theme.t.accent; item.look(Backend.view[0], Backend.view[1], Backend.view[2]); item.pins = Qt.binding(function () { return win.pins }); item.line = Qt.binding(function () { return Backend.route.line || [] })
+        // The tile server goes in as the pane is made: the map's plugin reads its settings once, as it starts, so set
+        // afterwards (onLoaded) it had none, and every tile failed ("Protocol "" is unknown"), a blank map.
+        Loader { id: mapLoader; anchors.fill: parent; active: !demo
+            Component.onCompleted: if (!demo) setSource("MapPane.qml", { "tiles": Backend.tileHost })
+            onLoaded: { item.ink = Theme.t.accent; item.look(Backend.view[0], Backend.view[1], Backend.view[2]); item.pins = Qt.binding(function () { return win.pins }); item.line = Qt.binding(function () { return Backend.route.line || [] })
                 item.settled.connect(function (lat, lon, zoom) { Backend.looked(lat, lon, zoom) }); item.picked.connect(function (pin) { finder.text = pin.name }) } }
         Canvas { visible: demo; anchors.fill: parent; onPaint: { var c = getContext("2d"); c.strokeStyle = Qt.rgba(0.5, 0.5, 0.5, 0.18); c.lineWidth = 1
                 for (var x = 0; x < width; x += 46) { c.beginPath(); c.moveTo(x + (x % 92) / 6, 0); c.lineTo(x - 40, height); c.stroke() } for (var y = 0; y < height; y += 46) { c.beginPath(); c.moveTo(0, y); c.lineTo(width, y + 30); c.stroke() }

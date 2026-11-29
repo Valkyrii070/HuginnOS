@@ -33,6 +33,8 @@ udisks2
 ffmpeg
 gvfs-backends
 gvfs-fuse
+# mtp-probe: the udev rule libmtp installs runs it to recognise phones it doesn't list (a recommend, left out without it)
+libmtp-runtime
 avahi-utils
 # App delivery (no snapd): Flatpak, driven by the Huginn App Store
 flatpak

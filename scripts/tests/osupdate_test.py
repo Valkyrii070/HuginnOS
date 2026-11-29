@@ -197,6 +197,23 @@ ok("a system file that isn't a settings file is always put right", "etc/systemd/
 ok("where a folder sits in a file's place, it isn't forced", "usr/share/huginn-shell/qml/Panel.qml" not in up.plan(kits[2], root, None)["write"])
 (root / "usr/share/huginn-shell/qml/Panel.qml").rmdir()
 
+# ---------------------------- the installation drive's own pieces stay off installed systems (seen in a VM: an update
+# brought back the live session's polkit rule, the installer and casper)
+import huginn_install_engine as engine  # noqa: E402
+ok("the update's live-only files are the installer's", set(engine.LIVE_ONLY) == set(up.LIVE_ONLY), (engine.LIVE_ONLY, up.LIVE_ONLY))
+live_kit = home / "kit-live"; shutil.copytree(kits[2], live_kit)
+for rel in up.LIVE_ONLY:
+    (live_kit / "config/overlay" / rel).parent.mkdir(parents=True, exist_ok=True)
+    (live_kit / "config/overlay" / rel).write_text("live only\n")
+(live_kit / "config/package-lists/10-base.list").write_text("casper\npodman\n")
+p = up.plan(live_kit, root, None)
+ok("an update doesn't put the installer, its polkit rule or casper.conf back", not set(up.LIVE_ONLY) & set(p["write"]), sorted(set(up.LIVE_ONLY) & set(p["write"])))
+ok("…nor casper", up.missing_packages(live_kit, lambda argv, t=0, env=None: (1, "")) == ["podman"], up.missing_packages(live_kit, lambda argv, t=0, env=None: (1, "")))
+(root / "etc/polkit-1/rules.d").mkdir(parents=True, exist_ok=True)
+(root / "etc/polkit-1/rules.d/49-huginn-live-installer.rules").write_text("brought back by an older update\n")
+ok("…and takes away one an older update brought back", "etc/polkit-1/rules.d/49-huginn-live-installer.rules" in up.plan(live_kit, root, None)["remove"])
+(root / "etc/polkit-1/rules.d/49-huginn-live-installer.rules").unlink()
+
 # ------------------------------------------------------------------------------------------------- the compositor
 binary = b"\x7fELF" + os.urandom(4000)
 (home / "built").write_bytes(binary)
