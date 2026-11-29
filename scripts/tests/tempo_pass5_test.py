@@ -239,6 +239,11 @@ streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=cod
 st = json.loads(streams)
 ok("its picture copied as it was, and the song's sound", sorted(s_["codec_type"] for s_ in st["streams"]) == ["audio", "video"] and
    next(s_ for s_ in st["streams"] if s_["codec_type"] == "video")["codec_name"] == "h264" and abs(float(st["format"]["duration"]) - 4.0) < 0.2, st)
+T.export("iamf")
+ok("Export › Eclipsa Audio: the song as IAMF in an .m4a", wait(lambda: T.lastExport.endswith(".m4a"), 240), T.lastExport)
+groups = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_stream_groups", "-of", "json", T.lastExport], capture_output=True, text=True).stdout or "{}")
+ok("…an audio element and a mix with the song's loudness, nothing left beside it", any(g.get("type", "").startswith("IAMF Audio Element") for g in groups.get("stream_groups", []))
+   and any(g.get("type", "").startswith("IAMF Mix Presentation") for g in groups.get("stream_groups", [])) and not list(Path(T.lastExport).parent.glob(".*.song.wav")), groups)
 ok("the mux: song later than the film's start, or earlier", ht.mux_command("v.mp4", "s.wav", "o.mp4", 2.0, 10)[6:10] == ["-itsoffset", "2.000", "-i", "s.wav"]
    and ht.mux_command("v.mp4", "s.wav", "o.mp4", -1.5, 10)[6:10] == ["-ss", "1.500", "-i", "s.wav"])
 ok("a long film gets fewer pictures a second", ht.picture_rate(3600, 25) == 4.0 and ht.picture_rate(60, 25) == 10.0 and ht.picture_rate(60, 8) == 8.0)

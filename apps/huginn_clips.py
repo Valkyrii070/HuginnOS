@@ -54,6 +54,9 @@ PRESETS = {
             "args": ["f=webm", "vcodec=libsvtav1", "acodec=libopus", "ab=160k", "pix_fmt=yuv420p"], "crf": {"high": 28, "medium": 34, "small": 42}},
     "prores": {"name": "Editing master", "detail": "ProRes 422 HQ MOV: for other editors and colourists", "ext": ".mov",
                "args": ["f=mov", "vcodec=prores_ks", "vprofile=3", "pix_fmt=yuv422p10le", "acodec=pcm_s16le"], "crf": None},
+    # Eclipsa Audio: MLT makes the picture with uncompressed sound, then huginn_iamf makes the sound IAMF (Opus) beside it
+    "iamf": {"name": "With Eclipsa Audio", "detail": "H.264 MP4 with IAMF sound: YouTube's immersive audio", "ext": ".mp4", "then": "iamf",
+             "args": ["f=mov", "vcodec=libx264", "preset=medium", "acodec=pcm_s24le", "pix_fmt=yuv420p"], "crf": {"high": 17, "medium": 21, "small": 26}},
     "m4a": {"name": "Sound only", "detail": "AAC in M4A", "ext": ".m4a", "args": ["f=ipod", "vn=1", "acodec=aac", "ab=256k"], "crf": None},
     "wav": {"name": "Sound only, uncompressed", "detail": "WAV", "ext": ".wav", "args": ["f=wav", "vn=1", "acodec=pcm_s16le"], "crf": None},
 }
@@ -3975,29 +3978,28 @@ class Clips(QObject):
 
         def finished(code, _status):
             self._export.update(busy=False, proc=None)
+            if code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0 and PRESETS[preset].get("then") == "iamf":
+                self._export.update(busy=True, share=0.99)        # the sound into Eclipsa Audio, the picture as it is
+                self.changed.emit()
+
+                def mix():
+                    import huginn_iamf
+                    good, why = huginn_iamf.make(str(part_file), str(target), video=str(part_file), title=self._p.get("name") or target.stem)
+                    Path(part_file).unlink(missing_ok=True)
+
+                    def back():
+                        self._export.update(busy=False)
+                        if good:
+                            saved()
+                        else:
+                            self.said.emit("The video couldn't be made: " + why, True)
+                        self.changed.emit()
+                    self._back.emit(back)
+                threading.Thread(target=mix, daemon=True).start()
+                return
             if code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0:
                 os.replace(part_file, target)
-                self._export.update(share=1.0, path=str(target))
-                items = captions_of(self._p)
-                if rng:                                     # only the marked part: its captions, from its start
-                    items = [(round(max(0.0, a - rng[0]), 3), round(min(rng[1], b) - rng[0], 3), text)
-                             for a, b, text in items if b > rng[0] and a < rng[1]]
-                if items:                                   # the captions go alongside, for players and video sites
-                    try:
-                        target.with_suffix(".srt").write_text(to_srt(items), encoding="utf-8")
-                    except OSError:
-                        pass
-                said = f"Saved {target.name} in Videos/Clips" + (" with its captions (.srt)" if items else "")
-                chapters = chapter_list(self._p) if self._p.get("chapters", True) is not False else []
-                if rng:                                     # only the marked part: its chapters, from its start
-                    lo, hi = rng
-                    chapters = [(round(max(0.0, a - lo), 3), round(min(hi, b) - lo, 3), n) for a, b, n in chapters if b > lo + 0.5 and a < hi - 0.5]
-                    if chapters:
-                        chapters[0] = (0.0, chapters[0][1], chapters[0][2])
-                if len(chapters) >= 2 and target.suffix in (".mp4", ".mov", ".m4a", ".webm") and shutil.which("ffmpeg"):
-                    self._put_chapters(target, chapters, said)
-                else:
-                    self.said.emit(said, False)
+                saved()
             else:
                 Path(part_file).unlink(missing_ok=True)
                 if not self._export.get("stopped"):
@@ -4005,6 +4007,36 @@ class Clips(QObject):
                     self.said.emit("The video couldn't be made: " + last[0][:160], True)
             self._export["stopped"] = False
             self.changed.emit()
+
+        def saved():
+            self._export.update(share=1.0, path=str(target))
+            items = captions_of(self._p)
+            if rng:                                     # only the marked part: its captions, from its start
+                items = [(round(max(0.0, a - rng[0]), 3), round(min(rng[1], b) - rng[0], 3), text)
+                         for a, b, text in items if b > rng[0] and a < rng[1]]
+            if items:                                   # the captions go alongside, for players and video sites
+                try:
+                    target.with_suffix(".srt").write_text(to_srt(items), encoding="utf-8")
+                except OSError:
+                    pass
+            said = f"Saved {target.name} in Videos/Clips" + (" with its captions (.srt)" if items else "")
+            chapters = chapter_list(self._p) if self._p.get("chapters", True) is not False else []
+            if rng:                                     # only the marked part: its chapters, from its start
+                lo, hi = rng
+                chapters = [(round(max(0.0, a - lo), 3), round(min(hi, b) - lo, 3), n) for a, b, n in chapters if b > lo + 0.5 and a < hi - 0.5]
+                if chapters:
+                    chapters[0] = (0.0, chapters[0][1], chapters[0][2])
+            if len(chapters) >= 2 and PRESETS[preset].get("then") == "iamf":       # (a copy wouldn't keep IAMF's groups: the list goes alongside)
+                try:
+                    target.with_name(f"{target.stem} chapters.txt").write_text(chapters_text(chapters) + "\n", encoding="utf-8")
+                    said += ", with its chapters alongside"
+                except OSError:
+                    pass
+                self.said.emit(said, False)
+            elif len(chapters) >= 2 and target.suffix in (".mp4", ".mov", ".m4a", ".webm") and shutil.which("ffmpeg"):
+                self._put_chapters(target, chapters, said)
+            else:
+                self.said.emit(said, False)
         proc.readyReadStandardOutput.connect(read)
         proc.finished.connect(finished)
         proc.start(args[0], args[1:])

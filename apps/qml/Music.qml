@@ -101,7 +101,9 @@ GlassWindow {
             Glyph { anchors.centerIn: parent; name: "music"; size: parent.width * 0.3; ink: "#FFFFFF"; opacity: 0.9 } }
         Item { width: 1; height: 14 }
         Label { text: win.song ? win.song.title : "Nothing playing"; font.pixelSize: 22; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
-        Label { text: win.song ? win.song.artist + (win.song.album ? "  ·  " + win.song.album : "") : "Pick a song in Library"; secondary: true; anchors.horizontalCenter: parent.horizontalCenter } }
+        Label { text: win.song ? win.song.artist + (win.song.album ? "  ·  " + win.song.album : "") : "Pick a song in Library"; secondary: true; anchors.horizontalCenter: parent.horizontalCenter }
+        Label { objectName: "eclipsa"; visible: text !== ""; text: engine.item ? engine.item.eclipsaStatus : ""; secondary: true; font.pixelSize: 11
+            anchors.horizontalCenter: parent.horizontalCenter } }
 
     // ---------------- Library
     Item { visible: win.view === "library" && Backend.items.length > 0; anchors { fill: parent; topMargin: 64 }

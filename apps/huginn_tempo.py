@@ -2843,6 +2843,16 @@ class Tempo(QObject):
                             safe = re.sub(r"[\\/:*?<>|]+", " ", t["name"]).strip() or t["id"]
                             se.write_wav(str(out_dir / f"{safe}.wav"), se.render_song(snap, folder_in, tracks=[t["id"]]), 24)
                     result = (str(out_dir), f"Saved the stems in Music/Tempo Exports/{out_dir.name}")
+                elif kind == "iamf":                           # Eclipsa Audio: Opus in IAMF, in an MP4 (.m4a), with its loudness
+                    import huginn_iamf
+                    target = self._free(folder, name, ".m4a")
+                    wav = target.with_name(f".{target.stem}.song.wav")
+                    se.write_wav(str(wav), se.render_song(snap, folder_in), 24)
+                    try:
+                        good, why = huginn_iamf.make(str(wav), str(target), title=name)
+                    finally:
+                        wav.unlink(missing_ok=True)
+                    result = (str(target), f"Saved {target.name} (Eclipsa Audio) in Music/Tempo Exports") if good else ("", f"Couldn't make Eclipsa Audio: {why}")
                 else:
                     audio = se.render_song(snap, folder_in)
                     target = self._free(folder, name, "." + kind)

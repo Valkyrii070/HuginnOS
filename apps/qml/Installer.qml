@@ -281,7 +281,7 @@ Window {
                                 Label { text: "Media formats"; font.pixelSize: 16; font.weight: Font.DemiBold; width: parent.width * 0.45 }
                                 Label { width: parent.width * 0.55; horizontalAlignment: Text.AlignRight; text: "MP4, H.264, H.265, AAC, MP3, DVDs and more"; color: win.ink2; font.pixelSize: 12; elide: Text.ElideRight } }
                             Choice { objectName: "codecs-download"; title: "Download them from Ubuntu · recommended"; on: Backend.extras.codecs === "download"
-                                line: "Ubuntu's ready-made packages (the restricted extras), kept up to date with Software Update."; onPicked: Backend.setExtra("codecs", "download") }
+                                line: "Ubuntu's ready-made packages (the restricted extras, and AAC for Bluetooth headphones), kept up to date with Software Update."; onPicked: Backend.setExtra("codecs", "download") }
                             Choice { objectName: "codecs-build"; title: "Build them on this computer"; on: Backend.extras.codecs === "build"
                                 line: "Huginn fetches FFmpeg's source and builds it with every format, in the background after the first start. Slower, and you see exactly what goes in."
                                 onPicked: Backend.setExtra("codecs", "build") }

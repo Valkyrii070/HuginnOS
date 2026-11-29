@@ -41,7 +41,7 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickWindow  # noqa: E402,F401
 from huginn_shell import make_theme  # noqa: E402
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
-AUDIO = {".mp3", ".flac", ".ogg", ".opus", ".m4a", ".wav", ".aac"}
+AUDIO = {".mp3", ".flac", ".ogg", ".opus", ".m4a", ".wav", ".aac", ".iamf"}   # (.iamf: Eclipsa Audio's bare stream)
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
 DOCS = {".pdf", ".txt", ".md", ".odt", ".docx", ".ods", ".xlsx", ".odp", ".pptx", ".csv"}
@@ -6310,6 +6310,11 @@ def main() -> int:
     if hasattr(backend, "set_live"):
         backend.set_live(live_report)
     ctx.setContextProperty("Mpris", Mpris(args.app, APPS[args.app][0], f"huginn-{args.app}", quiet=quiet) if args.app in ("music", "podcasts", "video") else None)
+    if args.app in ("music", "video"):                       # Eclipsa Audio (IAMF): rendered and played past Qt (huginn_iamf)
+        import huginn_iamf
+        eclipsa = huginn_iamf.Eclipsa("Music" if args.app == "music" else "Video", app)
+        app.aboutToQuit.connect(eclipsa.stop)
+        ctx.setContextProperty("Eclipsa", eclipsa)
     ctx.setContextProperty("demo", args.demo)
     ctx.setContextProperty("startPage", args.page)
     ctx.setContextProperty("startHidden", bool(args.background))

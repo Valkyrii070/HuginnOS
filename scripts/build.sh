@@ -255,6 +255,35 @@ build_whisper() {
     rm -rf "$CHROOT/tmp/wh" "$CHROOT"/tmp/wh-*.txt
 }
 
+build_iamf() {
+    # Eclipsa Audio (IAMF): the Alliance for Open Media's reference decoder, libiamf (third_party/libiamf/SOURCE.txt),
+    # built against Ubuntu's Opus, FLAC and AAC (fdk-aac-free) with its renderer for loudspeakers; Music and Video
+    # use its iamfdec through apps/huginn_iamf.py. The compiler and headers go again; the codec libraries stay
+    # (config/package-lists/20-desktop.list).
+    local src="$ROOT/third_party/libiamf/code"
+    [ -f "$src/CMakeLists.txt" ] || { warn "no third_party/libiamf: Eclipsa Audio won't play"; return 0; }
+    rm -rf "$CHROOT/tmp/ia"; mkdir -p "$CHROOT/tmp/ia"
+    cp -r "$src/." "$CHROOT/tmp/ia/"
+    in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/ia-before.txt"
+    if in_chroot env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake gcc g++ make libopus-dev libflac-dev libfdk-aac-dev > "$WORK/ia-deps.log" 2>&1 \
+       && in_chroot sh -c "mkdir -p /tmp/ia/dep_codecs/lib && for l in opus FLAC fdk-aac; do ln -sf /usr/lib/x86_64-linux-gnu/lib\$l.so /tmp/ia/dep_codecs/lib/lib\$l.so; done \
+              && cmake -S /tmp/ia -B /tmp/ia/build -DCMAKE_BUILD_TYPE=Release -DIAMF_ENABLE_BINAURALIZER=OFF -DENABLE_BUILD_CODECS=OFF \
+                       -DIAMF_BUILD_SHARED_LIB=OFF -DIAMF_TEST_TOOL=ON && cmake --build /tmp/ia/build -j$(nproc)" > "$WORK/ia-build.log" 2>&1 \
+       && [ -x "$CHROOT/tmp/ia/build/test/tools/iamfdec/iamfdec" ]; then
+        install -D -m 755 "$CHROOT/tmp/ia/build/test/tools/iamfdec/iamfdec" "$CHROOT/usr/libexec/huginn/iamfdec"
+        install -D -m 644 "$ROOT/third_party/libiamf/LICENSE" "$CHROOT/usr/share/doc/huginn-iamf/LICENSE"
+        install -D -m 644 "$ROOT/third_party/libiamf/PATENTS" "$CHROOT/usr/share/doc/huginn-iamf/PATENTS"
+        install -D -m 644 "$ROOT/third_party/libiamf/SOURCE.txt" "$CHROOT/usr/share/doc/huginn-iamf/SOURCE.txt"
+    else
+        warn "libiamf didn't build (see $WORK/ia-build.log): Eclipsa Audio won't play"
+        tail -15 "$WORK/ia-build.log" "$WORK/ia-deps.log" 2>/dev/null || true
+    fi
+    in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/ia-after.txt; comm -13 /tmp/ia-before.txt /tmp/ia-after.txt > /tmp/ia-new.txt"
+    in_chroot sh -c 'grep -E -- "-dev\$|^(cmake|cmake-data|g\+\+|g\+\+-[0-9]+|make|cpp|cpp-[0-9]+|gcc|gcc-[0-9]+)\$" /tmp/ia-new.txt | xargs -r env DEBIAN_FRONTEND=noninteractive apt-get purge -y' > "$WORK/ia-purge.log" 2>&1 || true
+    in_chroot env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y --purge >> "$WORK/ia-purge.log" 2>&1 || true
+    rm -rf "$CHROOT/tmp/ia" "$CHROOT"/tmp/ia-*.txt
+}
+
 build_qt() {
     # Huginn's own Qt parts (qt/): the platform theme (colours, fonts, icons, Open and Save through the portal, menu
     # bars in the top bar) and the widget style that Qt apps other than Huginn's load, and the layer-shell module the
@@ -466,6 +495,7 @@ stage_customise() {
     build_qt
     build_gtk_menus
     build_whisper
+    build_iamf
     # KWin is gone (config/not-wanted.list): its rounded-corners effect and the screenshot helper it authorised
     # (huginn-grab) go with it; Huginn's compositor rounds corners and takes the pictures itself.
     rm -rf "$CHROOT/usr/libexec/huginn/huginn-grab" "$CHROOT/usr/share/applications/huginn-grab.desktop" \

@@ -1168,7 +1168,7 @@ GlassWindow {
             Column { visible: win.sheet === "export"; x: 24; y: 60; width: parent.width - 48; spacing: 10
                 Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "Saved in Music/Tempo Exports. The mix goes through a limiter, so it never clips." }
                 Flow { width: parent.width; spacing: 6
-                    Repeater { model: [["wav", "WAV (best)"], ["flac", "FLAC"], ["mp3", "MP3"], ["m4a", "AAC"], ["ogg", "Ogg"], ["stems", "Stems (a WAV per track)"], ["midi", "MIDI"]]
+                    Repeater { model: [["wav", "WAV (best)"], ["flac", "FLAC"], ["mp3", "MP3"], ["m4a", "AAC"], ["ogg", "Ogg"], ["iamf", "Eclipsa Audio (IAMF)"], ["stems", "Stems (a WAV per track)"], ["midi", "MIDI"]]
                         Btn { required property var modelData; text: modelData[1]; primary: modelData[0] === "wav"; onClicked: Backend.export(modelData[0]) } } }
                 Row { spacing: 6
                     Btn { objectName: "gameButton"; text: "For a Game…"; onClicked: win.sheet = "game" }

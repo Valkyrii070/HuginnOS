@@ -1,6 +1,7 @@
 """Clips, pro round six: editing by what's said (and cutting the ums), adjustment layers, one colour changed on
 its own, smooth slow motion, and chapters from markers."""
 import os, sys, subprocess, tempfile, time, json, stat
+from pathlib import Path
 home = tempfile.mkdtemp(prefix="clips7-")
 os.environ["HOME"] = home
 os.environ["XDG_DATA_HOME"] = home + "/data"
@@ -301,6 +302,14 @@ check("named and timed by the markers", [x.get("tags", {}).get("title") for x in
 listing = os.path.join(os.path.dirname(target), "Harbour chapters.txt")
 check("and the list for video sites alongside", os.path.isfile(listing) and open(listing).read().splitlines()[:3] == ["0:00 Start", "0:04 The market", "0:08 Evening"])
 check("the video still plays: its picture is there", "video" in subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", target], capture_output=True, text=True).stdout)
+c._export["path"] = ""
+c.export("iamf", "small", "half")
+check("With Eclipsa Audio: made", wait(lambda: not c._export["busy"] and bool(c._export["path"]), 300) and os.path.isfile(c._export["path"]), c._export.get("log", "")[-300:])
+eclipsa = c._export["path"]
+info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_stream_groups", "-show_streams", "-of", "json", eclipsa], capture_output=True, text=True).stdout or "{}")
+check("…the picture kept, the sound now IAMF, no part file left", eclipsa.endswith(".mp4") and any(x.get("codec_type") == "video" for x in info.get("streams", []))
+      and any(g.get("type", "").startswith("IAMF Audio Element") for g in info.get("stream_groups", [])) and not list(Path(eclipsa).parent.glob(".*.part.*")), info.get("stream_groups"))
+check("…its chapters in a list alongside", os.path.isfile(eclipsa[:-4] + " chapters.txt"))
 c.setProject("chapters", False)
 check("chapters can be left out", not c.chaptersOn)
 

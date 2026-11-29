@@ -53,7 +53,10 @@ WEIGHTS = [("disk", "Preparing the disk", 0.03), ("format", "Making the disk rea
 
 # ---------------------------------------------------------------- what's done at the first start, and from Windows
 FIRST_START = "var/lib/huginn/first-start.json"
-CODEC_PACKAGES = ["ubuntu-restricted-addons", "libavcodec-extra", "gstreamer1.0-libav", "gstreamer1.0-plugins-ugly", "gstreamer1.0-plugins-bad"]
+# (libspa-0.2-modules-extra: Bluetooth AAC, for AirPods and the like; it also carries the ONNX runtime, ~75 MB, so it
+#  comes with Ubuntu's media formats rather than in the image)
+CODEC_PACKAGES = ["ubuntu-restricted-addons", "libavcodec-extra", "gstreamer1.0-libav", "gstreamer1.0-plugins-ugly", "gstreamer1.0-plugins-bad",
+                  "libspa-0.2-modules-extra"]
 SCRIPT_FONTS = ["fonts-noto-cjk", "fonts-noto-core", "fonts-noto-color-emoji"]
 PRINTER_PACKAGES = ["printer-driver-all", "hplip"]
 GAMEDEV_PACKAGES = ["git", "git-lfs", "podman", "build-essential", "clang", "cmake", "ninja-build", "python3-venv"]

@@ -48,7 +48,8 @@ GlassWindow {
     Component.onCompleted: if (!demo && Backend.opened) play(0)
     Connections { target: engine.item
         function onEnded() { if (win.loop) { win.player.position = 0; win.player.play() } else if (win.current + 1 < Backend.items.length) win.play(win.current + 1) }
-        function onLoaded() { if (win.resumeFrom > 0) { win.player.position = win.resumeFrom; win.flash("Carrying on from " + bar.clock(win.resumeFrom)); win.resumeFrom = 0 } } }
+        function onLoaded() { if (win.resumeFrom > 0) { win.player.position = win.resumeFrom; win.flash("Carrying on from " + bar.clock(win.resumeFrom)); win.resumeFrom = 0 } }
+        function onEclipsaStatusChanged() { if (engine.item.eclipsaStatus) win.flash(engine.item.eclipsaStatus) } }
     // Playback: the real engine, or (with sample content) a stand-in that only holds numbers for the preview.
     QtObject { id: stub; property bool playing: true; property real position: 83000; property real duration: 228000; property url source; property real playbackRate: 1; function play() {} function pause() {} }
     QtObject { id: stubAudio; property real volume: 0.7; property bool muted: false }
