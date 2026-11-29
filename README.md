@@ -1,4 +1,29 @@
-# Huginn OS build kit (Phase 1)
+# Huginn OS
+
+An Ubuntu-based Linux OS with its own in-house desktop: a custom Wayland compositor (Rust + Smithay), a QML shell and
+50+ native apps. Secure Boot, btrfs restore points, and in-place moves to each new Ubuntu.
+
+![The desktop, with the start menu open](docs/screenshots/desktop.jpg)
+
+| | |
+|---|---|
+| ![The sign-in screen](docs/screenshots/sign-in.jpg) | ![The installer](docs/screenshots/installer.jpg) |
+| **Sign-in**: each realm has its own living scene | **Installer**: nine short questions, then it puts itself in place |
+| ![The welcome tour](docs/screenshots/welcome-tour.jpg) | ![Software Update](docs/screenshots/software-update.jpg) |
+| **Welcome**: a short tour of the dock, the top bar and windows | **Software Update**: Huginn OS updates itself from this repository |
+| ![The App Store](docs/screenshots/store.jpg) | ![Settings](docs/screenshots/settings.jpg) |
+| **App Store**: Today, Kits and Flathub | **Settings**: light or dark, four realms |
+| ![Mail](docs/screenshots/mail.jpg) | ![Calendar](docs/screenshots/calendar.jpg) |
+| **Mail** | **Calendar** |
+| ![Code](docs/screenshots/code.jpg) | ![Clips](docs/screenshots/clips.jpg) |
+| **Code**: an editor with Git, debugging and tasks | **Clips**: video editing on a multi-track timeline |
+| ![Easel](docs/screenshots/easel.jpg) | ![Tempo](docs/screenshots/tempo.jpg) |
+| **Easel**: painting and design in layers | **Tempo**: music with instruments, loops and a drummer |
+
+The top five are from a real installation in a virtual machine (software drawing, no graphics card); the apps are
+shown with their sample content.
+
+## The build kit (Phase 1)
 
 Reproducible ISO build for Huginn OS on Ubuntu 26.04 LTS ("resolute").
 
