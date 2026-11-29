@@ -8,6 +8,9 @@
     Huginn OS    the desktop, every Huginn app, the look, system files and the compositor, from the branch this system
                  was built from (huginn_osupdate.py). Fetched and checked, then put in place at the next start-up
                  before the sign-in screen, or at once if asked; the version before is kept for "Go Back".
+    Ubuntu       the release under Huginn OS: it moves to the next one in place when Huginn OS has been checked on it
+                 (huginn_release.py). Fetched in the background; it goes in at a restart the person chooses, with a
+                 restore point first.
     Huginn       the browser, from its own repository (vendor/huginn/SOURCE says which). A newer Huginn goes into
                  ~/.local/share/huginn-os/browser, and /usr/bin/huginn starts whichever copy is newer, so it needs
                  no password and the previous copy stays for "Go Back".
@@ -269,6 +272,15 @@ def os_view(demo: bool = False) -> dict:
             "canGoBack": (osu.state_dir(OS_ROOT) / "previous/undo.json").is_file(), "problem": str(st.get("problem") or ""),
             "applied": {"date": applied.get("date", ""), "kept": list(applied.get("kept") or [])[:8], "compositor": applied.get("compositor", ""), "undone": bool(applied.get("undone"))} if applied else {},
             "live": osu.is_live(OS_ROOT)}
+
+
+def ubuntu_view(demo: bool = False) -> dict:
+    """What Software Update shows about the Ubuntu under Huginn OS (huginn_release.view, readable without root)."""
+    try:
+        import huginn_release as rel
+        return rel.view(OS_ROOT, demo)
+    except Exception:                                              # noqa: BLE001 (never stops the page)
+        return {"known": False}
 
 
 def needs_restart(items: list) -> bool:
@@ -665,6 +677,33 @@ class Updates(QObject):
             else:
                 self._emit("said", (bad + (" (the password wasn't given)." if code in (126, 127) else f": {last['text'][:200]}" if last["text"] else "."), True))
         threading.Thread(target=work, daemon=True).start()
+
+    # ---- the Ubuntu under Huginn OS moving to its next release (huginn_release.py, as root through pkexec)
+    ubuntu = Property("QVariantMap", lambda self: ubuntu_view(self._demo), notify=changed)
+
+    @Slot(str)
+    def ubuntuTrack(self, how: str) -> None:
+        """every | lts | stay: how far this computer follows Ubuntu (for everyone on it, so it asks)."""
+        if self._demo or how not in ("every", "lts", "stay"):
+            return
+
+        def work():
+            RUN(["pkexec", OS_HELPER, f"ubuntu-{how}"], None, 130)
+            self._emit("phase", "idle")
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot()
+    def ubuntuGetReady(self) -> None:
+        """Fetch and check the next release now instead of waiting for the timer."""
+        self._os_do("ubuntu-stage", "The next Ubuntu is ready: it goes in when you choose.", "The next Ubuntu couldn't be made ready")
+
+    @Slot()
+    def ubuntuMoveAtRestart(self) -> None:
+        self._os_do("ubuntu-move-at-restart", "It goes in when the computer restarts.", "The move couldn't be set for the restart")
+
+    @Slot()
+    def ubuntuCancel(self) -> None:
+        self._os_do("ubuntu-cancel", "The computer stays on this Ubuntu for now. The next one stays ready.", "The move couldn't be taken off the restart")
 
     @Slot(bool)
     def osSetAuto(self, on: bool) -> None:

@@ -522,8 +522,10 @@ stage_customise() {
     in_chroot python3 -c "import PySide6.QtWebEngineWidgets, cryptography" \
         || die "Huginn's browser engine (Qt WebEngine) is not importable in the image"
 
-    # Identity.
+    # Identity. /etc/os-release is a file of its own: through Ubuntu's link it would be /usr/lib/os-release, which
+    # base-files replaces with Ubuntu's own at its next update (and at every move to a new Ubuntu).
     echo "$LIVE_HOSTNAME" > "$CHROOT/etc/hostname"
+    rm -f "$CHROOT/etc/os-release"
     cat > "$CHROOT/etc/os-release" <<REL
 NAME="$DISTRO_NAME"
 PRETTY_NAME="$DISTRO_NAME $DISTRO_VERSION"

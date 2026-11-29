@@ -421,22 +421,31 @@ def qt_version(root) -> str:
 
 
 def qt_ready(kit: Path, root) -> tuple:
-    """({path on the system: bytes} of the ready-built Qt look in a tree, or {}; why not). It must be for exactly
-    the tree's qt/ sources and for this system's Qt (the same major and minor version: the platform theme uses Qt's
-    own inner interfaces), and be the bytes its note says."""
+    """({path on the system: bytes} of the ready-built Qt look in a tree for this system's Qt, or {}; why not)."""
+    return qt_parts_for(kit, qt_version(root))
+
+
+def qt_parts_for(kit: Path, have: str) -> tuple:
+    """({path on the system: bytes}, why not): the ready-built Qt look in a tree for Qt `have` ("6.11.2"). The tree
+    carries one for the Qt its image is built with (prebuilt/) and may carry others, one folder each
+    (prebuilt/qt-6.11/: for systems that moved to a newer Ubuntu, huginn_release.py). It must be for exactly the tree's
+    qt/ sources and for that Qt's major and minor version (the platform theme uses Qt's own inner interfaces), and be
+    the bytes its note says."""
     kit = Path(kit)
-    note = read_pairs(kit / "prebuilt/huginn-qt.for")
-    if not note:
+    folders = [kit / "prebuilt"] + sorted((kit / "prebuilt").glob("qt-*"))
+    notes = [(d, read_pairs(d / "huginn-qt.for")) for d in folders if (d / "huginn-qt.for").is_file()]
+    if not notes:
         return {}, "this update carries no ready-built Qt look"
+    mine = [(d, n) for d, n in notes if have and have.split(".")[:2] == n.get("qt", "").split(".")[:2]]
+    if not mine:
+        return {}, f"the ready-built Qt look is for Qt {' and '.join(n.get('qt', '?') for _d, n in notes)}, and this system has {have or 'no Qt'}"
+    where, note = mine[0]
     if note.get("sources") != tree_hash(kit / "qt"):
         return {}, "the Qt look's sources changed after its ready-built copy was made"
-    have = qt_version(root)
-    if not have or have.split(".")[:2] != note.get("qt", "").split(".")[:2]:
-        return {}, f"the ready-built Qt look is for Qt {note.get('qt', '?')}, and this system has {have or 'no Qt'}"
     out = {}
     for part, (built, rel) in QT_PARTS.items():
         try:
-            data = lzma.decompress((kit / f"prebuilt/huginn-qt-{part}.xz").read_bytes())
+            data = lzma.decompress((where / f"huginn-qt-{part}.xz").read_bytes())
         except (lzma.LZMAError, OSError, EOFError):
             return {}, "the ready-built Qt look couldn't be unpacked"
         program = built.endswith(".so")
@@ -798,11 +807,17 @@ def make_prebuilt(kit, binary) -> dict:
     return note
 
 
-def make_prebuilt_qt(kit, built, qt: str) -> dict:
+def make_prebuilt_qt(kit, built, qt: str, extra: bool = False) -> dict:
     """The same for Huginn's Qt parts (qt/): the platform theme, the style and the shell's layer-shell module, from the
     folder cmake built them into, noted as being for exactly the tree's qt/ sources and for the Qt they were built
-    with (systems with another major or minor Qt version keep theirs)."""
+    with (systems with another major or minor Qt version keep theirs). `extra`: for another Ubuntu release's Qt than
+    the image's, in a folder of its own (prebuilt/qt-6.11/), which systems moving to that release need."""
     kit, built, out = Path(kit), Path(built), Path(kit) / "prebuilt"
+    if extra:
+        found = re.fullmatch(r"(\d+)\.(\d+)\.\d+", qt or "")
+        if not found:
+            raise Problem("That isn't a Qt version (6.11.2, say).")
+        out = out / f"qt-{found.group(1)}.{found.group(2)}"
     if not re.fullmatch(r"\d+\.\d+\.\d+", qt or ""):
         raise Problem("That isn't a Qt version (6.10.2, say).")
     parts = {}
@@ -864,6 +879,12 @@ def main(argv: list) -> int:
         if what == "prebuilt-qt" and len(argv) >= 4:               # prebuilt-qt <tree> <folder qt/ was built in> <Qt version>
             print(json.dumps(make_prebuilt_qt(argv[1], argv[2], argv[3])))
             return 0
+        if what == "prebuilt-qt-extra" and len(argv) >= 4:         # the same, built on a newer Ubuntu (huginn_release.py)
+            print(json.dumps(make_prebuilt_qt(argv[1], argv[2], argv[3], extra=True)))
+            return 0
+        if what.startswith("ubuntu-") or what == "move-at-start":  # moving to the next Ubuntu release
+            import huginn_release
+            return huginn_release.main(argv)
         if what == "prebuilt-gtk" and len(argv) >= 3:              # prebuilt-gtk <tree> <built libhuginn-menus.so>
             print(json.dumps(make_prebuilt_gtk(argv[1], argv[2])))
             return 0
@@ -885,6 +906,15 @@ def main(argv: list) -> int:
                 print(f"Ready: Huginn OS {staged['date']} ({staged['sha'][:7]}) goes in at the next start-up.")
             else:
                 print("Huginn OS is up to date.")
+            if what == "auto":                                     # and a new Ubuntu, fetched but never put in by itself
+                import huginn_release
+                try:
+                    said = huginn_release.auto(root)
+                    if said:
+                        print(said)
+                except huginn_release.Problem as why:              # (its Problem: this file may be running as __main__, apart from the module it imports)
+                    huginn_release.save(root, problem=str(why), checked=int(time.time()))
+                    print(f"The next Ubuntu: {why}", file=sys.stderr)
             return 0
         if what in ("apply", "apply-at-start"):
             if what == "apply-at-start" and not (state_dir(root) / "ready").is_file():
@@ -909,11 +939,10 @@ def main(argv: list) -> int:
             print(f"Huginn OS went back to {done['date'] or 'the version before'} ({done['commit'][:7] or 'as installed'}).")
             return 0
         if what in ("auto-on", "auto-off"):
-            conf = root / "etc/huginn/os-update.conf"
-            conf.parent.mkdir(parents=True, exist_ok=True)
-            conf.write_text(f"auto: {'yes' if what == 'auto-on' else 'no'}\n", encoding="utf-8")
+            import huginn_release
+            huginn_release.set_conf(root, "auto", "yes" if what == "auto-on" else "no")
             return 0
-        print("huginn-os-update: look | state | stage | apply | back | auto | auto-on | auto-off", file=sys.stderr)
+        print("huginn-os-update: look | state | stage | apply | back | auto | auto-on | auto-off | ubuntu-… (huginn_release.py)", file=sys.stderr)
         return 64
     except Problem as why:
         try:

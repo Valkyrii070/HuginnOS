@@ -184,6 +184,63 @@ the system's own files (helpers, services, rules, the sign-in and start-up scree
 Building an image: commit first, then `HUGINN_COMMIT=<that commit> scripts/build.sh …`, so the system knows which
 commit it is. Ubuntu's own packages, Flatpak apps and firmware update as before (Software Update's other parts).
 
+## Huginn OS moves with Ubuntu
+
+The Ubuntu under Huginn OS moves to each new release in place (26.04 → 26.10 → 27.04 …): your files, apps,
+settings and Huginn OS itself stay, with no new installation (`apps/huginn_release.py`; Settings › Software Update ›
+Ubuntu). Pop!_OS and Linux Mint have their own upgraders for the same reason: Ubuntu's own (do-release-upgrade)
+expects an Ubuntu desktop, its packages and its identity.
+
+- **Which releases.** `/usr/share/huginn-os/ubuntu-releases` lists the Ubuntu releases this Huginn OS is made and
+  checked for, oldest first. It comes with Huginn OS's own updates, so a release is offered only once Huginn OS has
+  been checked on it, and every computer hears at once. How far a computer follows is its own choice: **each
+  release** (every six months: the newest drivers, Mesa and kernel; the default, for studios that need them), **long-term
+  only** (every two years, straight from one LTS to the next, as Ubuntu does) or **stay**. Releases go one at a time,
+  in order: Ubuntu supports no skipping. One past its nine months is fetched from old-releases on the way through.
+- **Getting ready** (the timer, a few minutes after start-up and every six hours, or Get It Ready): the new
+  release's package lists and every package are fetched into a folder of their own beside the system
+  (`/var/lib/huginn-os-update/release`; apt pointed at its own sources, lists and cache), so the running system and
+  its apt see nothing of it. apt works out the whole move first, and the move is checked: nothing Huginn OS lists, nor the
+  kernel, shim, GRUB, btrfs or cryptsetup, is taken away. Every package Huginn OS lists is in the new release. Every
+  library the compositor asks for (read from the program itself) still comes from a package the new release has.
+  Huginn's Qt parts are built for the new release's Qt. And there's room for the packages and for every file the move
+  writes: the restore point taken first keeps the old files, so replacing one frees nothing.
+  Packages a plain full upgrade keeps back (26.10's dbus, which newly needs dbus-broker) are named, so the move is
+  whole. Other software sources (a PPA, Steam's) are left out: their packages are for the old release. Not on a
+  metered connection, and never put in on its own.
+- **The move** happens when someone chooses Move When I Restart, using systemd's offline updates. `/system-update`
+  points at the folder, so the next start runs `huginn-os-move.service` in `system-update.target`, before anything
+  else, with the start-up picture showing how far along it is. A waiting PackageKit offline update gives way, since
+  the move brings everything up to date anyway. Another kind of offline update is never clobbered. A laptop on a
+  battery under 40% isn't moved. In order:
+  1. A restore point, "Before Ubuntu 26.10", kept until you remove it. Without one there's no move.
+  2. The other software sources are turned off, the way apt knows: `Enabled: no`, or commented with why.
+  3. The sources switch to the new release, with the lists fetched with them.
+  4. apt's full upgrade, from what was fetched. If anything is missing and can't be fetched, nothing has changed yet: the sources and lists are put back and the restore point let go.
+  5. Huginn OS's own files are put in place again from the newest tree. The packages may have replaced some, and the tree carries Huginn's Qt parts for the new Qt.
+  6. Its identity is written for the new release.
+  7. A restart.
+- **When it goes wrong part-way,** apt gets one go at mending it (`dpkg --configure -a`, `apt-get -f install`, the
+  upgrade again). If that fails too, the restore point becomes the system again and the computer restarts as it was;
+  the half-moved one is kept aside until Software Update tidies it. Software Update says what happened and why.
+  Afterwards, "Before Ubuntu 26.10" is among the restore points, here and in the start-up menu.
+- **Qt parts per release.** Huginn's platform theme uses Qt's inner interfaces, so it's built for each Qt's minor
+  version. A tree carries the image's own in `prebuilt/` and others in folders of their own
+  (`prebuilt/qt-6.11/`; `huginn_osupdate.py prebuilt-qt-extra <tree> <built folder> <Qt version>`). Software Update
+  picks the one for the system's Qt.
+- **Identity.** `/etc/os-release` is now a file of its own. Through Ubuntu's link it was `/usr/lib/os-release`, which
+  base-files replaces with Ubuntu's at its next update (a point release would have renamed Huginn OS "Ubuntu").
+
+Ubuntu 26.10 ("Stonking Stingray", out since 15 October) was checked against the real archive. These figures are from a copy of the built image, with `scripts/tests/ubuntu_move_check.py`:
+- 972 packages upgraded, 59 new, and 11 old libraries taken away. Qt goes 6.10 → 6.11, the kernel 7.0 → 7.3, Mesa 26.0 → 26.2, systemd 259 → 261, and Python 3.14.3 → 3.14.7.
+- 2.1 GB is fetched, and 5.4 GB of files are written.
+- All 219 packages Huginn OS lists are there, and nothing it needs is taken away. The compositor's libraries all keep their names.
+- The checks pass and everything was fetched (1,031 packages, about 6 minutes), leaving the system's own sources and lists as they were.
+
+Huginn's Qt parts were built against 26.10's Qt 6.11.2 (in a small 26.10 system made for it, as the image build does it) and are in `prebuilt/qt-6.11/`. They load in Qt 6.11, and `qt_look_test.py` passes all 43 of its checks with them. Huginn's apps open under 26.10's PySide6 6.11: Settings, Files, Notes, Calendar, Mail, Code, Writer, Photos, Archives and the App Store, and `code_glass_ui.py` passes 34 of 34. The made-up system's tests are `scripts/tests/ubuntu_move_test.py` (79) and the card's is `ubuntu_move_ui.py` (10).
+
+Not done yet: the move itself, made on that copy of the image. It needs 6 GB of disk, more than this build machine has free. Until it's done, `ubuntu-releases` lists 26.04 alone, so no computer is offered 26.10. Once the copy has moved, everything in it checks out, and Huginn's apps pass their tests there, 26.10 is added and every Huginn OS on 26.04 that follows each release is offered it. Also not checked: a real computer's restart into `system-update.target`, and going back from a real btrfs restore point mid-move. Each piece of that is the restore points' and systemd's own, already used elsewhere.
+
 ## Known limits of Phase 1
 
 - Scripts are syntax-checked and the package lists are verified against the 26.04 archive,

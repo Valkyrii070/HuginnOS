@@ -75,6 +75,39 @@ Column {
         SetRow { visible: !!osCard.os.problem; title: "The last try didn't work"; sub: osCard.os.problem || "" }
         SetRow { objectName: "osBack"; visible: !!osCard.os.canGoBack; title: "Go back to the version before"; sub: "If the newest one gives you trouble. It isn't taken again by itself."
             Btn { text: "Go Back"; enabled: !pg.working; onClicked: win.confirm("Go back to the Huginn OS before this one?", "The desktop, the apps and the system's own files go back to how they were before the last update. Your files and settings aren't touched.", "Go Back", function () { Updates.osGoBack() }) } } }
+    // The Ubuntu under Huginn OS: it moves to the next release in place (huginn_release.py), once Huginn OS has been
+    // checked on it. Fetched in the background; it goes in at a restart the person chooses, a restore point first.
+    SetCard { id: ubCard; objectName: "ubuntuCard"; visible: pg.have && !!ub.known; title: "Ubuntu"
+        readonly property var ub: pg.have ? Updates.ubuntu : ({})
+        readonly property var now: ub.now || ({})
+        readonly property var nxt: ub.next || null
+        readonly property var staged: ub.staged || null
+        readonly property var last: ub.last || ({})
+        function gb(n) { return n > 0 ? (n / 1e9).toFixed(1) + " GB" : "" }
+        function rel(r) { return r ? "Ubuntu " + (r.version || r.name) + (r.lts ? " LTS" : "") : "" }
+        note: "Huginn OS runs on Ubuntu and moves to each new release in place: your files, apps and settings stay. A release is offered once Huginn OS has been checked on it. It is fetched in the background and goes in when you choose, at a restart, with a restore point first so you can go back."
+        SetRow { title: "This computer"; sub: ubCard.now.lts ? "A long-term release" : ubCard.now.version ? "Each release is looked after for nine months" : ""
+            Label { text: ubCard.rel(ubCard.now) || (ubCard.now.name || ""); secondary: true } }
+        SetRow { objectName: "ubuntuTrack"; title: "Follow"
+            sub: ubCard.ub.track === "lts" ? "Every two years, to the next long-term release" : ubCard.ub.track === "stay" ? "Stays on this release. It is looked after until its support ends" : "Every six months: the newest drivers, graphics and kernel"
+            SetChoice { each: 104; options: [["every", "Each release"], ["lts", "Long-term"], ["stay", "Stay"]]; value: ubCard.ub.track || "every"
+                onPicked: function (v) { if (v !== ubCard.ub.track) Updates.ubuntuTrack(v) } } }
+        SetRow { objectName: "ubuntuOffer"; visible: !!ubCard.nxt && !ubCard.staged; title: ubCard.rel(ubCard.nxt) + " is available"
+            sub: "Huginn OS has been checked on it. It's fetched by itself when automatic updates are on, or now."
+            Btn { text: "Get It Ready"; enabled: !pg.working; onClicked: Updates.ubuntuGetReady() } }
+        SetRow { objectName: "ubuntuReady"; visible: !!ubCard.staged && !ubCard.ub.set; title: "Ready: " + ubCard.rel(ubCard.staged)
+            sub: ubCard.staged ? (ubCard.staged.upgrade || 0) + " packages updated, " + (ubCard.staged.new || 0) + " new, fetched (" + ubCard.gb(ubCard.staged.download) + "). Goes in at a restart, in about half an hour, with a restore point first." : ""
+            Btn { primary: true; text: "Move When I Restart"; enabled: !pg.working
+                onClicked: win.confirm("Move to " + ubCard.rel(ubCard.staged) + " at the next restart?", "It takes about half an hour, before the desktop starts: keep the computer plugged in. A restore point is made first. If the move doesn't work, the computer goes back to how it is now by itself." + (ubCard.staged && ubCard.staged.others && ubCard.staged.others.length ? " Other software sources (" + ubCard.staged.others.map(function (o) { return o.split("/").pop() }).join(", ") + ") are turned off for the move: turn them on again once they have a version for it." : ""), "Move When I Restart", function () { Updates.ubuntuMoveAtRestart() }) } }
+        SetRow { objectName: "ubuntuSet"; visible: !!ubCard.staged && !!ubCard.ub.set; title: ubCard.rel(ubCard.staged) + " goes in at the next restart"; sub: "About half an hour, before the desktop starts. Keep the computer plugged in."; glyph: "refresh"; tile: "#C46A00"
+            Row { spacing: 8
+                Btn { text: "Not Now"; enabled: !pg.working; onClicked: Updates.ubuntuCancel() }
+                Btn { primary: true; text: "Restart"; onClicked: win.confirm("Restart and move to " + ubCard.rel(ubCard.staged) + "?", "Save your work first: open apps close. The move takes about half an hour.", "Restart", function () { Updates.restartNow() }) } } }
+        SetRow { visible: !!ubCard.last.moved; title: "Moved to Ubuntu " + (ubCard.last.version || ""); glyph: "check"; tile: "#0A8071"
+            sub: "From Ubuntu " + (ubCard.last.from || "") + ". The restore point “Before Ubuntu " + (ubCard.last.version || "") + "” takes it back if you need to." + (ubCard.last.others && ubCard.last.others.length ? " Turned off for the move: " + ubCard.last.others.map(function (o) { return o.split("/").pop() }).join(", ") + "." : "") }
+        SetRow { visible: ubCard.last.moved === false; title: "The move to Ubuntu " + (ubCard.last.version || "") + " didn't work"; glyph: "warning"; tile: "#8A3B3B"
+            sub: (ubCard.last.back ? "The computer went back to how it was before by itself. " : "") + (ubCard.last.why || "") }
+        SetRow { visible: !!ubCard.ub.problem; title: "The last try didn't work"; sub: ubCard.ub.problem || "" } }
     SetCard { visible: pg.have; title: "Huginn"
         SetRow { title: "Version"; sub: pg.have ? (Updates.huginn.yours ? "Updated by Software Update" : "The version that came with the system") : ""
             Label { text: pg.have ? Updates.huginn.date + " · " + Updates.huginn.commit : ""; secondary: true; font.family: Theme.t.fontMono } }

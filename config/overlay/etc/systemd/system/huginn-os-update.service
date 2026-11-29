@@ -1,5 +1,5 @@
 [Unit]
-Description=Look for a newer Huginn OS and get it ready
+Description=Look for a newer Huginn OS (and the next Ubuntu) and get it ready
 Documentation=file:///usr/share/huginn-apps/huginn_osupdate.py
 After=network-online.target
 Wants=network-online.target
@@ -11,4 +11,4 @@ Type=oneshot
 ExecStart=-/usr/libexec/huginn-os-update auto
 Nice=10
 IOSchedulingClass=idle
-TimeoutStartSec=2h
+TimeoutStartSec=6h
