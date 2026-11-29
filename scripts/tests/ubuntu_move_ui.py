@@ -120,6 +120,7 @@ def checks(engine):
     words = " · ".join(texts(card))
     check("long-term only, nothing fetched yet: the next long-term release offered, to get ready now", shown(find(card, "ubuntuOffer")) and "Ubuntu 28.04 LTS is available" in words
           and "Get It Ready" in words and "Every two years" in words, words[:300])
+    shot(root, "ubuntu-offer.png")
     hu.ubuntu_view = lambda demo=False: view(staged=None, next=None, now={"name": "stonking", "version": "26.10", "lts": False},
                                              last={"moved": True, "version": "26.10", "from": "26.04", "others": ["etc/apt/sources.list.d/steam.list"]})
     UPD.changed.emit()
@@ -133,6 +134,7 @@ def checks(engine):
     settle(300)
     words = " · ".join(texts(card))
     check("a move that went back by itself: said, with why", "The move to Ubuntu 26.10 didn't work" in words and "went back to how it was before by itself" in words and "dpkg: error" in words, words[:300])
+    shot(root, "ubuntu-back.png")
     check("no QML complaints", not said, said[:5])
     QGuiApplication.instance().quit()
 
