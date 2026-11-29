@@ -9,7 +9,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=/usr/libexec/huginn-first-start
+# the computer stays awake while it works (idle sleep stopped it midway through installing, seen in a VM);
+# systemd-inhibit hands back its exit status, so 75 (offline) still means "again later"
+ExecStart=/usr/bin/systemd-inhibit --what=sleep --mode=block --who="Huginn OS" --why="Adding what was chosen while installing" /usr/libexec/huginn-first-start
 Restart=on-failure
 RestartSec=10min
 Nice=10

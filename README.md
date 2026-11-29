@@ -2171,10 +2171,18 @@ Fixed along the way:
 - **"Show …" in an app's menu on the dock started a second copy** when the app was running (a second installer
   beside the one installing); it now brings the window forward, minimised or not. The dock's window list cuts a long
   name short instead of running it under New window.
+- **The computer went to sleep halfway through installing** what was chosen in the installer (15 minutes without
+  use, the default on mains power). The first-start job and the update service now hold the computer awake while
+  they work, and the session doesn't lock and try to sleep while the system holds it.
 - The ready-built compositor in `prebuilt/` was for older sources, so updates couldn't bring it; phones over USB
   needed `mtp-probe` (`libmtp-runtime`).
 
-Not covered by a VM: a real graphics card, Wi‑Fi, Bluetooth, a TPM, sound out of speakers, a camera. Six apps that
+A second install from the fixed ISO confirmed the fixes: the pointer and keyboard work straight after signing in,
+Keep Trying hides the installer and the dock brings it back full screen, the media formats waited for the archive
+and then went in, and none of the installation drive's pieces are on the installed system.
+
+Not covered by a VM: a real graphics card, Wi‑Fi, Bluetooth, a TPM, sound out of speakers, a camera, and waking
+from sleep (QEMU's emulated firmware doesn't come back from it). Six apps that
 use NumPy (Clips, Easel, Machines, Photos, Scan, Tempo) stopped at once on the VM's made-up processor (OpenBLAS took
 it for an old AMD chip and used instructions it doesn't have); told the processor's kind
 (`OPENBLAS_CORETYPE=Nehalem`), as a real one tells it, they open and work.

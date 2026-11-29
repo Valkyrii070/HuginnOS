@@ -148,6 +148,10 @@ check("the status keeps only the latest notes", len(fs.read_status()["notes"]) <
 fs.online = real_online
 check("the first-start service: after the network, again and again while offline", "After=network-online.target" in (KIT / "config/overlay/etc/systemd/system/huginn-first-start.service").read_text()
       and "RestartSec=10min" in (KIT / "config/overlay/etc/systemd/system/huginn-first-start.service").read_text() and os.access(KIT / "config/overlay/usr/libexec/huginn-first-start", os.X_OK))
+unit = (KIT / "config/overlay/etc/systemd/system/huginn-first-start.service").read_text()
+check("…and keeps the computer awake while it works (idle sleep stopped it midway in a VM)",
+      any(l.startswith("ExecStart=/usr/bin/systemd-inhibit --what=sleep --mode=block") and l.endswith(" /usr/libexec/huginn-first-start") for l in unit.splitlines()))
+check("…as does the update service", "systemd-inhibit --what=sleep --mode=block" in (KIT / "config/overlay/etc/systemd/system/huginn-os-update.service").read_text())
 
 # ================================================================================ the window
 from PySide6.QtCore import QTimer, QEventLoop, QObject, qInstallMessageHandler

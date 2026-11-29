@@ -1069,7 +1069,8 @@ class Session(QObject):
         got = self.yb and self.yb.call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", None,
                                        "(a(ssssuu))", timeout=1000)
         for w, _who, _why, mode, uid, _pid in (got[0] if got else []):
-            if mode == "block" and uid == os.getuid() and ("idle" in w.split(":") or (what == "sleep" and "sleep" in w.split(":"))):
+            # this person's apps, or the system's own work (root: Huginn OS installing what was chosen, an update)
+            if mode == "block" and uid in (os.getuid(), 0) and ("idle" in w.split(":") or (what == "sleep" and "sleep" in w.split(":"))):
                 return True
         return False
 
