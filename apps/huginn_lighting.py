@@ -532,6 +532,8 @@ class Engine:
             self.sound.stop()
         with self.lock:
             for node, dev in list(self.mgr.devices.items()):
+                if dev.model.kind == "headset":                          # (its lights are a colour of its own, for now)
+                    continue
                 frame = self.frame_for(dev, scope, t)
                 w = self.writers.get(node)
                 if frame is None:

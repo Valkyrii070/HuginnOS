@@ -2287,8 +2287,7 @@ wireless mouse takes about 60 ms a report). When a mode ends, each device gets i
   will be off by default for games with anti-cheat.
 - Lighting from the screen's edges (the compositor has to share them).
 - Key remapping and macros through the compositor.
-- The Corsair Virtuoso Max: it's recognised, but its commands have to be recorded first. A guide for recording
-  them with Wireshark and USBPcap on Windows was written for that.
+- The Corsair Virtuoso Max: done the same day, below.
 
 **Tests:** `devices_test.py` (75 checks), without a device:
 
@@ -2302,6 +2301,59 @@ wireless mouse takes about 60 ms a report). When a mode ends, each device gets i
 - the udev rule, and the app in demo mode.
 
 **Not tried with the real devices yet.**
+
+### Corsair Virtuoso Max Wireless (2026-11-29, later)
+
+`apps/huginn_corsair.py`, new. Its commands come from three recordings of iCUE on Windows (USBPcap and Wireshark):
+iCUE idle, then each setting changed and put back, then noise cancelling, brightness and mic boost again. The
+receiver (1b1c:2a02) takes 64-byte reports on its control interface (USB interface 4, endpoints 02 and 83), for
+itself (`08`) or the headset (`09`), and answers each one; the headset also sends news of its own:
+
+| What | Report | Notes |
+|---|---|---|
+| Set a property | `02 09 01 <prop> 00 <value, 4 bytes LE>` | answer `01 01 01 00` |
+| Read one | `02 09 02 <prop> 00` | answer `01 01 02 00 <value LE>` (the answer doesn't name the property) |
+| Still here | `02 08 12`, `02 09 12` | iCUE, every 24 s |
+| Lights | `02 09 06 00 <len LE32> 12 00 <R G B ×6>` | to handle 0 |
+| A button | `03 01 02 <bits>` | 01: the mute button; iCUE then mutes the mic itself (UAC SET_CUR on feature unit 6) |
+| A change | `03 01 01 <prop> 00 <value>` | the cable (48), charging (10) |
+
+Properties: brightness `02` (0–1000), sleep on `0d`, sleep after `0e` (ms), battery `0f` (tenths of a percent),
+battery state `10` (1 charging, 2 on battery), sidetone `47` (0–1000), cable `48`, noise cancelling `d1` (0 off,
+1 on), voice prompts `d4` (0 off, 2 on).
+
+Not in the recordings, so read from the pattern and the Commander Core's protocol (liquidctl's notes): who has the
+lights, `03` (1 the headset, 2 the computer), opening the lights' handle (`0d 00 01`) and closing it (`05 01 00`),
+and Transparency as `d1` = 2. iCUE had done the first two before the recordings began. Mic volume is ordinary USB
+audio (PipeWire has it). Mic boost and "LED off while the mic is on" send nothing: iCUE does them on the computer.
+
+**What Huginn does with it:**
+
+- Sets only what the person changes in Devices. The headset's own settings stay until then.
+- Its lights stay its own until a colour is picked. Then Huginn takes them (`03` = 2), and because the headset then
+  leaves its mute button to the computer (as with iCUE), the service mutes and unmutes its microphone in PipeWire
+  (`wpctl set-mute … toggle` on the headset's own source). Every 20 s it sends "still here" and checks the headset
+  hasn't gone back to its own lights (turned off and on); if it has, its colour goes back in. "Its own" and the
+  service stopping (logging out) give the lights and the button back.
+- Battery in the top bar and the Control Centre, as for the mouse and keyboard.
+- Only the reports `report()` allows can be sent: the properties above, the lights' handle, and "still here".
+  Nothing that pairs, updates firmware or writes the headset's stored lighting.
+- Access: `70-huginn-corsair.rules` gives the person at the computer interface 4 only. Interface 3 (the volume
+  wheels) and the sound stay with the system. Whether hidraw wants a report number in front is read from the
+  report descriptor.
+
+**The app:** a headset page with its battery; noise cancelling (Off, On, Transparency), sidetone, voice prompts;
+lighting (its own, a colour, or off) and brightness; sleep after (never, 5, 10, 30 or 60 minutes).
+
+**Tests:** `corsair_test.py` (46 checks): every report byte for byte against the recordings; the refused ones; a
+pretend headset for settings, lights, sleeping, refusals, the mute button and news; the link over a real socket
+(an answer found among news and a stale answer, numbered and unnumbered, unplugged); finding the receiver in a
+made-up `/sys`; the manager and the service (the colour put back after a power cycle, the mute button only while
+Huginn has the lights, the lights given back on logout); PipeWire's source picked from `pw-dump`; the udev rule;
+the app in demo mode. `devices_test.py` still passes (75).
+
+**Not tried with the headset yet**, and three numbers are readings, not recordings (above). If the lights don't
+change, the rest still works: each setting is sent on its own.
 
 ## Tested in a VM, start to finish (2026-11-29)
 

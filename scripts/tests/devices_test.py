@@ -164,7 +164,7 @@ check("the ioctl numbers: _IOC(read|write, 'H', 6 and 7, 91)", rz.HIDIOCSFEATURE
 cfgp = home / "config" / "huginn" / "devices.json"
 mgr = hd.demo_manager(cfgp)
 added, gone = mgr.scan()
-check("three pretend devices", len(added) == 3 and not gone)
+check("four pretend devices (with the headset)", len(added) == 4 and not gone)
 for n in added:
     mgr.apply(n)
 viper = mgr.devices["fake-viper"]
@@ -179,7 +179,7 @@ mgr.change("viper-ultimate", "light", {"effect": "static", "colours": ["#E5484D"
 check("…lighting on one device only", viper.link.state["effect"]["colours"] == ["#E5484D"] and mgr.devices["fake-dsv2"].link.state["effect"]["name"] == "wave")
 mgr.change("viper-ultimate", "light", {"effect": "static", "colours": ["#4C8BF5"]}, shared=True)
 check("Same lighting on every device: all three steady blue", all(d.link.state["effect"] == {"name": "static", "colours": ["#4C8BF5"], "speed": 0, "direction": 0}
-                                                                   for d in mgr.devices.values()), [d.link.state["effect"] for d in mgr.devices.values()])
+                                                                   for d in mgr.devices.values() if d.model.kind != "headset"), [getattr(d.link, "state", {}).get("effect") for d in mgr.devices.values()])
 mgr.change("deathstalker-v2-pro", "light", {"effect": "wave"})
 check("…and a keyboard-only effect becomes the nearest on the mouse (colour cycle)", viper.link.state["effect"]["name"] == "spectrum"
       and mgr.devices["fake-dsv2"].link.state["effect"]["name"] == "wave")
@@ -196,9 +196,9 @@ st_mgr.devices["fake-viper"].link.state["battery"] = 20               # 8%
 hd.RUNTIME = home / "run" / "huginn" / "devices.json"
 hd.service(st_mgr, once=True, warn=lambda t, b: warned.append(t))
 st = json.loads(hd.RUNTIME.read_text())
-check("batteries for the top bar: the mouse and the keyboard (the dock has none), with each one's warning level",
+check("batteries for the top bar: the mouse, the keyboard and the headset (the dock has none), with each one's warning level",
       sorted((d["name"], d["battery"], d["charging"], d["low"]) for d in st["devices"] if d["battery"] >= 0)
-      == [("Razer DeathStalker V2 Pro", 81, True, 15), ("Razer Viper Ultimate", 8, False, 15)], st)
+      == [("Corsair Virtuoso Max Wireless", 72, False, 15), ("Razer DeathStalker V2 Pro", 81, True, 15), ("Razer Viper Ultimate", 8, False, 15)], st)
 check("one warning for the low mouse, none for the charging keyboard", warned == ["Razer Viper Ultimate is low"], warned)
 
 # ================================================================================ game lighting

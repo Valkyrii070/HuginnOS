@@ -1,8 +1,9 @@
 import QtQuick
 
-// Devices: your gaming mouse, keyboard and dock, set the way you like (huginn_devices.py, huginn_razer.py). The rail
-// lists what's plugged in; the page draws the device in its own lighting and keeps its battery, sensitivity,
-// lighting and sleep. Changes go in at once, and the background service puts them back whenever it reconnects.
+// Devices: your gaming mouse, keyboard, dock and headset, set the way you like (huginn_devices.py, huginn_razer.py,
+// huginn_corsair.py). The rail lists what's plugged in; the page draws the device in its own lighting and keeps its
+// battery, sensitivity, lighting and sleep (a headset: noise cancelling, sidetone, voice prompts, lights and sleep).
+// Changes go in at once, and the background service puts them back whenever it reconnects.
 GlassWindow {
     id: win
     title: "Devices"; heading: cur.name || ""; glow: "top"; sidebarWidth: 240; padTop: 60; padBottom: 16
@@ -29,12 +30,14 @@ GlassWindow {
                 trailing: modelData.state.asleep ? "asleep" : (modelData.state.battery !== undefined && modelData.state.battery >= 0 ? modelData.state.battery + "%" : "")
                 selected: Backend.selected === modelData.family; onClicked: Backend.select(modelData.family) } },
         Label { visible: Backend.devices.length === 0; leftPadding: 10; width: parent.width - 10; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-            text: "Razer mice, keyboards and docks show up here when they're plugged in, or their receiver is." },
+            text: "Razer mice, keyboards and docks, and Corsair headsets, show up here when they're plugged in, or their receiver is." },
         SideTitle { text: "LIGHTING" },
         SideItem { objectName: "gameLighting"; icon: "sparkle"; text: "Game Lighting"; selected: Backend.selected === "lighting"; onClicked: Backend.select("lighting") },
         SideTitle { visible: Backend.headsets.length > 0; text: "HEADSETS" },
         Repeater { model: Backend.headsets
-            SideItem { required property var modelData; icon: "headphones"; text: modelData.name; selected: Backend.selected === "headset"; onClicked: Backend.select("headset") } }
+            SideItem { required property var modelData; objectName: "headset_" + modelData.family; icon: "headphones"; text: modelData.name
+                trailing: (modelData.state || {}).asleep ? "off" : ((modelData.state || {}).battery !== undefined && modelData.state.battery >= 0 ? modelData.state.battery + "%" : "")
+                selected: Backend.selected === "headset"; onClicked: Backend.select("headset") } }
     ]
     toolbar: [ Seg { icon: "refresh"; tip: "Look again"; onClicked: Backend.refresh() } ]
     islands: [ Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 } } ]
@@ -44,14 +47,73 @@ GlassWindow {
         Glyph { name: "mouse"; size: 64; anchors.horizontalCenter: parent.horizontalCenter; ink: Theme.t.accent }
         Label { text: "No device found"; font.pixelSize: 18; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
-            text: "Plug in the mouse or keyboard, or its wireless receiver. Works now with the Razer Viper Ultimate and its dock, and the DeathStalker V2 Pro (full size and TKL)." } }
+            text: "Plug in the mouse or keyboard, or its wireless receiver. Works now with the Razer Viper Ultimate and its dock, the DeathStalker V2 Pro (full size and TKL), and the Corsair Virtuoso Max Wireless." } }
 
     // ---------------- a headset
-    Column { visible: Backend.selected === "headset"; width: Math.min(parent.width - 40, 640); x: 20; spacing: 18
-        SetCard { title: Backend.headsets.length ? Backend.headsets[0].name : "Headset"
-            note: "Its own settings (battery, sidetone, noise cancelling and lights) need its commands worked out first. Until then, its sound and microphone work like any USB headset, and the EQ and 3D sound in Settings › Sound work with it."
-            SetRow { glyph: "headphones"; title: "Sound and microphone"; sub: "Working: pick it in Settings › Sound or the Control Centre" }
-            SetRow { glyph: "sliders"; title: "EQ and 3D sound"; sub: "In Settings › Sound" } } }
+    Flickable { id: hpage; objectName: "headsetPage"; visible: Backend.selected === "headset"; anchors.fill: parent; contentHeight: hcol.height + 30
+        boundsBehavior: Flickable.StopAtBounds; clip: true
+        readonly property var hs: Backend.headset
+        readonly property var v: hs.values || ({})
+        readonly property var hst: hs.state || ({})
+        Column { id: hcol; x: 20; width: Math.min(hpage.width - 40, 720); spacing: 18
+
+            // the headset, in its lights
+            Item { width: parent.width; height: 170
+                Rectangle { anchors.fill: parent; radius: 22; color: Theme.t.dark ? "#14171C" : "#1C2027" }
+                Glyph { objectName: "headsetLights"; name: "headphones"; size: 96; anchors.centerIn: parent; anchors.verticalCenterOffset: -8
+                    ink: !hpage.hs.supported || hpage.v.effect === "own" ? "#AEB6C2" : hpage.v.effect === "none" ? "#3A3F48" : (hpage.v.colour || "#FFFFFF") }
+                Label { x: 20; anchors { bottom: parent.bottom; bottomMargin: 14 } text: hpage.hs.supported ? "Wireless receiver" : "Sound and microphone only"; color: "#AEB6C2"; font.pixelSize: 11 }
+                Row { visible: !!hpage.hs.supported; anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 14 } spacing: 6
+                    Rectangle { width: 26; height: 13; radius: 4; color: "transparent"; border.width: 1.3; border.color: "#E6EAF0"; anchors.verticalCenter: parent.verticalCenter
+                        Rectangle { x: 2; y: 2; height: 9; radius: 2; width: Math.max(1, 22 * Math.max(0, hpage.hst.battery || 0) / 100)
+                            color: hpage.hst.charging ? "#3DD68C" : (hpage.hst.battery || 0) <= 15 ? "#E5484D" : "#E6EAF0" } }
+                    Label { objectName: "headsetBattery"; text: hpage.hst.asleep ? "Off or out of reach" : win.batteryText(hpage.hst); color: "#E6EAF0"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter } } }
+
+            SetCard { visible: !hpage.hs.supported; title: hpage.hs.name || "Headset"
+                note: "Its sound and microphone work like any USB headset, and the EQ and 3D sound in Settings › Sound work with it. Its own settings work here with the Virtuoso Max Wireless so far."
+                SetRow { glyph: "headphones"; title: "Sound and microphone"; sub: "Working: pick it in Settings › Sound or the Control Centre" }
+                SetRow { glyph: "sliders"; title: "EQ and 3D sound"; sub: "In Settings › Sound" } }
+
+            SetCard { visible: !!hpage.hs.supported; title: "Sound"
+                note: hpage.hst.asleep ? "The headset is off or out of reach: changes go in when it's back." : hpage.v.anc === "on" ? "With noise cancelling on, the headset turns sidetone off." : ""
+                SetRow { title: "Noise cancelling"
+                    Row { spacing: 4
+                        Repeater { model: [["off", "Off"], ["on", "On"], ["transparency", "Transparency"]]
+                            Seg { required property var modelData; objectName: "anc_" + modelData[0]; text: modelData[1]; on: hpage.v.anc === modelData[0]; onClicked: Backend.setAnc(modelData[0]) } } } }
+                SetRow { title: "Sidetone"; sub: "How much of your own voice you hear"
+                    Row { spacing: 10
+                        Meter { objectName: "sidetone"; width: 180; interactive: true; value: (hpage.v.sidetone || 0) / 100; anchors.verticalCenter: parent.verticalCenter
+                            onMoved: function (x) { Backend.setSidetone(Math.round(x * 100)) } }
+                        Label { width: 40; text: (hpage.v.sidetone || 0) + "%"; secondary: true; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter } } }
+                SetRow { title: "Voice prompts"; sub: "The headset says what changed: muted, noise cancelling, battery"
+                    Toggle { objectName: "prompts"; on: !!hpage.v.prompts; onToggled: function (x) { Backend.setPrompts(x) } } }
+                SetRow { title: "Microphone level and EQ"; sub: "In Settings › Sound, like any headset" } }
+
+            SetCard { visible: !!hpage.hs.supported; title: "Lighting"
+                note: hpage.v.effect === "own" ? "The headset runs its own lighting, as it does without software."
+                      : "While Huginn has its lights, Huginn also answers its mute button: the headset leaves that to whoever has them."
+                SetRow { title: "Colour"
+                    Row { spacing: 8
+                        Seg { objectName: "hl_own"; text: "Its own"; on: hpage.v.effect === "own"; anchors.verticalCenter: parent.verticalCenter; onClicked: Backend.setHeadsetLight("own", "") }
+                        Repeater { model: Backend.palette
+                            Rectangle { required property var modelData; width: 22; height: 22; radius: 11; color: modelData; anchors.verticalCenter: parent.verticalCenter
+                                readonly property bool picked: hpage.v.effect === "static" && hpage.v.colour === modelData
+                                border.width: picked ? 2.5 : 1; border.color: picked ? Theme.t.text : Theme.t.separator
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setHeadsetLight("static", parent.modelData) } } }
+                        Seg { objectName: "hl_none"; text: "Off"; on: hpage.v.effect === "none"; anchors.verticalCenter: parent.verticalCenter; onClicked: Backend.setHeadsetLight("none", "") } } }
+                SetRow { title: "Brightness"
+                    Row { spacing: 10
+                        Meter { objectName: "headsetBrightness"; width: 180; interactive: true; value: (hpage.v.brightness === undefined ? 50 : hpage.v.brightness) / 100; anchors.verticalCenter: parent.verticalCenter
+                            onMoved: function (x) { Backend.setHeadsetBrightness(Math.round(x * 100)) } }
+                        Label { width: 40; text: (hpage.v.brightness === undefined ? 50 : hpage.v.brightness) + "%"; secondary: true; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter } } } }
+
+            SetCard { visible: !!hpage.hs.supported; title: "Battery"
+                SetRow { title: "Sleep after"; sub: "When nothing's playing"
+                    Row { spacing: 4
+                        Repeater { model: [[0, "Never"], [5, "5 min"], [10, "10 min"], [30, "30 min"], [60, "1 hr"]]
+                            Seg { required property var modelData; objectName: "hsleep" + modelData[0]; text: modelData[1]; on: hpage.v.sleep === modelData[0]; onClicked: Backend.setHeadsetSleep(modelData[0]) } } } } }
+        }
+    }
 
     // ---------------- game lighting
     Flickable { id: lpage; objectName: "lightingPage"; visible: Backend.selected === "lighting"; anchors.fill: parent; contentHeight: lcol.height + 30

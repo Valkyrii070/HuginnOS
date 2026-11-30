@@ -323,7 +323,7 @@ Glass {
                 Column { id: perCol; x: 12; y: 10; width: parent.width - 24; spacing: 6
                     Repeater { model: Status.peripherals
                         Item { required property var modelData; width: parent.width; height: 26
-                            Glyph { name: modelData.kind === "keyboard" ? "keyboard" : "mouse"; size: 15; anchors.verticalCenter: parent.verticalCenter }
+                            Glyph { name: modelData.kind === "keyboard" ? "keyboard" : modelData.kind === "headset" ? "headphones" : "mouse"; size: 15; anchors.verticalCenter: parent.verticalCenter }
                             Label { x: 24; width: parent.width - 120; elide: Text.ElideRight; font.pixelSize: 12; text: modelData.name.replace(/^Razer /, ""); anchors.verticalCenter: parent.verticalCenter }
                             Label { anchors { right: bar.left; rightMargin: 8; verticalCenter: parent.verticalCenter } font.pixelSize: 11; secondary: !(modelData.battery <= modelData.low && !modelData.charging)
                                 color: modelData.battery <= modelData.low && !modelData.charging ? Theme.t.danger : Theme.t.text_secondary

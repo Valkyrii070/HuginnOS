@@ -1,5 +1,5 @@
-"""Devices: Huginn's own app for gaming mice, keyboards and their docks (Razer for now, huginn_razer.py), and the
-background service that keeps them as you set them.
+"""Devices: Huginn's own app for gaming mice, keyboards and their docks (Razer, huginn_razer.py) and wireless
+headsets (Corsair, huginn_corsair.py), and the background service that keeps them as you set them.
 
   the app       python3 huginn_app.py devices        (Devices.qml; this module's Devices object)
   the service   huginn_devices.py service             (huginn-devices.service, a user service)
@@ -8,7 +8,11 @@ Settings live in ~/.config/huginn/devices.json, by device family (the same mouse
 one device). The service puts them back whenever a device appears (a receiver plugged in, a mouse woken up),
 reads batteries every minute into $XDG_RUNTIME_DIR/huginn/devices.json for the top bar and the Control Centre,
 and warns once when one runs low. Lighting that moves (games, the screen, sound) is huginn_lighting.py, run by the
-same service."""
+same service.
+
+A headset is set only in what the person has changed here (its own settings stay as they were until then), and its
+lights stay its own until a colour is picked. While Huginn has them, the service also answers the headset's mute
+button (the headset leaves that to whoever has its lights) and tells it every 20 s that it's still there."""
 from __future__ import annotations
 
 import json
@@ -20,6 +24,7 @@ import threading
 import time
 from pathlib import Path
 
+import huginn_corsair as cs
 import huginn_razer as rz
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn" / "devices.json"
@@ -27,9 +32,12 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") 
 PALETTE = ["#3DD68C", "#22B8CF", "#4C8BF5", "#8B5CF6", "#E07AC8", "#E5484D", "#F59E0B", "#FFFFFF"]
 DEFAULT_LIGHT = {"effect": "spectrum", "colours": ["#3DD68C", "#4C8BF5"], "speed": 2, "direction": 1, "brightness": 80}
 CORSAIR = 0x1B1C
+HEADSET_KEYS = ("sidetone", "anc", "sleep", "prompts")
 
 
-def defaults(model: rz.Model) -> dict:
+def defaults(model) -> dict:
+    if model.kind == "headset":
+        return {"light": {"effect": "own", "colours": ["#FFFFFF"]}}
     d = {"light": dict(DEFAULT_LIGHT)}
     if model.kind == "keyboard":
         d["light"]["effect"] = "wave"
@@ -56,21 +64,42 @@ def save_config(cfg: dict, path: Path = None) -> None:
     os.replace(tmp, path)
 
 
-def settings_for(cfg: dict, model: rz.Model) -> dict:
-    """This family's settings over its defaults; with Same lighting on everything, the shared lighting."""
+def own_settings(cfg: dict, model) -> dict:
+    """Only what the person has set for this family."""
+    return (cfg.get("devices") or {}).get(model.family) or {}
+
+
+def settings_for(cfg: dict, model) -> dict:
+    """This family's settings over its defaults; with Same lighting on everything, the shared lighting (a headset
+    keeps its own)."""
     d = defaults(model)
-    own = (cfg.get("devices") or {}).get(model.family) or {}
+    own = own_settings(cfg, model)
     d.update({k: v for k, v in own.items() if k != "light"})
     d["light"].update(own.get("light") or {})
-    if cfg.get("sync") and cfg.get("light"):
+    if cfg.get("sync") and cfg.get("light") and model.kind != "headset":
         d["light"].update(cfg["light"])
     if d["light"].get("effect") not in model.effects:            # (a keyboard's wave on a mouse: its nearest)
         d["light"]["effect"] = "spectrum" if "spectrum" in model.effects else "static"
     return d
 
 
+def headset_values(cfg: dict, model, state: dict) -> dict:
+    """What the headset page shows: what the person set here, else what the headset says, else iCUE's defaults."""
+    own, light = own_settings(cfg, model), settings_for(cfg, model)["light"]
+    d = {"sidetone": 50, "anc": "off", "sleep": 5, "prompts": True, "brightness": 50}
+    for k in d:
+        if k in state:
+            d[k] = state[k]
+    d.update({k: own[k] for k in HEADSET_KEYS if k in own})
+    if "brightness" in light:
+        d["brightness"] = light["brightness"]
+    d["effect"], d["colour"] = light.get("effect", "own"), (light.get("colours") or ["#FFFFFF"])[0]
+    return d
+
+
 def corsair_headsets(sysfs: str = "/sys/bus/usb/devices") -> list:
-    """Corsair headsets plugged in (by their receiver): recognised, so the app can say what works with them."""
+    """Corsair headsets plugged in (by their receiver), set here or not: recognised, so the app can say what works
+    with them."""
     out = []
     try:
         names = os.listdir(sysfs)
@@ -82,18 +111,27 @@ def corsair_headsets(sysfs: str = "/sys/bus/usb/devices") -> list:
             if int((base / "idVendor").read_text(), 16) != CORSAIR:
                 continue
             product = (base / "product").read_text().strip()
+            pid = int((base / "idProduct").read_text(), 16)
         except (OSError, ValueError):
             continue
         if any(w in product.upper() for w in ("VIRTUOSO", "HS80", "HS70", "VOID", "HS65", "HS55")):
-            out.append({"name": product.title().replace("Corsair", "Corsair").strip(), "port": n})
+            out.append({"name": product.title().strip(), "port": n, "supported": pid in cs.MODELS})
     return out
+
+
+def find_all() -> list:
+    return rz.find() + cs.find()
+
+
+def open_any(found):
+    return cs.Device(found) if isinstance(found, cs.Found) else rz.Device(found)
 
 
 class Manager:
     """The devices plugged in now, and their settings. Used by the app and by the service; every exchange with a
     device is locked on its hidraw node, so the two never cross."""
 
-    def __init__(self, finder=rz.find, opener=rz.Device, config: Path = None):
+    def __init__(self, finder=find_all, opener=open_any, config: Path = None):
         self.finder, self.opener, self.config = finder, opener, config or CONFIG
         self.devices = {}             # node -> Device
         self.pending = set()          # nodes whose settings haven't gone in yet (asleep when they came)
@@ -115,13 +153,22 @@ class Manager:
             self.pending.add(n)
         return [n for n in added if n in self.devices], gone
 
-    def apply(self, node: str, what=("dpi", "polling", "idle", "low", "light")) -> bool:
+    def apply(self, node: str, what=("dpi", "polling", "idle", "low", "light") + HEADSET_KEYS) -> bool:
         """Put this device's settings in. False when it didn't answer (it stays pending)."""
         dev = self.devices.get(node)
         if dev is None:
             return False
-        m, s = dev.model, settings_for(load_config(self.config), dev.model)
+        cfg = load_config(self.config)
+        m, s = dev.model, settings_for(cfg, dev.model)
         try:
+            if m.kind == "headset":
+                own = own_settings(cfg, m)
+                for key in HEADSET_KEYS:
+                    if key in what and key in own:
+                        try:
+                            getattr(dev, "set_" + key)(own[key])
+                        except (rz.Unsupported, ValueError):
+                            pass
             if "dpi" in what and "dpi" in m.has:
                 dev.set_dpi_stages(s["active"], s["stages"])
             if "polling" in what and "polling" in m.has:
@@ -141,9 +188,9 @@ class Manager:
         return True
 
     @staticmethod
-    def light(dev: rz.Device, light: dict) -> None:
+    def light(dev, light: dict) -> None:
         name = light.get("effect", "static")
-        if "brightness" in dev.model.has:
+        if "brightness" in dev.model.has and (dev.model.kind != "headset" or "brightness" in light):
             dev.set_brightness(int(light.get("brightness", 80)))
         dev.set_effect(name, light.get("colours") or [], int(light.get("speed", 2)), int(light.get("direction", 1)))
 
@@ -173,6 +220,12 @@ class Manager:
                 out["idle"], out["low"] = dev.idle(), dev.low_battery()
             if "brightness" in m.has:
                 out["brightness"] = dev.brightness()
+            if m.kind == "headset":
+                for key in HEADSET_KEYS + ("driven",):
+                    try:
+                        out[key] = getattr(dev, key)()
+                    except rz.Unsupported:
+                        pass
         except rz.Asleep:
             out["asleep"] = True
         except rz.Unsupported:
@@ -192,9 +245,10 @@ class Manager:
         elif key is not None:
             fam[key] = value
         save_config(cfg, self.config)
-        what = {"stages": "dpi", "active": "dpi", "polling": "polling", "idle": "idle", "low": "low", "light": "light"}.get(key)
+        what = {"stages": "dpi", "active": "dpi", "polling": "polling", "idle": "idle", "low": "low", "light": "light",
+                **{k: k for k in HEADSET_KEYS}}.get(key)
         for node, dev in list(self.devices.items()):
-            if what and (dev.model.family == family or (what == "light" and cfg.get("sync"))):
+            if what and (dev.model.family == family or (what == "light" and cfg.get("sync") and dev.model.kind != "headset")):
                 self.apply(node, (what,))
 
     def close(self) -> None:
@@ -207,9 +261,12 @@ def demo_manager(config: Path) -> Manager:
     fakes = {"fake-viper": (0x007B, {"battery": 163}), "fake-dock": (0x007E, {}), "fake-dsv2": (0x0290, {"battery": 206, "charging": True})}
 
     def finder():
-        return [rz.Found(pid, rz.MODELS[pid], node, node) for node, (pid, _) in fakes.items()]
+        return ([rz.Found(pid, rz.MODELS[pid], node, node) for node, (pid, _) in fakes.items()]
+                + [cs.Found(0x2A02, cs.MODELS[0x2A02], "fake-virtuoso", "fake-virtuoso")])
 
     def opener(found):
+        if isinstance(found, cs.Found):
+            return cs.Device(found, cs.Fake(battery=720))
         return rz.Device(found, rz.Fake(found.pid, **fakes[found.node][1]))
     return Manager(finder, opener, config)
 
@@ -249,10 +306,53 @@ def notify(title: str, body: str) -> None:
         pass
 
 
-def service(mgr: Manager = None, once: bool = False, clock=time.monotonic, sleep=time.sleep, warn=notify) -> None:
+def headset_sources(dump: list, vendor: int, product: int) -> list:
+    """PipeWire's microphone nodes for this USB headset (pw-dump's list): their ids."""
+    want = (f"0x{vendor:04x}", f"0x{product:04x}")
+    devs = set()
+    for o in dump:
+        props = ((o.get("info") or {}).get("props") or {}) if isinstance(o, dict) else {}
+        if o.get("type") == "PipeWire:Interface:Device" and (str(props.get("device.vendor.id", "")).lower(),
+                                                              str(props.get("device.product.id", "")).lower()) == want:
+            devs.add(o.get("id"))
+    out = []
+    for o in dump:
+        props = ((o.get("info") or {}).get("props") or {}) if isinstance(o, dict) else {}
+        if o.get("type") == "PipeWire:Interface:Node" and props.get("media.class") == "Audio/Source" and props.get("device.id") in devs:
+            out.append(o.get("id"))
+    return out
+
+
+def mute_headset(product: int, run=subprocess.run) -> bool:
+    """The headset's microphone muted, or unmuted, in PipeWire: what iCUE does for the mute button."""
+    try:
+        dump = json.loads(run(["pw-dump", "-N"], capture_output=True, text=True, timeout=5).stdout or "[]")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    done = False
+    for node in headset_sources(dump if isinstance(dump, list) else [], CORSAIR, product):
+        try:
+            run(["wpctl", "set-mute", str(node), "toggle"], timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            done = True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return done
+
+
+def custom_lights(mgr: Manager, dev) -> bool:
+    return settings_for(load_config(mgr.config), dev.model)["light"].get("effect", "own") != "own"
+
+
+def service(mgr: Manager = None, once: bool = False, clock=time.monotonic, sleep=time.sleep, warn=notify,
+            mute=mute_headset) -> None:
     """Every 2 s: devices that came or went; their settings put in (again every 10 s while one sleeps). Every
-    minute: batteries, for the top bar, and a warning once a device is low."""
+    minute: batteries, for the top bar, and a warning once a device is low. Every 20 s, to a headset whose lights
+    Huginn has: still here (and its lights again, if it was turned off and on)."""
     mgr = mgr or Manager()
+
+    def button(dev, what: str) -> None:
+        if what == "mute" and custom_lights(mgr, dev):                 # (with its own lights, it mutes itself)
+            threading.Thread(target=mute, args=(dev.found.pid,), daemon=True).start()
     lighting = None
     if not once:
         try:
@@ -261,11 +361,27 @@ def service(mgr: Manager = None, once: bool = False, clock=time.monotonic, sleep
             lighting.start()
         except Exception as e:                                         # noqa: BLE001  (lighting is extra; batteries still matter)
             print(f"huginn-devices: lighting didn't start: {e}", file=sys.stderr, flush=True)
-    batteries, warned, last_battery, last_retry = {}, set(), -1e9, -1e9
+    batteries, warned, last_battery, last_retry, last_alive = {}, set(), -1e9, -1e9, -1e9
+    try:
+        _serve(mgr, once, clock, sleep, warn, lighting, button, batteries, warned, last_battery, last_retry, last_alive)
+    finally:
+        if not once:
+            for dev in list(mgr.devices.values()):
+                if dev.model.kind == "headset" and (dev.software or custom_lights(mgr, dev)):
+                    try:
+                        dev.give_back()                                # its own lights and mute button again
+                    except Exception:                                  # noqa: BLE001
+                        pass
+
+
+def _serve(mgr, once, clock, sleep, warn, lighting, button, batteries, warned, last_battery, last_retry, last_alive) -> None:
     while True:
         added, gone = mgr.scan()
         now = clock()
         for node in added:
+            dev = mgr.devices.get(node)
+            if dev is not None and dev.model.kind == "headset":
+                dev.on_button = lambda what, dev=dev: button(dev, what)
             mgr.apply(node)
         if mgr.pending and now - last_retry >= 10:
             last_retry = now
@@ -273,6 +389,18 @@ def service(mgr: Manager = None, once: bool = False, clock=time.monotonic, sleep
                 mgr.apply(node)
         for node in gone:
             batteries.pop(node, None)
+        if now - last_alive >= 20:
+            last_alive = now
+            for node, dev in list(mgr.devices.items()):
+                if dev.model.kind != "headset" or node in mgr.pending or not custom_lights(mgr, dev):
+                    continue
+                try:
+                    dev.still_here()
+                    if not dev.driven():                               # turned off and on: its own lights again
+                        dev.software = dev.lights_open = False
+                        mgr.apply(node, ("light",))
+                except (rz.Asleep, rz.Unsupported, OSError):
+                    mgr.pending.add(node)
         if added or gone or now - last_battery >= 60:
             last_battery = now
             for node, dev in list(mgr.devices.items()):
@@ -288,7 +416,7 @@ def service(mgr: Manager = None, once: bool = False, clock=time.monotonic, sleep
                 low = settings_for(load_config(mgr.config), dev.model).get("low", 15)
                 if pct <= max(5, low) and not charging and key not in warned:
                     warned.add(key)
-                    warn(f"{dev.model.name} is low", f"{pct}% left. Plug it in or put it on its dock.")
+                    warn(f"{dev.model.name} is low", f"{pct}% left. Plug it in" + (" or put it on its dock." if dev.model.kind == "mouse" else "."))
                 elif charging or pct > max(5, low) + 5:
                     warned.discard(key)
             write_status(status_of(mgr, batteries))
@@ -348,7 +476,8 @@ if QObject is not object:
                 self.mgr.scan()
                 cfg = load_config(self.mgr.config)
                 rows, seen = [], set()
-                for node, dev in sorted(self.mgr.devices.items(), key=lambda kv: ("mouse", "keyboard", "dock").index(kv[1].model.kind)):
+                gear = [kv for kv in self.mgr.devices.items() if kv[1].model.kind != "headset"]
+                for node, dev in sorted(gear, key=lambda kv: ("mouse", "keyboard", "dock").index(kv[1].model.kind)):
                     m = dev.model
                     if m.family in seen:
                         continue
@@ -359,12 +488,25 @@ if QObject is not object:
                     rows.append({"family": m.family, "name": m.name, "kind": m.kind, "wireless": m.wireless, "node": node,
                                  "effects": list(m.effects), "has": sorted(m.has), "dpiMax": m.dpi_max, "keys": [m.rows, m.cols],
                                  "state": st, "settings": settings_for(cfg, m)})
-                heads = corsair_headsets() if not self._demo else [{"name": "Corsair Virtuoso Max Wireless", "port": "fake"}]
+                heads, ports = [], set()
+                for node, dev in self.mgr.devices.items():
+                    m = dev.model
+                    if m.kind != "headset" or m.family in seen:
+                        continue
+                    seen.add(m.family)
+                    st = self.mgr.read(node)
+                    if node in self.mgr.pending and not st.get("asleep"):
+                        self.mgr.apply(node)
+                    ports.add(dev.found.port)
+                    heads.append({"family": m.family, "name": m.name, "kind": "headset", "node": node, "supported": True,
+                                  "has": sorted(m.has), "state": st, "settings": settings_for(cfg, m), "values": headset_values(cfg, m, st)})
+                if not self._demo:
+                    heads += [{**h, "family": "", "state": {}, "values": {}} for h in corsair_headsets() if not h["supported"] and h["port"] not in ports]
 
                 def done():
                     self._list, self._headsets = rows, heads
-                    if rows and self._sel not in [r["family"] for r in rows] + ["headset", "lighting"]:
-                        self._sel = rows[0]["family"]
+                    if self._sel not in [r["family"] for r in rows] + ["lighting"] + (["headset"] if heads else []):
+                        self._sel = rows[0]["family"] if rows else "headset" if heads else ""
                     self._sync = bool(cfg.get("sync"))
                     self.changed.emit()
                 self._back.emit(done)
@@ -373,8 +515,12 @@ if QObject is not object:
         def _row(self) -> dict:
             return next((r for r in self._list if r["family"] == self._sel), {})
 
+        def _headset_row(self) -> dict:
+            return next((h for h in self._headsets if h.get("supported")), self._headsets[0] if self._headsets else {})
+
         devices = Property("QVariantList", lambda self: self._list, notify=changed)
         headsets = Property("QVariantList", lambda self: self._headsets, notify=changed)
+        headset = Property("QVariantMap", lambda self: self._headset_row(), notify=changed)
         current = Property("QVariantMap", lambda self: self._row(), notify=changed)
         selected = Property(str, lambda self: self._sel, notify=changed)
         sync = Property(bool, lambda self: getattr(self, "_sync", False), notify=changed)
@@ -481,6 +627,54 @@ if QObject is not object:
             light = self._row().get("settings", {}).get("light", {})
             self._set("light", dict(light), shared=bool(on))
 
+        # ---------------- a headset
+        def _set_headset(self, key: str, value) -> None:
+            row = self._headset_row()
+            if not row.get("supported"):
+                return
+            fam = row["family"]
+            if key == "light":
+                row["settings"]["light"] = {**row["settings"]["light"], **value}
+                row["values"].update({k: v for k, v in value.items() if k in ("effect", "brightness")})
+                if value.get("colours"):
+                    row["values"]["colour"] = value["colours"][0]
+            else:
+                row["values"][key] = value
+            self.changed.emit()
+
+            def job():
+                self.mgr.change(fam, key, value)
+                if [n for n in self._family_nodes(fam) if n in self.mgr.pending]:
+                    self._back.emit(lambda: self.said.emit("The headset is off or out of reach: the change goes in when it's back.", False))
+            self._run(job)
+
+        @Slot(int)
+        def setSidetone(self, percent: int) -> None:
+            self._set_headset("sidetone", max(0, min(100, int(percent))))
+
+        @Slot(str)
+        def setAnc(self, mode: str) -> None:
+            if mode in cs.ANC_MODES:
+                self._set_headset("anc", mode)
+
+        @Slot(int)
+        def setHeadsetSleep(self, minutes: int) -> None:
+            self._set_headset("sleep", max(0, min(120, int(minutes))))
+
+        @Slot(bool)
+        def setPrompts(self, on: bool) -> None:
+            self._set_headset("prompts", bool(on))
+
+        @Slot(str, str)
+        def setHeadsetLight(self, effect: str, colour: str) -> None:
+            """own: the headset's own lights. static with a colour. none: dark."""
+            if effect in ("own", "static", "none"):
+                self._set_headset("light", {"effect": effect, **({"colours": [colour]} if effect == "static" and colour else {})})
+
+        @Slot(int)
+        def setHeadsetBrightness(self, percent: int) -> None:
+            self._set_headset("light", {"brightness": max(0, min(100, int(percent)))})
+
         # ---------------- game lighting (huginn_lighting.py, in the service)
         def _games(self) -> list:
             if getattr(self, "_game_list", None) is None:
@@ -578,6 +772,8 @@ if QObject is not object:
 def main(argv) -> int:
     if argv[1:2] == ["service"]:
         import fcntl
+        import signal
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))       # (so a headset gets its own lights back)
         RUNTIME.parent.mkdir(parents=True, exist_ok=True)
         lock = open(RUNTIME.parent / "devices.lock", "w")
         try:

@@ -200,10 +200,10 @@ Item {
                 Rectangle { width: 2; height: 5; radius: 1; color: Theme.t.text; anchors.verticalCenter: parent.verticalCenter }
                 Glyph { visible: bar.battery.charging; name: "bolt"; size: 11; anchors.verticalCenter: parent.verticalCenter }
             }
-            Repeater {  // a wireless mouse or keyboard running low (Devices: Warn me at), until it's charging
+            Repeater {  // a wireless mouse, keyboard or headset running low (Devices: Warn me at), until it's charging
                 model: Status.peripherals.filter(function (d) { return !d.asleep && !d.charging && d.battery >= 0 && d.battery <= Math.max(5, d.low || 15) })
                 Row { required property var modelData; spacing: 3; anchors.verticalCenter: parent.verticalCenter
-                    Glyph { name: modelData.kind === "keyboard" ? "keyboard" : "mouse"; size: 13; ink: Theme.t.danger; anchors.verticalCenter: parent.verticalCenter }
+                    Glyph { name: modelData.kind === "keyboard" ? "keyboard" : modelData.kind === "headset" ? "headphones" : "mouse"; size: 13; ink: Theme.t.danger; anchors.verticalCenter: parent.verticalCenter }
                     Text { text: modelData.battery + "%"; color: Theme.t.danger; font.pixelSize: 11; font.family: Theme.t.font; anchors.verticalCenter: parent.verticalCenter } }
             }
             Glyph { visible: Status.dnd; name: "moon"; size: 13; anchors.verticalCenter: parent.verticalCenter }
