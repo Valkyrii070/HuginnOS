@@ -154,13 +154,14 @@ def details(package: str, run=subprocess.run) -> dict:
 
 
 def command(verb: str, package: str, refresh: bool = False, which=shutil.which) -> list:
-    """The command that installs ("install") or removes ("remove") one package: PackageKit's (it asks for the
-    administrator's password itself), else apt-get under the system's password prompt. [] for a bad name."""
+    """The command that installs ("install") or removes ("remove") one package: through PackageKit (huginn_pk.py,
+    which lets polkit ask for the administrator's password: pkgcli doesn't without a terminal), else apt-get under
+    the system's password prompt. [] for a bad name."""
     if verb not in ("install", "remove") or not PACKAGE.fullmatch(package or ""):
         return []
-    if which("pkgcli"):
-        steps = (["pkgcli refresh"] if refresh else []) + [f"pkgcli {verb} -y {package}"]
-        return ["sh", "-c", " && ".join(steps)] if refresh else ["pkgcli", verb, "-y", package]
+    if which("pkgcli"):                                               # (PackageKit is here)
+        import huginn_pk
+        return huginn_pk.command(verb, [package], refresh)
     script = ("apt-get update && " if refresh and verb == "install" else "") + f'apt-get {verb} -y "$1"'
     return ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive", "sh", "-c", script, "sh", package]
 

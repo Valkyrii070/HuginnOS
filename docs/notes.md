@@ -2364,6 +2364,27 @@ the app in demo mode. `devices_test.py` still passes (75).
 **Not tried with the headset yet.** Two small things are readings, not recordings (above). If the lights don't
 change, the rest still works: each setting is sent on its own.
 
+### Code's languages wouldn't go in on an installed system (2026-11-29, testing y)
+
+"The packages weren't put in (Error: Failed to obtain authentication.)", with no password asked for. pkgcli only
+lets polkit ask when it runs in a terminal: started by an app it tells PackageKit `interactive=false`, polkit isn't
+allowed to ask, and installing (`org.freedesktop.packagekit.package-install`, auth_admin_keep) is refused. In the
+live session a polkit rule says yes to everything, which is why it worked there and in the VM. Newer PackageKit
+made every client non-interactive unless it says otherwise (KDE had to change Discover and DrKonqi for the same
+reason).
+
+`apps/huginn_pk.py` (new) speaks to PackageKit over D-Bus itself with `interactive=true`, so polkit asks Huginn's
+password prompt: refresh, then Resolve (this computer's architecture, else "all"; what's in already is left), then
+InstallPackages with only trusted packages; RemovePackages for the App Store. Its last line says why in a sentence
+("The password wasn't given, so nothing was changed.", "Ubuntu has no package called …"). Code's languages and
+Huginn AI (`huginn_packages.py`) and the App Store (`huginn_debapps.py`) use it. Software Update keeps pkgcli: PackageKit
+lets the administrator update without a password.
+
+Checked against the real PackageKit in the build root, as an ordinary user: fetching the lists, putting in `hello`,
+"Already in.", an unknown name, taking it out; and without permission, this says the password wasn't given where
+pkgcli says "Failed to obtain authentication". PackageKit's own log shows `interactive=true` from this and
+`interactive=false` from pkgcli. `pk_test.py` (17 checks) against a stand-in; `store_sources_test.py` updated (32).
+
 ## Tested in a VM, start to finish (2026-11-29)
 
 Today's ISO in QEMU without KVM: UEFI with Secure Boot on (Microsoft's keys), 2 processors, 3.5 GB, software

@@ -106,9 +106,12 @@ check("no catalogue: nothing, and very old", d.catalogue(home / "none", "amd64")
 status = home / "status"
 status.write_text("Package: gimp\nStatus: install ok installed\nVersion: 3.0.6-1\n\nPackage: vlc\nStatus: deinstall ok config-files\n\nPackage: krita-data\nStatus: install ok installed\n")
 check("what dpkg says is installed (and not what's only left configured)", d.installed(status) == {"gimp", "krita-data"})
-check("PackageKit installs and removes", d.command("install", "krita", which=lambda n: "/usr/bin/pkgcli") == ["pkgcli", "install", "-y", "krita"]
-      and d.command("remove", "krita", which=lambda n: "/usr/bin/pkgcli") == ["pkgcli", "remove", "-y", "krita"])
-check("…fetching the lists first when they're old", d.command("install", "krita", refresh=True, which=lambda n: "/usr/bin/pkgcli") == ["sh", "-c", "pkgcli refresh && pkgcli install -y krita"])
+import huginn_pk  # noqa: E402
+pkc = [sys.executable or "python3", str(KIT / "apps/huginn_pk.py")]
+check("PackageKit installs and removes, through huginn_pk.py (so the password can be asked for: pkgcli won't without a terminal)",
+      d.command("install", "krita", which=lambda n: "/usr/bin/pkgcli") == pkc + ["install", "krita"]
+      and d.command("remove", "krita", which=lambda n: "/usr/bin/pkgcli") == pkc + ["remove", "krita"])
+check("…fetching the lists first when they're old", d.command("install", "krita", refresh=True, which=lambda n: "/usr/bin/pkgcli") == pkc + ["install", "--refresh", "krita"])
 check("…apt under the password prompt without PackageKit", d.command("install", "krita", refresh=True, which=lambda n: None)
       == ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive", "sh", "-c", 'apt-get update && apt-get install -y "$1"', "sh", "krita"])
 check("…and nothing for a name that isn't a package's, or another verb", d.command("install", "krita; rm -rf ~") == [] and d.command("purge", "krita") == [])
@@ -149,7 +152,8 @@ bin_dir.mkdir()
 log = home / "asked.log"
 for name, body in (("flatpak", 'case "$1" in remotes) echo flathub;; list) echo org.example.Old;; remote-ls) printf "org.kde.krita\\t120 MB\\n";; '
                                 '*) echo "flatpak $*" >> LOG; echo "Installing… 100%";; esac'),
-                   ("pkgcli", 'echo "pkgcli $*" >> LOG; echo "Resolving"; [ "$3" = broken ] && exit 1; exit 0'),
+                   ("pkgcli", 'exit 0'),
+                   ("pk", 'echo "pk $*" >> LOG; echo "Putting in $2"; [ "$2" = broken ] && { echo "The password was not given."; exit 1; }; exit 0'),
                    ("apt-cache", 'printf "Package: %s\\nVersion: 5.2.9-1\\nSize: 2048000\\n" "$4"'),
                    ("gio", 'echo "gio $*" >> LOG')):
     f = bin_dir / name
@@ -157,6 +161,7 @@ for name, body in (("flatpak", 'case "$1" in remotes) echo flathub;; list) echo 
     f.chmod(f.stat().st_mode | stat.S_IEXEC)
 os.environ["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
 d.LISTS, d.STATUS, d.LAUNCHERS = lists, status, (str(apps_dir),)
+huginn_pk.command = lambda verb, packages=(), refresh=False: [str(bin_dir / "pk"), verb, *packages]     # (no PackageKit here)
 
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 app = QCoreApplication([])
@@ -186,7 +191,7 @@ store.show("org.kde.krita")
 check("an app's page asks apt which version Ubuntu's is", settle(lambda: a["org.kde.krita"].get("debVersion") == "5.2.9") and a["org.kde.krita"]["debSize"] == "2.0 MB")
 store.install("org.kde.krita")
 check("Get on a Qt app puts in Ubuntu's package, through PackageKit", settle(lambda: not store._busy and a["org.kde.krita"]["debInstalled"])
-      and "pkgcli install -y krita" in log.read_text() and a["org.kde.krita"]["from"] == "deb", log.read_text())
+      and "pk install krita" in log.read_text() and a["org.kde.krita"]["from"] == "deb", log.read_text())
 store.launch("org.kde.krita")
 check("…and Open starts it from its launcher", settle(lambda: f"gio launch {apps_dir / 'org.kde.krita.desktop'}" in log.read_text()), log.read_text())
 store.installFrom("org.example.Only", "deb")
@@ -195,12 +200,12 @@ check("asking Ubuntu for an app it hasn't: Flathub's", settle(lambda: not store.
 store.installFrom("org.gimp.GIMP", "flathub")
 store.removeFrom("org.kde.krita", "deb")
 check("one at a time: the second waits its turn", store._busy == "org.gimp.GIMP" and [q[0] for q in store._queue] == ["org.kde.krita"])
-check("…then both are done", settle(lambda: not store._busy and not store._queue and "pkgcli remove -y krita" in log.read_text()
+check("…then both are done", settle(lambda: not store._busy and not store._queue and "pk remove krita" in log.read_text()
                                      and not a["org.kde.krita"]["debInstalled"]) and a["org.gimp.GIMP"]["flatInstalled"] and not a["org.kde.krita"]["debInstalled"]
-      and not a["org.kde.krita"]["installed"] and "pkgcli remove -y krita" in log.read_text(), (store._busy, store._queue, a["org.gimp.GIMP"], a["org.kde.krita"], log.read_text()))
+      and not a["org.kde.krita"]["installed"] and "pk remove krita" in log.read_text(), (store._busy, store._queue, a["org.gimp.GIMP"], a["org.kde.krita"], log.read_text()))
 check("with both in, it's still installed when one goes, and says which is left",
       (store.remove("org.gimp.GIMP"), settle(lambda: not store._busy))[1] and a["org.gimp.GIMP"]["installed"] and a["org.gimp.GIMP"]["from"] == "flathub"
-      and "pkgcli remove -y gimp" in log.read_text())
+      and "pk remove gimp" in log.read_text())
 before = log.read_text()
 store.installFrom("org.example.NotListed", "deb")
 store.installFrom("--version", "flathub")
@@ -209,7 +214,7 @@ a["org.kde.krita"]["deb"] = "broken"
 errors = []
 store.failed.connect(errors.append)
 store.installFrom("org.kde.krita", "deb")
-check("a package that won't go in says so", settle(lambda: bool(errors)) and "Couldn't install Krita" in errors[0], errors)
+check("a package that won't go in says so, and why", settle(lambda: bool(errors)) and "Couldn't install Krita" in errors[0] and "password" in errors[0], errors)
 
 # ------------------------------------------------------------------------------------------------ Ubuntu's real catalogue
 real = Path("/var/lib/apt/lists")
