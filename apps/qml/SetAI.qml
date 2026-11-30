@@ -138,7 +138,7 @@ Column {
                            ["mail", "Mail", "mail", "Summarise a message, draft a reply, improve what you've written."],
                            ["code", "Code", "code", "Explain, fix or write code, from the command palette."],
                            ["notes", "Notes", "edit", "Tidy up a note, make a checklist of it, summarise it or carry it on."],
-                           ["documents", "Documents", "doc", "Summarise a PDF or a text, or ask questions about it."],
+                           ["documents", "PDF Reader", "doc", "Summarise a PDF, or ask questions about it."],
                            ["feeds", "Feeds", "list", "Summarise a story."],
                            ["translate", "Translate", "translate", "Translate into any language, also ones with no pack on this computer."],
                            ["dictation", "Dictation", "mic", "Tidy up what you say into clean text, when that's turned on in Keyboard & Mouse."],

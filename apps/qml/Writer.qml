@@ -1,11 +1,12 @@
 import QtQuick
 
-// Writer, "floating pages": real pages float on the tint, one sheet after another; formatting is the island under
-// them, where the light is. The document list (or its headings) runs down the left; the page's own tools sit at the
-// top right.
+// Writer, "floating pages": real pages float on the tint, one sheet after another; formatting is the island over
+// them, at the top where the light is (it was at the bottom: people testing looked for it at the top, as in Word).
+// The document list (or its headings) runs down the left; the page's own tools sit at the top right.
 GlassWindow {
     id: win
-    title: "Writer"; glow: "bottom"; width: 1280; height: 840; minimumWidth: 820
+    dropOpens: true                                     // a file dragged onto the window opens here
+    title: "Writer"; glow: "top"; width: 1280; height: 840; minimumWidth: 820
     property var st: ({})
     property string notice: ""
     property string exported: ""
@@ -199,7 +200,7 @@ GlassWindow {
                           ["odt", "OpenDocument", "An .odt file"], ["md", "Markdown", "Plain text with simple marks"], ["txt", "Plain text", "Only the words"]]
                 onChosen: function (key) { var p = Backend.export(key); if (p) { win.exported = p; win.notice = ""; hide.restart() } } } },
         // find and replace, under the name
-        Island { id: findIsland; visible: win.finding && Backend.current !== ""; x: win.pageX + Math.max(0, (win.width - win.pageX - width) / 2); y: 60; z: 7
+        Island { id: findIsland; visible: win.finding && Backend.current !== ""; x: win.pageX + Math.max(0, (win.width - win.pageX - width) / 2); y: bar.y + bar.height + 8; z: 7
             TextBox { id: findBox; width: 200; height: 30; placeholder: "Find"; anchors.verticalCenter: parent.verticalCenter
                 onEdited: win.runFind(); onAccepted: win.step(false)
                 Keys.onPressed: function (e) { if (e.key === Qt.Key_Escape) { win.finding = false; Backend.findAll("", false, false); editor.forceActiveFocus(); e.accepted = true } } }
@@ -290,7 +291,7 @@ GlassWindow {
                                 Seg { text: noteCard.modelData.done ? "Reopen" : "Resolve"; onClicked: Backend.resolveNote(noteCard.modelData.id, !noteCard.modelData.done) }
                                 Seg { icon: "trash"; tip: "Delete the comment"; onClicked: Backend.deleteNote(noteCard.modelData.id) } } } } } } },
         // a table at the cursor: its own island over the formatting one
-        Island { id: tableIsland; visible: !!win.st.table && Backend.current !== ""; x: bar.x + (bar.width - width) / 2; anchors { bottom: bar.top; bottomMargin: 8 } z: 6
+        Island { id: tableIsland; visible: !!win.st.table && Backend.current !== ""; x: bar.x + (bar.width - width) / 2; anchors { top: bar.bottom; topMargin: win.finding ? findIsland.height + 16 : 8 } z: 6
             Label { text: "Table"; font.pixelSize: 11; font.weight: Font.DemiBold; leftPadding: 8; rightPadding: 4; anchors.verticalCenter: parent.verticalCenter }
             Seg { text: "+ Row Above"; onClicked: win.table("rowAbove") } Seg { text: "+ Row Below"; onClicked: win.table("rowBelow") }
             Seg { text: "+ Column Left"; onClicked: win.table("colLeft") } Seg { text: "+ Column Right"; onClicked: win.table("colRight") }
@@ -301,7 +302,7 @@ GlassWindow {
             Seg { icon: "trash"; tip: "Delete the row"; onClicked: win.table("delRow") } Seg { text: "Delete Column"; onClicked: win.table("delCol") }
             Seg { text: "Delete Table"; danger: true; onClicked: win.table("delTable") } },
         // a picture at the cursor: how wide
-        Island { id: picIsland; visible: !!win.st.image && !win.st.table && Backend.current !== ""; x: bar.x + (bar.width - width) / 2; anchors { bottom: bar.top; bottomMargin: 8 } z: 6
+        Island { id: picIsland; visible: !!win.st.image && !win.st.table && Backend.current !== ""; x: bar.x + (bar.width - width) / 2; anchors { top: bar.bottom; topMargin: win.finding ? findIsland.height + 16 : 8 } z: 6
             Label { text: "Picture"; font.pixelSize: 11; font.weight: Font.DemiBold; leftPadding: 8; rightPadding: 4; anchors.verticalCenter: parent.verticalCenter }
             Repeater { model: [25, 50, 75, 100]
                 Seg { required property int modelData; text: modelData + "%"; on: Math.abs(Backend.pictureShare(editor.cursorPosition) - modelData) <= 1
@@ -314,10 +315,10 @@ GlassWindow {
                 Seg { required property var modelData; text: modelData[1]; objectName: "picSide-" + (modelData[0] || "none")
                     on: (win.st, Backend.pictureSide(editor.cursorPosition)) === modelData[0]
                     onClicked: { Backend.placePicture(editor.cursorPosition, modelData[0]); win.refresh() } } } },
-        Island {   // formatting: the main island
-            id: bar; visible: Backend.current !== ""; x: Math.max(12, Math.min(win.width - width - (zoomIsland.visible ? zoomIsland.width + 24 : 12), win.pageX + (win.width - win.pageX - width - (zoomIsland.visible ? zoomIsland.width + 30 : 0)) / 2))
-            anchors { bottom: parent.bottom; bottomMargin: 14 }
-            readonly property real room: win.width - win.pageX - (zoomIsland.visible ? zoomIsland.width : 0) - 40
+        Island {   // formatting: the main island, under the window's top row
+            id: bar; visible: Backend.current !== ""; x: Math.max(win.pageX, Math.min(win.width - width - 12, win.pageX + (win.width - win.pageX - width) / 2))
+            y: win.topY + 46
+            readonly property real room: win.width - win.pageX - 40
             Pick { id: styleBtn; span: bar.room >= 520 ? 104 : 84; text: ({ title: "Title", heading: "Heading", subheading: "Subheading", minor: "Heading 3", body: "Body", quote: "Quote", code: "Code" })[win.st.style] || "Body"
                 onClicked: win.openPop("style", styleBtn) }
             Pick { id: fontBtn; visible: bar.room >= 760; span: 112; text: win.st.font || "Inter"; font: win.st.font || "Inter"; onClicked: win.openPop("font", fontBtn) }
@@ -356,18 +357,19 @@ GlassWindow {
             Pressable { width: 50; height: 30; radius: 10; anchors.verticalCenter: parent.verticalCenter; color: hovered ? Theme.t.hover : "transparent"; onClicked: win.zoomSet === 0 ? (win.zoomSet = 1) : (win.zoomSet = 0)
                 Label { anchors.centerIn: parent; text: win.zoomSet === 0 && win.zoom < 1 ? "Fit" : Math.round(win.zoom * 100) + "%"; font.pixelSize: 12; font.family: Theme.t.fontMono } }
             Seg { icon: "plus"; tip: "Bigger"; onClicked: win.zoomBy(1.15) } },
-        AiMenu { id: aiMenu; z: 9; items: win.aiChoices; anchors { right: bar.right; bottom: bar.top; bottomMargin: 8 }
+        AiMenu { id: aiMenu; z: 9; items: win.aiChoices; anchors { right: bar.right; top: bar.bottom; topMargin: 8 }
             note: editor.selectedText !== "" ? "On what's selected." : "On the whole document (select some to work on just that)."
             onChosen: function (key) { win.ai(key) } },
-        AiPanel { id: aiPanel; z: 9; x: bar.x + (bar.width - width) / 2; anchors { bottom: bar.top; bottomMargin: 8 } maxHeight: win.height * 0.55 },
-        // the little menus over the formatting island
+        AiPanel { id: aiPanel; z: 9; x: bar.x + (bar.width - width) / 2; anchors { top: bar.bottom; topMargin: 8 } maxHeight: win.height * 0.55 },
+        // the little menus under the formatting island (a scrollbar when they're longer than fits)
         Rectangle { id: popBox; visible: win.pop !== "" && win.popFrom !== null; z: 20; radius: 14; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             readonly property point at: win.popFrom ? win.popFrom.mapToItem(parent, 0, 0) : Qt.point(0, 0)
-            width: win.pop === "font" ? 230 : win.pop === "table" ? 8 * 26 + 24 : win.pop === "colour" || win.pop === "mark" ? 6 * 30 + 20 : win.pop === "insert" ? 230 : 170
-            height: Math.min(win.height - 140, popInner.height + 12)
-            x: Math.max(8, Math.min(parent.width - width - 8, at.x)); y: at.y - height - 10
+            width: (win.pop === "font" ? 230 : win.pop === "table" ? 8 * 26 + 24 : win.pop === "colour" || win.pop === "mark" ? 6 * 30 + 20 : win.pop === "insert" ? 230 : 170) + (popScroll.needed ? 10 : 0)
+            x: Math.max(8, Math.min(parent.width - width - 8, at.x)); y: at.y + (win.popFrom ? win.popFrom.height : 30) + 10
+            height: Math.max(60, Math.min(win.height - y - 16, popInner.height + 12))
             MouseArea { anchors.fill: parent }
-            Flickable { anchors { fill: parent; margins: 6 } contentHeight: popInner.height; clip: true; interactive: popInner.height > height; boundsBehavior: Flickable.StopAtBounds
+            ScrollRail { id: popScroll; flick: popList }
+            Flickable { id: popList; anchors { fill: parent; margins: 6; rightMargin: popScroll.needed ? 14 : 6 } contentHeight: popInner.height; clip: true; interactive: popInner.height > height; boundsBehavior: Flickable.StopAtBounds
                 Column { id: popInner; width: parent.width; spacing: 1
                     Repeater { model: win.pop === "style" ? [["title", "Title", 20], ["heading", "Heading", 16], ["subheading", "Subheading", 14], ["minor", "Heading 3", 13], ["body", "Body", 12], ["quote", "Quote", 12], ["code", "Code", 12]]
                                     : win.pop === "size" ? [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72].map(function (n) { return ["size:" + n, String(n), 12] })
@@ -418,7 +420,7 @@ GlassWindow {
         Glyph { visible: t.icon !== ""; anchors.centerIn: parent; name: t.icon; size: 16; ink: t.on ? Theme.t.onAccent : Theme.t.icon }
         Label { visible: t.text !== ""; anchors.centerIn: parent; text: t.text; color: t.on ? Theme.t.onAccent : Theme.t.text; font.pixelSize: 13; font.weight: Font.DemiBold }
         Rectangle { visible: t.hovered && t.tip !== "" && win.pop === ""; z: 9; color: Theme.t.tooltip_bg; border.width: 1; border.color: Theme.t.menu_border; radius: 6; width: tt.width + 14; height: 24
-            anchors { bottom: parent.top; bottomMargin: 10; horizontalCenter: parent.horizontalCenter }
+            anchors { top: parent.bottom; topMargin: 10; horizontalCenter: parent.horizontalCenter }
             Label { id: tt; anchors.centerIn: parent; text: t.tip; font.pixelSize: 11 } } }
     component Pick: Pressable { id: pk; property string text: ""; property string font: ""; property int span: 90
         width: span; height: 30; radius: 10; anchors.verticalCenter: parent ? parent.verticalCenter : undefined; color: hovered || win.popFrom === pk && win.pop !== "" ? Theme.t.hover : Theme.t.group
@@ -438,7 +440,8 @@ GlassWindow {
         Btn { text: "New Document"; primary: true; anchors.horizontalCenter: parent.horizontalCenter; onClicked: Backend.create() } }
 
     // ---------------------------------------------------------------- the pages
-    Item { visible: Backend.current !== ""; x: win.pageX - 12; y: 56; width: parent.width - x; height: parent.height - 56
+    Item { visible: Backend.current !== ""; x: win.pageX - 12; y: bar.y + bar.height + 6; width: parent.width - x; height: parent.height - y
+        ScrollRail { flick: scroll; z: 5 }                     // where you are in the document, and a handle to go anywhere in it
         Flickable { id: scroll; anchors.fill: parent; clip: true; boundsBehavior: Flickable.StopAtBounds
             onContentYChanged: spellTick.restart(); onHeightChanged: spellTick.restart()
             contentWidth: Math.max(width, win.pg.w * win.zoom + 80); contentHeight: host.y + (Backend.pages * win.pg.stride - 28) * win.zoom + 120

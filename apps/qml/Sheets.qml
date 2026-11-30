@@ -4,6 +4,7 @@ import QtQuick
 // Up to four panes (rows and columns frozen at the top and left, and the rest), each a TableView of the same cells.
 GlassWindow {
     id: win
+    dropOpens: true                                     // a file dragged onto the window opens here
     title: "Sheets"; heading: Backend.title || ""; glow: "top"; width: 1280; height: 840; minimumWidth: 860
     // the selection: where it began (the active cell) and where it runs to, in the sheet's own rows and columns
     property int ar: 0
@@ -130,7 +131,7 @@ GlassWindow {
     }
     function endEdit(keep, dr, dc) {
         if (!editing) return
-        var t = inBar ? barEdit.text : cellEdit.text
+        var t = closeParens(inBar ? barEdit.text : cellEdit.text)
         editing = false; inBar = false; suggest = []; ptR = -1
         refusedNow = false
         if (keep) Backend.put(ar, ac, t)
@@ -147,13 +148,56 @@ GlassWindow {
         var w = m[1].toUpperCase(), list = Backend.functionNames.filter(function (n) { return n.indexOf(w) === 0 }).slice(0, 8)
         suggest = list.length === 1 && list[0] === w ? [] : list
     }
-    function takeSuggest(name) { var ed = inBar ? barEdit : cellEdit; ed.text = ed.text.replace(/([A-Za-z][A-Za-z0-9.]*)$/, name + "("); barEdit.text = cellEdit.text = ed.text; suggest = []; ed.cursorPosition = ed.text.length; ed.forceActiveFocus() }
+    function takeSuggest(name) {      // the name, and its brackets closed for you, the cursor between them
+        var ed = inBar ? barEdit : cellEdit, at = ed.cursorPosition
+        var head = ed.text.slice(0, at).replace(/([A-Za-z][A-Za-z0-9.]*)$/, name + "("), tail = ")" + ed.text.slice(at)
+        ed.text = head + tail; barEdit.text = cellEdit.text = ed.text; suggest = []; ed.cursorPosition = head.length; ed.forceActiveFocus() }
+    // a formula's brackets: "(" brings its ")" (typed over when you get to it); any still open close when the cell does
+    function closeParens(t) {
+        if (t.charAt(0) !== "=") return t
+        var open = 0, quoted = false
+        for (var i = 1; i < t.length; i++) { var ch = t.charAt(i)
+            if (ch === '"') quoted = !quoted
+            else if (!quoted && ch === "(") open++
+            else if (!quoted && ch === ")" && open > 0) open-- }
+        while (open-- > 0) t += ")"
+        return t
+    }
+    function before(ed) { return ed.text.slice(0, ed.cursorPosition) }
+    function atEnd(ed) { return /^\)*$/.test(ed.text.slice(ed.cursorPosition)) }      // only closing brackets after it
     // pointing at cells while typing a formula puts their names in
-    function pointing() { var t = inBar ? barEdit.text : cellEdit.text; return editing && t.charAt(0) === "=" && /[=(,+\-*\/^&<>:;]\s*$/.test(t) }
+    function pointing() { var ed = inBar ? barEdit : cellEdit; return editing && ed.text.charAt(0) === "=" && /[=(,+\-*\/^&<>:;]\s*$/.test(before(ed)) }
     property string pointBase: ""
+    property string pointTail: ""
+    property var ptAnchor: null             // the cell a click pointed at: a drag or Shift-click makes a range from it
     function pointAt(r, c, r2, c2) {
         var ref = r2 === undefined || (r === r2 && c === c2) ? name(r, c) : name(Math.min(r, r2), Math.min(c, c2)) + ":" + name(Math.max(r, r2), Math.max(c, c2))
-        var t = pointBase + ref; cellEdit.text = t; barEdit.text = t
+        var t = pointBase + ref + pointTail, ed = inBar ? barEdit : cellEdit; cellEdit.text = t; barEdit.text = t
+        ed.cursorPosition = (pointBase + ref).length
+    }
+    // the cell reference the typing ends with (before the cursor), if it ends with one: { before, r, c, r2, c2 }
+    function cellOf(a) { var m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(a); if (!m) return null
+        var c = 0, L = m[1].toUpperCase(); for (var i = 0; i < L.length; i++) c = c * 26 + (L.charCodeAt(i) - 64)
+        return [parseInt(m[2]) - 1, c - 1] }
+    function endRef(t) {
+        var m = /^(.*[=(,+\-*\/^&<>;\s])(\$?[A-Za-z]{1,3}\$?\d+)(?::(\$?[A-Za-z]{1,3}\$?\d+))?$/.exec(t)
+        if (!m) return null
+        var a = cellOf(m[2]), b = m[3] ? cellOf(m[3]) : a
+        return a && b ? { before: m[1], r: a[0], c: a[1], r2: b[0], c2: b[1] } : null
+    }
+    // a click on a cell while a formula is typed (Excel's way): after an operator or "(" it puts the cell in; on a cell
+    // just put in, it swaps it; Shift-click makes a range to it (A1:C5); Ctrl-click adds it after a comma (A1,C5)
+    function formulaPoint(r, c, mods) {
+        var ed = inBar ? barEdit : cellEdit, head = before(ed)
+        if (!editing || ed.text.charAt(0) !== "=" || !atEnd(ed) && !pointing()) return false
+        pointTail = ed.text.slice(ed.cursorPosition)
+        if (pointing()) { pointBase = head; pointAt(r, c); ptAnchor = [r, c]; return true }
+        var e = endRef(head)
+        if (!e) return false
+        if (mods & Qt.ControlModifier) { pointBase = head + ","; pointAt(r, c); ptAnchor = [r, c]; return true }
+        pointBase = e.before
+        if (mods & Qt.ShiftModifier) { pointAt(e.r, e.c, r, c); ptAnchor = [e.r, e.c]; return true }
+        pointAt(r, c); ptAnchor = [r, c]; return true
     }
     // the clipboard (through a hidden text box: QML has no clipboard of its own)
     function copyCells(cut) { var t = Backend.copy(r0, c0, r1, c1, !!cut); clipHelper.text = t; clipHelper.selectAll(); clipHelper.copy(); clip = [r0, c0, r1, c1] }
@@ -236,10 +280,10 @@ GlassWindow {
                 TextInput { id: barEdit; anchors { fill: parent; leftMargin: 10; rightMargin: 10 } verticalAlignment: TextInput.AlignVCenter; clip: true; color: Theme.t.text
                     font.family: text.charAt(0) === "=" ? Theme.t.fontMono : Theme.t.font; font.pixelSize: 13; selectByMouse: true; selectionColor: Theme.t.accent
                     onActiveFocusChanged: if (activeFocus && !win.editing) { win.inBar = true; win.editing = true; cellEdit.text = text }
-                    onTextEdited: { cellEdit.text = text; win.hint(text); win.ptR = -1 }
+                    onTextEdited: { cellEdit.text = text; win.hint(text.slice(0, cursorPosition)); win.ptR = -1 }
                     Keys.onPressed: function (e) { win.editKeys(e, barEdit) }
                     Label { visible: !barEdit.text && !barEdit.activeFocus; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12
-                        text: "Type a value, or a formula like =SUM(B2:B9)" } } }
+                        text: "Type a value, or a formula like =SUM(B2:B9). In a formula, click cells to put them in: Shift for a range, Ctrl for another" } } }
             // what the chosen cells add up to
             Label { id: sumLine; visible: text !== "" && !win.editing; anchors.verticalCenter: parent.verticalCenter; leftPadding: 8; rightPadding: 6; font.pixelSize: 12
                 width: Math.min(implicitWidth, barIsland.width * 0.4); elide: Text.ElideRight; secondary: true
@@ -473,10 +517,17 @@ GlassWindow {
     // keys while typing in a cell or the formula island
     function editKeys(e, ed) {
         if (suggest.length && (e.key === Qt.Key_Tab || (e.key === Qt.Key_Return && suggest.length === 1))) { takeSuggest(suggest[0]); e.accepted = true; return }
+        if (ed.text.charAt(0) === "=" || (e.text === "=" && ed.text === "")) {        // a formula's brackets, in pairs
+            var at = ed.cursorPosition, next = ed.text.charAt(at)
+            if (e.text === "(" && !ed.selectedText) { ed.insert(at, "()"); ed.cursorPosition = at + 1; (ed === barEdit ? cellEdit : barEdit).text = ed.text; hint(""); e.accepted = true; return }
+            if (e.text === ")" && next === ")" && !ed.selectedText) { ed.cursorPosition = at + 1; e.accepted = true; return }
+            if (e.key === Qt.Key_Backspace && !ed.selectedText && at > 0 && ed.text.charAt(at - 1) === "(" && next === ")") {
+                ed.remove(at - 1, at + 1); (ed === barEdit ? cellEdit : barEdit).text = ed.text; e.accepted = true; return }
+        }
         var arrows = { [Qt.Key_Up]: [-1, 0], [Qt.Key_Down]: [1, 0], [Qt.Key_Left]: [0, -1], [Qt.Key_Right]: [0, 1] }, d = arrows[e.key]
-        if (d && !(e.modifiers & Qt.ControlModifier) && (ptR >= 0 || (pointing() && (enterMode || inBar === false && ed.cursorPosition === ed.text.length && e.key !== Qt.Key_Left && e.key !== Qt.Key_Right)))) {
+        if (d && !(e.modifiers & Qt.ControlModifier) && (ptR >= 0 || (pointing() && (enterMode || inBar === false && atEnd(ed) && e.key !== Qt.Key_Left && e.key !== Qt.Key_Right)))) {
             // the arrows point at cells and put their names in the formula
-            if (ptR < 0) { pointBase = ed.text; ptR = ptR2 = ar; ptC = ptC2 = ac }
+            if (ptR < 0) { pointBase = before(ed); pointTail = ed.text.slice(ed.cursorPosition); ptR = ptR2 = ar; ptC = ptC2 = ac }
             if (e.modifiers & Qt.ShiftModifier) { ptR2 = Math.max(0, ptR2 + d[0]); ptC2 = Math.max(0, ptC2 + d[1]) }
             else { ptR = ptR2 = Math.max(0, ptR + d[0]); ptC = ptC2 = Math.max(0, ptC + d[1]) }
             pointAt(ptR, ptC, ptR2, ptC2); show(ptR2, ptC2); e.accepted = true; return
@@ -552,7 +603,7 @@ GlassWindow {
             TextInput { id: cellEdit; visible: win.editing && !win.inBar; z: 30; leftPadding: 5; rightPadding: 5; verticalAlignment: TextInput.AlignVCenter; clip: true
                 property real cellW: 100; width: Math.max(cellW, Math.min(Math.max(cellW, gridBox.width - x - 8), contentWidth + 16))
                 color: "#15181C"; font.family: text.charAt(0) === "=" ? Theme.t.fontMono : "Inter"; font.pixelSize: 13; selectByMouse: true; selectionColor: Theme.t.accent
-                onTextEdited: { barEdit.text = text; win.hint(text); win.ptR = -1 }
+                onTextEdited: { barEdit.text = text; win.hint(text.slice(0, cursorPosition)); win.ptR = -1 }
                 Keys.onPressed: function (e) { win.editKeys(e, cellEdit) }
                 Rectangle { anchors.fill: parent; z: -1; color: "#FFFFFF"; border.width: 2; border.color: Theme.t.accent } }
             // functions to pick while typing a formula
@@ -604,7 +655,7 @@ GlassWindow {
                 if (m.button === Qt.RightButton) { if (rc[0] < win.r0 || rc[0] > win.r1 || rc[1] < win.c0 || rc[1] > win.c1) win.select(rc[0], rc[1], false)
                     var g = mapToItem(win.contentItem, m.x, m.y); win.menu = { x: g.x, y: g.y }; return }
                 win.menu = null; win.pop = ""; win.chartSel = ""
-                if (win.pointing()) { win.pointBase = (win.inBar ? barEdit : cellEdit).text; win.pointAt(rc[0], rc[1]); pointFrom = rc; dragging = true; return }
+                if (m.button === Qt.LeftButton && win.formulaPoint(rc[0], rc[1], m.modifiers)) { pointFrom = win.ptAnchor; dragging = true; return }
                 pointFrom = null
                 win.select(rc[0], rc[1], !!(m.modifiers & Qt.ShiftModifier)); dragging = true }
             property var pointFrom: null

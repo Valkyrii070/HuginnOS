@@ -210,8 +210,12 @@ def run_checks(engine):
     b.setBring("folder", "videos"); b.setBring("how", "link"); b.setBring("how", "nowhere")
     check("From Windows: a folder left out, used where they are", not next(f for f in b.windows["folders"] if f["key"] == "videos")["on"] and b.windows["how"] == "link")
     b.next(); settle()
+    find("island-welcome").setProperty("steadyTag", "kept")
     for k, v in (("realName", "Astrid Berg"), ("password", "huginn-test-only"), ("again", "huginn-test-only")):
         b.setYou(k, v)
+    settle()
+    check("typing doesn't make the dock's islands again (they blinked: the flicker on the first installation)",
+          find("island-welcome").property("steadyTag") == "kept")
     b.next(); b.next(); settle()
     check("Safety", b.steps[b.step]["id"] == "safety")
     b.setEncrypt(True, "short")
@@ -236,6 +240,10 @@ def run_checks(engine):
     check("the orb is lit on the last look", b.steps[b.step]["id"] == "ready" and find("orb").property("here"))
     b.install()
     check("installing: the steps of it, done and to do", b.state == "installing" and wait(lambda: any(x["state"] == "done" for x in b.phases), 10) and find("runCard").property("visible"))
+    find("phase-0").setProperty("steadyTag", "kept")
+    was = b.fraction
+    wait(lambda: b.fraction > was + 0.05, 10)
+    check("…each percent doesn't make the steps' rows again", find("phase-0") is not None and find("phase-0").property("steadyTag") == "kept")
     check("…to the end", wait(lambda: b.state == "done", 30) and all(x["state"] == "done" for x in b.phases))
     check("no QML complaints", not heard, heard[:4])
 

@@ -10,9 +10,10 @@ GlassWindow {
     function flipUnits() { Backend.flipUnits() }
     readonly property var pane: mapLoader.item
     readonly property var pins: { var p = [], i; for (i = 0; i < Backend.saved.length; i++) p.push({ lat: Backend.saved[i].lat, lon: Backend.saved[i].lon, name: Backend.saved[i].name, detail: Backend.saved[i].detail, kind: "kept" })
-        for (i = 0; i < Backend.results.length; i++) p.push({ lat: Backend.results[i].lat, lon: Backend.results[i].lon, name: Backend.results[i].name, detail: Backend.results[i].detail, kind: "found" })
+        for (i = 0; i < Backend.results.length; i++) if (Backend.results[i].name !== "Where you are") p.push({ lat: Backend.results[i].lat, lon: Backend.results[i].lon, name: Backend.results[i].name, detail: Backend.results[i].detail, kind: "found" })
         if (Backend.origin.name) p.push({ lat: Backend.origin.lat, lon: Backend.origin.lon, name: Backend.origin.name, detail: "", kind: "from" })
-        if (Backend.goal.name) p.push({ lat: Backend.goal.lat, lon: Backend.goal.lon, name: Backend.goal.name, detail: "", kind: "to" }); return p }
+        if (Backend.goal.name) p.push({ lat: Backend.goal.lat, lon: Backend.goal.lon, name: Backend.goal.name, detail: "", kind: "to" })
+        if (Backend.here.name) p.push({ lat: Backend.here.lat, lon: Backend.here.lon, name: Backend.here.name, detail: Backend.here.detail, kind: "here" }); return p }
     Connections { target: Backend
         function onSaid(msg, wrong) { toast.say(msg, wrong) }
         function onMoved(lat, lon, zoom) { if (win.pane) win.pane.look(lat, lon, zoom) } }
@@ -24,7 +25,7 @@ GlassWindow {
         // afterwards (onLoaded) it had none, and every tile failed ("Protocol "" is unknown"), a blank map.
         Loader { id: mapLoader; anchors.fill: parent; active: !demo
             Component.onCompleted: if (!demo) setSource("MapPane.qml", { "tiles": Backend.tileHost })
-            onLoaded: { item.ink = Theme.t.accent; item.look(Backend.view[0], Backend.view[1], Backend.view[2]); item.pins = Qt.binding(function () { return win.pins }); item.line = Qt.binding(function () { return Backend.route.line || [] })
+            onLoaded: { item.ink = Theme.t.accent; item.look(Backend.view[0], Backend.view[1], Backend.view[2]); item.pins = Qt.binding(function () { return win.pins }); item.line = Qt.binding(function () { return Backend.route.line || [] }); item.here = Qt.binding(function () { return Backend.here })
                 item.settled.connect(function (lat, lon, zoom) { Backend.looked(lat, lon, zoom) }); item.picked.connect(function (pin) { finder.text = pin.name }) } }
         Canvas { visible: demo; anchors.fill: parent; onPaint: { var c = getContext("2d"); c.strokeStyle = Qt.rgba(0.5, 0.5, 0.5, 0.18); c.lineWidth = 1
                 for (var x = 0; x < width; x += 46) { c.beginPath(); c.moveTo(x + (x % 92) / 6, 0); c.lineTo(x - 40, height); c.stroke() } for (var y = 0; y < height; y += 46) { c.beginPath(); c.moveTo(0, y); c.lineTo(width, y + 30); c.stroke() }
@@ -36,6 +37,7 @@ GlassWindow {
 
     islands: [
         Island { anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
+            Seg { objectName: "locate"; icon: "location"; text: "Find my location"; tip: "Look up where this computer is: the Wi-Fi networks around it go to beaconDB, once"; onClicked: Backend.locate() }
             Seg { text: Backend.miles ? "mi" : "km"; tip: "Switch between kilometres and miles"; onClicked: Backend.flipUnits() }
             Seg { icon: "route"; text: "Directions"; on: win.routing; onClicked: win.routing ? Backend.clearRoute() : Backend.setEnd("from", Backend.saved.length ? Backend.saved[0] : ({})) } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } }
@@ -47,7 +49,7 @@ GlassWindow {
             Column { id: inner; width: parent.width; spacing: 8
                 TextBox { id: finder; objectName: "finder"; width: parent.width; placeholder: "A place or an address"; onAccepted: Backend.search(text) }
                 Label { visible: Backend.results.length === 0 && !win.routing && Backend.saved.length === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                    text: Backend.busy ? "Looking…" : "Press Enter to search. Huginn never works out where you are; what you type goes to OpenStreetMap's search, and the map pictures come from its servers." }
+                    text: Backend.busy ? "Looking…" : "Press Enter to search: what you type goes to OpenStreetMap's search, and the map pictures come from its servers. Where you are is only looked up when you press Find my location." }
 
                 // a trip
                 Column { visible: win.routing; width: parent.width; spacing: 6

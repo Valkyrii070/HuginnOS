@@ -28,6 +28,11 @@ Glass {
         if (app.other) { out.push({ kind: "quit", glyph: "x", label: "Quit " + app.name }); return out }   // no .desktop file: nothing to keep
         if (!app.web) out.push({ kind: "pin", glyph: "pin", label: info.pinned ? "Remove from the dock" : "Keep in the dock" })
         if (info.removable) out.push({ kind: "store", glyph: "bag", label: "Uninstall…" })
+        if (info.running) {   // ending it from the dock: asked to close, or stopped at once when it won't
+            out.push({ kind: "line" })
+            out.push({ kind: "quit", glyph: "x", label: "Quit " + app.name })
+            out.push({ kind: "force", glyph: "trash", label: "Force Quit" })
+        }
         return out
     }
     readonly property var picks: rows.map(function (r, i) { return r.kind === "head" || r.kind === "line" ? -1 : i }).filter(function (i) { return i >= 0 })
@@ -42,7 +47,13 @@ Glass {
     function act(r) {
         if (!r) return
         if (r.kind === "open" && app.other) { var ws = windowsOfApp(); if (ws.length) Status.windowDo(ws[ws.length - 1].id, "activate") }
-        else if (r.kind === "quit") windowsOfApp().forEach(function (w) { Status.windowDo(w.id, "close") })
+        else if (r.kind === "quit" && app.other) windowsOfApp().forEach(function (w) { Status.windowDo(w.id, "close") })
+        else if (r.kind === "quit") {   // its windows asked to close; one running with none (in the background) is asked to stop
+            var open = windowsOfApp()
+            if (open.length) open.forEach(function (w) { Status.windowDo(w.id, "close") })
+            else Apps.quit(app.name, false)
+        }
+        else if (r.kind === "force") Apps.quit(app.name, true)
         // "Show" brings its window forward (minimised too); started again only when it has no window to show. (It
         // started a second copy: a second installer, seen in a VM, beside the one still installing.)
         else if (r.kind === "open") { if (!(info.running && Status.activateApp && Status.activateApp(app))) Apps.launch(app.exec) }
@@ -101,10 +112,10 @@ Glass {
                     color: isle.current === r.index || hovered ? Theme.t.hover : "transparent"
                     onHoveredChanged: if (hovered) isle.current = r.index
                     onClicked: isle.act(r.modelData)
-                    Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: r.modelData.glyph || ""; size: 16; ink: r.modelData.kind === "store" ? Theme.t.danger : Theme.t.icon }
+                    Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: r.modelData.glyph || ""; size: 16; ink: r.modelData.kind === "store" || r.modelData.kind === "force" ? Theme.t.danger : Theme.t.icon }
                     Column {
                         x: 36; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 46; spacing: 1
-                        Label { text: r.modelData.label || ""; width: parent.width; elide: Text.ElideRight; font.pixelSize: 13; color: r.modelData.kind === "store" ? Theme.t.danger : Theme.t.text }
+                        Label { text: r.modelData.label || ""; width: parent.width; elide: Text.ElideRight; font.pixelSize: 13; color: r.modelData.kind === "store" || r.modelData.kind === "force" ? Theme.t.danger : Theme.t.text }
                         Label { visible: !!r.modelData.sub; text: r.modelData.sub || ""; width: parent.width; elide: Text.ElideRight; font.pixelSize: 11; color: Theme.t.text_tertiary }
                     }
                 }

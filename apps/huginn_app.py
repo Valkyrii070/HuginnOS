@@ -3556,7 +3556,8 @@ class CodeStyler(QSyntaxHighlighter):
 
 
 class Documents(QObject):
-    """Everything you open that isn't a Writer document: it reads PDFs, and it opens plain text and code for editing.
+    """PDF Reader (the "documents" app): it reads PDFs. Plain text opens in Writer and code in Code; a text file given
+    to it anyway (Open With) is still opened for editing.
     A text file is saved only when you say so, in the encoding and with the line endings it came with."""
     changed = Signal()
     failed = Signal(str)
@@ -3598,7 +3599,7 @@ class Documents(QObject):
     current = Property(str, lambda self: self._current, notify=changed)
     kind = Property(str, lambda self: self._kind, notify=changed)                 # "pdf", "text", "other" (can't be shown) or ""
     currentUrl = Property(str, lambda self: QUrl.fromLocalFile(self._current).toString() if self._kind == "pdf" else "", notify=changed)
-    title = Property(str, lambda self: (Path(self._current).stem if self._kind == "pdf" else Path(self._current).name) if self._current else "Documents", notify=changed)
+    title = Property(str, lambda self: (Path(self._current).stem if self._kind == "pdf" else Path(self._current).name) if self._current else "PDF Reader", notify=changed)
     text = Property(str, lambda self: self._text, notify=textLoaded)
     edited = Property(bool, lambda self: self._kind == "text" and self._text != self._saved, notify=changed)
     readOnly = Property(bool, lambda self: self._read_only, notify=changed)
@@ -5733,7 +5734,7 @@ class System(QObject):
 APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"), "mail": ("Mail", "Mail.qml"),
         "settings": ("Settings", "SettingsApp.qml"), "monitor": ("System Monitor", "Monitor.qml"),
         "store": ("App Store", "Store.qml"), "video": ("Media Player", "Video.qml"), "music": ("Music", "Music.qml"),
-        "notes": ("Notes", "Notes.qml"), "photos": ("Photos", "Photos.qml"), "documents": ("Documents", "Documents.qml"),
+        "notes": ("Notes", "Notes.qml"), "photos": ("Photos", "Photos.qml"), "documents": ("PDF Reader", "Documents.qml"),
         "calculator": ("Calculator", "Calculator.qml"), "clock": ("Clock", "Clock.qml"), "terminal": ("Terminal", "Terminal.qml"),
         "screenshot": ("Screenshot", "Screenshot.qml"), "lens": ("Look Up", "Lens.qml"), "archives": ("Archives", "Archives.qml"), "welcome": ("Welcome", "Welcome.qml"),
         "writer": ("Writer", "Writer.qml"), "sheets": ("Sheets", "Sheets.qml"), "slides": ("Slides", "Slides.qml"),

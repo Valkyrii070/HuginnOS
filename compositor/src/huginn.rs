@@ -1213,6 +1213,22 @@ impl<B: Backend + 'static> HuginnState<B> {
     pub fn output_has_fullscreen(output: &smithay::output::Output) -> bool {
         output.user_data().get::<FullscreenSurface>().and_then(|f| f.get()).is_some()
     }
+
+    /// FreeSync / adaptive sync for this screen: while a game or a video player fills it. Not for Huginn's own apps
+    /// that fill it (the installer, a presentation, a photo): they draw only now and then, and a monitor whose refresh
+    /// follows that swings in brightness: the flicker seen in the installer on the first installation.
+    pub fn output_wants_vrr(output: &smithay::output::Output) -> bool {
+        output
+            .user_data()
+            .get::<FullscreenSurface>()
+            .and_then(|f| f.get())
+            .is_some_and(|w| vrr_for_app(&Self::window_names(&w).1))
+    }
+}
+
+/// Whether a window filling a screen gets adaptive sync, by its app: everything but Huginn's own apps.
+pub fn vrr_for_app(app_id: &str) -> bool {
+    !(app_id.starts_with("huginn-") || app_id.starts_with("huginn_") || app_id == "huginn")
 }
 
 /// On a window that filled a screen and went away (minimised, or to another space): the screen it filled.

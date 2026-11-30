@@ -80,6 +80,7 @@ Canvas {
         case "display": box(3, 4, 18, 13, 2); line(8, 21, 16, 21); break
         case "palette": ring(12, 12, 8.5); dot(8.5, 9, 1.3); dot(13, 7.5, 1.3); dot(16.5, 11, 1.3); dot(9, 14.5, 1.3); break
         case "printer": box(6, 3.5, 12, 5, 1.5); box(3.5, 8.5, 17, 8, 2.5); box(7, 14, 10, 6.5, 1.2); dot(17, 11.5, 0.9); break
+        case "location": c.beginPath(); c.moveTo(20, 4); c.lineTo(4, 11); c.lineTo(11, 13); c.lineTo(13, 20); c.closePath(); c.stroke(); break
         case "pin": c.beginPath(); c.arc(12, 9.5, 5.5, Math.PI * 0.85, Math.PI * 0.15); c.lineTo(12, 21); c.closePath(); c.stroke(); ring(12, 9.5, 2); break
         case "podcast": ring(12, 10, 2.2); c.beginPath(); c.arc(12, 10, 5.5, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); c.beginPath(); c.arc(12, 10, 8.5, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); line(12, 13, 12, 20.5); line(9, 20.5, 15, 20.5); break
         case "book": c.beginPath(); c.moveTo(12, 6.5); c.quadraticCurveTo(7.5, 4, 3.5, 5.5); c.lineTo(3.5, 18); c.quadraticCurveTo(7.5, 16.5, 12, 19); c.quadraticCurveTo(16.5, 16.5, 20.5, 18); c.lineTo(20.5, 5.5); c.quadraticCurveTo(16.5, 4, 12, 6.5); c.closePath(); c.stroke(); line(12, 6.5, 12, 19); break

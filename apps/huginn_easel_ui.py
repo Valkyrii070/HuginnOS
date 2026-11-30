@@ -36,6 +36,9 @@ TOOL_NAMES = {"move": "Move", "select": "Rectangle selection", "ellipsesel": "El
               "transform": "Free transform", "clone": "Clone", "heal": "Heal", "nodes": "Edit points", "dodge": "Dodge and burn", "smudge": "Smudge",
               "liquify": "Liquify"}
 SHIFT, ALT, CTRL = 1, 2, 4
+# the single keys that pick each tool (EaselView.keyPressEvent), shown beside their names
+TOOL_KEYS = {"move": "V", "pointer": "V", "brush": "B", "eraser": "E", "select": "M", "lasso": "L", "wand": "W", "gradient": "G", "fill": "K", "picker": "I",
+             "text": "T", "crop": "C", "hand": "H", "zoom": "Z", "pen": "P", "rect": "U", "ellipse": "O", "clone": "S", "heal": "J", "nodes": "A"}
 HANDLES = ["tl", "t", "tr", "r", "br", "b", "bl", "l"]
 
 
@@ -89,6 +92,7 @@ class Easel(QObject):
         self._drag = None
         self._live = None
         self._picked = []
+        self._layer_picked = False                                    # the last thing picked was a layer: Delete takes it away
         self._mask_edit = ""
         self._crop = None
         self._pen = None
@@ -131,7 +135,8 @@ class Easel(QObject):
     dirty = Property(bool, lambda self: bool(self._undo) and getattr(self, "_saved_at", None) is not self._undo[-1], notify=changed)
     toolName = Property(str, lambda self: self.tool, notify=changed)
     personaName = Property(str, lambda self: self.persona, notify=changed)
-    tools = Property("QVariantList", lambda self: [{"id": t, "name": TOOL_NAMES[t]} for t in (PIXEL_TOOLS if self.persona == "pixel" else VECTOR_TOOLS)], notify=changed)
+    tools = Property("QVariantList", lambda self: [{"id": t, "name": TOOL_NAMES[t], "key": TOOL_KEYS.get(t, "")} for t in (PIXEL_TOOLS if self.persona == "pixel" else VECTOR_TOOLS)], notify=changed)
+    layerPicked = Property(bool, lambda self: self._layer_picked, notify=changed)
     fgColour = Property(str, lambda self: self.fg, notify=changed)
     bgColour = Property(str, lambda self: self.bg, notify=changed)
     swatches = Property("QVariantList", lambda self: self._swatches, notify=changed)
@@ -1234,6 +1239,7 @@ class Easel(QObject):
         self._push("New layer")
         self._insert(ez.new_layer(kind, f"{'Layer' if kind == 'pixel' else 'Shapes'} {self._count(kind)}", self.doc.w, self.doc.h))
         self._refresh()
+        self._pick(True)
 
     @Slot(str)
     def addAdjustment(self, kind: str) -> None:
@@ -1284,6 +1290,49 @@ class Easel(QObject):
         """A layer slider is about to move (opacity, an adjustment): one undo step for the whole drag."""
         if self.doc:
             self._push("Layer change")
+
+    def _pick(self, on: bool) -> None:
+        if self._layer_picked != on:
+            self._layer_picked = on
+            self.changed.emit()
+
+    @Slot(str)
+    def pickLayer(self, ident: str) -> None:
+        """A layer clicked in the Layers panel: the active one, and the last thing picked (so Delete takes it away)."""
+        self.selectLayer(ident)
+        self._pick(True)
+
+    @Slot()
+    def deleteKey(self) -> None:
+        """Delete (or Backspace): the layer, when a layer was the last thing picked; a point being edited; else what's
+        inside the selection."""
+        if not self.doc:
+            return
+        if self._layer_picked and not self.transforming and self._pen is None:
+            self.deleteLayer()
+            self._pick(True)                                          # (the next one down is picked now: Delete again takes it too)
+        elif self.tool == "nodes" and self.nodePicked:
+            self.deleteNode()
+        else:
+            self.clearSelection()
+
+    @Slot()
+    def newFolder(self) -> None:
+        """A new, empty folder (a group) just above the active layer, to put layers in."""
+        if not self.doc:
+            return
+        self._push("New folder")
+        l = self.doc.layer()
+        g = ez.new_layer("group", f"Folder {self._count('group')}")
+        g["group"] = l.get("group") if l["kind"] != "group" or not l.get("open", True) else l["id"]
+        items = self._subtree(l)
+        at = self.doc.index(items[-1]["id"])
+        self.doc.layers.insert(at + 1, g)
+        self.doc.layers = more.normalize(self.doc.layers)
+        self.doc.active = g["id"]
+        self.doc.touch()
+        self._refresh()
+        self._pick(True)
 
     @Slot(str)
     def selectLayer(self, ident: str) -> None:
@@ -2014,10 +2063,13 @@ class Easel(QObject):
         if self._drag is not None:
             self._settle()
         self._last_at = (x, y)
+        self._pick(False)                                             # the picture is what's being worked on now
         tool = self.tool
         pt = QPointF(x, y)
-        if button == 2 and tool in ("brush", "eraser", "fill", "gradient"):     # a right click picks the colour, like a dropper
+        if button == 2 and tool in ("brush", "eraser", "fill", "gradient"):     # (Pick This Colour, from the canvas's menu)
             tool = "picker"
+        elif mods & ALT and tool in ("brush", "eraser", "fill"):              # Alt-click picks the colour, like a dropper
+            tool, mods = "picker", mods & ~ALT
         handler = getattr(self, f"_press_{tool}", None)
         if handler:
             if tool in ("select", "ellipsesel", "rect", "ellipse", "line", "star", "crop", "gradient"):
@@ -4101,7 +4153,7 @@ class Easel(QObject):
             return
         l = self.doc.layer()
         self._push("Group")
-        g = ez.new_layer("group", f"Group {self._count('group')}")
+        g = ez.new_layer("group", f"Folder {self._count('group')}")
         g["group"] = l.get("group")
         items = self._subtree(l)
         at = self.doc.index(items[-1]["id"])
@@ -4592,6 +4644,7 @@ class EaselView(QQuickPaintedItem):
     pointer into document pixels for Easel."""
     zoomChanged = Signal()
     backendChanged = Signal()
+    menuWanted = Signal(float, float, bool)                          # a right click: where (in the view), and whether a colour could be picked there
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -4847,8 +4900,19 @@ class EaselView(QQuickPaintedItem):
             self._ruler_drag = axis
             return
         pt = self._doc_point(event.position())
-        button = 2 if event.button() == Qt.MouseButton.RightButton else 1
-        e.press(pt.x(), pt.y(), button, self._mods(event))
+        if event.button() == Qt.MouseButton.RightButton:              # the canvas's menu: new layers, the colour here…
+            self._menu_at = (pt.x(), pt.y())
+            self.menuWanted.emit(event.position().x(), event.position().y(), tool in ("brush", "eraser", "fill", "gradient", "picker"))
+            return
+        e.press(pt.x(), pt.y(), 1, self._mods(event))
+
+    @Slot()
+    def pickColourAtMenu(self) -> None:
+        """The canvas menu's Pick This Colour: the colour where it was right-clicked."""
+        e, at = self._easel, getattr(self, "_menu_at", None)
+        if e and e.doc and at:
+            e.press(at[0], at[1], 2, 0)
+            e.release(at[0], at[1], 0) if hasattr(e, "release") else None
 
     def mouseMoveEvent(self, event):
         if getattr(self, "_ruler_drag", ""):
@@ -4879,6 +4943,8 @@ class EaselView(QQuickPaintedItem):
             self._pan = None
             self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor if self._space or (self._easel and self._easel.tool == "hand") else self._tool_cursor()))
             return
+        if event.button() == Qt.MouseButton.RightButton and (not self._easel or self._easel.tool != "zoom"):
+            return                                                    # (a right click opened the menu: nothing was pressed)
         if self._easel:
             pt = self._doc_point(event.position())
             self._easel.release(pt.x(), pt.y(), self._mods(event))
@@ -4941,10 +5007,7 @@ class EaselView(QQuickPaintedItem):
         elif k == Qt.Key.Key_BracketRight:
             e.setBrush("size", e.brush["size"] * 1.25)
         elif k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            if e.tool == "nodes" and e.nodePicked:
-                e.deleteNode()
-            else:
-                e.clearSelection()
+            e.deleteKey()
         elif k == Qt.Key.Key_Escape:
             e.escape()
         elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):

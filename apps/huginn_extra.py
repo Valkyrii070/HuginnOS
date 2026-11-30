@@ -650,8 +650,67 @@ def step_words(step: dict) -> str:
     return (f"Turn {way}" if way else "Carry on") + onto
 
 
+class LocateError(Exception):
+    """Why this computer's location couldn't be found, in a sentence."""
+
+
+GEOCLUE = "org.freedesktop.GeoClue2"
+DBUS_PROPS = "org.freedesktop.DBus.Properties"
+
+
+def locate_here(timeout: float = 30.0, bus=None, sleep=time.sleep, clock=time.monotonic) -> tuple:
+    """Where this computer is, from GeoClue: (latitude, longitude, accuracy in metres). GeoClue looks up the Wi-Fi
+    networks around it (and the internet address, as a last resort) with beaconDB (/etc/geoclue/conf.d/90-huginn.conf),
+    or uses a GPS where there is one. Only when asked: Maps' "Find my location". Raises LocateError."""
+    from gi.repository import Gio, GLib
+    try:
+        bus = bus or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    except Exception as e:                                             # noqa: BLE001
+        raise LocateError("Location isn't available on this computer.") from e
+
+    def call(path, iface, method, args=None, reply=None):
+        return bus.call_sync(GEOCLUE, path, iface, method, args, GLib.VariantType(reply) if reply else None,
+                             Gio.DBusCallFlags.NONE, 15000, None)
+
+    def prop(path, iface, name):
+        return call(path, DBUS_PROPS, "Get", GLib.Variant("(ss)", (iface, name)), "(v)").unpack()[0]
+
+    try:
+        client = call("/org/freedesktop/GeoClue2/Manager", GEOCLUE + ".Manager", "GetClient", None, "(o)").unpack()[0]
+        for name, value in (("DesktopId", GLib.Variant("s", "huginn-maps")), ("RequestedAccuracyLevel", GLib.Variant("u", 8))):
+            call(client, DBUS_PROPS, "Set", GLib.Variant("(ssv)", (GEOCLUE + ".Client", name, value)))
+    except Exception as e:                                             # noqa: BLE001
+        raise LocateError("Location isn't available on this computer (its location service isn't running).") from e
+    try:
+        call(client, GEOCLUE + ".Client", "Start")
+    except Exception as e:                                             # noqa: BLE001
+        raise LocateError("This computer's location service said no to Maps.") from e
+    try:
+        end = clock() + timeout
+        while clock() < end:
+            where = prop(client, GEOCLUE + ".Client", "Location")
+            if where and where != "/":
+                return (float(prop(where, GEOCLUE + ".Location", "Latitude")), float(prop(where, GEOCLUE + ".Location", "Longitude")),
+                        float(prop(where, GEOCLUE + ".Location", "Accuracy")))
+            sleep(0.4)
+        raise LocateError("Couldn't work out where you are: there's no Wi-Fi or GPS to go by here, or no internet.")
+    finally:
+        try:
+            call(client, GEOCLUE + ".Client", "Stop")
+        except Exception:                                              # noqa: BLE001
+            pass
+
+
+def zoom_for(accuracy: float) -> float:
+    """A zoom that shows the circle the location could be in."""
+    for metres, zoom in ((60, 17), (250, 16), (1000, 14), (5000, 12), (25000, 10), (100000, 8)):
+        if accuracy <= metres:
+            return zoom
+    return 6
+
+
 class Maps(Worker):
-    """Places and directions from OpenStreetMap. Huginn never works out where you are: you say where from and where to."""
+    """Places and directions from OpenStreetMap. Where you are is only worked out when you ask (Find my location)."""
     changed = Signal()
     said = Signal(str, bool)
     moved = Signal(float, float, float)                            # the map should look here: lat, lon, zoom
@@ -660,6 +719,7 @@ class Maps(Worker):
         super().__init__()
         self._demo, self._servers, self._results, self._route, self._busy = demo, map_servers(), [], {}, False
         self._from, self._to, self._mode = {}, {}, "driving"
+        self._here = {}
         self._file = DATA_HOME / "maps.json"
         try:
             saved = json.loads(self._file.read_text(encoding="utf-8")) if not demo else {}
@@ -685,6 +745,31 @@ class Maps(Worker):
     miles = Property(bool, lambda self: self._miles, notify=changed)
     view = Property("QVariantList", lambda self: self._view, constant=True)
     startWith = Property(str, lambda self: self._start, constant=True)
+    here = Property("QVariantMap", lambda self: self._here, notify=changed)
+
+    @Slot()
+    def locate(self) -> None:
+        """Find my location: asked of GeoClue once, then shown on the map with how sure it is."""
+        def show(lat, lon, accuracy):
+            near = f"Within about {round(accuracy)} m" if accuracy < 1000 else f"Within about {round(accuracy / 1000)} km"
+            self._here = {"name": "Where you are", "detail": near, "lat": lat, "lon": lon, "accuracy": accuracy}
+            self._results = [self._here] + [r for r in self._results if r.get("name") != "Where you are"]
+            self.moved.emit(lat, lon, zoom_for(accuracy))
+            self.changed.emit()
+        if self._demo:
+            show(64.1466, -21.9426, 35.0)
+            return
+        self._busy = True
+        self.changed.emit()
+
+        def then(result):
+            self._busy = False
+            if isinstance(result, Exception):
+                self.said.emit(str(result) if isinstance(result, LocateError) else "Couldn't work out where you are.", True)
+                self.changed.emit()
+            else:
+                show(*result)
+        self.bg(locate_here, then)
 
     def _keep(self) -> None:
         if self._demo:

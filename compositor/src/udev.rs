@@ -2138,10 +2138,11 @@ fn render_surface<'a>(
     let (elements, clear_color) =
         output_elements(output, space, custom_elements, renderer, show_window_preview, lock, view);
 
-    // FreeSync / adaptive sync: on while something fills the screen (a game, a video), off otherwise
+    // FreeSync / adaptive sync: on while a game or a video fills the screen, off otherwise (and for Huginn's own
+    // apps filling it, which made the installer flicker: huginn.rs, output_wants_vrr)
     let want_vrr = lock.is_none()
         && !crate::look::NO_VRR.load(std::sync::atomic::Ordering::Relaxed)
-        && crate::state::HuginnState::<UdevData>::output_has_fullscreen(output);
+        && crate::state::HuginnState::<UdevData>::output_wants_vrr(output);
     if want_vrr != surface.vrr_on {
         let ok = surface.drm_output.with_compositor(|c| c.use_vrr(want_vrr).is_ok());
         surface.vrr_on = want_vrr && ok;

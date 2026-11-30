@@ -21,6 +21,11 @@ Window {
     readonly property color edge: Qt.rgba(1, 1, 1, acc.contrast ? 0.28 : 0.10)
     readonly property real big: acc.bigger ? 1.16 : 1
     readonly property int still: acc.motion ? 0 : 1
+    // The lists below keep their items as they change: their model is how many there are, and each item reads its own
+    // entry. (A list given as the model made every item again whenever the backend said anything: each key typed, each
+    // network scan, each percent copied. The dock's islands and the steps being done blinked: the flicker seen on the
+    // first installation.)
+    readonly property var dockAnswers: Backend.answers.filter(function (a) { return a.id !== "ready" })
     property string langFilter: ""
     property string layoutFilter: ""
     property string openWifi: ""
@@ -223,8 +228,8 @@ Window {
                                 Column { id: wifiCol; width: parent.width; spacing: 2
                                     Label { visible: !(Backend.wifi.networks || []).length; x: 10; topPadding: 12; bottomPadding: 12
                                         text: Backend.wifi.available === false ? "This computer has no Wi‑Fi." : "Looking for Wi‑Fi networks…"; secondary: true }
-                                    Repeater { model: Backend.wifi.networks || []
-                                        Rectangle { required property var modelData; width: wifiCol.width; radius: 10
+                                    Repeater { model: (Backend.wifi.networks || []).length
+                                        Rectangle { required property int index; readonly property var modelData: (Backend.wifi.networks || [])[index] || ({}); width: wifiCol.width; radius: 10
                                             objectName: "wifi-" + modelData.ssid
                                             readonly property bool open: win.openWifi === modelData.ssid
                                             height: open ? 92 : 40
@@ -248,8 +253,8 @@ Window {
                     Flickable { visible: !win.wifiOpen; anchors.fill: parent; contentHeight: Math.max(checkL.height, checkR.height) + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
                         Column { id: checkL; objectName: "checkList"; width: parent.width * 0.56; spacing: 8
                             Small { text: "Before installing" }
-                            Repeater { model: Backend.check
-                                Rectangle { required property var modelData; width: checkL.width; height: ckCol.height + 20; radius: 13
+                            Repeater { model: Backend.check.length
+                                Rectangle { required property int index; readonly property var modelData: Backend.check[index] || ({}); width: checkL.width; height: ckCol.height + 20; radius: 13
                                     color: modelData.state === "warn" ? Qt.rgba(1, 0.7, 0.25, 0.10) : Qt.rgba(1, 1, 1, 0.04)
                                     border.width: 1; border.color: modelData.state === "warn" ? Qt.rgba(1, 0.77, 0.42, 0.5) : win.edge
                                     Rectangle { x: 12; y: 12; width: 22; height: 22; radius: 11
@@ -261,8 +266,8 @@ Window {
                                         Btn { visible: modelData.action === "wifi"; text: "Join Wi‑Fi"; onClicked: { win.wifiOpen = true; Backend.refreshWifi() } } } } } }
                         Column { id: checkR; x: checkL.width + 22; width: parent.width - x; spacing: 8
                             Small { text: "What works out of the box" }
-                            Repeater { model: Backend.works
-                                Row { required property var modelData; spacing: 10; width: checkR.width
+                            Repeater { model: Backend.works.length
+                                Row { required property int index; readonly property var modelData: Backend.works[index] || ""; spacing: 10; width: checkR.width
                                     Rectangle { width: 20; height: 20; radius: 10; color: win.teal
                                         Label { anchors.centerIn: parent; text: "✓"; color: "#06231D"; font.weight: Font.Bold; font.pixelSize: 11 } }
                                     Column { width: parent.width - 30; spacing: 1
@@ -324,8 +329,8 @@ Window {
                     Column { id: diskCol; width: parent.width; spacing: 14
                         // the disks, when there's more than one
                         Flow { visible: Backend.disks.length > 1; width: parent.width; spacing: 8
-                            Repeater { model: Backend.disks
-                                Rectangle { required property var modelData
+                            Repeater { model: Backend.disks.length
+                                Rectangle { required property int index; readonly property var modelData: Backend.disks[index] || ({})
                                     objectName: "disk-" + modelData.path
                                     width: dRow.width + 26; height: 40; radius: 12
                                     color: modelData.path === Backend.disk ? Qt.alpha(Theme.t.accent, 0.2) : (dh.containsMouse ? Theme.t.hover : Theme.t.group)
@@ -630,8 +635,8 @@ Window {
                     Column { id: rdCol; width: parent.width; spacing: 12
                         Rectangle { width: parent.width; height: sumCol.height + 12; radius: 16; color: Qt.rgba(0, 0, 0, 0.2); border.width: 1; border.color: win.edge
                             Column { id: sumCol; objectName: "summary"; y: 6; width: parent.width
-                                Repeater { model: Backend.summary
-                                    Item { required property var modelData; required property int index; width: sumCol.width; height: Math.max(40, val.height + 20)
+                                Repeater { model: Backend.summary.length
+                                    Item { required property int index; readonly property var modelData: Backend.summary[index] || ({}); width: sumCol.width; height: Math.max(40, val.height + 20)
                                         Rectangle { visible: index > 0; x: 16; width: parent.width - 32; height: 1; color: win.edge }
                                         Label { x: 18; y: 11; width: 150; text: modelData.label; color: win.ink2 }
                                         Label { id: val; x: 170; y: 11; width: parent.width - 190; text: modelData.value; wrapMode: Text.WordWrap
@@ -668,8 +673,8 @@ Window {
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 } spacing: 10
         Pill { radius: 20; height: 62; width: tiles.width + 16; anchors.bottom: parent.bottom
             Row { id: tiles; x: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 4
-                Repeater { model: Backend.answers.filter(function (a) { return a.id !== "ready" })
-                    Item { id: tile; required property var modelData; required property int index
+                Repeater { model: win.dockAnswers.length
+                    Item { id: tile; required property int index; readonly property var modelData: win.dockAnswers[index] || ({})
                         objectName: "island-" + modelData.id
                         readonly property bool here: modelData.here
                         width: here ? 124 : Math.max(70, Math.min(118, Math.max(tl.implicitWidth, ta.visible ? ta.implicitWidth : 0) + 16)); height: 46
@@ -719,8 +724,8 @@ Window {
             Row { visible: Backend.state === "installing"; width: parent.width; spacing: 24
                 // what's done, and what's being done
                 Column { id: phases; objectName: "phases"; width: parent.width * 0.48; spacing: 7
-                    Repeater { model: Backend.phases
-                        Row { required property var modelData; spacing: 10
+                    Repeater { model: Backend.phases.length
+                        Row { required property int index; readonly property var modelData: Backend.phases[index] || ({}); spacing: 10; objectName: "phase-" + index
                             Rectangle { width: 18; height: 18; radius: 9; anchors.verticalCenter: parent.verticalCenter
                                 color: modelData.state === "done" ? win.teal : "transparent"; border.width: modelData.state === "done" ? 0 : 1.5
                                 border.color: modelData.state === "now" ? win.teal : win.edge

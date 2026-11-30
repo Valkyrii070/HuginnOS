@@ -9,6 +9,7 @@ Item {
     property var pins: []                      // [{ lat, lon, name, kind: "from" | "to" | "found" | "kept" }]
     property string tiles: ""
     property color ink: "#15803D"
+    property var here: ({})                    // where you are, when asked: { lat, lon, accuracy }
     signal settled(real lat, real lon, real zoom)
     signal picked(var pin)
     function look(lat, lon, zoom) { map.center = QtPositioning.coordinate(lat, lon); map.zoomLevel = zoom }
@@ -29,12 +30,16 @@ Item {
         onCenterChanged: rest.restart()
         onZoomLevelChanged: rest.restart()
         WheelHandler { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; rotationScale: 1 / 120; property: "zoomLevel" }
-        DragHandler { target: null; onTranslationChanged: function (delta) { map.pan(-delta.x, -delta.y) } }
+        // dragged with the left button, or the middle one (as in other map apps)
+        DragHandler { target: null; acceptedButtons: Qt.LeftButton | Qt.MiddleButton; cursorShape: active ? Qt.ClosedHandCursor : Qt.ArrowCursor
+            onTranslationChanged: function (delta) { map.pan(-delta.x, -delta.y) } }
         PinchHandler { target: null; onScaleChanged: function (delta) { map.zoomLevel += Math.log2(delta) } }
         MapPolyline { id: route; line.width: 6; line.color: pane.ink; opacity: 0.85 }
+        MapCircle { visible: pane.here.lat !== undefined; center: QtPositioning.coordinate(pane.here.lat || 0, pane.here.lon || 0)   // how far off it could be
+            radius: pane.here.accuracy || 0; color: Qt.rgba(0.04, 0.52, 1, 0.12); border.width: 1; border.color: Qt.rgba(0.04, 0.52, 1, 0.5) }
         MapItemView { model: pane.pins
             delegate: MapQuickItem { required property var modelData; coordinate: QtPositioning.coordinate(modelData.lat, modelData.lon); anchorPoint.x: 11; anchorPoint.y: 11; z: modelData.kind === "found" ? 1 : 2
-                sourceItem: Rectangle { width: 22; height: 22; radius: 11; color: modelData.kind === "to" ? "#E5484D" : modelData.kind === "from" ? pane.ink : modelData.kind === "kept" ? "#F59E0B" : "#2563EB"; border.width: 3; border.color: "white"
+                sourceItem: Rectangle { width: 22; height: 22; radius: 11; color: modelData.kind === "to" ? "#E5484D" : modelData.kind === "from" ? pane.ink : modelData.kind === "kept" ? "#F59E0B" : modelData.kind === "here" ? "#0A84FF" : "#2563EB"; border.width: 3; border.color: "white"
                     MouseArea { anchors.fill: parent; onClicked: pane.picked(modelData) } } } }
     }
 }

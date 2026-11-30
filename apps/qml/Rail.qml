@@ -19,7 +19,8 @@ Rectangle {
         fl.contentY = Math.max(0, Math.min(to, col.height - fl.height))
     }
     MouseArea { anchors.fill: parent }
-    Flickable { id: fl; anchors { fill: parent; margins: 5 } contentHeight: col.height; clip: true; interactive: col.height > height
+    Flickable { id: fl; anchors { fill: parent; margins: 5; rightMargin: bar.needed ? 12 : 5 } contentHeight: col.height; clip: true; interactive: col.height > height
         boundsBehavior: Flickable.StopAtBounds
         Column { id: col; width: parent.width; spacing: 2 } }
+    ScrollRail { id: bar; flick: fl }                 // a scrollbar, when the list is longer than its room
 }

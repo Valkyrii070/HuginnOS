@@ -6,6 +6,7 @@ import QtQuick.Shapes
 // placeholders to start from. Click to choose, drag to move (with guides), handles to size and turn, click again to type.
 GlassWindow {
     id: win
+    dropOpens: true                                     // a file dragged onto the window opens here
     title: "Slides"; heading: browsing ? "" : (Backend.title || ""); width: 1280; height: 820; glow: "bottom"; bare: presenting
     sidebarWidth: browsing ? 232 : 0
     property bool browsing: Backend.current === ""

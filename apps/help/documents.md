@@ -1,8 +1,8 @@
-# Documents
+# PDF Reader
 Read PDFs.
 
 ## Read a PDF
 Open a PDF from Files. Page thumbnails run down the side; find, zoom and fit-to-width are in the islands.
 
 ## Text and code files
-Those open in Code, Huginn's code editor. Letters, reports and anything with formatting belong in Writer.
+Plain text files (.txt) open in Writer, and code opens in Code. PDF Reader is only for reading PDFs.

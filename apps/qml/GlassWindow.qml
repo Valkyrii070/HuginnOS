@@ -93,6 +93,26 @@ Window {
         onPressed: win.startSystemMove()
         onDoubleClicked: function (m) { if (m.y < 64) win.maximised ? win.showNormal() : win.showMaximized() }
     }
+    // A file dragged in (from the desktop, Files or the dock) opens here, in the apps that open files: those set
+    // dropOpens, and open it with openDropped(paths) when they have one, else their backend's openFile or open. An
+    // app's own drop places (a playlist, an attachment) sit over this one and keep their files.
+    property bool dropOpens: false
+    property var openDropped: null
+    DropArea { id: fileDrop; anchors.fill: parent; z: -1; enabled: win.dropOpens && !win.bare; keys: ["text/uri-list"]
+        onDropped: function (d) {
+            var paths = (d.urls || []).map(function (u) { var t = u.toString(); return t.indexOf("file://") === 0 ? decodeURIComponent(t.slice(7)) : "" })
+                                      .filter(function (p) { return p.charAt(0) === "/" })
+            if (!paths.length) return
+            if (typeof win.openDropped === "function") win.openDropped(paths)
+            else if (typeof Backend.openFile === "function") Backend.openFile(paths[0])
+            else if (typeof Backend.open === "function") Backend.open(paths[0])
+            d.accept(Qt.CopyAction)
+            win.requestActivate()
+        } }
+    Rectangle { visible: fileDrop.containsDrag; anchors { fill: parent; margins: 6 } radius: Math.max(0, win.corner - 4); z: 30
+        color: Qt.alpha(Theme.t.accent, 0.10); border.width: 2; border.color: Theme.t.accent
+        Rectangle { anchors.centerIn: parent; width: dropWords.width + 36; height: 42; radius: 21; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+            Label { id: dropWords; anchors.centerIn: parent; text: "Drop to open in " + win.title; font.pixelSize: 13; font.weight: Font.DemiBold } } }
     Item { id: body; anchors { fill: parent; topMargin: win.bare ? 0 : win.padTop; bottomMargin: win.bare ? 0 : win.padBottom; rightMargin: win.bare ? 0 : win.padRight
                               leftMargin: win.bare ? 0 : Math.max(win.padLeft, win.sidebarWidth > 0 ? win.sidebarWidth + 24 : 0) } }
     Item { id: over; objectName: "glassOver"; anchors.fill: parent; z: 5; visible: !win.bare }

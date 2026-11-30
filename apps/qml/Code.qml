@@ -7,6 +7,7 @@ import QtQuick
 // command) reaches all of it.
 GlassWindow {
     id: win
+    dropOpens: true                                     // a file dragged onto the window opens here
     title: "Code"; heading: Backend.rootName; width: 1280; height: 820; minimumWidth: 900; minimumHeight: 560; glow: "left"; glowBoost: 1.3
     islandColor: glass; islandLineColor: glassLine
     visible: true

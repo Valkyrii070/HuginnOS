@@ -1,8 +1,11 @@
 # Writer
-Letters, essays, reports and anything with formatting.
+Letters, essays, reports and anything with formatting, and plain text files (.txt).
 
 ## Write and format
-Type, then use the islands for styles, bold, italic, alignment, lists and tables.
+Type, then use the formatting island at the top for styles, bold, italic, alignment, lists and tables. Hover over a button to see what it does and its shortcut.
+
+## Plain text files
+A .txt file opens in Writer and is saved back as plain text: formatting you add isn't kept in it. To keep formatting, export it as a Word or OpenDocument file (the export button at the top right).
 
 ## Comments
 Select some words and press Ctrl+Alt+M (or right-click › Comment). Comments show in the Review tab on the left: click one to go to its words, Reply, Resolve when it's dealt with, or delete it.

@@ -6,6 +6,7 @@ import Huginn.Easel
 // from the middle, behind the picture. Pixel and Vector switch what the tools are, like two benches in one studio.
 GlassWindow {
     id: win
+    dropOpens: true                                     // a file dragged onto the window opens here
     title: "Easel"; glow: "centre"; glowY: 0.5; width: 1320; height: 840; minimumWidth: 980; minimumHeight: 600
     onSheetChanged: { if (sheet !== "filter") Backend.endPreview(); if (sheet !== "range") Backend.endRange() }
     property string sheet: ""                     // which sheet is open (new, open, save, export, colour, canvas, imagesize, filter, ...)
@@ -67,6 +68,7 @@ GlassWindow {
     Rectangle { visible: Backend.busyText !== ""; z: 20; anchors.centerIn: parent; width: busyL.width + 40; height: 44; radius: 22; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
         Label { id: busyL; anchors.centerIn: parent; text: Backend.busyText } }
     EaselView { id: view; anchors.fill: parent; backend: Backend; visible: Backend.hasDoc
+        onMenuWanted: function (x, y, colour) { var g = view.mapToItem(win.contentItem, x, y); win.menuAt(g.x, g.y, "canvas", colour) }
         Component.onCompleted: setPads(win.twoCols ? 112 : 76, 60, 312, 64) }
 
     // ---------------------------------------------------------------- small parts
@@ -146,8 +148,8 @@ GlassWindow {
             Seg { visible: Backend.hasDoc; icon: "download"; tip: "Save (Ctrl+S)"; onClicked: if (!Backend.save()) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
             Seg { visible: Backend.hasDoc; icon: "share"; tip: "Export (Ctrl+E)"; onClicked: { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
             IslandGap { visible: Backend.hasDoc }
-            Seg { visible: Backend.hasDoc; icon: "undo"; tip: "Undo" + (Backend.steps.length ? ": " + Backend.steps[Backend.steps.length - 1] : ""); enabled: Backend.canUndo; opacity: enabled ? 1 : 0.4; onClicked: Backend.undo() }
-            Seg { visible: Backend.hasDoc; icon: "redo"; tip: "Redo"; enabled: Backend.canRedo; opacity: enabled ? 1 : 0.4; onClicked: Backend.redo() }
+            Seg { visible: Backend.hasDoc; icon: "undo"; tip: "Undo (Ctrl+Z)" + (Backend.steps.length ? ": " + Backend.steps[Backend.steps.length - 1] : ""); enabled: Backend.canUndo; opacity: enabled ? 1 : 0.4; onClicked: Backend.undo() }
+            Seg { visible: Backend.hasDoc; icon: "redo"; tip: "Redo (Ctrl+Shift+Z)"; enabled: Backend.canRedo; opacity: enabled ? 1 : 0.4; onClicked: Backend.redo() }
             Seg { visible: Backend.hasDoc; icon: "history"; tip: "History: every step, to go back to any"; on: win.sheet === "history"; onClicked: win.sheet === "history" ? win.sheet = "" : win.history() }
         },
         // the tool's own settings
@@ -303,7 +305,7 @@ GlassWindow {
                 Item { width: 1; height: 4 }
                 Grid { columns: win.twoCols ? 2 : 1; spacing: 3; columnSpacing: -4       // two columns when the window isn't tall enough for one
                     Repeater { model: Backend.tools
-                        Seg { required property var modelData; anchors.verticalCenter: undefined; width: 40; icon: win.glyphs[modelData.id] || "edit"; tip: modelData.name; on: Backend.toolName === modelData.id; onClicked: Backend.setTool(modelData.id) } } }
+                        Seg { required property var modelData; anchors.verticalCenter: undefined; width: 40; icon: win.glyphs[modelData.id] || "edit"; tip: modelData.name + (modelData.key ? "  (" + modelData.key + ")" : ""); on: Backend.toolName === modelData.id; onClicked: Backend.setTool(modelData.id) } } }
                 Item { width: 1; height: 6 }
                 Item { width: 40; height: 44     // the two colours: click to change, the arrow swaps them
                     Chip { x: 14; y: 14; c: Backend.bgColour; MouseArea { anchors.fill: parent; onClicked: { win.colourFor = "bg"; win.open("colour") } } }
@@ -314,7 +316,8 @@ GlassWindow {
         // colour and layers
         Rectangle { id: side; visible: Backend.hasDoc; anchors { right: parent.right; rightMargin: 12 } y: 64; width: 288; height: parent.height - 64 - 60; radius: 18
             color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
-            MouseArea { anchors.fill: parent }
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton        // a right click under the layers: new ones
+                onClicked: function (m) { if (m.button === Qt.RightButton && m.y > layerList.y) { var g = mapToItem(win.contentItem, m.x, m.y); win.menuAt(g.x, g.y, "layers", false) } } }
             Column { id: sideTop; x: 14; y: 12; width: parent.width - 28; spacing: 8
                 Label { text: "COLOUR"; secondary: true; font.pixelSize: 11; font.weight: Font.DemiBold }
                 Flow { width: parent.width; spacing: 6
@@ -331,10 +334,10 @@ GlassWindow {
                     Label { text: "LAYERS"; secondary: true; font.pixelSize: 11; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     Item { width: parent.width - 60 - layerBtns.width; height: 1 }
                     Row { id: layerBtns; spacing: 0
-                        Seg { icon: "plus"; tip: "New pixel layer"; onClicked: Backend.addLayer("pixel") }
+                        Seg { icon: "plus"; tip: "New pixel layer (Ctrl+Shift+N)"; onClicked: Backend.addLayer("pixel") }
                         Seg { icon: "pen"; tip: "New vector layer"; onClicked: Backend.addLayer("vector") }
                         Seg { icon: "contrast"; tip: "New adjustment layer"; onClicked: win.open("adjust") }
-                        Seg { icon: "folder"; tip: "Put in a group (Ctrl+G)"; onClicked: Backend.groupLayer() }
+                        Seg { icon: "folder"; tip: "New folder, to keep layers in (right-click a layer: Put in a Folder, Ctrl+G)"; onClicked: Backend.newFolder() }
                         Seg { objectName: "fxBtn"; icon: "sparkle"; tip: "Layer style: shadow, glow, outline…"; on: !!Backend.activeLayer.fx; onClicked: win.open("styles") }
                         Seg { icon: "layers"; tip: "Mask and more"; onClicked: win.open("layer") } } }
                 Row { width: parent.width; spacing: 8; visible: Backend.activeLayer.kind !== undefined
@@ -434,8 +437,10 @@ GlassWindow {
                 delegate: Pressable { id: row; required property var modelData; required property int index; width: layerList.width; height: modelData.kind === "group" ? 40 : 50; radius: 11
                     readonly property real indent: Math.min(4, modelData.depth || 0) * 14 + (modelData.clip ? 12 : 0)
                     color: modelData.active ? Qt.alpha(Theme.t.accent, 0.2) : (hovered ? Theme.t.hover : "transparent")
-                    onClicked: Backend.selectLayer(modelData.id)
+                    onClicked: Backend.pickLayer(modelData.id)
                     onDoubleClicked: modelData.kind === "group" ? Backend.toggleOpen(modelData.id) : win.open("rename", { id: modelData.id, name: modelData.name })
+                    MouseArea { anchors.fill: parent; acceptedButtons: Qt.RightButton; z: -1          // its menu: rename, duplicate, delete, folders…
+                        onClicked: function (m) { Backend.pickLayer(row.modelData.id); var g = mapToItem(win.contentItem, m.x, m.y); win.menuAt(g.x, g.y, "layer", false) } }
                     Rectangle { visible: row.indent > 0 && !modelData.clip; x: row.indent - 4; y: 4; width: 2; height: parent.height - 8; radius: 1; color: Theme.t.islandLine }
                     Text { visible: !!modelData.clip; x: row.indent - 11; anchors.verticalCenter: parent.verticalCenter; text: "↳"; font.pixelSize: 13; color: Theme.t.accent }
                     Glyph { x: 8 + row.indent; anchors.verticalCenter: parent.verticalCenter; name: "eye"; size: 15; ink: modelData.visible ? Theme.t.icon : Theme.t.text_tertiary; opacity: modelData.visible ? 1 : 0.4
@@ -469,10 +474,10 @@ GlassWindow {
         },
         // what's where
         Island { visible: Backend.hasDoc; x: rail.x + rail.width + 12; anchors { bottom: parent.bottom; bottomMargin: 14 }
-            Seg { text: "−"; tip: "Zoom out"; onClicked: view.setZoom(view.zoom / 1.25) }
+            Seg { text: "−"; tip: "Zoom out (Ctrl+−)"; onClicked: view.setZoom(view.zoom / 1.25) }
             Label { text: Math.round(view.zoom * 100) + "%"; font.pixelSize: 12; font.family: Theme.t.fontMono; width: 46; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter
                 MouseArea { anchors.fill: parent; onClicked: view.actualSize() } }
-            Seg { text: "+"; tip: "Zoom in"; onClicked: view.setZoom(view.zoom * 1.25) }
+            Seg { text: "+"; tip: "Zoom in (Ctrl++)"; onClicked: view.setZoom(view.zoom * 1.25) }
             Seg { icon: "expand"; tip: "Fit (Ctrl+0)"; onClicked: view.fit() }
             IslandGap {}
             Label { text: Backend.docW + " × " + Backend.docH + " px"; font.pixelSize: 11; secondary: true; leftPadding: 4; anchors.verticalCenter: parent.verticalCenter }
@@ -506,9 +511,9 @@ GlassWindow {
             Repeater {
                 model: [
                     { title: "Image", items: [["Canvas Size…", "canvas"], ["Image Size…", "imagesize"], ["Crop to Selection", "cropsel"], ["Trim Edges", "trim"], ["Rotate Right", "cw"], ["Rotate Left", "ccw"], ["Rotate 180°", "180"], ["Flip Across", "fliph"], ["Flip Upside Down", "flipv"]] },
-                    { title: "Select", items: [["Select All", "all"], ["Deselect", "none"], ["Invert", "invert"], ["Quick Mask (Q)", "quickmask"], ["Feather…", "feather"], ["Grow or Shrink…", "grow"], ["Smooth…", "smoothsel"], ["Colour Range…", "range"], ["Refine Edge…", "refinesel"], ["Border…", "bordersel"], ["Make a Brush from It", "makebrush"], ["Copy to New Layer", "copylayer"], ["Cut to New Layer", "cutlayer"], ["Fill with Colour", "fill"], ["Fill with Surroundings", "aware"], ["Outline…", "strokesel"], ["Delete Inside", "clear"]] },
+                    { title: "Select", items: [["Select All", "all"], ["Deselect", "none"], ["Invert", "invert"], ["Quick Mask", "quickmask"], ["Feather…", "feather"], ["Grow or Shrink…", "grow"], ["Smooth…", "smoothsel"], ["Colour Range…", "range"], ["Refine Edge…", "refinesel"], ["Border…", "bordersel"], ["Make a Brush from It", "makebrush"], ["Copy to New Layer", "copylayer"], ["Cut to New Layer", "cutlayer"], ["Fill with Colour", "fill"], ["Fill with Surroundings", "aware"], ["Outline…", "strokesel"], ["Delete Inside", "clear"]] },
                     { title: "Layer", items: [["New Pixel Layer", "newpixel"], ["New Vector Layer", "newvector"], ["New Adjustment…", "adjust"], ["Place a Picture…", "place"], ["Layer Style…", "styles"],
-                                              ["Group", "group"], ["Ungroup", "ungroup"], [Backend.activeLayer.clip ? "Release from the Layer Below" : "Clip to the Layer Below", "clip"],
+                                              ["New Folder", "newfolder"], ["Put in a Folder", "group"], ["Take Out of the Folder", "ungroup"], [Backend.activeLayer.clip ? "Release from the Layer Below" : "Clip to the Layer Below", "clip"],
                                               [Backend.activeLayer.lockAlpha ? "Unlock Transparency" : "Lock Transparency", "lockalpha"], ["Convert to Smart Object", "smart"], ["Duplicate", "duplicate"], ["Merge Down", "merge"], ["Flatten", "flatten"], ["Rasterise", "rasterise"], ["Delete Layer", "delete"]] },
                     { title: "View", items: [[(Backend.rulersOn ? "Hide" : "Show") + " Rulers", "rulers"], [(Backend.snapOn ? "Stop Snapping" : "Snap to Guides"), "snap"], ["Clear Guides", "noguides"],
                                              ["Fit on Screen", "fit"], ["Actual Size", "actual"]] },
@@ -519,14 +524,75 @@ GlassWindow {
                     Repeater { model: modelData.items
                         Pressable { required property var modelData; width: win.menuCol; height: 28; radius: 8; color: hovered ? Theme.t.hover : "transparent"; enabled: Backend.hasDoc || modelData[1] === "merge" || modelData[1] === "actions"; opacity: enabled ? 1 : 0.4
                             onClicked: win.act(modelData[1])
-                            Label { x: 8; anchors.verticalCenter: parent.verticalCenter; text: modelData[0]; font.pixelSize: 12 } } } } } } }
+                            Label { x: 8; width: parent.width - 16 - menuKey.width; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData[0]; font.pixelSize: 12 }
+                            Label { id: menuKey; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: win.keysFor[modelData[1]] || ""; font.pixelSize: 10; secondary: true } } } } } } }
     MouseArea { visible: win.menuOpen; anchors.fill: parent; z: 35; onClicked: win.menuOpen = false }
+    // the keys that do what a menu item does, shown beside it
+    readonly property var keysFor: ({ all: "Ctrl+A", none: "Ctrl+D", invert: "Ctrl+Shift+I", quickmask: "Q", newpixel: "Ctrl+Shift+N", group: "Ctrl+G", ungroup: "Ctrl+Shift+G",
+                                      clip: "Ctrl+Alt+G", duplicate: "Ctrl+J", delete: "Del", rulers: "Ctrl+R", snap: "Ctrl+;", fit: "Ctrl+0", actual: "Ctrl+1", paste: "Ctrl+V",
+                                      pickcolour: "Alt+click", rename: "Double-click", transform: "Ctrl+T", clear: "Del" })
+
+    // ---------------------------------------------------------------- right-click menus: a layer, the layers, the picture
+    property string ctxKind: ""
+    property real ctxX: 0
+    property real ctxY: 0
+    property bool ctxColour: false
+    function menuAt(x, y, kind, colour) { ctxX = x; ctxY = y; ctxKind = kind; ctxColour = !!colour; menuOpen = false }
+    readonly property var ctxItems: {
+        var l = Backend.activeLayer || ({}), out = []
+        var adds = [["New Pixel Layer", "newpixel"], ["New Vector Layer", "newvector"], ["New Adjustment Layer…", "adjust"], ["New Folder", "newfolder"]]
+        if (ctxKind === "layer") {
+            out = [["Rename…", "rename"], ["Layer Settings…", "layer"], ["Layer Style…", "styles"], ["Duplicate", "duplicate"], ["Delete", "delete"], ["-", ""],
+                   ["Put in a Folder", "group"]]
+            if (l.kind === "group") out.push(["Take Out of the Folder", "ungroup"])
+            out = out.concat([["Merge Down", "mergedown"], [l.visible === false ? "Show" : "Hide", "visible"], [l.locked ? "Unlock" : "Lock", "lock"], ["-", ""]]).concat(adds)
+        } else if (ctxKind === "layers") out = adds
+        else if (ctxKind === "canvas") {
+            if (ctxColour) out.push(["Pick This Colour", "pickcolour"], ["-", ""])
+            out = out.concat(adds).concat([["-", ""], ["Paste", "paste"], ["Select All", "all"], ["Deselect", "none"], ["Transform…", "transform"], ["-", ""], ["Duplicate Layer", "duplicate"], ["Delete Layer", "deletelayer"]])
+        }
+        return out
+    }
+    function ctxDo(what) {
+        var l = Backend.activeLayer || ({}), kind = ctxKind
+        ctxKind = ""
+        if (what === "rename") open("rename", { id: l.id, name: l.name })
+        else if (what === "layer") open("layer")
+        else if (what === "visible") Backend.setLayer(l.id, "visible", l.visible === false)
+        else if (what === "lock") Backend.setLayer(l.id, "locked", !l.locked)
+        else if (what === "mergedown") Backend.mergeDown()
+        else if (what === "deletelayer") Backend.deleteLayer()
+        else if (what === "newfolder") Backend.newFolder()
+        else if (what === "pickcolour") view.pickColourAtMenu()
+        else if (what === "paste") Backend.paste()
+        else if (what === "transform") Backend.startTransform()
+        else act(what)
+        if (kind === "canvas") view.forceActiveFocus()
+    }
+    MouseArea { visible: win.ctxKind !== ""; anchors.fill: parent; z: 37; acceptedButtons: Qt.AllButtons; onPressed: win.ctxKind = "" }
+    Rectangle { id: ctxMenu; objectName: "ctxMenu"; visible: win.ctxKind !== ""; z: 38; width: 236; height: ctxCol.height + 12; radius: 14
+        color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+        x: Math.max(8, Math.min(win.width - width - 8, win.ctxX)); y: Math.max(8, Math.min(win.height - height - 8, win.ctxY))
+        Column { id: ctxCol; x: 6; y: 6; width: parent.width - 12
+            Repeater { model: win.ctxItems
+                Item { required property var modelData; width: ctxCol.width; height: modelData[0] === "-" ? 9 : 30
+                    Rectangle { visible: parent.modelData[0] === "-"; anchors.centerIn: parent; width: parent.width - 12; height: 1; color: Theme.t.islandLine }
+                    Pressable { visible: parent.modelData[0] !== "-"; anchors.fill: parent; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                        objectName: "ctx-" + parent.modelData[1]
+                        onClicked: win.ctxDo(parent.modelData[1])
+                        Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: parent.parent.modelData[0]; font.pixelSize: 12
+                            color: ["delete", "deletelayer"].indexOf(parent.parent.modelData[1]) >= 0 ? Theme.t.danger : Theme.t.text }
+                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } font.pixelSize: 10; secondary: true
+                            text: win.keysFor[parent.parent.modelData[1]] || (parent.parent.modelData[1] === "deletelayer" ? "" : "") } } } } } }
+    // Delete takes away the layer when a layer was the last thing picked (else what's in the selection, on the picture)
+    Shortcut { sequences: ["Delete", "Backspace"]; enabled: Backend.hasDoc && Backend.layerPicked && !win.textOpen && win.sheet === "" && win.ctxKind === ""
+        onActivated: Backend.deleteKey() }
     function act(what) {
         menuOpen = false
         if (what.indexOf("f:") === 0) { var id = what.slice(2); if (["invert", "desaturate", "autolevels"].indexOf(id) >= 0) Backend.applyFilter(id, 1); else { open("filter", { id: id, v: 0.4 }); Backend.previewFilter(id, 0.4) }; return }
         var direct = { cropsel: Backend.applyCrop, trim: Backend.trim, all: Backend.selectAll, none: Backend.deselect, invert: Backend.invertSelection, fill: Backend.fillSelection, aware: Backend.fillAware,
                        clear: Backend.clearSelection, duplicate: Backend.duplicateLayer, merge: Backend.mergeDown, flatten: Backend.flatten, rasterise: Backend.rasterize, delete: Backend.deleteLayer,
-                       group: Backend.groupLayer, ungroup: Backend.ungroup, clip: Backend.clipLayer, lockalpha: Backend.lockTransparency, quickmask: Backend.quickMask, makebrush: Backend.brushFromSelection, smart: Backend.convertToSmart, noguides: Backend.clearGuides, fit: view.fit, actual: view.actualSize,
+                       group: Backend.groupLayer, ungroup: Backend.ungroup, newfolder: Backend.newFolder, clip: Backend.clipLayer, lockalpha: Backend.lockTransparency, quickmask: Backend.quickMask, makebrush: Backend.brushFromSelection, smart: Backend.convertToSmart, noguides: Backend.clearGuides, fit: view.fit, actual: view.actualSize,
                        rulers: function () { Backend.setRulers(!Backend.rulersOn) }, snap: function () { Backend.setSnap(!Backend.snapOn) } }
         if (direct[what]) { direct[what](); return }
         if (["cw", "ccw", "180", "fliph", "flipv"].indexOf(what) >= 0) { Backend.transformCanvas(what); view.fit(); return }

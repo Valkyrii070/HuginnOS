@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Pdf
 
-// Documents, "reader": everything you open that isn't a Writer document. A PDF is read; a plain text or code file is
-// edited, with line numbers. Which one follows the file: you never choose. Pages and files are a rail at the left.
+// PDF Reader ("documents"), "reader": PDFs, read. Plain text opens in Writer and code in Code (people testing were
+// lost between Writer and an app called Documents); a text file handed to it anyway is still edited, with line
+// numbers. Pages and files are a rail at the left.
 GlassWindow {
     id: win
-    title: "Documents"; heading: Backend.current !== "" ? Backend.title + (Backend.edited ? "  •" : "") : ""; sidebarWidth: 196; glow: "left"; padTop: 58
+    dropOpens: true                                     // a file dragged onto the window opens here
+    title: "PDF Reader"; heading: Backend.current !== "" ? Backend.title + (Backend.edited ? "  •" : "") : ""; sidebarWidth: 196; glow: "left"; padTop: 58
     readonly property bool isText: Backend.kind === "text"
     readonly property bool isPdf: Backend.kind === "pdf"
     // Huginn AI (Settings › AI): summarise what's open, or answer questions about it
@@ -49,7 +51,7 @@ GlassWindow {
     Shortcut { sequences: [StandardKey.Save]; onActivated: win.save() }
     Shortcut { sequences: [StandardKey.Find]; onActivated: find.focusInput() }
     sidebar: [
-        Pressable { width: parent.width; height: 34; radius: 11; color: Theme.t.accent; onClicked: win.go("new")
+        Pressable { visible: false; width: parent.width; height: 34; radius: 11; color: Theme.t.accent; onClicked: win.go("new")      // (text files are Writer's now)
             Row { anchors.centerIn: parent; spacing: 6; Glyph { name: "plus"; size: 15; ink: Theme.t.onAccent; anchors.verticalCenter: parent.verticalCenter } Label { text: "New Text File"; color: Theme.t.onAccent; font.weight: Font.DemiBold; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter } } },
         Row { visible: win.isPdf; spacing: 6; topPadding: 6; bottomPadding: 2
             Repeater { model: [["Pages", true], ["Files", false]]
@@ -64,7 +66,7 @@ GlassWindow {
                         Rectangle { id: thumb; y: 8; width: 120; height: 120 * (doc.pagePointSize(index).height / Math.max(1, doc.pagePointSize(index).width)); anchors.horizontalCenter: parent.horizontalCenter; color: "#FFFFFF"; border.width: view.currentPage === index ? 2 : 1; border.color: view.currentPage === index ? Theme.t.accent : Theme.t.separator
                             Image { anchors { fill: parent; margins: 1 } source: doc.source; currentFrame: index; sourceSize.width: 240; asynchronous: true } }
                         Label { anchors { top: thumb.bottom; topMargin: 4; horizontalCenter: parent.horizontalCenter } text: index + 1; secondary: true; font.pixelSize: 11 } } }
-                Label { visible: !win.showPages && Backend.files.length === 0; leftPadding: 10; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "PDFs and text files in Documents and Downloads appear here." } } }
+                Label { visible: !win.showPages && Backend.files.length === 0; leftPadding: 10; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "PDFs in your Documents and Downloads folders appear here." } } }
     ]
     islands: [
         Island {   // where you are in the file, how to look closer or find something, and Save
