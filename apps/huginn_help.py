@@ -15,7 +15,7 @@ ICONS = [HERE.parent / "config/overlay/usr/share/icons/hicolor/scalable/apps", P
 APP_OF = {"privacy-report": "privacy", "video": "video", "updates": "settings", "accounts": "settings", "ai": "settings", "installer": "os"}                    # guide name -> app key, where they differ
 START = ["getting-started", "privacy", "passwords", "sharing"]               # shown first, as "Start here"
 SHELF = {"Talk and plan": ["mail", "messages", "calendar", "contacts", "reminders", "phone"],
-         "Write and work": ["writer", "sheets", "slides", "documents", "scan", "code", "notes", "translate", "print"],
+         "Write and work": ["writer", "sheets", "slides", "documents", "scan", "code", "notes", "translate", "print", "godot"],
          "Look, listen, play": ["photos", "easel", "music", "video", "podcasts", "books", "feeds", "games", "clips", "tempo", "camera", "recorder"],
          "Keep things safe": ["passwords", "authenticator", "privacy-report", "backup", "money"],
          "Find your way": ["maps", "weather", "clock", "calculator"],

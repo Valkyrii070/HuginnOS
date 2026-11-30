@@ -124,6 +124,8 @@ APT
             echo 'Acquire::https::CaInfo "/usr/local/share/huginn-build-ca.crt";' >> "$CHROOT/etc/apt/apt.conf.d/89huginn-build-proxy"
         fi
     fi
+    # 32-bit packages, for Steam (config/package-lists/46-huginn-games.list) and the older games it runs
+    in_chroot dpkg --add-architecture i386
     cat > "$CHROOT/etc/apt/preferences.d/no-snapd" <<'PIN'
 Package: snapd
 Pin: release *

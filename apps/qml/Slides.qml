@@ -6,7 +6,16 @@ import QtQuick.Shapes
 // placeholders to start from. Click to choose, drag to move (with guides), handles to size and turn, click again to type.
 GlassWindow {
     id: win
-    dropOpens: true                                     // a file dragged onto the window opens here
+    dropOpens: true                                     // a file dragged onto the window opens here; pictures go on the slide
+    readonly property var pictureKinds: /\.(png|jpe?g|webp|gif|bmp)$/i
+    dropLabel: dropPaths.length && dropPaths.every(function (p) { return pictureKinds.test(p) }) ? "Drop to put on the slide" : ""
+    openDropped: function (paths) {
+        var pics = paths.filter(function (p) { return win.pictureKinds.test(p) })
+        if (pics.length !== paths.length) { Backend.open(paths[0]); return }
+        var ids = []
+        for (var i = 0; i < pics.length; i++) { var id = Backend.addItem("picture", pics[i]); if (id) ids.push(id) }
+        if (ids.length) win.sel = ids
+    }
     title: "Slides"; heading: browsing ? "" : (Backend.title || ""); width: 1280; height: 820; glow: "bottom"; bare: presenting
     sidebarWidth: browsing ? 232 : 0
     property bool browsing: Backend.current === ""
@@ -420,7 +429,7 @@ GlassWindow {
             // a click on the bare stage around the slide chooses nothing
             MouseArea { anchors.fill: parent; onPressed: { win.endEdit(); win.sel = []; win.pop = ""; win.menu = null; canvasKeys.forceActiveFocus() } }
             SlideFace { id: face; x: (stage.width - width) / 2; y: (stage.height - height) / 2; width: Math.max(100, Math.min(stage.width, stage.height * Backend.slideW / 1080))
-                slide: win.cur; hints: true; hideText: win.editId; preview: win.preview }
+                slide: win.cur; hints: true; hideText: win.editId; preview: win.preview; animate: true }
             Rectangle { anchors.fill: face; color: "transparent"; border.width: 1; border.color: Theme.t.dark ? "#000000" : "#C3C9D0" }
             // the working layer, in slide units: choosing, moving, sizing, turning, typing
             Item { id: slideLayer; x: face.x; y: face.y; width: Backend.slideW; height: 1080; scale: face.k; transformOrigin: Item.TopLeft
@@ -745,8 +754,9 @@ GlassWindow {
                         Seg { text: "16:9"; on: Backend.size === "16:9"; onClicked: Backend.setSize("16:9") } Seg { text: "4:3"; on: Backend.size === "4:3"; onClicked: Backend.setSize("4:3") } } }
                 // transitions
                 Column { visible: win.pop === "transition"; width: popCol.width; spacing: 6
-                    Row { spacing: 3
-                        Repeater { model: [["none", "None"], ["fade", "Fade"], ["push", "Push"], ["wipe", "Wipe"], ["zoom", "Zoom"], ["cover", "Cover"]]
+                    Flow { width: parent.width; spacing: 3
+                        Repeater { model: [["none", "None"], ["fade", "Fade"], ["push", "Push"], ["wipe", "Wipe"], ["zoom", "Zoom"], ["cover", "Cover"],
+                                           ["uncover", "Uncover"], ["split", "Split"], ["flip", "Flip"]]
                             Seg { required property var modelData; text: modelData[1]; on: win.cur.transition && win.cur.transition.kind === modelData[0]
                                 onClicked: Backend.setTransition(modelData[0], win.cur.transition ? win.cur.transition.ms : 500, win.trAll) } } }
                     Row { spacing: 4; height: 30; Label { text: "Time"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; rightPadding: 4 }
@@ -773,10 +783,16 @@ GlassWindow {
                 // builds
                 Column { id: buildCol; visible: win.pop === "build"; width: popCol.width; spacing: 6
                     readonly property var first: win.chosen()[0] || ({})
-                    Row { spacing: 3
-                        Repeater { model: [["", "None"], ["appear", "Appear"], ["fade", "Fade"], ["rise", "Rise"], ["zoom", "Zoom"]]
+                    Flow { width: parent.width; spacing: 3
+                        Repeater { model: [["", "None"], ["appear", "Appear"], ["fade", "Fade"], ["rise", "Rise"], ["fly", "Fly In"], ["wipe", "Wipe"],
+                                           ["zoom", "Zoom"], ["spin", "Spin"], ["bounce", "Bounce"]]
                             Seg { required property var modelData; text: modelData[1]; on: (buildCol.first.anim ? buildCol.first.anim.kind : "") === modelData[0]
-                                onClicked: { var f = buildCol.first; Backend.setItems(win.sel, "anim", modelData[0] ? { kind: modelData[0], byPara: f.anim ? !!f.anim.byPara : f.role === "body" || f.role === "body2", order: f.anim ? f.anim.order : undefined } : null) } } } }
+                                onClicked: { var f = buildCol.first; Backend.setItems(win.sel, "anim", modelData[0] ? { kind: modelData[0], byPara: f.anim ? !!f.anim.byPara : f.role === "body" || f.role === "body2", order: f.anim ? f.anim.order : undefined, ms: f.anim ? f.anim.ms : undefined } : null) } } } }
+                    Row { visible: !!buildCol.first.anim && buildCol.first.anim.kind !== "appear"; spacing: 4; height: 30
+                        Label { text: "Time"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; rightPadding: 4 }
+                        Repeater { model: [[300, "0.3 s"], [500, "0.5 s"], [800, "0.8 s"], [1200, "1.2 s"], [2000, "2 s"]]
+                            Seg { required property var modelData; text: modelData[1]; on: !!buildCol.first.anim && (buildCol.first.anim.ms || 500) === modelData[0]
+                                onClicked: { var a = buildCol.first.anim; Backend.setItems(win.sel, "anim", { kind: a.kind, byPara: !!a.byPara, order: a.order, ms: modelData[0] }) } } } }
                     Row { visible: win.hasText(buildCol.first) && !!buildCol.first.anim
                         Seg { text: "One paragraph at a time"; on: !!(buildCol.first.anim && buildCol.first.anim.byPara)
                             onClicked: { var a = buildCol.first.anim; Backend.setItems(win.sel, "anim", { kind: a.kind, byPara: !a.byPara, order: a.order, ms: a.ms }) } } }
@@ -924,19 +940,26 @@ GlassWindow {
         readonly property real fw: Math.min(width, height * Backend.slideW / 1080)
         readonly property var view: Backend.slides[Math.min(st.index, Backend.count - 1)] || ({ items: [] })
         Item { id: box; anchors.centerIn: parent; width: st.fw; height: st.fw * 1080 / Backend.slideW; clip: true; visible: win.blank === "" && !win.showEnded
-            SlideFace { id: under; width: box.width; live: true; step: 9999; visible: false }
-            Item { id: front; width: box.width; height: box.height; clip: true
-                SlideFace { width: box.width; live: true; step: win.showStep; forward: win.forward; slide: st.view } } }
+            SlideFace { id: under; width: box.width; live: true; step: 9999; visible: false; animate: true
+                transform: Rotation { id: underTurn; origin.x: box.width / 2; origin.y: box.height / 2; axis { x: 0; y: 1; z: 0 } angle: 0 } }
+            Item { id: front; objectName: "showFront"; width: box.width; height: box.height; clip: true
+                property real cx: 0                     // a split: how far in from each side the new slide still is
+                transform: Rotation { id: frontTurn; origin.x: box.width / 2; origin.y: box.height / 2; axis { x: 0; y: 1; z: 0 } angle: 0 }
+                SlideFace { x: -front.cx; width: box.width; live: true; step: win.showStep; forward: win.forward; slide: st.view; animate: true } } }
         Label { visible: win.showEnded && win.blank === ""; anchors.centerIn: parent; text: "The end of the show. Click to leave."; color: "#8A9099"; font.pixelSize: 18 }
         onIndexChanged: go()
         Component.onCompleted: last = index
         function go() {
             var t = st.view.transition || { kind: "none" }
             if (last >= 0 && last !== index && win.forward && t.kind && t.kind !== "none") {
-                under.slide = Backend.slides[last]; under.x = 0; under.visible = true
-                front.x = 0; front.opacity = 1; front.scale = 1; front.width = box.width
+                under.slide = Backend.slides[last]; under.x = 0; under.z = 0; under.visible = true; underTurn.angle = 0
+                front.x = 0; front.opacity = 1; front.scale = 1; front.width = box.width; front.cx = 0; frontTurn.angle = 0
                 var ms = t.ms || 500
+                st.kind = t.kind
                 if (t.kind === "fade") { fadeA.duration = ms; fadeA.start() }
+                else if (t.kind === "uncover") { under.z = 1; uncoverA.duration = ms; uncoverA.start() }
+                else if (t.kind === "split") { splitA.duration = ms; splitA.start() }
+                else if (t.kind === "flip") { flipA.half = ms / 2; front.opacity = 0; flipAll.start() }
                 else if (t.kind === "push") { pushA.duration = ms; pushB.duration = ms; pushAll.start() }
                 else if (t.kind === "cover") { pushA.duration = ms; pushA.start() }
                 else if (t.kind === "wipe") { wipeA.duration = ms; wipeA.start() }
@@ -944,7 +967,21 @@ GlassWindow {
             }
             last = index
         }
+        property string kind: ""                // the transition under way
         NumberAnimation { id: fadeA; target: front; property: "opacity"; from: 0; to: 1; easing.type: Easing.InOutQuad; onFinished: under.visible = false }
+        // uncover: the last slide slides away to the left, the new one already under it
+        NumberAnimation { id: uncoverA; target: under; property: "x"; from: 0; to: -box.width; easing.type: Easing.InOutCubic
+            onFinished: { under.visible = false; under.x = 0; under.z = 0 } }
+        // split: the new slide opens from the middle out
+        NumberAnimation { id: splitA; target: front; property: "cx"; from: box.width / 2; to: 0; easing.type: Easing.InOutQuad
+            onFinished: { under.visible = false; front.x = 0; front.width = box.width } }
+        Connections { target: front; function onCxChanged() { if (st.kind === "split") { front.x = front.cx; front.width = box.width - 2 * front.cx } } }
+        // flip: the last slide turns away, the new one turns in
+        SequentialAnimation { id: flipAll
+            NumberAnimation { target: underTurn; property: "angle"; from: 0; to: 90; duration: flipA.half; easing.type: Easing.InQuad }
+            ScriptAction { script: { under.visible = false; front.opacity = 1; frontTurn.angle = -90 } }
+            NumberAnimation { id: flipA; property int half: 250; target: frontTurn; property: "angle"; from: -90; to: 0; duration: half; easing.type: Easing.OutQuad }
+            onFinished: { underTurn.angle = 0; frontTurn.angle = 0 } }
         NumberAnimation { id: pushA; target: front; property: "x"; from: box.width; to: 0; easing.type: Easing.InOutCubic; onFinished: under.visible = false }
         ParallelAnimation { id: pushAll; NumberAnimation { id: pushB; target: under; property: "x"; from: 0; to: -box.width; easing.type: Easing.InOutCubic }
             NumberAnimation { target: front; property: "x"; from: box.width; to: 0; duration: pushB.duration; easing.type: Easing.InOutCubic }

@@ -430,9 +430,17 @@ from its name, so no two look alike; nothing uses shader effects, so it also dra
   starts Steam again; the first change keeps a copy as `loginusers.vdf.before-huginn`. **Games never sees or stores a
   Steam password**: if Steam doesn't remember the account, Steam asks in its own window.
 - Nothing is asked of any shop's servers, so games you own but haven't installed, and an account's worth, aren't shown.
-- **Not in the image**: Steam (`steam-installer`, from Ubuntu's multiverse with 32-bit packages), Heroic (on Flathub
-  as `com.heroicgameslauncher.hgl`; not in Ubuntu's archive) and Wine. Install any of them and Games picks it up.
+- **Steam is in the image** (since 2026-11-29, asked for in testing): Ubuntu's `steam-installer` (multiverse), with the
+  i386 architecture added by the build and the 32-bit Mesa (GL and Vulkan) it and older games need. Ubuntu's package
+  no longer asks for Valve's agreement in debconf (dropped in 1:1.0.0.54+repack-2ubuntu4); Steam shows Valve's terms
+  itself when it first runs and fetches its client. **Not in the image**: Heroic (on Flathub as
+  `com.heroicgameslauncher.hgl`; not in Ubuntu's archive) and Wine. Install either and Games picks it up.
   `mangohud` and `gamemode` are in (`46-huginn-games.list`).
+- **The Game Mode app** (`huginn_gamemode.py`, `GameMode.qml`): the way into Game Mode from the app list, what's
+  ready for it (Steam run once on the desktop, gamescope), and **Decky Loader** (SteamDeckHomebrew's): its
+  `PluginLoader` from the latest release, checked against the SHA-256 GitHub's API gives for the asset, kept in
+  `~/homebrew/services`; `huginn-game-session` starts it with Game Mode, as the user (not root, unlike SteamOS: the few
+  plugins that need root don't work), and `.cef-enable-remote-debugging` is put in Steam's folders only while it's on.
 - **Steam from Flathub** (what "Get Steam" installs): its games run in its sandbox, where the system's `mangohud` and
   `gamemoderun` aren't, so a profile's Launch Options line never names them there: the overlay is `MANGOHUD=1`
   with Flathub's MangoHud Vulkan layer (`org.freedesktop.Platform.VulkanLayer.MangoHud`, for Steam's runtime

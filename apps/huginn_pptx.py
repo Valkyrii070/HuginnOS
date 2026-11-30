@@ -51,8 +51,12 @@ LAYOUT_TYPES = {"title": ("title", "Title Slide"), "content": ("obj", "Title and
                 "two": ("twoObj", "Two Content"), "titleonly": ("titleOnly", "Title Only"), "blank": ("blank", "Blank")}
 BULLETS = ("•", "◦", "▪")
 NUMBERS = ("arabicPeriod", "alphaLcPeriod", "romanLcPeriod")
-TRANSITIONS = {"fade": "<p:fade/>", "push": '<p:push dir="l"/>', "wipe": '<p:wipe dir="r"/>', "zoom": "<p:zoom/>", "cover": '<p:cover dir="l"/>'}
-PRESET_IDS = {"appear": 1, "fade": 10, "rise": 2, "zoom": 53}
+TRANSITIONS = {"fade": "<p:fade/>", "push": '<p:push dir="l"/>', "wipe": '<p:wipe dir="r"/>', "zoom": "<p:zoom/>", "cover": '<p:cover dir="l"/>',
+               "uncover": '<p:pull dir="l"/>', "split": '<p:split orient="vert" dir="out"/>', "flip": '<p14:flip dir="l"/>'}
+TRANSITION_FALLBACK = {"flip": "<p:fade/>"}     # (PowerPoint 2010's own: older readers get a fade)
+# a build's PowerPoint entrance effect: its preset and subtype
+PRESET_IDS = {"appear": 1, "fade": 10, "rise": 2, "fly": 2, "wipe": 22, "zoom": 53, "spin": 31, "bounce": 26}
+PRESET_SUB = {"appear": 0, "fade": 0, "rise": 4, "fly": 8, "wipe": 8, "zoom": 16, "spin": 0, "bounce": 0}
 
 
 def emu(v: float) -> int:
@@ -375,6 +379,30 @@ def timing_xml(slide: dict, ids: dict) -> str:
                                 f'<p:tavLst><p:tav tm="0"><p:val><p:strVal val="{start}"/></p:val></p:tav><p:tav tm="100000"><p:val>'
                                 f'<p:strVal val="#{attr}"/></p:val></p:tav></p:tavLst></p:anim>')
                 effects += f'<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}"/><p:tgtEl>{tgt}</p:tgtEl></p:cBhvr></p:animEffect>'
+            elif kind == "fly":
+                effects += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{nid()}" dur="{dur}" fill="hold"/>'
+                            f'<p:tgtEl>{tgt}</p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>'
+                            '<p:tavLst><p:tav tm="0"><p:val><p:strVal val="0-#ppt_w/2"/></p:val></p:tav><p:tav tm="100000"><p:val>'
+                            '<p:strVal val="#ppt_x"/></p:val></p:tav></p:tavLst></p:anim>')
+            elif kind == "wipe":
+                effects += f'<p:animEffect transition="in" filter="wipe(left)"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}"/><p:tgtEl>{tgt}</p:tgtEl></p:cBhvr></p:animEffect>'
+            elif kind == "spin":
+                for attr in ("ppt_w", "ppt_h"):
+                    effects += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}" fill="hold"/>'
+                                f'<p:tgtEl>{tgt}</p:tgtEl><p:attrNameLst><p:attrName>{attr}</p:attrName></p:attrNameLst></p:cBhvr>'
+                                f'<p:tavLst><p:tav tm="0"><p:val><p:fltVal val="0"/></p:val></p:tav><p:tav tm="100000"><p:val>'
+                                f'<p:strVal val="#{attr}"/></p:val></p:tav></p:tavLst></p:anim>')
+                effects += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}" fill="hold"/>'
+                            f'<p:tgtEl>{tgt}</p:tgtEl><p:attrNameLst><p:attrName>style.rotation</p:attrName></p:attrNameLst></p:cBhvr>'
+                            '<p:tavLst><p:tav tm="0"><p:val><p:fltVal val="-180"/></p:val></p:tav><p:tav tm="100000"><p:val>'
+                            '<p:fltVal val="0"/></p:val></p:tav></p:tavLst></p:anim>')
+                effects += f'<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}"/><p:tgtEl>{tgt}</p:tgtEl></p:cBhvr></p:animEffect>'
+            elif kind == "bounce":
+                keys = ((0, "#ppt_y-0.25"), (55000, "#ppt_y"), (72000, "#ppt_y-0.05"), (86000, "#ppt_y"), (94000, "#ppt_y-0.012"), (100000, "#ppt_y"))
+                effects += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{nid()}" dur="{dur}" fill="hold"/>'
+                            f'<p:tgtEl>{tgt}</p:tgtEl><p:attrNameLst><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst>'
+                            + "".join(f'<p:tav tm="{tm}"><p:val><p:strVal val="{v}"/></p:val></p:tav>' for tm, v in keys) + "</p:tavLst></p:anim>")
+                effects += f'<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{nid()}" dur="{max(1, dur // 3)}"/><p:tgtEl>{tgt}</p:tgtEl></p:cBhvr></p:animEffect>'
             elif kind == "zoom":
                 for attr in ("ppt_w", "ppt_h"):
                     effects += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}" fill="hold"/>'
@@ -383,7 +411,7 @@ def timing_xml(slide: dict, ids: dict) -> str:
                                 f'<p:strVal val="#{attr}"/></p:val></p:tav></p:tavLst></p:anim>')
                 effects += f'<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{nid()}" dur="{dur}"/><p:tgtEl>{tgt}</p:tgtEl></p:cBhvr></p:animEffect>'
             outer, inner, eff = nid(), nid(), nid()
-            sub = {"appear": 0, "fade": 0, "rise": 4, "zoom": 16}[kind]
+            sub = PRESET_SUB[kind]
             clicks.append(f'<p:par><p:cTn id="{outer}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>'
                           f'<p:par><p:cTn id="{inner}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
                           f'<p:par><p:cTn id="{eff}" presetID="{PRESET_IDS[kind]}" presetClass="entr" presetSubtype="{sub}" fill="hold"'
@@ -450,7 +478,7 @@ def write(deck: dict, path) -> None:
             return ""
         if src not in media:
             head, data = src.split(",", 1)
-            ext = "jpeg" if "jpeg" in head or "jpg" in head else "png"
+            ext = "jpeg" if "jpeg" in head or "jpg" in head else "gif" if "gif" in head else "png"
             name = f"image{len(media) + 1}.{ext}"
             files[f"ppt/media/{name}"] = base64.b64decode(data)
             media[src] = name
@@ -598,7 +626,8 @@ def write(deck: dict, path) -> None:
             ms = int(trans.get("ms", 500))
             spd = "fast" if ms < 600 else "med" if ms < 900 else "slow"
             tr = (f'<mc:AlternateContent xmlns:mc="{MC}"><mc:Choice xmlns:p14="{P14}" Requires="p14"><p:transition spd="{spd}" p14:dur="{ms}">'
-                  f'{TRANSITIONS[trans["kind"]]}</p:transition></mc:Choice><mc:Fallback><p:transition spd="{spd}">{TRANSITIONS[trans["kind"]]}'
+                  f'{TRANSITIONS[trans["kind"]]}</p:transition></mc:Choice><mc:Fallback><p:transition spd="{spd}">'
+                  f'{TRANSITION_FALLBACK.get(trans["kind"], TRANSITIONS[trans["kind"]])}'
                   "</p:transition></mc:Fallback></mc:AlternateContent>")
         hidden = ' show="0"' if slide.get("hidden") else ""
         files[f"ppt/slides/slide{n}.xml"] = (f'{HEAD}<p:sld {NS}{hidden}><p:cSld>{bg}{TREE}{shapes}</p:spTree></p:cSld>'
@@ -667,7 +696,7 @@ def write(deck: dict, path) -> None:
     content_types = (f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                      '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
-                     '<Default Extension="jpeg" ContentType="image/jpeg"/>'
+                     '<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/>'
                      '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
                      '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'
                      '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
@@ -1028,6 +1057,8 @@ def read(path) -> tuple:
             l_, t_, r_, b_ = (_int(crop.get(k)) / 100000 for k in ("l", "t", "r", "b"))
             img = img.copy(round(img.width() * l_), round(img.height() * t_), max(1, round(img.width() * (1 - l_ - r_))),
                            max(1, round(img.height() * (1 - t_ - b_))))
+        elif ext == "gif" and data[:6] in (b"GIF87a", b"GIF89a"):
+            return "data:image/gif;base64," + base64.b64encode(data).decode()
         elif ext in ("png", "jpg", "jpeg") and img.width() <= 3000 and img.height() <= 3000:
             return f"data:image/{'jpeg' if ext in ('jpg', 'jpeg') else 'png'};base64," + base64.b64encode(data).decode()
         if max(img.width(), img.height()) > 3000:
@@ -1531,12 +1562,12 @@ def read(path) -> tuple:
         if tr is not None:
             kinds = [c.tag.split("}")[-1] for c in tr]
             kind = next((k for k in kinds), "")
-            mapped = {"fade": "fade", "dissolve": "fade", "push": "push", "pull": "push", "wipe": "wipe", "split": "wipe", "strips": "wipe",
-                      "zoom": "zoom", "newsflash": "zoom", "cover": "cover", "cut": "none"}.get(kind, "fade" if kind else "none")
+            mapped = {"fade": "fade", "dissolve": "fade", "push": "push", "pull": "uncover", "wipe": "wipe", "split": "split", "strips": "wipe",
+                      "zoom": "zoom", "newsflash": "zoom", "cover": "cover", "flip": "flip", "cut": "none"}.get(kind, "fade" if kind else "none")
             dur = tr.get(q(P14, "dur"))
             ms = _int(dur, 0) or {"fast": 500, "med": 750, "slow": 1000}.get(tr.get("spd", "med"), 750)
             trans = {"kind": mapped, "ms": ms}
-            if mapped not in ("none", kind) and kind not in ("dissolve", "pull", "split", "strips", "newsflash"):
+            if mapped not in ("none", kind) and kind not in ("dissolve", "pull", "strips", "newsflash"):
                 rd.drop("transitions Slides doesn't have (shown as fades)")
         builds = read_timing(root, tree, items)
         if builds:
@@ -1586,7 +1617,9 @@ def read_timing(root, tree, items: list) -> int:
         if item is None:
             continue
         preset = _int(ctn.get("presetID"))
-        kind = {1: "appear", 10: "fade", 2: "rise", 42: "rise", 47: "rise", 53: "zoom", 21: "zoom", 23: "zoom"}.get(preset, "fade")
+        sub = _int(ctn.get("presetSubtype"))
+        kind = {1: "appear", 10: "fade", 2: "rise" if sub in (0, 4) else "fly", 42: "rise", 47: "rise", 22: "wipe", 53: "zoom", 21: "zoom", 23: "zoom",
+                31: "spin", 49: "spin", 26: "bounce"}.get(preset, "fade")
         by_para = ctn.find(f".//{p_('pRg')}") is not None
         if item.get("anim"):
             continue

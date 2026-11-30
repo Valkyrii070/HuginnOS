@@ -24,3 +24,9 @@ Press Super+G for the game bar: frames per second, the graphics card and process
 
 ## Take Off the Shelf
 Removes a game from this list only. Its files and saves stay.
+
+## Game Mode
+Game Mode (in the app list, and under Power in the launcher) fills your main screen with Steam's big-screen interface, the one on the Steam Deck: made for a controller and a TV. Steam is part of Huginn OS: open it once on the desktop first, so it can fetch the rest of itself and you can sign in. To come back to the desktop, choose Power › Switch to Desktop in Steam.
+
+## Decky Loader
+In the Game Mode app, Add Decky Loader puts in the Steam Deck community's plugin loader: plugins for themes, sound, battery and frame rates, in Steam's quick menu (the ••• button). It's downloaded from its makers' latest release and checked before it's kept, starts only with Game Mode, and runs as you, so the few plugins that need the whole system don't work. Turn it off or remove it there; its plugins are kept for if it comes back.

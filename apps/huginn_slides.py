@@ -18,10 +18,34 @@ import huginn_slides_model as sm
 from huginn_office import Bridge, FileList, fresh_path, note_recent, write_atomic
 
 MIME = "application/x-huginn-slide-items"
+TRANSITION_KINDS = ("none", "fade", "push", "wipe", "zoom", "cover", "uncover", "split", "flip")
+BUILD_KINDS = ("appear", "fade", "rise", "fly", "wipe", "zoom", "spin", "bounce")
+
+
+GIF_MAX = 40 * 1024 * 1024        # a moving picture is kept as it is, up to this size
+
+
+def is_gif(raw: bytes) -> bool:
+    return raw[:6] in (b"GIF87a", b"GIF89a")
 
 
 def picture_uri(path: str, max_side: int = 2400) -> tuple:
-    """(data URI, width, height) of a picture file; very large pictures are scaled down."""
+    """(data URI, width, height) of a picture file; very large pictures are scaled down. A GIF is kept as it is, so a
+    moving one moves on the slide (and in PowerPoint)."""
+    raw = Path(path).read_bytes()
+    if is_gif(raw):
+        if len(raw) > GIF_MAX:
+            raise OSError(f"that GIF is over {GIF_MAX // (1024 * 1024)} MB")
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QImageReader
+        ba = QByteArray(raw)
+        buf = QBuffer(ba)
+        buf.open(QIODevice.ReadOnly)
+        reader = QImageReader(buf, b"gif")
+        size = reader.size()
+        if not size.isValid() or size.isEmpty():
+            raise OSError("that isn't a GIF Slides can read")
+        return "data:image/gif;base64," + base64.b64encode(raw).decode(), size.width(), size.height()
     from huginn_writer import image_data_uri
     return image_data_uri(path, max_side)
 
@@ -163,7 +187,7 @@ class Slides(FileList):
         if src in self._files:
             return self._files[src]
         head, data = src.split(",", 1)
-        ext = "jpg" if "jpeg" in head else "png"
+        ext = "jpg" if "jpeg" in head else "gif" if "gif" in head else "png"
         name = hashlib.sha1(data.encode()).hexdigest()[:20] + "." + ext
         path = self._cache / name
         if not path.exists():
@@ -559,7 +583,7 @@ class Slides(FileList):
 
     @Slot(str, int, bool)
     def setTransition(self, kind: str, ms: int, every: bool) -> None:
-        if kind not in ("none", "fade", "push", "wipe", "zoom", "cover"):
+        if kind not in TRANSITION_KINDS:
             return
         self._keep()
         for s in (self._deck["slides"] if every else [self._slide]):
@@ -633,7 +657,7 @@ class Slides(FileList):
             return
         self._keep(f"set:{key}:{','.join(it['id'] for it in items)}")
         if key == "anim":
-            if not value or not value.get("kind"):
+            if not value or value.get("kind") not in BUILD_KINDS:
                 value = None
             else:
                 value = {k: v for k, v in value.items() if v is not None}

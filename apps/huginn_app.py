@@ -5742,7 +5742,7 @@ APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"
         "backup": ("Backup", "Backup.qml"), "disks": ("Disks", "Disks.qml"), "camera": ("Camera", "Camera.qml"),
         "recorder": ("Voice Recorder", "Recorder.qml"),
         "reminders": ("Reminders", "Reminders.qml"), "phone": ("Phone", "Phone.qml"), "print": ("Print & Scan", "PrintScan.qml"), "maps": ("Maps", "Maps.qml"), "podcasts": ("Podcasts", "Podcasts.qml"), "books": ("Books", "Books.qml"), "translate": ("Translate", "Translate.qml"), "games": ("Games", "Games.qml"),
-        "authenticator": ("Authenticator", "Authenticator.qml"), "feeds": ("Feeds", "Feeds.qml"), "money": ("Money", "Money.qml"), "shortcuts": ("Shortcuts", "Shortcuts.qml"), "clips": ("Clips", "Clips.qml"), "privacy": ("Privacy Report", "Privacy.qml"), "messages": ("Messages", "Messages.qml"), "characters": ("Characters", "Characters.qml"), "fonts": ("Fonts", "Fonts.qml"), "sharing": ("Screen Sharing", "Sharing.qml"), "help": ("Help", "Help.qml"), "code": ("Code", "Code.qml"),
+        "authenticator": ("Authenticator", "Authenticator.qml"), "feeds": ("Feeds", "Feeds.qml"), "money": ("Money", "Money.qml"), "shortcuts": ("Shortcuts", "Shortcuts.qml"), "clips": ("Clips", "Clips.qml"), "privacy": ("Privacy Report", "Privacy.qml"), "messages": ("Messages", "Messages.qml"), "characters": ("Characters", "Characters.qml"), "godot": ("Godot Manager", "Godot.qml"), "gamemode": ("Game Mode", "GameMode.qml"), "fonts": ("Fonts", "Fonts.qml"), "sharing": ("Screen Sharing", "Sharing.qml"), "help": ("Help", "Help.qml"), "code": ("Code", "Code.qml"),
         "easel": ("Easel", "Easel.qml"), "scan": ("Scan", "Scan.qml"), "machines": ("Machines", "Machines.qml"), "tempo": ("Tempo", "Tempo.qml"), "devices": ("Devices", "Devices.qml"),
         "installer": ("Install Huginn OS", "Installer.qml")}
 
@@ -6228,6 +6228,12 @@ def main() -> int:
     elif args.app == "characters":
         import huginn_chars
         backend = huginn_chars.Characters(args.demo)
+    elif args.app == "godot":
+        import huginn_godot
+        backend = huginn_godot.GodotManager(args.demo)
+    elif args.app == "gamemode":
+        import huginn_gamemode
+        backend = huginn_gamemode.GameMode(args.demo)
     elif args.app == "fonts":
         import huginn_fonts
         backend = huginn_fonts.Fonts(args.demo, str(target or ""))

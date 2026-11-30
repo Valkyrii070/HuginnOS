@@ -98,10 +98,18 @@ Window {
     // app's own drop places (a playlist, an attachment) sit over this one and keep their files.
     property bool dropOpens: false
     property var openDropped: null
+    property var dropPaths: []                          // what's being dragged over the window, for dropLabel
+    property string dropLabel: ""                       // what dropping does, when it isn't opening the file
+    function localPaths(urls) {
+        return (urls || []).map(function (u) { var t = u.toString(); return t.indexOf("file://") === 0 ? decodeURIComponent(t.slice(7)) : "" })
+                           .filter(function (p) { return p.charAt(0) === "/" })
+    }
     DropArea { id: fileDrop; anchors.fill: parent; z: -1; enabled: win.dropOpens && !win.bare; keys: ["text/uri-list"]
+        onEntered: function (d) { win.dropPaths = win.localPaths(d.urls) }
+        onExited: win.dropPaths = []
         onDropped: function (d) {
-            var paths = (d.urls || []).map(function (u) { var t = u.toString(); return t.indexOf("file://") === 0 ? decodeURIComponent(t.slice(7)) : "" })
-                                      .filter(function (p) { return p.charAt(0) === "/" })
+            var paths = win.localPaths(d.urls)
+            win.dropPaths = []
             if (!paths.length) return
             if (typeof win.openDropped === "function") win.openDropped(paths)
             else if (typeof Backend.openFile === "function") Backend.openFile(paths[0])
@@ -112,7 +120,7 @@ Window {
     Rectangle { visible: fileDrop.containsDrag; anchors { fill: parent; margins: 6 } radius: Math.max(0, win.corner - 4); z: 30
         color: Qt.alpha(Theme.t.accent, 0.10); border.width: 2; border.color: Theme.t.accent
         Rectangle { anchors.centerIn: parent; width: dropWords.width + 36; height: 42; radius: 21; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-            Label { id: dropWords; anchors.centerIn: parent; text: "Drop to open in " + win.title; font.pixelSize: 13; font.weight: Font.DemiBold } } }
+            Label { id: dropWords; anchors.centerIn: parent; text: win.dropLabel !== "" ? win.dropLabel : "Drop to open in " + win.title; font.pixelSize: 13; font.weight: Font.DemiBold } } }
     Item { id: body; anchors { fill: parent; topMargin: win.bare ? 0 : win.padTop; bottomMargin: win.bare ? 0 : win.padBottom; rightMargin: win.bare ? 0 : win.padRight
                               leftMargin: win.bare ? 0 : Math.max(win.padLeft, win.sidebarWidth > 0 ? win.sidebarWidth + 24 : 0) } }
     Item { id: over; objectName: "glassOver"; anchors.fill: parent; z: 5; visible: !win.bare }

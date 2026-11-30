@@ -726,7 +726,7 @@ APP_GLYPHS = {"files": "folder", "calendar": "calendar", "mail": "mail", "settin
               "slides": "slides", "passwords": "key", "contacts": "user", "weather": "cloudsun", "reminders": "bell", "phone": "phone", "print": "printer", "maps": "pin", "podcasts": "podcast", "books": "book", "translate": "translate", "games": "gamepad", "backup": "history",
               "disks": "disc", "camera": "camera", "recorder": "mic",
               "messages": "chat", "authenticator": "shield", "privacy": "eye", "feeds": "doc", "clips": "video", "shortcuts": "bolt",
-              "money": "wallet", "characters": "smile", "fonts": "type", "sharing": "share", "help": "help", "code": "code"}
+              "money": "wallet", "characters": "smile", "godot": "gamepad", "gamemode": "gamepad", "fonts": "type", "sharing": "share", "help": "help", "code": "code"}
 DEMO_GLYPHS = {"Huginn": "globe", "Files": "folder", "Mail": "mail", "Calendar": "calendar", "Notes": "note",
                "Writer": "edit", "Music": "music", "Terminal": "terminal", "Settings": "gear", "Photos": "image",
                "App Store": "bag", "News": "doc", "Maps": "globe"}

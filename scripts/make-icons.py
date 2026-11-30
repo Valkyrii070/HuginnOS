@@ -110,6 +110,14 @@ PICS = {
                  f'<path fill="{{c}}" d="M128 96l-38 54h26l-8 42 40-56h-26z"/>',
     "money": f'<rect {W} opacity=".72" x="66" y="54" width="118" height="44" rx="12"/><rect {W} x="42" y="80" width="172" height="122" rx="24"/>'
              f'<rect fill="{{c}}" x="146" y="118" width="68" height="46" rx="16"/><circle {W} cx="170" cy="141" r="9"/>',
+    "gamemode": f'<rect {W} x="40" y="62" width="176" height="114" rx="18"/><rect {W} opacity=".7" x="104" y="182" width="48" height="10" rx="5"/>'
+                f'<rect {W} opacity=".7" x="88" y="194" width="80" height="10" rx="5"/>'
+                f'<rect fill="{{c}}" x="72" y="113" width="40" height="12" rx="6"/><rect fill="{{c}}" x="86" y="99" width="12" height="40" rx="6"/>'
+                f'<circle fill="{{c}}" cx="162" cy="108" r="9"/><circle fill="{{c}}" cx="182" cy="128" r="9"/><circle fill="{{c}}" opacity=".5" cx="162" cy="148" r="9"/><circle fill="{{c}}" opacity=".5" cx="142" cy="128" r="9"/>',
+    "godot": f'<rect {W} opacity=".55" x="58" y="160" width="140" height="34" rx="12"/><rect {W} opacity=".8" x="58" y="118" width="140" height="34" rx="12"/>'
+             f'<rect {W} x="58" y="62" width="140" height="48" rx="14"/><circle fill="{{c}}" cx="84" cy="86" r="8"/><rect fill="{{c}}" opacity=".5" x="100" y="82" width="56" height="8" rx="4"/>'
+             f'<circle fill="{{c}}" opacity=".6" cx="78" cy="135" r="5"/><circle fill="{{c}}" opacity=".45" cx="78" cy="177" r="5"/>'
+             f'<path fill="none" stroke="{{c}}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M172 72v26m-11-11l11 11 11-11"/>',
     "characters": f'<circle {W} cx="128" cy="128" r="80"/><circle fill="{{c}}" cx="100" cy="110" r="11"/><circle fill="{{c}}" cx="156" cy="110" r="11"/>'
                   f'<path fill="none" stroke="{{c}}" stroke-width="12" stroke-linecap="round" d="M90 148c22 30 54 30 76 0"/>',
     "fonts": f'<path {W} d="M114 48h28l64 156h-34l-14-36h-60l-14 36H50z"/><path fill="{{c}}" d="M128 96l-20 50h40z"/>'

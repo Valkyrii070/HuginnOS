@@ -130,6 +130,14 @@ def godot_command(root: Path = None, cfg: dict = None) -> str:
         return chosen
     major = godot_major(root) if root else 4
     dotnet = bool(root) and godot_uses_dotnet(root)
+    try:                                                  # a version Godot Manager put in: the one this project was made with
+        import huginn_godot
+        minor = huginn_godot.read_project(root).get("minor") if root else None
+        v = huginn_godot.pick_for(major, dotnet, minor)
+        if v:
+            return shlex.quote(v["bin"])
+    except Exception:                                     # noqa: BLE001  (Godot Manager's files unreadable: carry on without)
+        pass
     if major == 3:
         return next((n for n in ("godot3", "godot3-mono") if shutil.which(n)), "")
     names = (("godot-mono", "godot4-mono") if dotnet else ()) + ("godot4", "godot")
