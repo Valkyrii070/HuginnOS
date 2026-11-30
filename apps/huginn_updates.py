@@ -262,16 +262,17 @@ def os_view(demo: bool = False) -> dict:
     if demo:
         return {"known": True, "date": "2026-11-27", "commit": "db47fe0", "staged": {"date": "2026-11-28", "commit": "4b1e9c2", "title": "Tempo: sound for games",
                                                                                      "news": ["Tempo: sound for games", "Code: notebooks and workspaces"]},
-                "canGoBack": True, "problem": "", "applied": {}, "live": False}
+                "canGoBack": True, "problem": "", "applied": {}, "live": False, "ready": True}
     import huginn_osupdate as osu
     have, st = osu.source(OS_ROOT), osu.load_state(OS_ROOT)
-    staged = st.get("staged") if isinstance(st.get("staged"), dict) else None
+    staged = st.get("staged") if isinstance(st.get("staged"), dict) and Path(str(st["staged"].get("kit") or "/nonexistent")).is_dir() else None
     applied = st.get("applied") if isinstance(st.get("applied"), dict) else {}
+    ready = (osu.state_dir(OS_ROOT) / "ready").is_file()
     return {"known": bool(have["repo"] and have["branch"]), "date": have["date"], "commit": have["commit"][:7],
             "staged": {"date": staged.get("date", ""), "commit": str(staged.get("sha", ""))[:7], "title": staged.get("title", ""), "news": list(staged.get("news") or [])[:12]} if staged else {},
             "canGoBack": (osu.state_dir(OS_ROOT) / "previous/undo.json").is_file(), "problem": str(st.get("problem") or ""),
             "applied": {"date": applied.get("date", ""), "kept": list(applied.get("kept") or [])[:8], "compositor": applied.get("compositor", ""), "undone": bool(applied.get("undone"))} if applied else {},
-            "live": osu.is_live(OS_ROOT)}
+            "live": osu.is_live(OS_ROOT), "ready": ready}
 
 
 def ubuntu_view(demo: bool = False) -> dict:
@@ -392,6 +393,35 @@ def load_state() -> dict:
         return {}
 
 
+def boot_time(stat: Path = Path("/proc/stat")) -> float:
+    """When this start-up began (seconds since 1970), 0 when it can't be told."""
+    try:
+        for row in stat.read_text().splitlines():
+            if row.startswith("btime "):
+                return float(row.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0.0
+
+
+def restart_wanted(saved: dict, booted: float = None, path: Path = None) -> bool:
+    """Whether "Restart to finish updating" still stands: only for the start-up it was asked for in. A restart since
+    then is what it asked for, so it goes. (Saved without the start-up it belongs to, by Software Update before this
+    knew: the time it was saved stands in for it.)"""
+    if not saved.get("restart"):
+        return False
+    booted = boot_time() if booted is None else booted
+    if not booted:
+        return True
+    since = saved.get("restartBoot")
+    if isinstance(since, (int, float)) and not isinstance(since, bool):
+        return abs(since - booted) < 3
+    try:
+        return (path or STATE).stat().st_mtime >= booted
+    except OSError:
+        return False
+
+
 def auto_wanted() -> bool:
     try:
         cfg = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "huginn-shell" / "settings.json"
@@ -449,7 +479,7 @@ class Updates(QObject):
         self._items = list(DEMO) if demo else saved.get("items", [])
         self._checked = time.time() - 1800 if demo else float(saved.get("checked", 0))
         self._phase, self._progress, self._line = "idle", 0.0, ""
-        self._restart = bool(saved.get("restart")) if not demo else False
+        self._restart = restart_wanted(saved) if not demo else False
         self._stop = False
         self._problem = ""
         self._back.connect(self._take)
@@ -474,7 +504,7 @@ class Updates(QObject):
             self._problem = data
         elif what == "items":
             self._items, self._checked, self._phase = data, time.time(), "idle"
-            save_state({"checked": self._checked, "items": self._items, "restart": self._restart})
+            save_state({"checked": self._checked, "items": self._items, "restart": self._restart, "restartBoot": boot_time()})
         elif what == "phase":
             self._phase = data
         elif what == "progress":
@@ -484,7 +514,7 @@ class Updates(QObject):
             self._items = [i for i in self._items if i["id"] not in gone]
             self._restart = self._restart or restart
             self._phase, self._progress = "idle", 0.0
-            save_state({"checked": self._checked, "items": self._items, "restart": self._restart})
+            save_state({"checked": self._checked, "items": self._items, "restart": self._restart, "restartBoot": boot_time()})
         self.changed.emit()
 
     items = Property("QVariantList", lambda self: self._items, notify=changed)
@@ -586,8 +616,7 @@ class Updates(QObject):
                     line("Fetching Huginn OS…")
                     code = run_stream(["pkexec", OS_HELPER, "stage"], line, stopped)
                     if code == 0:
-                        done.add("os")
-                        restart = True
+                        done.add("os")                    # (the Huginn OS card says it waits for a restart, and stops once it's in)
                         self._emit("said", ("Huginn OS is fetched and checked. It goes in when the computer restarts (or now: Finish Now).", False))
                     else:
                         problems.append("Huginn OS wasn't updated" + (" (the password wasn't given)" if code in (126, 127) else why("")))
@@ -628,7 +657,7 @@ class Updates(QObject):
         waiting = [i for i in chosen if fresh is not None and any(f["id"] == i["id"] for f in fresh)]
         put_in = len(chosen) - len(waiting)
         if not waiting and not problems:
-            self._emit("said", ("Up to date." + (" Restart to finish." if restart else ""), False))
+            self._emit("said", ("Up to date." + (" Restart to finish." if restart or "os" in done else ""), False))
         else:
             names = ", ".join(i["name"] for i in waiting[:3]) + (f" and {len(waiting) - 3} more" if len(waiting) > 3 else "")
             text = (f"{put_in} of {len(chosen)} updates went in. " if put_in else "The updates didn't go in. ") + \
@@ -845,7 +874,7 @@ def watch(every: float = 6 * 3600, first_wait: float = 300) -> None:
                     RUN(pk("offline"), None, 7200)
                 elif RUN(pk("offline"), None, 7200)[0] == 0:
                     RUN(["pkcon", "offline-trigger"], None, 60)
-        save_state({"checked": time.time(), "items": items, "restart": restart, "auto": auto_wanted()})
+        save_state({"checked": time.time(), "items": items, "restart": restart or restart_wanted(load_state()), "restartBoot": boot_time(), "auto": auto_wanted()})
         if items and HAVE("notify-send"):
             security = any(i.get("security") for i in items)
             RUN(["notify-send", "--app-name=Software Update", "--icon=huginn-settings", "Updates are ready" if not auto_wanted() else "Updates will go in when you restart",

@@ -16,10 +16,12 @@ Column {
     readonly property var preview: s.preview || ({})
     readonly property int most: s.most || 6
     readonly property var remaining: catalog.filter(function (c) { return !widgets.some(function (w) { return w.kind === c.id }) })
-    readonly property var realms: [["aurora", "Aurora"], ["bifrost", "Bifröst"], ["muspelheim", "Muspelheim"], ["niflheim", "Niflheim"]]
+    readonly property var realms: [["own", "Each person's own"], ["aurora", "Aurora"], ["bifrost", "Bifröst"], ["muspelheim", "Muspelheim"], ["niflheim", "Niflheim"]]
     readonly property var realmColours: ({ aurora: ["#0F2624", "#17192C", "#3DD6B5", "#7B61FF", "#43D9B8"], bifrost: ["#1D1932", "#2A1727", "#8E7BFF", "#FF7AB8", "#A995FF"],
                                            muspelheim: ["#2C1912", "#1F1718", "#FF8A4C", "#FFC857", "#FF8C50"], niflheim: ["#12212F", "#171A20", "#7CC4FF", "#CFEAFF", "#7CC4FF"] })
-    readonly property var rc: realmColours[s.realm] || realmColours.aurora
+    // each person's own (the default): the preview is what yours looks like, your realm or your picture
+    readonly property bool ownLook: (s.realm || "own") === "own"
+    readonly property var rc: realmColours[ownLook ? Theme.t.realm : s.realm] || realmColours.aurora
     readonly property var opts: s.options || ({ greet: false, clock: "centre", wake: true })
     readonly property bool shared: s.canChangeRealm !== false
     function others() { var o = s.others || []; return o.length === 0 ? "Nobody else has an account here" : o.length === 1 ? o[0] : o.slice(0, -1).join(", ") + " and " + o[o.length - 1] }
@@ -76,6 +78,9 @@ Column {
         border.width: 1; border.color: Theme.t.islandLine
         Rectangle { x: -stage.width * 0.1; y: stage.height * 0.3; width: stage.width * 1.3; height: stage.height * 0.18; radius: height / 2; rotation: -12; color: pg.rc[2]; opacity: 0.22 }
         Rectangle { x: -stage.width * 0.05; y: stage.height * 0.44; width: stage.width * 1.2; height: stage.height * 0.12; radius: height / 2; rotation: -12; color: pg.rc[3]; opacity: 0.16 }
+        Image { id: previewPicture; objectName: "previewPicture"; anchors.fill: parent; anchors.margins: 1; visible: previewPicture.status === Image.Ready
+            source: pg.ownLook && Settings.wallpaper !== "" && Settings.wallpaper.slice(-15) !== "/wallpaper.json" ? "file://" + Settings.wallpaper : ""
+            fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 1440 }
         // the bar
         Rectangle { x: 20 * stage.k; y: 16 * stage.k; height: 44 * stage.k; width: 128 * stage.k; radius: height / 2; color: Qt.rgba(0.08, 0.08, 0.13, 0.6); border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.14)
             Text { anchors.centerIn: parent; text: "HUGINN OS"; color: "white"; font.pixelSize: Math.max(6, 13 * stage.k); font.weight: Font.DemiBold; font.letterSpacing: 1 } }
@@ -174,10 +179,10 @@ Column {
                 onPicked: function (v) { if (v !== (pg.s.people || "all")) Backend.setSigninShared("people", v) } } } }
 
     // ---------------------------------------------------------------------------------------------------- the look
-    SetCard { title: "Look"; note: "The realm and light by day are the same for everyone who uses this computer, so changing them asks for an administrator's password."
-        SetRow { title: "Realm"; sub: "The living wallpaper behind the sign-in screen"
-            SetPick { enabled: pg.shared
-                text: { for (var i = 0; i < pg.realms.length; i++) if (pg.realms[i][0] === pg.s.realm) return pg.realms[i][1]; return "Aurora" }
+    SetCard { title: "Look"; note: "The wallpaper and light by day are the same for everyone who uses this computer, so changing them asks for an administrator's password."
+        SetRow { title: "Wallpaper"; sub: (pg.s.realm || "own") === "own" ? "Whoever is picked in the dock: their desktop's realm, or their own picture" : "The living wallpaper behind the sign-in screen, for everyone"
+            SetPick { objectName: "signinRealm"; enabled: pg.shared
+                text: { for (var i = 0; i < pg.realms.length; i++) if (pg.realms[i][0] === (pg.s.realm || "own")) return pg.realms[i][1]; return "Each person's own" }
                 onClicked: win.pick("Sign-In Screen Realm", pg.realms.map(function (r) { return { id: r[0], label: r[1] } }), pg.s.realm, function (v) { Backend.setSigninRealm(String(v)) }) } }
         SetRow { title: "Light by day"; sub: "Light from sunrise to sunset here, dark at night"
             Toggle { objectName: "dayToggle"; enabled: pg.shared; on: pg.s.light === true; onToggled: function (v) { Backend.setSigninShared("day", v ? "on" : "off") } } }

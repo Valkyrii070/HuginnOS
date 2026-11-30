@@ -1008,15 +1008,20 @@ def main(argv: list) -> int:
             return 0
         print("huginn-os-update: look | state | stage | apply | back | auto | auto-on | auto-off | ubuntu-… (huginn_release.py)", file=sys.stderr)
         return 64
-    except Problem as why:
+    except Exception as err:                                       # noqa: BLE001
+        # anything at all: said, kept for Software Update to show, and (at start-up) not tried again at every start
+        why = str(err) if isinstance(err, Problem) else f"Something went wrong putting it in place ({type(err).__name__}: {str(err)[:160]})."
         try:
             if what in ("stage", "auto", "apply", "apply-at-start") and (os.geteuid() == 0 or str(root) != "/"):
-                save_state(root, problem=str(why), checked=int(time.time()))
-                if what == "apply-at-start":
+                save_state(root, problem=why, checked=int(time.time()))
+                if what in ("apply", "apply-at-start"):
                     mark_ready(root, False)                        # (a start-up never tries the same broken update twice)
+                if not isinstance(err, Problem):
+                    import traceback
+                    (state_dir(root) / "last-error.txt").write_text(f"huginn-os-update {what}\n" + traceback.format_exc(), encoding="utf-8")
         except OSError:
             pass
-        print(str(why), file=sys.stderr)
+        print(why, file=sys.stderr)
         return 1
 
 

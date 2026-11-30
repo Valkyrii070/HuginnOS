@@ -366,7 +366,19 @@ up.stage(root, get, force=True); up.mark_ready(root)
 r = cmd("apply-at-start")
 ok("a staged update found unsound at start-up is not applied, says why, and isn't tried at every start-up after", r.returncode == 1 and "isn't sound" in r.stderr and up.source(root)["commit"] == SHA[2]
    and "isn't sound" in up.load_state(root)["problem"] and not (up.state_dir(root) / "ready").exists(), (r.returncode, r.stderr))
+shutil.rmtree(up.state_dir(root) / "staged"); up.stage(root, get, force=True); up.mark_ready(root)
+mine = Path(up.load_state(root)["staged"]["kit"]) / "apps/huginn_osupdate.py"
+mine.write_text(mine.read_text().replace("def apply(root, runner=run, log=print) -> dict:\n", "def apply(root, runner=run, log=print) -> dict:\n    raise KeyError('boom')\n", 1))
+r = cmd("apply-at-start")
+ok("anything else going wrong at start-up is said, kept for Software Update to show (with the details), and not tried at every start-up after",
+   r.returncode == 1 and "KeyError" in r.stderr and "KeyError" in up.load_state(root)["problem"] and not (up.state_dir(root) / "ready").exists()
+   and "Traceback" in (up.state_dir(root) / "last-error.txt").read_text() and up.source(root)["commit"] == SHA[2], (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+ok("…the update stays fetched, to be tried again from Software Update", isinstance(up.load_state(root).get("staged"), dict))
 live = home / "live"; (live / "cdrom/casper").mkdir(parents=True); (live / "usr/share/huginn-os").mkdir(parents=True); shutil.copy(root / up.SOURCE, live / up.SOURCE)
 ok("running from the installation drive, nothing is staged, and why is said", "installation drive" in problem(up.stage, live, get))
 ok("an unknown command explains itself", cmd("frobnicate").returncode == 64)
+# the kit itself: its ready-built compositor is for its own compositor sources, or updates leave every system's
+# compositor as it was (rebuild it and run: python3 apps/huginn_osupdate.py prebuilt . <built huginn-compositor>)
+if (KIT / "prebuilt/huginn-compositor.for").is_file():
+    ok("this tree's ready-built compositor is for its compositor sources, so updates carry it", up.compositor_ready(KIT)[0] is not None, up.compositor_ready(KIT)[1])
 print(f"{passed} passed, {failed} failed")

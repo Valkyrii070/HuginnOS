@@ -36,7 +36,7 @@ Column {
                         // the realm's own scene (a still of its live wallpaper)
                         Image { anchors.fill: parent; anchors.margins: parent.border.width; visible: status === Image.Ready; fillMode: Image.PreserveAspectCrop
                             source: Theme.t.liveDir ? Theme.t.liveDir + "stills/" + modelData.id + ".jpg" : ""; sourceSize.width: 336; asynchronous: true }
-                        Rectangle { visible: pg.look.loginRealm === modelData.id; anchors { left: parent.left; bottom: parent.bottom; margins: 8 }
+                        Rectangle { visible: pg.look.loginRealm === modelData.id || (pg.look.loginRealm === "own" && Theme.t.realm === modelData.id && Settings.wallpaper === ""); anchors { left: parent.left; bottom: parent.bottom; margins: 8 }
                             width: signLabel.width + 14; height: 20; radius: 10; color: "#B3101418"
                             Label { id: signLabel; anchors.centerIn: parent; text: "Sign-in screen"; color: "#FFFFFF"; font.pixelSize: 10; font.weight: Font.DemiBold } }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Theme.setRealm(modelData.id) } }
@@ -105,10 +105,12 @@ Column {
             enabled: Settings.wallpaper === "" || pg.madeOne; opacity: enabled ? 1 : 0.5
             Toggle { objectName: "liveToggle"; on: Settings.liveWallpaper; enabled: !Settings.reduceMotion && (Settings.wallpaper === "" || pg.madeOne); onToggled: function (v) { Settings.set("liveWallpaper", v ? "true" : "false") } } }
         SetRow { visible: Settings.reduceMotion; glyph: "info"; tile: "#64748B"; title: "Reduce motion is on"; sub: "The wallpaper stays still everywhere, as Accessibility asks." }
-        SetRow { glyph: "lock"; tile: "#0EA5E9"; title: "Sign-in screen"; sub: pg.look.loginRealm === Theme.t.realm ? "It wears " + pg.realmLabel(Theme.t.realm) + ", like your desktop."
-                                                                                   : "It wears " + pg.realmLabel(pg.look.loginRealm || "aurora") + ". Everyone on this computer sees it."
-            Btn { objectName: "useOnLogin"; text: "Use " + pg.realmLabel(Theme.t.realm); visible: pg.look.loginRealm !== Theme.t.realm && pg.look.canChange !== false
-                onClicked: Backend.setLoginRealm(Theme.t.realm) } } }
+        SetRow { objectName: "loginRow"; glyph: "lock"; tile: "#0EA5E9"; title: "Sign-in screen"
+            sub: (pg.look.loginRealm || "own") === "own" ? "It wears your wallpaper when you're the one picked, as your desktop does. Everyone else's shows when they're picked."
+                 : pg.look.loginRealm === Theme.t.realm ? "It wears " + pg.realmLabel(Theme.t.realm) + " for everyone."
+                 : "It wears " + pg.realmLabel(pg.look.loginRealm) + " for everyone, whatever your desktop wears."
+            Btn { objectName: "useOnLogin"; text: "Use Each Person's Own"; visible: (pg.look.loginRealm || "own") !== "own" && pg.look.canChange !== false
+                onClicked: Backend.setLoginRealm("own") } } }
 
     // ---------------------------------------------------------------- icons
     SetCard { title: "Screen saver"; note: "When the computer is left alone, before the screen dims. Never over a film or a game, or while an app keeps the screen on. Any key or movement ends it."

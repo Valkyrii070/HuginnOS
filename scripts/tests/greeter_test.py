@@ -83,9 +83,24 @@ SNAP = json.dumps({"data": {"weather": {"place": "Reykjavík", "temp": "4°", "w
                             "music": {"title": "A private song", "sub": "Someone", "app": "Music", "at": int(time.time())},
                             "app:huginn.code.build": {"big": "Build passed", "small": "huginn-os · Build", "state": "good", "at": int(time.time()) - 120, "html": "<b>x</b>"}}})
 widgets_for = {"astrid": sw.merge(LAYOUT, SNAP, {"update": "Updated today"})}
-ways_for = {"leif": sw.look_of(json.dumps({"greet": True, "clock": "left"})), "astrid": sw.look_of("")}
+ways_for = {"leif": sw.look_of(json.dumps({"greet": True, "clock": "left"}), json.dumps({"realm": "muspelheim", "dark": "false", "wallpaper": "/home/leif/Pictures/fell.png"})),
+            "astrid": sw.look_of("", json.dumps({"realm": "niflheim"}))}
+
+
+def walls(name, look_, folder, group=-1):
+    """Each person's own wallpaper as the service gives it: Leif's picture, copied to the screen's folder."""
+    if not look_.get("wallpaper"):
+        return look_["realm"], ""
+    folder.mkdir(parents=True, exist_ok=True)
+    from PySide6.QtGui import QColor, QImage
+    img = QImage(64, 40, QImage.Format_RGB32)
+    img.fill(QColor("#C2410C"))
+    img.save(str(folder / "1001.img"), "PNG")
+    return look_["realm"], str(folder / "1001.img")
+
+
 svc = sd.Service(root=tmp, worker_argv=[sys.executable, str(tmp / "fake.py")], run_dir=tmp / "run", power=powered.append,
-                 widgets=lambda name, system: {"widgets": widgets_for.get(name, []), "look": ways_for.get(name) or sw.look_of("")})
+                 widgets=lambda name, system: {"widgets": widgets_for.get(name, []), "look": ways_for.get(name) or sw.look_of("")}, walls=walls)
 svc.listen()
 svc.greeter_uid = os.geteuid()                                 # (here the greeter is us)
 svc.next()
@@ -180,9 +195,19 @@ check("one password field, and it has the keyboard", len(pws) == 1 and pws[0].pr
 pwf = pws[0]
 from PySide6.QtCore import QMetaObject, Q_ARG  # noqa: E402
 
+own = find(lambda i: i.objectName() == "ownPicture")
+check("each person's own wallpaper: Leif (picked) wears his picture, over his realm, in his light appearance",
+      view.property("realm") == "muspelheim" and str(view.property("picture")).endswith("/run/walls/1001.img") and view.property("sceneDay") is True
+      and len(own) == 1 and settle(1500, lambda: own[0].property("opacity") == 1), (view.property("realm"), view.property("picture"), [o.property("opacity") for o in own]))
+check("…a picture anywhere but the service's folder for the screen isn't taken", hg.clean_look({"picture": "/home/leif/Pictures/fell.png"}, str(tmp / "run/walls") + "/")["picture"] == ""
+      and hg.clean_look({"picture": str(tmp / "run/walls/../walls/1001.img")}, str(tmp / "run/walls") + "/")["picture"] == ""
+      and hg.clean_look({"picture": str(tmp / "run/walls/1001.img"), "realm": "atlantis"}, str(tmp / "run/walls") + "/")["realm"] == "")
+shot("0-own-picture")
 QMetaObject.invokeMethod(view, "choose", Q_ARG("QVariant", 0))
 settle(200)
 check("choosing someone else", view.property("who")["name"] == "astrid", view.property("who"))
+check("…the screen wears theirs instead: their realm's scene, the picture fading away", view.property("realm") == "niflheim" and view.property("picture") == ""
+      and view.property("sceneDay") is False and settle(1500, lambda: own[0].property("opacity") == 0), (view.property("realm"), own[0].property("opacity")))
 check("…who didn't ask to be greeted by name: no name in the greeting", not any(isinstance(x, str) and x.endswith(", Astrid") for x in texts())
       and any(isinstance(x, str) and x.startswith("Good ") and "," not in x for x in texts()), texts())
 settle(400)

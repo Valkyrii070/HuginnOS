@@ -160,7 +160,13 @@ the system's own files (helpers, services, rules, the sign-in and start-up scree
   build does that are safe on a running system are done again (hooks marked `# On update: run`), and systemd, udev,
   the app list and the icon caches are told; the start-up picture and the boot menu are rebuilt only when their
   files changed. The new version's own copy of the updater does the installing, so a version can change how it is
-  installed.
+  installed. If anything at all goes wrong at start-up it is kept (`problem` in the state, the details in
+  `/var/lib/huginn-os-update/last-error.txt`), the update isn't tried again at every start-up, and Software Update
+  says "Not put in yet", with why and a Try Again (no Restart: restarting wouldn't change it).
+- **Restart to finish.** Software Update's banner belongs to the start-up it was asked for in (`restartBoot`, the
+  kernel's boot time): once the computer has restarted it's gone. (Saved by an older Software Update, the file's
+  time stands in.) Fetching Huginn OS doesn't raise it: the Huginn OS card says it's waiting for a restart, and
+  stops once it's in.
 - **Yours stays yours.** Your files are never touched. A few system settings files (`/etc/xdg`, the sign-in
   screen's, the network's and the like) are replaced only while they are still exactly what Huginn OS put there;
   once you or Settings change one it is left alone, and Software Update lists which.
@@ -1816,6 +1822,14 @@ Also in Settings › Sign-In Screen. Each person's own, kept beside their widget
 
 For everyone (`[Look]` in `/etc/huginn/signin.conf.d/10-look.conf`, written by `huginn-login-look` as an
 administrator, like the realm):
+- **The wallpaper** (`Realm=`): `own` (the default) wears whoever is picked in the dock's own wallpaper: their
+  desktop's realm in their appearance, or their own picture (a made live wallpaper's picture, or its realm; a video
+  one stays on the realm). It changes as someone else is picked, on every screen, so signing in carries straight on
+  into the same picture on the desktop. The service reads each person's settings as them (`read_as`) and copies
+  their picture, still as them, to `/run/huginn-signin/walls/<uid>.img` (root and the greeter's group only, 48 MB
+  at most, never through a link); the greeter takes a picture from that folder and nowhere else. The lock screen
+  wears your own the same way. A realm instead (`aurora`, …) is the same for everyone and nothing of anyone's is
+  copied.
 - **Who the dock shows** (`People=`): everyone; only whoever signed in last, with a Someone else button for anyone
   else to type their name; or no one, and everyone types a name. A list that isn't shown isn't sent to the sign-in
   screen either, nor is the last name when no one is shown.

@@ -382,19 +382,49 @@ def _clean_data(kind: str, d) -> dict:
     return {}
 
 
+REALMS = ("aurora", "bifrost", "muspelheim", "niflheim")
+PICTURE_ENDS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".avif", ".heic", ".jxl")
+
+
 def look_of(layout_text: str, settings_text: str = "") -> dict:
-    """The person's own ways as the sign-in screen gets them: {greet, clock, wake}, wake being "full" or "fade" (off,
-    or Reduce Motion on in Accessibility: ~/.config/huginn-shell/settings.json)."""
+    """The person's own ways as the sign-in screen gets them: {greet, clock, wake, realm, dark, wallpaper}, wake being
+    "full" or "fade" (off, or Reduce Motion on in Accessibility: ~/.config/huginn-shell/settings.json). realm, dark and
+    wallpaper are their desktop's (Settings › Appearance), for a sign-in screen that wears each person's own:
+    wallpaper is the path of their own picture or made live wallpaper (wallpaper.json), "" for the realm's scene."""
     try:
         opts = clean_options(json.loads(layout_text)) if layout_text else dict(OPTIONS)
     except ValueError:
         opts = dict(OPTIONS)
     try:
         settings = json.loads(settings_text) if settings_text else {}
-        still = isinstance(settings, dict) and str(settings.get("reduceMotion", "")).lower() == "true"
     except ValueError:
-        still = False
-    return {"greet": opts["greet"], "clock": opts["clock"], "wake": "full" if opts["wake"] and not still else "fade"}
+        settings = {}
+    settings = settings if isinstance(settings, dict) else {}
+    still = str(settings.get("reduceMotion", "")).lower() == "true"
+    realm = settings.get("realm") if settings.get("realm") in REALMS else "aurora"
+    wall = settings.get("wallpaper") if isinstance(settings.get("wallpaper"), str) else ""
+    wall = wall if wall.startswith("/") and len(wall) < 1024 and "\x00" not in wall and (wall.lower().endswith(PICTURE_ENDS) or wall.endswith("/wallpaper.json")) else ""
+    return {"greet": opts["greet"], "clock": opts["clock"], "wake": "full" if opts["wake"] and not still else "fade",
+            "realm": realm, "dark": str(settings.get("dark", "true")).lower() != "false", "wallpaper": wall}
+
+
+def made_picture(spec_text: str, folder: str) -> tuple:
+    """A made live wallpaper (wallpaper.json, CustomWallpaper.qml) as the sign-in screen can wear it: (realm, picture
+    path). A realm's scene in colours of its own: that realm. A picture of theirs: that picture. A video: nothing
+    (the realm stays)."""
+    try:
+        spec = json.loads(spec_text) if spec_text else {}
+    except ValueError:
+        return "", ""
+    if not isinstance(spec, dict):
+        return "", ""
+    base = spec.get("base") or "scene"
+    if base == "scene":
+        return (spec.get("scene") if spec.get("scene") in REALMS else "aurora"), ""
+    name = spec.get("file")
+    if base == "picture" and isinstance(name, str) and re.fullmatch(r"[^/\x00]{1,200}", name) and name not in (".", "..") and name.lower().endswith(PICTURE_ENDS):
+        return "", folder.rstrip("/") + "/" + name
+    return "", ""
 
 
 def settings_path(home) -> Path:

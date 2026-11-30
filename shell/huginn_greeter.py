@@ -47,11 +47,13 @@ def look() -> dict:
         import huginn_signind
         return huginn_signind.look()
     except Exception:                                            # noqa: BLE001  (whatever's wrong with the files: the default)
-        return {"realm": "aurora", "people": "all", "light": False}
+        return {"realm": "own", "people": "all", "light": False}
 
 
 def realm() -> str:
-    return look()["realm"]
+    """The realm the screen wears before anyone is picked (and for everyone, when one is set for everyone)."""
+    r = look()["realm"]
+    return r if r in REALMS else "aurora"
 
 
 def daytime() -> bool:
@@ -62,11 +64,27 @@ def daytime() -> bool:
         return False
 
 
-def clean_look(raw) -> dict:
-    """A person's own ways for the screen, as the service sent them (huginn_signin_widgets.look_of)."""
+REALMS = ("aurora", "bifrost", "muspelheim", "niflheim")
+WALLS = "/run/huginn-signin/walls/"            # each person's own picture, copied there by the service (huginn_signind.wall_of)
+
+
+def walls_folder() -> str:
+    """Where the service puts each person's own picture: beside its socket."""
+    sock = os.environ.get("HUGINN_SIGNIN_SOCK", "")
+    return os.path.dirname(sock) + "/walls/" if sock.startswith("/") else WALLS
+
+
+def clean_look(raw, walls: str = WALLS) -> dict:
+    """A person's own ways for the screen, as the service sent them (huginn_signin_widgets.look_of): with the screen
+    wearing each person's own, their realm and (a file URL) their picture, which can only be one the service put in
+    its folder for this screen."""
     raw = raw if isinstance(raw, dict) else {}
+    pic = raw.get("picture") if isinstance(raw.get("picture"), str) else ""
+    pic = pic if pic.startswith(walls) and "/" not in pic[len(walls):] and ".." not in pic and os.path.isfile(pic) and not os.path.islink(pic) and os.access(pic, os.R_OK) else ""
     return {"greet": raw.get("greet") is True, "clock": "left" if raw.get("clock") == "left" else "centre",
-            "wake": "fade" if raw.get("wake") == "fade" else "full"}
+            "wake": "fade" if raw.get("wake") == "fade" else "full",
+            "realm": raw.get("realm") if raw.get("realm") in REALMS else "", "dark": raw.get("dark") is not False,
+            "picture": QUrl.fromLocalFile(pic).toString() if pic else ""}
 
 
 def battery() -> int:
@@ -175,7 +193,7 @@ class Greeter(QObject):
                     face = p.get("face") or ""
                     who.append({"name": p["name"], "full": str(p.get("full") or p["name"]),
                                 "face": QUrl.fromLocalFile(face).toString() if face and os.access(face, os.R_OK) else "",
-                                "widgets": self._widgets(p.get("widgets")), "look": clean_look(p.get("look"))})
+                                "widgets": self._widgets(p.get("widgets")), "look": clean_look(p.get("look"), walls_folder())})
             self._people = who
             self._others = msg.get("others") is True
             self._sessions = [s for s in (msg.get("sessions") or []) if isinstance(s, dict) and "id" in s and "name" in s]
@@ -268,7 +286,9 @@ class Greeter(QObject):
     # light by day, and it's day
     light = Property(bool, lambda self: self._light, notify=changed)
     battery = Property(int, lambda self: self._battery, notify=changed)
-    realm = Property(str, lambda self: self._look["realm"], constant=True)
+    realm = Property(str, lambda self: self._look["realm"] if self._look["realm"] in REALMS else "aurora", constant=True)
+    # the screen wears whoever is picked in the dock's own wallpaper: their desktop's realm, or their picture
+    ownLook = Property(bool, lambda self: self._look["realm"] == "own", constant=True)
     liveDir = Property(str, lambda self: live_dir(), constant=True)
 
 

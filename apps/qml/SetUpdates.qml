@@ -66,13 +66,19 @@ Column {
               : "The desktop, every Huginn app, the look and the system's own files, from the same place the system was built from. A new version is fetched and checked in the background and put in place when the computer starts, before you sign in, so nothing changes under an app you're using."
         SetRow { visible: !!osCard.os.known; title: "Version"; sub: osCard.os.applied && osCard.os.applied.undone ? "You went back to this version" : osCard.os.applied && osCard.os.applied.date === osCard.os.date ? "Updated by Software Update" : "The version that came with the system"
             Label { text: (osCard.os.date || "") + (osCard.os.commit ? " · " + osCard.os.commit : ""); secondary: true; font.family: Theme.t.fontMono } }
-        SetRow { objectName: "osStaged"; visible: !!(osCard.os.staged && osCard.os.staged.commit); title: "Ready: " + (osCard.os.staged ? osCard.os.staged.date + " · " + osCard.os.staged.commit : "")
-            sub: osCard.os.staged && osCard.os.staged.news && osCard.os.staged.news.length ? osCard.os.staged.news.slice(0, 4).join("  ·  ") : (osCard.os.staged ? osCard.os.staged.title || "" : "")
+        // fetched and set for the next start-up; or fetched, tried at a start-up and not put in (why is said, and a
+        // restart wouldn't change that: it is tried again here instead, where what goes wrong can be seen)
+        readonly property bool stuck: !!(os.staged && os.staged.commit) && os.ready === false
+        SetRow { objectName: "osStaged"; visible: !!(osCard.os.staged && osCard.os.staged.commit)
+            title: (osCard.stuck ? "Not put in yet: " : "Ready: ") + (osCard.os.staged ? osCard.os.staged.date + " · " + osCard.os.staged.commit : "")
+            sub: osCard.stuck ? (osCard.os.problem || "It wasn't put in place when the computer started.")
+                 : osCard.os.staged && osCard.os.staged.news && osCard.os.staged.news.length ? osCard.os.staged.news.slice(0, 4).join("  ·  ") : (osCard.os.staged ? osCard.os.staged.title || "" : "")
             Row { spacing: 8
-                Btn { text: "Finish Now"; enabled: !pg.working; onClicked: win.confirm("Put Huginn OS in place now?", "Open Huginn apps keep running the old version until you open them again, and the desktop until you sign out. Restarting instead does it all at once.", "Finish Now", function () { Updates.osFinishNow() }) }
-                Btn { primary: true; text: "Restart"; onClicked: win.confirm("Restart now?", "Save your work first: open apps close.", "Restart", function () { Updates.restartNow() }) } } }
+                Btn { objectName: "osFinish"; primary: osCard.stuck; text: osCard.stuck ? "Try Again" : "Finish Now"; enabled: !pg.working
+                    onClicked: win.confirm("Put Huginn OS in place now?", "Open Huginn apps keep running the old version until you open them again, and the desktop until you sign out." + (osCard.stuck ? "" : " Restarting instead does it all at once."), osCard.stuck ? "Try Again" : "Finish Now", function () { Updates.osFinishNow() }) }
+                Btn { objectName: "osRestart"; visible: !osCard.stuck; primary: true; text: "Restart"; onClicked: win.confirm("Restart now?", "Save your work first: open apps close.", "Restart", function () { Updates.restartNow() }) } } }
         SetRow { visible: !!(osCard.os.applied && osCard.os.applied.kept && osCard.os.applied.kept.length); title: "Left as you changed them"; sub: osCard.os.applied && osCard.os.applied.kept ? osCard.os.applied.kept.join(", ") : "" }
-        SetRow { visible: !!osCard.os.problem; title: "The last try didn't work"; sub: osCard.os.problem || "" }
+        SetRow { visible: !!osCard.os.problem && !osCard.stuck; title: "The last try didn't work"; sub: osCard.os.problem || "" }
         SetRow { objectName: "osBack"; visible: !!osCard.os.canGoBack; title: "Go back to the version before"; sub: "If the newest one gives you trouble. It isn't taken again by itself."
             Btn { text: "Go Back"; enabled: !pg.working; onClicked: win.confirm("Go back to the Huginn OS before this one?", "The desktop, the apps and the system's own files go back to how they were before the last update. Your files and settings aren't touched.", "Go Back", function () { Updates.osGoBack() }) } } }
     // The Ubuntu under Huginn OS: it moves to the next release in place (huginn_release.py), once Huginn OS has been

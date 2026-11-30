@@ -6,6 +6,7 @@ import org.huginn.layershell 1.0 as LayerShell
 // (GreeterView.qml); the others show the realm's wallpaper and nothing else. The Python side is "Host".
 QtObject {
     id: root
+    property string picked: ""           // who the main screen has picked: every screen wears their wallpaper
 
     property Instantiator screens: Instantiator {
         model: Host.screens
@@ -25,7 +26,7 @@ QtObject {
             LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
             LayerShell.Window.exclusionZone: -1
 
-            GreeterView { anchors.fill: parent; main: win.main; focus: win.main }
+            GreeterView { anchors.fill: parent; main: win.main; focus: win.main; shared: root.picked; onPicked: function (name) { root.picked = name } }
         }
     }
 }

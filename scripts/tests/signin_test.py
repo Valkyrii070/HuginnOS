@@ -439,6 +439,31 @@ check("someone's odd files never stop the sign-in screen", r and [p.get("widgets
 sd.people = real_people
 b.close()
 
+# ------------------------------------------------------------------------ a person's own picture, copied as them
+import pwd  # noqa: E402
+me = pwd.getpwuid(os.getuid())
+h = Path(tempfile.mkdtemp(prefix="signin-wall-"))
+out = Path(tempfile.mkdtemp(prefix="signin-walls-"))
+(h / "sea.jpg").write_bytes(b"\xff\xd8picture" * 100)
+check("a picture is copied as its owner reads it", sd.copy_as(me, str(h / "sea.jpg"), out / "1.img") and (out / "1.img").read_bytes() == (h / "sea.jpg").read_bytes()
+      and oct((out / "1.img").stat().st_mode & 0o777) == "0o644" and not list(out.glob(".*part")))
+(h / "link.jpg").symlink_to(h / "sea.jpg")
+(h / "folder.jpg").mkdir()
+check("…not through a link, not a folder, not one that's too big, not one that isn't there",
+      not sd.copy_as(me, str(h / "link.jpg"), out / "2.img") and not sd.copy_as(me, str(h / "folder.jpg"), out / "2.img")
+      and not sd.copy_as(me, str(h / "sea.jpg"), out / "2.img", most=50) and not sd.copy_as(me, str(h / "nope.jpg"), out / "2.img")
+      and not (out / "2.img").exists() and not list(out.glob(".*part")))
+dest = out / f"{me.pw_uid}.img"
+check("someone's own wallpaper: their picture, for the screen", sd.wall_of(me.pw_name, {"realm": "niflheim", "wallpaper": str(h / "sea.jpg")}, out) == ("niflheim", str(dest)) and dest.is_file())
+(h / "made").mkdir()
+(h / "made/wallpaper.json").write_text(json.dumps({"base": "picture", "file": "sea.jpg"}))
+(h / "made/sea.jpg").write_bytes(b"made")
+check("…a made one's picture", sd.wall_of(me.pw_name, {"realm": "aurora", "wallpaper": str(h / "made/wallpaper.json")}, out) == ("aurora", str(dest)) and dest.read_bytes() == b"made")
+(h / "made/wallpaper.json").write_text(json.dumps({"base": "scene", "scene": "muspelheim"}))
+check("…a made scene: its realm, and no picture left behind", sd.wall_of(me.pw_name, {"realm": "aurora", "wallpaper": str(h / "made/wallpaper.json")}, out) == ("muspelheim", "") and not dest.exists())
+check("…their realm when they have none, and nobody's for a name nobody has", sd.wall_of(me.pw_name, {"realm": "bifrost", "wallpaper": ""}, out) == ("bifrost", "")
+      and sd.wall_of("no-such-person-here", {"realm": "aurora", "wallpaper": str(h / "sea.jpg")}, out) == ("aurora", ""))
+
 # -------------------------------------------------------------------------- the sign-in screen's options
 check("options: the usual ways when nothing's said", sw.clean_options(None) == {"greet": False, "clock": "centre", "wake": True}
       and sw.clean_options({"greet": "yes", "clock": "middle", "wake": 0}) == {"greet": False, "clock": "centre", "wake": True})
@@ -449,23 +474,46 @@ check("options: changing one keeps the widgets", sw.write_options(h, greet=True,
 check("options: changing the widgets keeps the ways", sw.write_layout(h, []) == [] and sw.read_options(h)["greet"] is True and sw.layout_path(h).exists())
 sw.write_options(h, greet=False, clock="centre")
 check("options: no widgets and the usual ways, no file", not sw.layout_path(h).exists())
-check("what the screen gets: wake off is a fade", sw.look_of(json.dumps({"wake": False})) == {"greet": False, "clock": "centre", "wake": "fade"})
+check("what the screen gets: wake off is a fade", {k: v for k, v in sw.look_of(json.dumps({"wake": False})).items() if k in ("greet", "clock", "wake")} == {"greet": False, "clock": "centre", "wake": "fade"})
+got = sw.look_of("", json.dumps({"realm": "bifrost", "dark": "false", "wallpaper": "/home/astrid/Pictures/fjord.JPG"}))
+check("…their desktop's realm, appearance and own picture come too", got["realm"] == "bifrost" and got["dark"] is False and got["wallpaper"] == "/home/astrid/Pictures/fjord.JPG", got)
+got = [sw.look_of("", json.dumps({"realm": "atlantis", "wallpaper": w})) for w in ("Pictures/x.jpg", "/home/a/notes.txt", "/home/a/live/wallpaper.json", 5)]
+check("…a realm it doesn't know is Aurora; only a picture or a made wallpaper, by its full path, is a wallpaper", [g["wallpaper"] for g in got] == ["", "", "/home/a/live/wallpaper.json", ""]
+      and got[0]["realm"] == "aurora" and got[0]["dark"] is True, got)
+check("a made wallpaper: a realm's scene is that realm, a picture is its file in its folder, a video is nothing",
+      sw.made_picture(json.dumps({"base": "scene", "scene": "muspelheim"}), "/w") == ("muspelheim", "")
+      and sw.made_picture(json.dumps({"base": "picture", "file": "sky.png"}), "/w") == ("", "/w/sky.png")
+      and sw.made_picture(json.dumps({"base": "video", "file": "v.mp4"}), "/w") == ("", "")
+      and sw.made_picture(json.dumps({"base": "picture", "file": "../../etc/x.png"}), "/w") == ("", "") and sw.made_picture("{", "/w") == ("", ""))
 check("…and Reduce Motion makes it one too", sw.look_of("", json.dumps({"reduceMotion": "true"}))["wake"] == "fade"
       and sw.look_of("", json.dumps({"reduceMotion": "false"}))["wake"] == "full" and sw.look_of("{", "[")["wake"] == "full")
 
 b = Bench(plans={"huginn-greeter": "yes 60", "astrid": "no"})
 conf = b.tmp / "etc/huginn/signin.conf.d/10-look.conf"
-check("the look: as before when nothing's said", sd.look(b.tmp) == {"realm": "aurora", "people": "all", "light": False}, sd.look(b.tmp))
+check("the look: nothing said, each person's own wallpaper", sd.look(b.tmp) == {"realm": "own", "people": "all", "light": False}, sd.look(b.tmp))
 conf.write_text("[Look]\nRealm=niflheim\nPeople=Last\nLightByDay=true\n")
 check("the look: realm, who's shown, light by day", sd.look(b.tmp) == {"realm": "niflheim", "people": "last", "light": True}, sd.look(b.tmp))
 conf.write_text("[Look]\nRealm=atlantis\nPeople=some\nLightByDay=maybe\n")
-check("the look: words it doesn't know are the usual", sd.look(b.tmp) == {"realm": "aurora", "people": "all", "light": False}, sd.look(b.tmp))
+check("the look: words it doesn't know are the usual", sd.look(b.tmp) == {"realm": "own", "people": "all", "light": False}, sd.look(b.tmp))
 sd.people = lambda root=Path("/"), everyone=None: [{"name": "astrid", "full": "Astrid", "face": ""}, {"name": "leif", "full": "Leif", "face": ""}]
-b.svc.widgets = lambda name, system: {"widgets": [], "look": {"greet": name == "leif", "clock": "left", "wake": "full"}}
+b.svc.widgets = lambda name, system: {"widgets": [], "look": {"greet": name == "leif", "clock": "left", "wake": "full", "realm": "bifrost" if name == "leif" else "aurora",
+                                                               "dark": True, "wallpaper": "/home/astrid/Pictures/sea.jpg" if name == "astrid" else ""}}
+asked = []
+b.svc.walls = lambda name, look_, folder, group=-1: (asked.append((name, look_.get("wallpaper"), str(folder))), (look_["realm"], str(folder / "1500.img") if look_.get("wallpaper") else ""))[1]
 sd.save_state(b.tmp, user="leif", session="huginn")
 b.spin(2, lambda: "started huginn-greeter" in b.log())
 c = b.connect()
 r = b.ask(c, {"op": "people"})
+check("each person's own: their realm, and their picture (copied for the screen), and not where it is in their home",
+      r and [(p["look"]["realm"], p["look"]["picture"]) for p in r["people"]] == [("aurora", str(b.svc.run_dir / "walls/1500.img")), ("bifrost", "")]
+      and "wallpaper" not in r["people"][0]["look"] and "/home/astrid" not in json.dumps(r) and asked[0][2] == str(b.svc.run_dir / "walls"), (r, asked))
+conf.write_text("[Look]\nRealm=niflheim\n")
+asked.clear()
+r = b.ask(c, {"op": "people"})
+check("…and with one realm for everyone, nothing of theirs is copied", r and asked == [] and all("picture" not in p["look"] and "wallpaper" not in p["look"] for p in r["people"]), r)
+conf.write_text("")
+walls_dir = b.svc.run_dir / "walls"
+check("their pictures have a folder of their own", walls_dir.is_dir())
 check("everyone shown: both, with their ways, nobody else to type", r and [p["name"] for p in r["people"]] == ["astrid", "leif"] and r["others"] is False
       and r["people"][1]["look"]["greet"] is True and r["last"] == "leif", r)
 conf.write_text("[Look]\nPeople=last\n")

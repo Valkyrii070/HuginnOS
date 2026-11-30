@@ -134,7 +134,8 @@ PEOPLE_SHOWN = ("all", "last", "none")
 def look(root: Path = Path("/")) -> dict:
     """How the sign-in screen looks, for everyone: [Look] in the same files (Settings writes signin.conf.d/10-look.conf
     through huginn-login-look, as an administrator).
-        Realm=        aurora | bifrost | muspelheim | niflheim     its living wallpaper (aurora)
+        Realm=        own | aurora | bifrost | muspelheim | niflheim     its wallpaper: each person's own (their
+                      desktop's realm or picture, whoever is picked in the dock), or one realm for everyone (own)
         People=       all | last | none     who is in the dock: everyone; only whoever signed in last (the others
                       type their name); no one (everyone types their name) (all)
         LightByDay=   true | false          light between sunrise and sunset (false)"""
@@ -145,14 +146,14 @@ def look(root: Path = Path("/")) -> dict:
             cp.read_string(f.read_text(encoding="utf-8", errors="replace"))
         except (OSError, configparser.Error):
             continue
-    realm = cp.get("Look", "Realm", fallback="aurora").strip().lower()
+    realm = cp.get("Look", "Realm", fallback="own").strip().lower()
     shown = cp.get("Look", "People", fallback="all").strip().lower()
-    return {"realm": realm if realm in REALMS else "aurora", "people": shown if shown in PEOPLE_SHOWN else "all",
+    return {"realm": realm if realm in REALMS or realm == "own" else "own", "people": shown if shown in PEOPLE_SHOWN else "all",
             "light": cp.get("Look", "LightByDay", fallback="false").strip().lower() == "true"}
 
 
 def look_realm(root: Path = Path("/")) -> str:
-    """Which realm the sign-in screen wears (look()), aurora when nothing says."""
+    """Which realm the sign-in screen wears (look()): "own" (each person's) when nothing says."""
     return look(root)["realm"]
 
 
@@ -184,6 +185,114 @@ def save_state(root: Path, **changes) -> None:
         say("can't remember who signed in:", err)
 
 
+def _become_only(pw) -> None:
+    """In a child about to read someone's files: be them, with nothing of root's left (or end)."""
+    if os.geteuid() == 0:
+        os.setgroups([])
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+        if os.geteuid() == 0 or os.getuid() != pw.pw_uid:
+            os._exit(1)
+
+
+WALL_MOST = 48 * 1024 * 1024           # a picture of one's own the sign-in screen will wear, at most
+
+
+def copy_as(pw, src: str, dest: Path, most: int = WALL_MOST, timeout: float = 6.0, mode: int = 0o644, group: int = -1) -> bool:
+    """Copy one of someone's files to `dest` (a folder of the service's), read in a process of its own that has become
+    that person first, as read_as: only what they could read anyway, a regular file, at most `most` bytes. Nothing is
+    made of what's in it here: the sign-in screen (an account of its own) is what opens it. True when copied."""
+    import stat
+    part = dest.with_name("." + dest.name + ".part")
+    try:
+        part.unlink()
+    except OSError:
+        pass
+    try:
+        out = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    except OSError:
+        return False
+    pid = os.fork()
+    if pid == 0:                                                       # the child: become them, copy, go
+        code = 1
+        try:
+            _become_only(pw)
+            fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= most:
+                left = most + 1
+                while left > 0:
+                    chunk = os.read(fd, min(1 << 20, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                    while chunk:
+                        chunk = chunk[os.write(out, chunk):]
+                code = 0 if left > 0 else 1
+        except BaseException:                                          # noqa: BLE001  (whatever it is: not copied)
+            code = 1
+        finally:
+            os._exit(code)
+    os.close(out)
+    code, until = 1, time.monotonic() + timeout
+    try:
+        while time.monotonic() < until:
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                code = os.waitstatus_to_exitcode(status)
+                break
+            time.sleep(0.02)
+        else:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+    except OSError:
+        pass
+    try:
+        if code == 0 and 0 < part.stat().st_size <= most:
+            if group >= 0 and os.geteuid() == 0:
+                os.chown(part, 0, group)
+            os.chmod(part, mode)
+            os.replace(part, dest)
+            return True
+    except OSError:
+        pass
+    try:
+        part.unlink()
+    except OSError:
+        pass
+    return False
+
+
+def wall_of(name: str, look_: dict, folder: Path, group: int = -1) -> tuple:
+    """What the sign-in screen wears for someone (Realm=own): (realm, picture), picture being their own picture (or a
+    made live wallpaper's), copied as them to folder/<uid>.img for the screen alone, or "" for their realm's scene."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import huginn_signin_widgets as sw
+    realm, src = look_.get("realm") if look_.get("realm") in REALMS else "aurora", str(look_.get("wallpaper") or "")
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        return realm, ""
+    dest = folder / f"{pw.pw_uid}.img"
+    if src.endswith("/wallpaper.json"):
+        made, src = sw.made_picture(read_as(pw, [src], most=64 * 1024)[0], src.rsplit("/", 1)[0])
+        realm = made or realm
+    if src and copy_as(pw, src, dest, mode=0o640 if group >= 0 else 0o644, group=group):
+        return realm, str(dest)
+    try:
+        dest.unlink()
+    except OSError:
+        pass
+    return realm, ""
+
+
+def person_realm(pw) -> str:
+    """The realm someone's desktop wears (their settings, read as them)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import huginn_signin_widgets as sw
+    return sw.look_of("", read_as(pw, [str(sw.settings_path(pw.pw_dir))])[0])["realm"]
+
+
 def read_as(pw, paths: list, timeout: float = 2.0, most: int = 256 * 1024) -> list:
     """The text of these files (or "" for each that can't be read), read in a process of its own that has become the
     person first: the service never opens a file in someone's home as root, so whatever a link there points at, it
@@ -196,12 +305,7 @@ def read_as(pw, paths: list, timeout: float = 2.0, most: int = 256 * 1024) -> li
         code = 1
         try:
             os.close(r)
-            if os.geteuid() == 0:
-                os.setgroups([])
-                os.setgid(pw.pw_gid)
-                os.setuid(pw.pw_uid)
-                if os.geteuid() == 0 or os.getuid() != pw.pw_uid:
-                    os._exit(1)
+            _become_only(pw)
             out = []
             for p in paths:
                 try:
@@ -381,13 +485,14 @@ class Worker(Line):
 
 
 class Service:
-    def __init__(self, root: Path = Path("/"), worker_argv=None, run_dir=None, power=None, now=time.monotonic, warm=None, widgets=None):
+    def __init__(self, root: Path = Path("/"), worker_argv=None, run_dir=None, power=None, now=time.monotonic, warm=None, widgets=None, walls=None):
         self.root = root
         self.worker_argv = worker_argv or [sys.executable, "-I", os.path.abspath(__file__), "--worker"]
         self.run_dir = Path(run_dir) if run_dir else root / "run/huginn-signin"
         self.power = power or self._power
         self.warm = warm or (self._warm if str(root) == "/" else (lambda user: None))
         self.widgets = widgets or (widgets_of if str(root) == "/" else (lambda name, system: []))
+        self.walls = walls or (wall_of if str(root) == "/" else (lambda name, look_, folder, group=-1: (look_.get("realm") or "aurora", "")))
         self.now = now
         self.misses = Misses(now)
         self.sel = selectors.DefaultSelector()
@@ -422,6 +527,15 @@ class Service:
         os.chmod(frames, 0o755)                                    # noqa: S103  (read by the desktop that follows)
         if os.geteuid() == 0:
             os.chown(frames, self.greeter_uid, 0)
+        walls = self.run_dir / "walls"                             # each person's own picture, for the sign-in screen alone
+        walls.mkdir(exist_ok=True)
+        try:
+            self.greeter_gid = pwd.getpwnam(GREETER_USER).pw_gid if os.geteuid() == 0 else -1
+        except KeyError:
+            self.greeter_gid = -1
+        if os.geteuid() == 0 and self.greeter_gid >= 0:
+            os.chown(walls, 0, self.greeter_gid)
+            os.chmod(walls, 0o750)
         self.server.listen(4)
         self.server.setblocking(False)
         self.sel.register(self.server, selectors.EVENT_READ, "server")
@@ -498,7 +612,15 @@ class Service:
                 got = []
             got = got if isinstance(got, dict) else {"widgets": got}
             p["widgets"] = got.get("widgets") or []
-            p["look"] = got.get("look") or sw.look_of("")
+            p["look"] = dict(got.get("look") or sw.look_of(""))
+            if seen["realm"] == "own":                                  # their desktop's realm, or their own picture
+                try:
+                    realm, picture = self.walls(p["name"], p["look"], self.run_dir / "walls", getattr(self, "greeter_gid", -1))
+                except Exception as err:                                # noqa: BLE001
+                    say("couldn't copy", p["name"] + "'s wallpaper:", err)
+                    realm, picture = p["look"].get("realm") or "aurora", ""
+                p["look"].update(realm=realm, picture=picture)
+            p["look"].pop("wallpaper", None)                            # (where it is in their home isn't the screen's business)
         try:
             host = (self.root / "etc/hostname").read_text(encoding="utf-8").strip()
         except OSError:
@@ -971,7 +1093,11 @@ def worker(fd: int) -> int:
     if kind == "user":
         # the session's compositor shows the sign-in screen's wallpaper (a still) from its first frame, so the screen
         # isn't black while the desktop gets ready
-        still = Path("/usr/share/huginn-os/live/arrive") / (look_realm() + ".png")
+        try:
+            mine = person_realm(pw)
+        except Exception:                                               # noqa: BLE001
+            mine = "aurora"
+        still = Path("/usr/share/huginn-os/live/arrive") / (mine + ".png")
         if still.is_file():
             env["HUGINN_SPLASH"] = str(still)
     pid = os.fork()

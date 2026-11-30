@@ -106,6 +106,12 @@ class Locker(QObject):
             layout = text(sw.layout_path(home))
             self._widgets = sw.merge(layout, text(sw.snapshot_path(home)), sw.system_status()) if layout else []
             self._look = sw.look_of(layout, text(sw.settings_path(home)))
+            # the lock wears your own wallpaper: your realm's scene, or your picture (a made one's, or its realm)
+            wall = self._look.pop("wallpaper", "")
+            if wall.endswith("/wallpaper.json"):
+                made, wall = sw.made_picture(text(Path(wall))[:64 * 1024], wall.rsplit("/", 1)[0])
+                self._look["realm"] = made or self._look["realm"]
+            self._look["picture"] = QUrl.fromLocalFile(wall).toString() if wall and os.path.isfile(wall) and os.access(wall, os.R_OK) else ""
         except Exception:                                  # noqa: BLE001  (no widgets rather than no lock screen)
             self._widgets = []
         try:                                               # light by day, as the sign-in screen (everyone's choice)
@@ -197,6 +203,7 @@ class Locker(QObject):
     light = Property(bool, lambda self: self._light, notify=changed)
     battery = Property(int, lambda self: self._battery, notify=changed)
     realm = Property(str, lambda self: realm(), constant=True)
+    ownLook = Property(bool, lambda self: True, constant=True)
     liveDir = Property(str, lambda self: live_dir(), constant=True)
 
 

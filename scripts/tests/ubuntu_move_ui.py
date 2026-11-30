@@ -1,4 +1,5 @@
-"""Settings › Software Update's Ubuntu card (the demo): this computer's release, how far it follows (each release,
+"""Settings › Software Update's restart banner (only for the start-up it was asked for in), its Huginn OS card (one set
+for the restart, and one a start-up couldn't put in), and its Ubuntu card (the demo): this computer's release, how far it follows (each release,
 long-term ones, or staying), a move that's ready with what it changes and its size, one set for the restart with a
 way out of it, the result of a move afterwards (and of one that went back by itself), and no QML complaints. Shots
 go to $UBUNTU_UI_SHOTS. Usage: ubuntu_move_ui.py <kit root>"""
@@ -81,6 +82,16 @@ def shot(root, name):
 
 
 DEMO = hu.ubuntu_view(True)
+_stat = os.path.join(home, "stat")
+open(_stat, "w").write("cpu  1 2 3\nbtime 1764000000\nprocesses 9\n")
+check("this start-up's time is read from the kernel's numbers", hu.boot_time(__import__("pathlib").Path(_stat)) == 1764000000.0)
+check("the restart banner stands in the start-up it was asked for in", hu.restart_wanted({"restart": True, "restartBoot": 1000.0}, 1000.0))
+check("…and is gone after a restart, so it never asks again and again", not hu.restart_wanted({"restart": True, "restartBoot": 1000.0}, 5000.0))
+_old = os.path.join(home, "updates.json")
+open(_old, "w").write("{}"); os.utime(_old, (900, 900))
+check("…one saved by the older Software Update (no start-up noted) goes once the computer has restarted since it",
+      not hu.restart_wanted({"restart": True}, 1000.0, __import__("pathlib").Path(_old)) and hu.restart_wanted({"restart": True}, 800.0, __import__("pathlib").Path(_old)))
+check("…and none asked for, none shown", not hu.restart_wanted({"restart": False, "restartBoot": 1000.0}, 1000.0))
 
 
 def view(**over):
@@ -135,6 +146,22 @@ def checks(engine):
     words = " · ".join(texts(card))
     check("a move that went back by itself: said, with why", "The move to Ubuntu 26.10 didn't work" in words and "went back to how it was before by itself" in words and "dpkg: error" in words, words[:300])
     shot(root, "ubuntu-back.png")
+    oscard = find(top, "osCard")
+    flick_to(oscard)
+    settle(300)
+    words = " · ".join(texts(oscard))
+    check("Huginn OS fetched and set for the start-up: Ready, with Finish Now and Restart", "Ready: 2026-11-28 · 4b1e9c2" in words and "Finish Now" in words
+          and shown(find(oscard, "osRestart")), words[:300])
+    real_os = hu.os_view
+    hu.os_view = lambda demo=False: dict(real_os(True), ready=False, problem="Something went wrong putting it in place (OSError: boom).")
+    UPD.changed.emit()
+    settle(300)
+    words = " · ".join(texts(oscard))
+    check("one a start-up couldn't put in: said, with why, and Try Again here instead of a Restart that wouldn't change it",
+          "Not put in yet: 2026-11-28 · 4b1e9c2" in words and "OSError: boom" in words and "Try Again" in words and not shown(find(oscard, "osRestart"))
+          and "The last try didn't work" not in words, words[:300])
+    shot(root, "os-stuck.png")
+    hu.os_view = real_os
     check("no QML complaints", not said, said[:5])
     QGuiApplication.instance().quit()
 

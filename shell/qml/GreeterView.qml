@@ -21,7 +21,21 @@ FocusScope {
     // the lock screen (huginn_locker.py) is this same screen: only you in the dock, Sleep and no Restart or Shut Down
     // (they'd close what you have open), and no session to choose
     readonly property bool locking: Host.locking === true
-    readonly property string realm: Host.realm
+    // the wallpaper: one realm for everyone, or (Settings › Sign-In Screen › Realm: Each person's own) the picked
+    // person's own: their desktop's realm in their appearance, or their picture, so signing in carries straight on
+    // into the same picture on the desktop. The other screens wear the main screen's pick (Greeter.qml shares it).
+    property string shared: ""
+    signal picked(string name)
+    readonly property var wearer: {
+        if (!main)
+            for (var i = 0; i < people.length; i++) if (people[i].name === shared) return people[i]
+        return people.length ? people[Math.min(sel, people.length - 1)] : null
+    }
+    readonly property var mine: Host.ownLook === true && wearer && wearer.look ? wearer.look : null
+    readonly property string realm: mine && mine.realm ? mine.realm : Host.realm
+    readonly property string picture: mine && mine.picture ? mine.picture : ""
+    readonly property bool sceneDay: mine ? mine.dark === false : view.light
+    onWearerChanged: if (main) picked(wearer ? wearer.name : "")
     readonly property var realms: ({
         aurora:     { tintA: "#0F2624", tintB: "#17192C", glowA: "#3DD6B5", glowB: "#7B61FF", accent: "#43D9B8", onAccent: "#062321", deep: "#16302F" },
         bifrost:    { tintA: "#1D1932", tintB: "#2A1727", glowA: "#8E7BFF", glowB: "#FF7AB8", accent: "#A995FF", onAccent: "#150F33", deep: "#2E2558" },
@@ -135,7 +149,15 @@ FocusScope {
             gradient: Gradient { GradientStop { position: 0; color: view.light ? "#DCE4EA" : Qt.darker(view.own.tintB, 1.5) }
                                  GradientStop { position: 1; color: view.light ? "#B9C4CD" : Qt.darker(view.own.tintA, 1.25) } } }
         Loader { id: wall; anchors.fill: parent; active: Host.liveDir !== ""; source: Host.liveDir + "LiveWallpaper.qml"
-            onLoaded: { item.realm = view.realm; item.day = Qt.binding(function () { return view.light ? 1 : 0 }) } }
+            visible: ownPic.opacity < 1
+            onLoaded: { item.realm = Qt.binding(function () { return view.realm }); item.day = Qt.binding(function () { return view.sceneDay ? 1 : 0 }) } }
+        // the picked person's own picture over the scene, as their desktop shows it (Wallpaper.qml); it crossfades as
+        // someone else is picked
+        Image { id: ownPic; objectName: "ownPicture"; anchors.fill: parent; source: view.picture
+            fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: false; smooth: true; mipmap: true
+            sourceSize: Qt.size(width * 2, height * 2)
+            opacity: ownPic.status === Image.Ready && view.picture !== "" ? 1 : 0; visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 450; easing.type: Easing.InOutQuad } } }
     }
     // the foot of the screen a little darker, so the dock reads on any sky
     Rectangle { id: foot; visible: view.main; anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: parent.height * 0.28; opacity: view.phase === "wake" ? 0 : 1

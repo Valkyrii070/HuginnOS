@@ -1620,7 +1620,7 @@ def demo_state() -> dict:
         "a11y": {"reader": False, "hasReader": True, "zoom": True, "zoomStep": 1.2, "zoomFollow": "0", "filter": "", "filterStrength": 1.0,
                  "filters": [{"id": i, "label": l} for i, l in FILTERS], "cursor": 24, "sticky": False, "stickyLock": True, "slow": False,
                  "slowDelay": 300, "bounce": False, "bounceDelay": 500, "mouseKeys": False, "flash": False, "osk": False, "hasOsk": True, "animations": True},
-        "look": {"loginRealm": "aurora", "canChange": True},
+        "look": {"loginRealm": "own", "canChange": True},
         "signin": {"widgets": [{"kind": "today", "size": "wide", "before": False}, {"kind": "weather", "size": "small", "before": True},
                                {"kind": "pc", "size": "small", "before": True}, {"kind": "music", "size": "wide", "before": False}],
                    "catalog": [{"id": "today", "label": "Today", "sub": "Your next events, from Calendar", "sizes": ["small", "wide", "tall"], "size": "wide", "before": False},
@@ -1634,7 +1634,7 @@ def demo_state() -> dict:
                    "preview": {"today": {"events": [{"title": "Stand-up", "date": "2026-11-27", "time": "10:30"}, {"title": "Build review", "date": "2026-11-27", "time": "13:00"}]},
                                "weather": {"place": "Reykjavík", "temp": "4°", "words": "Clear", "high": "9°"}, "pc": {"downloads": 3, "update": "Updated today"},
                                "music": {"title": "Northern Line", "sub": "Vega Hall"}},
-                   "most": 6, "realm": "aurora", "canChangeRealm": True,
+                   "most": 6, "realm": "own", "canChangeRealm": True,
                    "options": {"greet": False, "clock": "centre", "wake": True}, "people": "all", "light": False,
                    "me": "Astrid", "others": ["Leif", "Guest"], "still": False},
         "printers": {"available": True, "jobs": 0, "printers": [{"name": "Office_LaserJet", "label": "Office LaserJet", "state": "Ready", "ok": True, "default": True},
@@ -1668,8 +1668,8 @@ LOGIN_LOOK = "/usr/libexec/huginn-login-look"            # writes signin.conf.d/
 
 def login_look() -> dict:
     """How the sign-in screen looks for everyone ([Look] in the sign-in service's files, later files win):
-    {realm, people (all | last | none), light (by day)}. (huginn_signind.look reads the same.)"""
-    found = {"realm": "aurora", "people": "all", "light": "false"}
+    {realm (own: each person's own wallpaper, or one realm for everyone), people (all | last | none), light (by day)}. (huginn_signind.look reads the same.)"""
+    found = {"realm": "own", "people": "all", "light": "false"}
     keys = {"Realm": "realm", "People": "people", "LightByDay": "light"}
     for f in [LOGIN_CONF.parent / "signin.conf"] + sorted(LOGIN_CONF.glob("*.conf")):
         try:
@@ -1679,7 +1679,7 @@ def login_look() -> dict:
         for section in re.findall(r"^\[Look\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S):
             for key, value in re.findall(r"^\s*(Realm|People|LightByDay)\s*=\s*(\w+)\s*$", section, re.M):
                 found[keys[key]] = value.lower()
-    return {"realm": found["realm"] if found["realm"] in ("aurora", "bifrost", "muspelheim", "niflheim") else "aurora",
+    return {"realm": found["realm"] if found["realm"] in ("own", "aurora", "bifrost", "muspelheim", "niflheim") else "own",
             "people": found["people"] if found["people"] in ("all", "last", "none") else "all", "light": found["light"] == "true"}
 
 
@@ -1970,19 +1970,19 @@ class SystemSettings(QObject):
 
     @Slot(str)
     def setSigninRealm(self, realm: str) -> None:
-        if realm not in ("aurora", "bifrost", "muspelheim", "niflheim"):
+        if realm not in ("own", "aurora", "bifrost", "muspelheim", "niflheim"):
             return
-        label = realm.capitalize().replace("Bifrost", "Bifröst")
-        self._act("signin", lambda: must(["pkexec", LOGIN_LOOK, realm], None, 130, "Changing the sign-in screen") and "",
-                  ok=f"The sign-in screen now wears {label}.", demo_change=lambda st: st.update(realm=realm))
+        said = "The sign-in screen now wears each person's own wallpaper." if realm == "own" else f"The sign-in screen now wears {realm.capitalize().replace('Bifrost', 'Bifröst')}."
+        self._act("signin", lambda: must(["pkexec", LOGIN_LOOK, "realm", realm], None, 130, "Changing the sign-in screen") and "",
+                  ok=said, demo_change=lambda st: st.update(realm=realm))
 
     @Slot(str)
     def setLoginRealm(self, realm: str) -> None:
-        if not re.fullmatch(r"[a-z]+", realm or ""):
+        if realm not in ("own", "aurora", "bifrost", "muspelheim", "niflheim"):
             return
-        label = realm.capitalize().replace("Bifrost", "Bifröst")
-        self._act("look", lambda: must(["pkexec", LOGIN_LOOK, realm], None, 130, "Changing the sign-in screen") and "",
-                  ok=f"The sign-in screen now wears {label}.", demo_change=lambda st: st.update(loginRealm=realm))
+        said = "The sign-in screen now wears each person's own wallpaper." if realm == "own" else f"The sign-in screen now wears {realm.capitalize().replace('Bifrost', 'Bifröst')}."
+        self._act("look", lambda: must(["pkexec", LOGIN_LOOK, "realm", realm], None, 130, "Changing the sign-in screen") and "",
+                  ok=said, demo_change=lambda st: st.update(loginRealm=realm))
 
     # -------------------------------------------------------------- Wi-Fi and network
     @Slot(bool)

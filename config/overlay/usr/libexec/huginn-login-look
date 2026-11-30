@@ -3,7 +3,7 @@
 # Runs as root through pkexec (org.huginn.login-look). Changes one thing and keeps the rest, in
 # /etc/huginn/signin.conf.d/10-look.conf ([Look], read by huginn-signind):
 #
-#   huginn-login-look realm aurora|bifrost|muspelheim|niflheim     its living wallpaper
+#   huginn-login-look realm own|aurora|bifrost|muspelheim|niflheim     its wallpaper: each person's own, or one realm
 #   huginn-login-look people all|last|none                         who the dock shows (the others type their name)
 #   huginn-login-look day on|off                                   light between sunrise and sunset
 #   huginn-login-look <realm>                                      (as before: the realm alone)
@@ -15,7 +15,7 @@ case "$#:${1:-}" in
 esac
 what="${1:-}"; value="${2:-}"
 case "$what:$value" in
-    realm:aurora|realm:bifrost|realm:muspelheim|realm:niflheim) ;;
+    realm:own|realm:aurora|realm:bifrost|realm:muspelheim|realm:niflheim) ;;
     people:all|people:last|people:none) ;;
     day:on|day:off) ;;
     *) echo "huginn-login-look: not something it can set: $what $value" >&2; exit 2 ;;
