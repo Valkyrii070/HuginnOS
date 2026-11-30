@@ -431,7 +431,11 @@ from its name, so no two look alike; nothing uses shader effects, so it also dra
   Steam password**: if Steam doesn't remember the account, Steam asks in its own window.
 - Nothing is asked of any shop's servers, so games you own but haven't installed, and an account's worth, aren't shown.
 - **Steam is in the image** (since 2026-11-29, asked for in testing): Ubuntu's `steam-installer` (multiverse), with the
-  i386 architecture added by the build and the 32-bit Mesa (GL and Vulkan) it and older games need. Ubuntu's package
+  i386 architecture added by the build and the 32-bit Mesa (GL and Vulkan) it and older games need. They're listed in
+  `config/multiarch.list`, not `config/package-lists/`: Software Update from before 2026-11-30 reads only the latter
+  and can't add an architecture, so it refused the update ("Unable to locate package libvulkan1:i386", seen in
+  testing). Software Update since adds i386 first (`install_packages`), so a system updated from an older one gets
+  Steam at the update after the one that brings this. Ubuntu's package
   no longer asks for Valve's agreement in debconf (dropped in 1:1.0.0.54+repack-2ubuntu4); Steam shows Valve's terms
   itself when it first runs and fetches its client. **Not in the image**: Heroic (on Flathub as
   `com.heroicgameslauncher.hgl`; not in Ubuntu's archive) and Wine. Install either and Games picks it up.

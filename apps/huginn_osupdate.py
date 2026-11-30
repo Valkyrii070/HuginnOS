@@ -262,9 +262,20 @@ def channel(kit: Path) -> dict:
     return {"repo": repo_of(got.get("repo", "")), "branch": got.get("branch", "") if re.fullmatch(r"[\w./-]{1,100}", got.get("branch", "")) else ""}
 
 
-def listed_packages(kit: Path) -> list:
+FOREIGN_ARCHES = ("i386",)                    # second architectures a tree may ask for (config/multiarch.list)
+
+
+def multiarch_packages(kit: Path) -> list:
+    """config/multiarch.list: packages that need the i386 architecture added first (Steam and its 32-bit libraries)."""
+    return listed_packages(kit, only_multiarch=True)
+
+
+def listed_packages(kit: Path, only_multiarch: bool = False) -> list:
     names = set()
-    for f in sorted((Path(kit) / "config/package-lists").glob("*.list")):
+    lists = [] if only_multiarch else sorted((Path(kit) / "config/package-lists").glob("*.list"))
+    for f in lists + [Path(kit) / "config/multiarch.list"]:
+        if not f.is_file():
+            continue
         for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
             word = line.split("#", 1)[0].split()
             if word and re.fullmatch(r"[a-z0-9][a-z0-9+.:-]+", word[0]):
@@ -275,9 +286,40 @@ def listed_packages(kit: Path) -> list:
 def missing_packages(kit: Path, runner=run) -> list:
     """The packages the tree's lists name that this computer doesn't have installed."""
     want = [p for p in listed_packages(kit) if p not in LIVE_ONLY_PACKAGES]
-    code, out = runner(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n"] + want, 120)
-    have = {line.split()[0].split(":")[0] for line in out.splitlines() if line.endswith(" installed")}
-    return [p for p in want if p.split(":")[0] not in have]
+    # (binary:Package names a second architecture's package with it, libvulkan1:i386, and this one's without)
+    code, out = runner(["dpkg-query", "-W", "-f", "${binary:Package} ${db:Status-Status}\n"] + want, 120)
+    have = {line.split()[0] for line in out.splitlines() if line.endswith(" installed")}
+    return [p for p in want if p not in have and p.removesuffix(":amd64") not in have]
+
+
+def install_packages(kit: Path, need: list, runner=run, log=print) -> None:
+    """Install the packages a version needs. Those that need a second architecture get it added first (and taken away
+    again if the install fails and nothing of that architecture is installed). Raises Problem when they can't go in."""
+    added = []
+    multi = set(multiarch_packages(kit))
+    arches = {p.rsplit(":", 1)[1] for p in need if ":" in p}
+    if multi & set(need):
+        arches |= set(FOREIGN_ARCHES)
+    if arches:
+        bad = sorted(a for a in arches if a not in FOREIGN_ARCHES and a not in ("amd64", "all"))
+        if bad:
+            raise Problem(f"This version asks for packages of another kind of computer ({', '.join(bad)}). Nothing was changed.")
+        code, out = runner(["dpkg", "--print-foreign-architectures"], 60)
+        for arch in sorted(arches - {"amd64", "all"} - set(out.split())):
+            log(f"Adding the {arch} architecture (32-bit programs, for Steam and older games)")
+            code, text = runner(["dpkg", "--add-architecture", arch], 60)
+            if code != 0:
+                raise Problem(f"The {arch} architecture couldn't be added ({(text.strip().splitlines() or ['dpkg failed'])[-1][:160]}). Nothing was changed.")
+            added.append(arch)
+    log(f"Installing {len(need)} package{'' if len(need) == 1 else 's'} this version needs: {', '.join(need[:8])}{'…' if len(need) > 8 else ''}")
+    runner(["apt-get", "update"], 900)
+    code, text = runner(["apt-get", "install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold"] + need, 3600, {"DEBIAN_FRONTEND": "noninteractive"})
+    if code != 0:
+        for arch in added:                                        # (dpkg refuses while any package of it is installed)
+            runner(["dpkg", "--remove-architecture", arch], 60)
+        if added:
+            runner(["apt-get", "update"], 900)
+        raise Problem("This version needs packages that couldn't be installed (" + (text.strip().splitlines() or ["apt failed"])[-1][:200] + "). Nothing was changed.")
 
 
 # ------------------------------------------------------------------------------------------------ what goes where
@@ -722,12 +764,11 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
         raise Problem("That version of Huginn OS isn't sound, so it wasn't taken: " + "; ".join(bad[:3]) + ".")
     need = missing_packages(kit, runner) if str(root) == "/" else []
     if need:
-        log(f"Installing {len(need)} package{'' if len(need) == 1 else 's'} this version needs: {', '.join(need[:8])}{'…' if len(need) > 8 else ''}")
-        runner(["apt-get", "update"], 900)
-        code, text = runner(["apt-get", "install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold"] + need, 3600, {"DEBIAN_FRONTEND": "noninteractive"})
-        if code != 0:
+        try:
+            install_packages(kit, need, runner, log)
+        except Problem:
             shutil.rmtree(hold, ignore_errors=True)
-            raise Problem("This version needs packages that couldn't be installed (" + (text.strip().splitlines() or ["apt failed"])[-1][:200] + "). Nothing was changed.")
+            raise
     if str(root) == "/" and not is_live(root):
         # the installation drive's own packages, put in by an older update: taken away again, as the installer does
         code, out = runner(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n"] + list(LIVE_ONLY_PACKAGES), 60)

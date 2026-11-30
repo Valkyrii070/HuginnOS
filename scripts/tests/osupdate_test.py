@@ -138,6 +138,43 @@ ok("a sound tree has nothing wrong", up.check_kit(kits[2]) == [])
 ok("the packages a tree names", up.listed_packages(kits[2]) == ["gdb", "podman", "python3"])
 ok("…and which of them this computer lacks", up.missing_packages(kits[2], lambda argv, t=0, env=None: (1, "gdb installed\npython3 installed\npodman not-installed\ndpkg-query: no packages found matching x\n")) == ["podman"])
 
+# packages that need the i386 architecture first (Steam): their own list, which Software Update from before reads not
+steamy = make_kit(home / "steamy", 2)
+(steamy / "config/multiarch.list").write_text("# 32-bit\nsteam-installer\nlibvulkan1:i386\n")
+ok("a second list for what needs another architecture, read with the first", up.listed_packages(steamy) == ["gdb", "libvulkan1:i386", "podman", "python3", "steam-installer"]
+   and up.multiarch_packages(steamy) == ["libvulkan1:i386", "steam-installer"])
+ok("…and the 64-bit library installed isn't taken for the 32-bit one", up.missing_packages(steamy, lambda argv, t=0, env=None: (1, "gdb installed\npython3 installed\npodman installed\nlibvulkan1 installed\n"))
+   == ["libvulkan1:i386", "steam-installer"])
+calls = []
+
+
+def apt(code=0, foreign=""):
+    def runner(argv, t=0, env=None):
+        calls.append(argv[:3])
+        if argv[:2] == ["dpkg", "--print-foreign-architectures"]:
+            return 0, foreign
+        if argv[:2] == ["apt-get", "install"]:
+            return code, "" if code == 0 else "E: Unable to locate package libvulkan1:i386\n"
+        return 0, ""
+    return runner
+
+
+up.install_packages(steamy, ["libvulkan1:i386", "steam-installer"], apt(), log=lambda *a: None)
+ok("installing them: the i386 architecture is added first, then the lists are read again and they go in",
+   calls == [["dpkg", "--print-foreign-architectures"], ["dpkg", "--add-architecture", "i386"], ["apt-get", "update"], ["apt-get", "install", "-y"]], calls)
+calls.clear()
+up.install_packages(steamy, ["steam-installer"], apt(foreign="i386\n"), log=lambda *a: None)
+ok("…not added twice", ["dpkg", "--add-architecture", "i386"] not in calls, calls)
+calls.clear()
+msg = problem(up.install_packages, steamy, ["libvulkan1:i386"], apt(code=100), log=lambda *a: None)
+ok("…and taken away again when they can't go in (nothing was changed)", "couldn't be installed" in msg and ["dpkg", "--remove-architecture", "i386"] in calls, (msg, calls))
+calls.clear()
+msg = problem(up.install_packages, steamy, ["something:arm64"], apt(), log=lambda *a: None)
+ok("another kind of computer's packages are refused, before anything is done", "another kind of computer" in msg and calls == [], (msg, calls))
+calls.clear()
+up.install_packages(kits[2], ["podman"], apt(), log=lambda *a: None)
+ok("ordinary packages: no architecture business", calls == [["apt-get", "update"], ["apt-get", "install", "-y"]], calls)
+
 # --------------------------------------------------------------------------------------------- staging, then putting in
 (root / "etc/xdg/mimeapps.list").write_text("[Default Applications]\ntext/plain=my-own-editor.desktop\n")       # the person changed a settings file
 (root / "home/astrid").mkdir(parents=True); (root / "home/astrid/novel.txt").write_text("chapter one")

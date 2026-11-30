@@ -139,10 +139,13 @@ def model_checks():
     m.removeDecky()
     ok("Remove: PluginLoader goes, the plugins stay", not loader.exists() and (home / "homebrew/plugins/CSS Loader").is_dir() and not m.state["decky"]["installed"])
 
-    lists = (KIT / "config/package-lists/46-huginn-games.list").read_text()
+    lists = (KIT / "config/multiarch.list").read_text()
     build = (KIT / "scripts/build.sh").read_text()
     ok("Steam is in the image, with its 32-bit libraries (and the i386 architecture for them)",
        "\nsteam-installer\n" in lists and "mesa-vulkan-drivers:i386" in lists and "dpkg --add-architecture i386" in build)
+    plain = "\n".join(line.split("#")[0] for f in (KIT / "config/package-lists").glob("*.list") for line in f.read_text().splitlines())
+    ok("…and kept out of the lists Software Update from before reads (it couldn't add the architecture, and refused the update)",
+       ":i386" not in plain and "steam-installer" not in plain)
 
 
 # ---------------------------------------------------------------- the window (demo)
@@ -207,7 +210,7 @@ if not WINDOW:
     w_ok, w_bad = int(last.split()[0]), int(last.split()[2])
     passed, failed = passed + w_ok, failed + w_bad
     print(f"{passed} passed, {failed} failed")
-    sys.exit(1 if failed or passed < 17 else 0)
+    sys.exit(1 if failed or passed < 18 else 0)
 ha.QQmlApplicationEngine = Engine
 sys.argv = ["huginn_app.py", "gamemode", "--demo", "--shot", str(home / "shot.png")]
 os.environ["HUGINN_SHOT_DELAY"] = "600000"

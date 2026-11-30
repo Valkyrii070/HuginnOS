@@ -159,6 +159,12 @@ stage_install() {
     local pkgs
     mapfile -t pkgs < <(package_list)
     in_chroot apt-get -y install "${pkgs[@]}"
+    # what needs the i386 architecture (added in stage_configure_apt): config/multiarch.list
+    local multi
+    mapfile -t multi < <(sed 's/#.*//' "$ROOT/config/multiarch.list" 2>/dev/null | awk 'NF {print $1}')
+    if (( ${#multi[@]} )); then
+        in_chroot apt-get -y install "${multi[@]}"
+    fi
 
     purge_unwanted "${pkgs[@]}"
 }
