@@ -10,21 +10,23 @@ shape is the one Corsair's other recent devices use, which liquidctl documents f
   answer     01 <who - 8> <command> <status> <data…>   status 0: done
   news       03 01 01 <property> 00 <value>          a property changed by itself (the cable, charging)
              03 01 02 <buttons>                      a button, pressed (bit set) or let go: 01 the mic's mute
+             03 00 01 36 00 <0 or 2>                 the receiver: the headset went away (0), or came (2)
 
   01 set a property    01 <property> 00 <value: 4 bytes, little-endian>
   02 read one          02 <property> 00                answer: the value, little-endian
-  0d open a handle     0d <handle> <what>
+  0d open a handle     0d <handle> <what>                         lights: handle 0, what 22
   06 write to it       06 <handle> <length: 4 bytes> <data>      lights: 12 00, then R G B for each of 6
   05 close it          05 01 <handle>
   12 still here        12                              iCUE sends one to each every 24 s
 
-Properties: 02 brightness (0–1000), 0d sleep on, 0e sleep after (ms), 0f battery (tenths of a percent),
-10 battery state (1 charging, 2 on battery), 47 sidetone (0–1000), 48 the charging cable (1 in), d1 noise
-cancelling (0 off, 1 on, 2 transparency), d4 voice prompts (0 off, 2 on).
+Properties: 02 brightness (0–1000), 03 who drives it (1 the headset, 2 the computer), 0d sleep on, 0e sleep after
+(ms), 0f battery (tenths of a percent), 10 battery state (1 charging, 2 on battery), 47 sidetone (0–1000), 48 the
+charging cable (1 in), d1 noise cancelling (0 off, 1 on, 2 transparency), d4 voice prompts (0 off, 2 on).
 
-Two things weren't in the recordings, because iCUE had done them before they began: 03, who drives the lights
-(1 the headset, 2 the computer), and opening the lights' handle (handle 0, what 01). Both follow the Commander Core.
-Transparency's number (2) is also a reading of the pattern, not a recording.
+The fourth recording, the headset turned off and on, has iCUE's start-up: it finds the headset driving itself
+(03 = 1), sets 03 = 2, opens handle 0 for what 22 and writes the lights. A headset turned off and on comes back
+driving itself, so the computer has to do that again; the receiver's news (36 = 2) says when. Only Transparency's
+number (2) is a reading of the pattern, not a recording.
 
 Lighting is taken over only when the person picks a colour. Until then the headset runs its own lights and its own
 mute button, as it does with no software. While Huginn has the lights, the mute button is Huginn's to answer
@@ -53,8 +55,8 @@ SET, GET, CLOSE, WRITE, OPEN, PING = 0x01, 0x02, 0x05, 0x06, 0x0D, 0x12
 BRIGHTNESS, MODE, SLEEP_ON, SLEEP_AFTER = 0x02, 0x03, 0x0D, 0x0E
 BATTERY, BATTERY_STATE, SIDETONE, CABLE, ANC, PROMPTS = 0x0F, 0x10, 0x47, 0x48, 0xD1, 0xD4
 HARDWARE, SOFTWARE = 1, 2
-LIGHT_HANDLE, LIGHTING, COLOURS = 0x00, 0x01, b"\x12\x00"
-MUTE_BUTTON = 0x01
+LIGHT_HANDLE, LIGHTING, COLOURS = 0x00, 0x22, b"\x12\x00"
+MUTE_BUTTON, CONNECTED, WORN = 0x01, 0x36, 0xD0
 
 SETTABLE = {BRIGHTNESS, MODE, SLEEP_ON, SLEEP_AFTER, SIDETONE, ANC, PROMPTS}
 READABLE = SETTABLE | {BATTERY, BATTERY_STATE, CABLE}
@@ -249,6 +251,7 @@ class Device:
         self.software = False                       # this process has the lights (see take_lights)
         self.lights_open = False
         self.buttons = 0
+        self.redo = set()                           # what the service should put in again: "all" (it came back), "light"
         self.on_button = None                       # fn(name): "mute" when the mute button goes down
         self.on_change = None                       # fn(property, value): the headset changed something itself
         self.link.on_news = self._news
@@ -257,8 +260,16 @@ class Device:
         self.link.close()
 
     def _news(self, data: bytes) -> None:
+        """(On the link's reading thread: nothing here may talk to the headset.)"""
+        if len(data) >= 6 and data[1] == 0x00 and data[2] == 0x01 and data[3] == CONNECTED:
+            self.software = self.lights_open = False                  # gone, or back driving itself
+            if data[5]:
+                self.redo.add("all")
+            return
         if len(data) < 4 or data[1] != 0x01:
             return
+        if data[2] == 0x01 and len(data) >= 6 and data[3] == WORN:  # (iCUE writes the lights again)
+            self.redo.add("light")
         if data[2] == 0x02:
             down = data[3] & ~self.buttons
             self.buttons = data[3]
@@ -425,6 +436,13 @@ class Fake:
         if self.on_news:
             self.on_news(bytes([0x03, 0x01, 0x02, buttons]) + bytes(LEN - 4))
 
+    def power_cycle(self) -> None:
+        """Off and on again: it comes back driving its own lights, as the Virtuoso Max did."""
+        self.props[MODE], self.handles, self.lights = HARDWARE, set(), []
+        if self.on_news:
+            self.on_news(bytes([0x03, 0x00, 0x01, CONNECTED, 0x00, 0x00]) + bytes(LEN - 6))
+            self.on_news(bytes([0x03, 0x00, 0x01, CONNECTED, 0x00, 0x02]) + bytes(LEN - 6))
+
     def exchange(self, rep: bytes, timeout: float = 0.6):
         if not self.alive:
             raise OSError(errno.ENODEV, "unplugged")
@@ -452,7 +470,9 @@ class Fake:
                 if a[0] == MODE and v == HARDWARE:
                     self.handles.clear()
         elif cmd == OPEN:
-            if self.props[MODE] != SOFTWARE or a[0] in self.handles:
+            if a[1] != LIGHTING:
+                status = 0x01
+            elif self.props[MODE] != SOFTWARE or a[0] in self.handles:
                 status = 0x03
             else:
                 self.handles.add(a[0])

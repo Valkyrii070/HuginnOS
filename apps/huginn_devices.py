@@ -12,7 +12,8 @@ same service.
 
 A headset is set only in what the person has changed here (its own settings stay as they were until then), and its
 lights stay its own until a colour is picked. While Huginn has them, the service also answers the headset's mute
-button (the headset leaves that to whoever has its lights) and tells it every 20 s that it's still there."""
+button (the headset leaves that to whoever has its lights) and tells it every 20 s that it's still there. A headset
+turned off and on comes back driving its own lights; the receiver says so, and its settings go back in."""
 from __future__ import annotations
 
 import json
@@ -389,6 +390,15 @@ def _serve(mgr, once, clock, sleep, warn, lighting, button, batteries, warned, l
                 mgr.apply(node)
         for node in gone:
             batteries.pop(node, None)
+        for node, dev in list(mgr.devices.items()):                    # a headset back on, or put on: its settings again
+            redo = getattr(dev, "redo", None)
+            if redo:
+                what = ("light",) if redo == {"light"} else None
+                redo.clear()
+                if what is None:
+                    mgr.apply(node)
+                elif custom_lights(mgr, dev):
+                    mgr.apply(node, what)
         if now - last_alive >= 20:
             last_alive = now
             for node, dev in list(mgr.devices.items()):

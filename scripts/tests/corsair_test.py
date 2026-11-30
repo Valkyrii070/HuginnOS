@@ -85,9 +85,10 @@ check("battery: 650 tenths is 65%, on battery", dev.battery() == (65, False) and
 fake.props[cs.BATTERY_STATE] = 1
 check("…charging when its state is 1", dev.battery()[1] is True)
 dev.set_effect("static", ["#FF3D41"])
-check("a colour: the lights taken (03 = 2, handle 0 opened for lighting), then 12 00 and six lots of R G B",
-      fake.props[cs.MODE] == cs.SOFTWARE and 0 in fake.handles and last(1) == [rec("02090600140000001200" + "ff3d41" * 6)]
-      and fake.lights == ["#FF3D41"] * 6)
+check("a colour: the lights taken as iCUE takes them when the headset comes on (03 = 2, handle 0 opened for 22), then 12 00 and six lots of R G B",
+      fake.props[cs.MODE] == cs.SOFTWARE and 0 in fake.handles
+      and last(3) == [rec("02090103000200"), rec("02090d0022"), rec("02090600140000001200" + "ff3d41" * 6)]
+      and fake.lights == ["#FF3D41"] * 6, [r[:12].hex() for r in last(3)])
 for colour in ("5DDD32", "3C4BFF", "FFFFFF"):
     dev.set_effect("static", ["#" + colour])
     check(f"…#{colour} as recorded, without opening again", last(1) == [rec("02090600140000001200" + colour.lower() * 6)])
@@ -105,15 +106,16 @@ check("a handle left open from before: closed and opened again", d2.link.lights 
 refused = []
 for who, cmd, args in [(cs.HEADSET, cs.SET, bytes([cs.BATTERY, 0, 0, 0, 0, 0])), (cs.HEADSET, cs.SET, bytes([0x13, 0, 1, 0, 0, 0])),
                        (cs.HEADSET, cs.GET, bytes([0x13, 0])), (cs.RECEIVER, cs.SET, bytes([cs.MODE, 0, 2, 0, 0, 0])),
-                       (cs.HEADSET, cs.OPEN, bytes([1, 2])), (cs.HEADSET, cs.CLOSE, bytes([1, 1])), (cs.HEADSET, 0x07, b""),
+                       (cs.HEADSET, cs.OPEN, bytes([1, 2])), (cs.HEADSET, cs.OPEN, bytes([0, 0x01])), (cs.HEADSET, cs.OPEN, bytes([0, 0x35])),
+                       (cs.HEADSET, cs.CLOSE, bytes([1, 1])), (cs.HEADSET, 0x07, b""),
                        (cs.HEADSET, cs.WRITE, bytes([1, 2, 0, 0, 0, 1, 1])), (cs.HEADSET, cs.WRITE, bytes([0, 3, 0, 0, 0, 0x13, 0, 0])),
                        (0x07, cs.PING, b""), (cs.HEADSET, 0x08, bytes([0]))]:
     try:
         cs.report(who, cmd, args)
     except ValueError:
         refused.append(cmd)
-check("refused: setting the battery, unknown properties, the receiver's own settings, other handles, reads of data, "
-      "firmware and pairing commands", len(refused) == 11, refused)
+check("refused: setting the battery, unknown properties, the receiver's own settings, other handles and what's behind them, "
+      "reads of data, firmware and pairing commands", len(refused) == 13, refused)
 
 # ================================================================================ off, no, buttons
 off = cs.fake_device(asleep=True)
@@ -244,6 +246,16 @@ smgr.devices["fake-virtuoso"].software = True
 t = [1000.0]
 hd.service(smgr, once=True, clock=lambda: t[0] + 25, warn=lambda *a: None, mute=lambda pid: muted.append(pid))
 check("…every 20 s: still here; turned off and on, its colour again", rec("020812") in sh.sent and sh.lights == ["#E5484D"] * 6)
+sh.power_cycle()
+check("…the receiver says it went and came back: the headset is driving itself again", smgr.devices["fake-virtuoso"].redo == {"all"}
+      and sh.props[cs.MODE] == cs.HARDWARE and sh.lights == [])
+hd.service(smgr, once=True, clock=lambda: t[0] + 26, warn=lambda *a: None, mute=lambda pid: muted.append(pid))
+check("…so the service puts its settings and colour back at once", sh.lights == ["#E5484D"] * 6 and sh.props[cs.MODE] == cs.SOFTWARE
+      and not smgr.devices["fake-virtuoso"].redo)
+sh.lights = []
+sh.on_news(rec("030101d00001"))
+hd.service(smgr, once=True, clock=lambda: t[0] + 27, warn=lambda *a: None, mute=lambda pid: muted.append(pid))
+check("…and its lights again when it's put on (d0), as iCUE does", sh.lights == ["#E5484D"] * 6)
 hd.save_config({}, smgr.config)
 smgr.apply("fake-virtuoso")
 muted.clear()
