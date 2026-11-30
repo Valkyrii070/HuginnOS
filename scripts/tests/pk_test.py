@@ -123,5 +123,12 @@ check("the App Store: the same", huginn_debapps.command("install", "krita", True
 check("nothing here runs pkgcli for an install any more",
       not any("pkgcli\", \"install" in (KIT / f"apps/{m}.py").read_text() or "pkgcli install" in (KIT / f"apps/{m}.py").read_text()
               for m in ("huginn_packages", "huginn_debapps")))
+rule = (KIT / "config/overlay/etc/polkit-1/rules.d/50-huginn-software.rules").read_text()
+code = "".join(ln for ln in rule.splitlines(True) if not ln.lstrip().startswith("//"))
+check("no password to put in Ubuntu's signed packages: an administrator at this computer, and nothing more",
+      '"org.freedesktop.packagekit.package-install"' in code and "subject.local" in code and "subject.active" in code
+      and 'isInGroup("sudo")' in code and "untrusted" not in code and "remove" not in code and code.count("Result.YES") == 1, code)
+check("…kept on an installed system and through updates (only the live session's rule is taken away)",
+      all("50-huginn-software" not in (KIT / f"apps/{m}.py").read_text() for m in ("huginn_install_engine", "huginn_osupdate")))
 print(f"{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)

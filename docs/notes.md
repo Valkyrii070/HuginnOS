@@ -2385,6 +2385,13 @@ Checked against the real PackageKit in the build root, as an ordinary user: fetc
 pkgcli says "Failed to obtain authentication". PackageKit's own log shows `interactive=true` from this and
 `interactive=false` from pkgcli. `pk_test.py` (17 checks) against a stand-in; `store_sources_test.py` updated (32).
 
+Then, asked for by the person testing: **no password to put software in.** `/etc/polkit-1/rules.d/50-huginn-software.rules`
+says yes to `org.freedesktop.packagekit.package-install` for an administrator (the `sudo` group) signed in at this
+computer, as Flatpak's own rule already does for apps from Flathub. Only signed packages from Ubuntu's archive:
+an unsigned one still asks, as do taking packages out and everything else. The cost: any program running as that
+person can now put in a signed Ubuntu package without asking. polkit loads the rule without complaint in the build
+root; `pk_test.py` checks what it allows (19 checks).
+
 ## Tested in a VM, start to finish (2026-11-29)
 
 Today's ISO in QEMU without KVM: UEFI with Secure Boot on (Microsoft's keys), 2 processors, 3.5 GB, software
