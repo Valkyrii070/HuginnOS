@@ -99,6 +99,7 @@ def serve():
 
 threading.Thread(target=serve, daemon=True).start()
 os.environ["HUGINN_SIGNIN_SOCK"] = str(tmp / "run/greeter.sock")
+os.environ["HUGINN_SIGNIN_FRAMES"] = str(tmp / "run/frame")
 
 from PySide6.QtCore import QEventLoop, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
@@ -295,6 +296,14 @@ shot("6-wake-b")
 check("the screen can't be used during the wake", pwf.property("enabled") is False)
 check("when the wake is over it says so, and the service hands over and ends it", settle(6000, lambda: any(line.get("stopped") == "huginn-greeter" for line in jobs())), jobs()[-3:])
 check("it stays up until then (its last picture on the screen)", exits == [], exits)
+from PySide6.QtGui import QImage  # noqa: E402
+kept = sorted((tmp / "run/frame").glob("last-*.png"))
+pic = QImage(str(kept[0])) if kept else QImage()
+check("its last picture of the screen kept for the desktop to carry on from, at the window's size", len(kept) == 1 and pic.width() >= 1440
+      and pic.height() >= 900 and not list((tmp / "run/frame").glob("*.part")), kept)
+check("…and the desktop is told where to find it", envs[-1].get("HUGINN_ARRIVAL_FRAMES") == str(tmp / "run/frame"), envs[-1:])
+check("screen names as file names: nothing that could climb out", hg.screen_file_name("../../etc") == "last-______etc.png"
+      and hg.screen_file_name("DP-1") == "last-DP-1.png" and hg.screen_file_name("") == "last-screen.png")
 shot("7-wake-end")
 check("it left within a second and a half of the yes", True)
 check("nothing in the screen's own code complained", not [p for p in problems if "GreeterView" in p or "Greeter" in p], problems[:6])

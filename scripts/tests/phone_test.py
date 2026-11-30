@@ -66,7 +66,7 @@ class Desk:
 
     def __init__(self):
         self.log, self.notes, self.closed, self.copied, self.opened, self.calls, self.asked, self.changes = [], {}, [], [], [], [], [], 0
-        self.inputs, self.medias = [], []
+        self.inputs, self.medias, self.texts = [], [], 0
 
     def input(self, method, sig, args):
         self.inputs.append((method, sig, args))
@@ -76,6 +76,9 @@ class Desk:
 
     def changed(self):
         self.changes += 1
+
+    def texts_changed(self):
+        self.texts += 1
 
     def call(self, *a):
         self.calls.append(a)
@@ -278,6 +281,32 @@ async def scenario():
     check("paired: its certificate pinned and kept", pixel.id in saved and ph.pem_to_der(saved[pixel.id]["cert"]) == pixel.der and saved[pixel.id]["name"] == "Astrids Pixel")
     check("…and the notification gives way to 'Paired'", f"pair:{pixel.id}" in desk.closed and desk.notes[f"pair:{pixel.id}"]["summary"].startswith("Paired"))
     check("…and the phone's remote is told it can type here", (await pixel.get("kdeconnect.mousepad.keyboardstate"))["body"] == {"state": True})
+    check("…and asked for its text conversations, for Messages", (await pixel.get("kdeconnect.sms.request_conversations"))["body"] == {})
+
+    # ---- its texts: the conversations, one conversation's messages, a new one; in memory only
+    pixel.send("kdeconnect.sms.messages", {"version": 2, "messages": [
+        {"_id": 11, "thread_id": 3, "body": "Ferry at 9:40?", "date": 1000, "type": 1, "read": 0, "addresses": [{"address": "+15550142"}]},
+        {"_id": 12, "thread_id": 4, "body": "Dinner sorted", "date": 2000, "type": 2, "read": 1, "addresses": [{"address": "+15550199"}, {"address": "+15550123"}]},
+        {"_id": "x", "thread_id": 5}, "not a message", {"_id": 13}]})
+    check("texts: the phone's conversations, each with its people (and Messages told)", await until(lambda: pixel.id in json.loads(core.texts_snap))
+          and desk.texts >= 1)
+    view = {t["id"]: t for t in json.loads(core.texts_snap)[pixel.id]["threads"]}
+    check("…mine and theirs told apart, unread kept, nonsense passed over", set(view) == {3, 4} and view[3]["messages"][0]["from"] == "+15550142"
+          and not view[3]["messages"][0]["read"] and view[4]["messages"][0]["mine"] and view[4]["addresses"] == ["+15550199", "+15550123"], view)
+    res = core.ask_texts(pixel.id, 3)
+    got = await pixel.get("kdeconnect.sms.request_conversation")
+    check("…a conversation asked for", res[0] and got["body"] == {"threadID": 3, "numberToRequest": 100})
+    pixel.send("kdeconnect.sms.messages", {"version": 2, "messages": [{"_id": 9, "thread_id": 3, "body": "Morning!", "date": 500, "type": 2, "read": 1,
+                                                                       "addresses": [{"address": "+15550142"}]},
+                                                                      {"_id": 11, "thread_id": 3, "body": "Ferry at 9:40?", "date": 1000, "type": 1, "read": 1,
+                                                                       "addresses": [{"address": "+15550142"}]}]})
+    check("…its messages, in order, read now", await until(lambda: [m["body"] for m in {t["id"]: t for t in json.loads(core.texts_snap)[pixel.id]["threads"]}[3]["messages"]]
+                                                           == ["Morning!", "Ferry at 9:40?"])
+          and {t["id"]: t for t in json.loads(core.texts_snap)[pixel.id]["threads"]}[3]["messages"][1]["read"])
+    check("…never written to disk", not any("Ferry" in f.read_text(errors="replace") for f in conf.rglob("*") if f.is_file()))
+    res = core.sms(pixel.id, "+15550199; +15550123", "On my way")
+    got = await pixel.get("kdeconnect.sms.request")
+    check("a group text: to each number", res[0] and got["body"]["addresses"] == [{"address": "+15550199"}, {"address": "+15550123"}])
 
     # ---- the phone as a remote
     for body in ({"dx": 12.5, "dy": -3}, {"singleclick": True}, {"doubleclick": True}, {"rightclick": True}, {"singlehold": True}, {"singlerelease": True},
@@ -455,6 +484,7 @@ async def scenario():
     check("an unanswered request runs out", (await tab.get("kdeconnect.pair"))["body"] == {"pair": False} and core.devices[tab.id].pairing == "")
     ph.PAIR_TIMEOUT = old
     res = core.unpair(pixel.id)
+    check("unpaired: its texts are gone too", pixel.id not in json.loads(core.texts_snap) and pixel.id not in core.texts)
     got = await pixel.get("kdeconnect.pair")
     check("Unpair in Phone: the phone told, and the computer forgets it", res[0] and got["body"] == {"pair": False} and not core.devices[pixel.id].paired)
     tab.wire.transport.close()
@@ -617,6 +647,14 @@ async def over_dbus():
     check("over D-Bus: a phone asking to pair, with its code", view and view[0]["pairing"] == "asking" and len(view[0]["key"]) == 8, view)
     check("…accepted from Phone", gdbus("Answer", phone.id, "true").stdout.strip() == "(true, 'Paired with Sams phone.')"
           and (await phone.get("kdeconnect.pair"))["body"] == {"pair": True})
+    await phone.get("kdeconnect.sms.request_conversations")
+    phone.send("kdeconnect.sms.messages", {"messages": [{"_id": 1, "thread_id": 7, "body": "Hi from Sam", "date": 5, "type": 1, "read": 0,
+                                                         "addresses": [{"address": "+15550100"}]}]})
+    await asyncio.sleep(0.4)
+    texts = json.loads(ast.literal_eval(gdbus("Texts").stdout)[0])
+    check("over D-Bus: Messages reads the texts", texts.get(phone.id, {}).get("threads", [{}])[0].get("messages", [{}])[0].get("body") == "Hi from Sam", texts)
+    check("…and asks for a conversation", gdbus("AskTexts", phone.id, "7").stdout.strip() == "(true, 'Asked for the conversation.')"
+          and (await phone.get("kdeconnect.sms.request_conversation"))["body"]["threadID"] == 7)
     phone.send("kdeconnect.telephony", {"event": "ringing", "phoneNumber": "+15550100", "contactName": "Sam"})
     await asyncio.sleep(0.5)
     check("a call: the island's signal", gdbus("SendSms", phone.id, "+15550100", "Can't talk now").stdout.strip() == "(true, 'Sent.')"

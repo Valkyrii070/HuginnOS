@@ -22,6 +22,9 @@ person is signed in and closes it when their session ends.
     /etc/huginn/signin.conf.d/*.conf     [Autologin] User= Session= Relogin=   (the installer and Settings write it)
     /var/lib/huginn-signin/state.json    who signed in last
     /run/huginn-signin/greeter.sock      the greeter's way in (owned by huginn-greeter, mode 600)
+    /run/huginn-signin/frame/            the greeter's last picture of each screen as its wake ends (last-<screen>.png),
+                                         which the desktop shows over itself for a moment and fades: the handover is
+                                         the same picture on both sides (owned by huginn-greeter; anyone may read it)
 
 Messages are one JSON object per line. From the greeter: {"op": "people"}, {"op": "signin", "user", "password",
 "session"}, {"op": "power", "what": "sleep" | "restart" | "off"}.
@@ -414,6 +417,11 @@ class Service:
             self.greeter_uid = os.geteuid()                         # (a test, or a system without the account: us)
         if os.geteuid() == 0:
             os.chown(path, self.greeter_uid, 0)
+        frames = self.run_dir / "frame"                            # the greeter's last pictures (see the top)
+        frames.mkdir(exist_ok=True)
+        os.chmod(frames, 0o755)                                    # noqa: S103  (read by the desktop that follows)
+        if os.geteuid() == 0:
+            os.chown(frames, self.greeter_uid, 0)
         self.server.listen(4)
         self.server.setblocking(False)
         self.sel.register(self.server, selectors.EVENT_READ, "server")
@@ -433,10 +441,20 @@ class Service:
         self.sel.register(w, selectors.EVENT_READ, "worker")
         return w
 
+    def clear_frames(self) -> None:
+        """Last pictures from an earlier sign-in go (each sign-in's are its own)."""
+        for old in (self.run_dir / "frame").glob("*.png"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
     def start_greeter(self) -> None:
+        self.clear_frames()
         self.greeter = self._spawn({"class": "greeter", "service": "huginn-signin-greeter", "user": GREETER_USER, "password": None,
                                     "command": GREETER_COMMAND, "vt": VT, "go": True,
-                                    "env": {"HUGINN_SIGNIN_SOCK": str(self.run_dir / "greeter.sock")}})
+                                    "env": {"HUGINN_SIGNIN_SOCK": str(self.run_dir / "greeter.sock"),
+                                            "HUGINN_SIGNIN_FRAMES": str(self.run_dir / "frame")}})
 
     def start_autologin(self, conf: dict) -> None:
         say("signing", conf["user"], "in by itself")
@@ -508,7 +526,7 @@ class Service:
         arrival = msg.get("arrival") if msg.get("arrival") in ("dock", "dock-light", "plain") else "dock"
         self.checking = self._spawn({"class": "user", "service": "huginn-signin", "user": user, "password": password,
                                      "command": SESSIONS[session][1], "session": session, "vt": VT, "go": False,
-                                     "env": {"HUGINN_ARRIVAL": arrival}})
+                                     "env": {"HUGINN_ARRIVAL": arrival, "HUGINN_ARRIVAL_FRAMES": str(self.run_dir / "frame")}})
         self.checking.asked_by = client
 
     def _warm(self, user: str) -> None:

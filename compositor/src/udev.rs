@@ -2035,6 +2035,7 @@ fn say_drawn() {
     if SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    crate::render::arrival_shown();                                // (the sign-in screen's last picture fades from now)
     if let Some(run) = std::env::var_os("XDG_RUNTIME_DIR") {
         let dir = std::path::PathBuf::from(run).join("huginn");
         if let Err(err) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("drawn"), b"")) {

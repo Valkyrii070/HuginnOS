@@ -1873,6 +1873,15 @@ black screen between them:
 5. The shell's arrival waits until its terminal is the one in front (`XDG_VTNR` against
    `/sys/class/tty/tty0/active`), so it plays where it can be seen, carrying on from the sign-in screen's last
    picture.
+6. **The same picture on both sides** (2026-11-30, asked for in testing: "almost seamless as the animation
+   finishes"). As its wake ends, the greeter keeps its last picture of each screen (`QQuickWindow.grabWindow`) in
+   `/run/huginn-signin/frame/last-<screen>.png` (the service makes the folder, the greeter's, readable by anyone;
+   cleared when the sign-in screen comes back). The session's compositor shows that picture over everything on the
+   screen of that name and size, so its first frame is the sign-in screen's last, pixel for pixel, holds it 260 ms
+   and fades it over 640 ms (`arrival_frame` in `compositor/src/render.rs`; counted from the first frame shown). The
+   desktop's pieces come in under the fade: the shell sees the picture (`HUGINN_ARRIVAL_OVERLAY`, set by Huginn's
+   compositor only) and arrives "plain" instead of drawing its own copy of the sign-in screen's dock. Without the
+   picture (KWin, a screen of another size, an old file), the arrival is as before.
 
 If the desktop isn't ready after eight seconds it is shown anyway, with the sign-in screen's wallpaper as a still
 under everything for its first twenty seconds (`HUGINN_SPLASH`, `/usr/share/huginn-os/live/arrive/<realm>.png`;

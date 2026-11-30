@@ -1,11 +1,14 @@
 # Messages
-All your chats in one inbox: Matrix, an open network, and Telegram, Signal, WhatsApp, Discord and more through bridges.
+All your chats in one inbox: your phone's texts, Matrix, and Signal, Telegram, WhatsApp and more.
 
 ## Sign in
 Type your Matrix address (like @name:matrix.org), your password and your vault's master password. "Make an account" opens Element's sign-up page if you don't have one yet.
 
-## Other chat services
-Messages signs in with a Matrix account, and other services join it through bridges on your Matrix server (the mautrix bridges; many Matrix hosts offer them, or you can run them on your own server). Services lists them: Connect… opens a chat with that service's bridge and asks it to log in, and it asks for what the service needs, like a code from Telegram or a QR code to scan with Signal or WhatsApp on your phone. After that, your chats there come into Messages by themselves. Each chat's face shows the service's colour and letter, and the row above the faces shows one service at a time. Discord doesn't allow programs to use a person's account, so connecting it is at your own risk.
+## Your phone's texts
+Pair your phone in Phone (with the free KDE Connect app on it, allowed to read and send texts) and its text conversations come into Messages, no account needed. They show with a green ✉. Read and answer them here: they're sent from your phone, as if you'd typed them there. New Chat with a phone number starts one. Names come from Contacts. Pictures can't be sent as texts from here yet.
+
+## Matrix, Signal, Telegram, WhatsApp
+A Matrix account (Services › Matrix) brings Matrix chats, and Signal, Telegram, WhatsApp and others join it through bridges on your Matrix server (the mautrix bridges; many Matrix hosts offer them, or you can run them yourself). In Services, Connect… opens a chat with that service's bridge and asks it to log in; it asks for what the service needs, like a code from Telegram or a QR code to scan with Signal or WhatsApp on your phone. Each chat's face shows its service's colour, and the row above the faces shows one service at a time. Discord isn't offered: its rules don't allow programs to use a person's account.
 
 ## Start a chat
 New Chat asks for a friend's Matrix address. The chat is end-to-end encrypted, and they're asked to join.

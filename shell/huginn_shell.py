@@ -1544,10 +1544,12 @@ class OnScreen(QObject):
     /sys/class/tty/tty0/active names it. Without a terminal (nested, previews) it's on the screen from the start."""
     changed = Signal()
 
-    def __init__(self, vt: str = "", active: str = "/sys/class/tty/tty0/active", every: int = 40):
+    def __init__(self, vt: str = "", active: str = "/sys/class/tty/tty0/active", every: int = 40, frames: str = ""):
         super().__init__()
         self._active = Path(active)
         self._want = f"tty{vt}" if vt.isdigit() else ""
+        self._frames = frames
+        self._frame = False
         self._shown = not self._want or self._front()
         self._timer = QTimer(self)
         self._timer.setInterval(every)
@@ -1565,12 +1567,27 @@ class OnScreen(QObject):
     def _look(self) -> None:
         if self._front():
             self._timer.stop()
+            self._frame = has_arrival_frame(self._frames)            # (looked at as it comes in front: the sign-in screen wrote it as it left)
             self._shown = True
             self.changed.emit()
 
     def _get(self) -> bool:
         return self._shown
     shown = Property(bool, _get, notify=changed)
+    # The sign-in screen left its last picture, which the compositor shows over this desktop's first moments and fades
+    # (render.rs, arrival_frame): the arrival's own imitation of it isn't needed, and the desktop's pieces come in at once.
+    frame = Property(bool, lambda self: self._frame, notify=changed)
+
+
+def has_arrival_frame(folder: str, fresh: float = 180.0) -> bool:
+    """Whether the sign-in screen's last picture (any screen's) is waiting in its folder, from this sign-in."""
+    if not folder:
+        return False
+    now = time.time()
+    try:
+        return any(p.is_file() and not p.is_symlink() and now - p.stat().st_mtime < fresh for p in Path(folder).glob("last-*.png"))
+    except OSError:
+        return False
 
 
 class ShellReady(QObject):
@@ -1740,7 +1757,9 @@ def main() -> int:
     kind = os.environ.pop("HUGINN_ARRIVAL", "dock")
     ctx.setContextProperty("arrivalKind", kind if kind in ("dock", "dock-light", "plain") else "dock")
     real = not (args.compositor or args.preview or args.shot or args.windowed)
-    on_screen = OnScreen(os.environ.get("XDG_VTNR", "") if real else "")
+    frames = os.environ.pop("HUGINN_ARRIVAL_FRAMES", "")
+    overlay = os.environ.pop("HUGINN_ARRIVAL_OVERLAY", "") == "1"      # (Huginn's own compositor shows the picture; KWin doesn't)
+    on_screen = OnScreen(os.environ.get("XDG_VTNR", "") if real else "", frames=frames if real and overlay else "")
     ctx.setContextProperty("onScreen", on_screen)
     shell_ready = ShellReady() if real else None
     ctx.setContextProperty("ShellReady", shell_ready)

@@ -489,6 +489,12 @@ b.ask(c, {"op": "signin", "user": "astrid", "password": "x", "session": "huginn"
 b.spin(1.5, lambda: b.svc.checking is None)
 check("how the desktop carries on reaches its session (and nothing else does)",
       [j["env"].get("HUGINN_ARRIVAL") for j in jobs if j["class"] == "user"] == ["plain", "dock", "dock-light"], [j.get("env") for j in jobs])
+frames = b.svc.run_dir / "frame"
+check("the sign-in screen's last pictures: a folder of their own, anyone may read it", frames.is_dir() and oct(frames.stat().st_mode & 0o777) == "0o755")
+check("…named to each desktop that follows", all(j["env"].get("HUGINN_ARRIVAL_FRAMES") == str(frames) for j in jobs if j["class"] == "user"))
+(frames / "last-DP-1.png").write_bytes(b"old")
+b.svc.clear_frames()
+check("…and an earlier sign-in's go before the sign-in screen comes back", not list(frames.glob("*.png")))
 sd.people = real_people
 b.close()
 

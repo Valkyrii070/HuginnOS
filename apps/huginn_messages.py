@@ -1,8 +1,10 @@
-"""Messages: one inbox for your chats. It signs in with a Matrix account (Matrix is the open network anyone can run
-a server for; matrix.org is the biggest one), and Telegram, Signal, WhatsApp, Discord and others join it through
-bridges on that server (the mautrix bridges: each chat there is a Matrix room the bridge keeps in step). Each chat
-says which service it's on, and the strip can show one service at a time. Connecting a service is a chat with its
-bridge's bot ("login"), which asks for what that service needs (a code, a QR code to scan in the phone app).
+"""Messages: one inbox for your chats. Your phone's texts come in through Phone's link (KDE Connect, with the phone
+paired in Phone): its conversations, read and answered here, sent from the phone, no account needed. A Matrix account
+(Matrix is the open network anyone can run a server for; matrix.org is the biggest one) brings Matrix chats, and
+Signal, Telegram, WhatsApp and others join it through bridges on that server (the mautrix bridges: each chat there is
+a Matrix room the bridge keeps in step). Each chat says which service it's on, and the strip can show one service at a
+time. Connecting a service is a chat with its bridge's bot ("login"), which asks for what that service needs (a code,
+a QR code to scan in the phone app). Discord isn't offered: its rules don't allow programs to use a person's account.
 
 Conversations are end-to-end encrypted when python3-olm is installed (it is, in Huginn OS): new chats are made
 encrypted, and messages in them can only be read on the devices of the people in the chat. The sign-in token and the
@@ -36,29 +38,145 @@ FILE_LIMIT = 100 * 1024 * 1024
 # mautrix bridges' (@telegrambot, @telegram_123…); a bridged room also says which bridge it is in its state (m.bridge,
 # or uk.half-shot.bridge as the bridges wrote it first).
 NETWORKS = {
+    "texts": {"name": "Texts", "colour": "#34C759", "bot": "", "people": (), "mark": "✉"},                   # the phone's, through Phone's link
     "matrix": {"name": "Matrix", "colour": "#0DBD8B", "bot": "", "people": ()},
-    "telegram": {"name": "Telegram", "colour": "#2AABEE", "bot": "telegrambot", "people": ("telegram_",)},
     "signal": {"name": "Signal", "colour": "#3A76F0", "bot": "signalbot", "people": ("signal_",)},
+    "telegram": {"name": "Telegram", "colour": "#2AABEE", "bot": "telegrambot", "people": ("telegram_",)},
     "whatsapp": {"name": "WhatsApp", "colour": "#25D366", "bot": "whatsappbot", "people": ("whatsapp_",)},
-    "discord": {"name": "Discord", "colour": "#5865F2", "bot": "discordbot", "people": ("discord_",)},
+    "gmessages": {"name": "Google Messages", "colour": "#1A73E8", "bot": "gmessagesbot", "people": ("gmessages_",)},
     "instagram": {"name": "Instagram", "colour": "#E1306C", "bot": "instagrambot", "people": ("instagram_",)},
     "messenger": {"name": "Messenger", "colour": "#0084FF", "bot": "facebookbot", "people": ("facebook_", "messenger_")},
     "slack": {"name": "Slack", "colour": "#611F69", "bot": "slackbot", "people": ("slack_",)},
-    "gmessages": {"name": "Google Messages", "colour": "#1A73E8", "bot": "gmessagesbot", "people": ("gmessages_",)},
 }
 BRIDGE_ALIASES = {"facebook": "messenger", "meta": "messenger", "googlechat": "gmessages", "gmessages": "gmessages"}
 # What each service's bridge asks for when you connect, said before the chat with its bot opens
 CONNECT_NOTE = {
+    "texts": "Your phone's texts come in once the phone is paired in Phone (with the free KDE Connect app on it) and KDE Connect "
+             "may read and send its texts. They're sent from the phone, as it would.",
     "telegram": "Telegram sends a code to your Telegram app; type it into the chat with the bridge.",
     "signal": "Scan the QR code the bridge sends with Signal on your phone (Settings › Linked devices).",
     "whatsapp": "Scan the QR code the bridge sends with WhatsApp on your phone (Linked devices).",
-    "discord": "Scan the QR code with Discord on your phone. Discord's rules don't allow programs to use a person's account, "
-               "so Discord could close an account that does: it's your call.",
     "instagram": "The bridge asks for your Instagram sign-in.",
     "messenger": "The bridge asks for your Facebook sign-in.",
     "slack": "The bridge asks you to sign in to your Slack workspace.",
-    "gmessages": "Scan the QR code with Google Messages on your phone (Device pairing).",
+    "gmessages": "For RCS chats too: scan the QR code with Google Messages on your phone (Device pairing).",
 }
+
+
+# ---------------------------------------------------------------------------------------------- the phone's texts
+PHONE_DEST, PHONE_PATH, PHONE_IFACE = "org.huginn.Phone", "/org/huginn/Phone", "org.huginn.Phone"
+PHONE_LIKE = re.compile(r"^\+?[0-9][0-9 ()\-.]{2,24}$")
+
+
+def digits(number: str) -> str:
+    return re.sub(r"\D", "", number or "")
+
+
+def same_number(a: str, b: str) -> bool:
+    """Two ways of writing one phone number (with or without the country code, spaces, dashes)."""
+    da, db = digits(a), digits(b)
+    if not da or not db:
+        return False
+    n = min(len(da), len(db), 9)
+    return n >= 6 and da[-n:] == db[-n:]
+
+
+class ContactNames:
+    """Names for phone numbers, from Contacts (its .vcf), read again when it changes."""
+
+    def __init__(self, file: Path = None):
+        self._file = file or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "contacts.vcf"
+        self._stamp, self._pairs = None, []
+
+    def name(self, number: str) -> str:
+        try:
+            st = self._file.stat()
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        if stamp != self._stamp:
+            self._stamp, self._pairs = stamp, []
+            if stamp:
+                try:
+                    from huginn_more import read_vcards
+                    for card in read_vcards(self._file.read_text(encoding="utf-8", errors="replace")):
+                        who = card.get("name") or " ".join(x for x in (card.get("given"), card.get("family")) if x)
+                        self._pairs += [(ph.get("value", ""), who) for ph in card.get("phones", []) if who]
+                except Exception:                                   # noqa: BLE001  (an odd file: numbers stay numbers)
+                    self._pairs = []
+        return next((who for num, who in self._pairs if same_number(num, number)), "")
+
+
+class PhoneTexts:
+    """The texts Phone's link (huginn-phoned) has from the paired phones, asked for over D-Bus, and its word when they
+    change. `on_change` is called (on Qt's thread) when there's something new."""
+
+    def __init__(self, on_change, demo: bool = False):
+        self._on_change, self._demo = on_change, demo
+        self.data = {}
+        self._bus = None
+        if demo:
+            self.data = demo_texts()
+            return
+        try:
+            from gi.repository import Gio
+            self._Gio = Gio
+            self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            for sig in ("TextsChanged", "Changed"):
+                self._bus.signal_subscribe(PHONE_DEST, PHONE_IFACE, sig, PHONE_PATH, None, Gio.DBusSignalFlags.NONE,
+                                           lambda *_a: QTimer.singleShot(0, self.read))
+        except Exception:                                          # noqa: BLE001  (no session bus, no GObject: no texts)
+            self._bus = None
+        self.read()
+
+    def _call(self, method: str, args=None, sig: str = None, timeout: int = 3000):
+        from gi.repository import GLib
+        reply = self._bus.call_sync(PHONE_DEST, PHONE_PATH, PHONE_IFACE, method, GLib.Variant(sig, args) if sig else None, None,
+                                    self._Gio.DBusCallFlags.NO_AUTO_START, timeout, None)
+        return reply.unpack()
+
+    def read(self) -> None:
+        if self._bus is None:
+            return
+        try:
+            data = json.loads(self._call("Texts")[0] or "{}")
+        except Exception:                                          # noqa: BLE001  (Phone's link not running)
+            data = {}
+        if data != self.data:
+            self.data = data if isinstance(data, dict) else {}
+            self._on_change()
+
+    def ask(self, device: str, thread: int) -> None:
+        if self._bus is None:
+            return
+        try:
+            self._call("AskTexts", (device, int(thread)), "(sx)")
+        except Exception:                                          # noqa: BLE001
+            pass
+
+    def send(self, device: str, number: str, text: str) -> tuple:
+        if self._demo:
+            return True, "Sent."
+        if self._bus is None:
+            return False, "Phone's link isn't running."
+        try:
+            ok, msg = self._call("SendSms", (device, number, text), "(sss)", 15000)
+            return bool(ok), str(msg)
+        except Exception as err:                                   # noqa: BLE001
+            return False, f"Phone's link didn't answer ({type(err).__name__})."
+
+
+def demo_texts() -> dict:
+    now = int(time.time() * 1000)
+    m = lambda i, body, mins, mine=False, read=True, frm="+46701234567": {"id": i, "body": body, "date": now - mins * 60000, "mine": mine, "read": read,  # noqa: E731
+                                                                       "from": "" if mine else frm}
+    return {"pixel": {"name": "Astrid's Pixel", "here": True, "threads": [
+        {"id": 41, "addresses": ["+46701234567"], "messages": [m(1, "Your table for two is booked for Friday at 7", 400, frm="+46701234567"),
+                                                               m(2, "Thanks! See you then", 395, mine=True)]},
+        {"id": 42, "addresses": ["+17185550142"], "messages": [m(3, "Landed! Grabbing my bag", 12, frm="+17185550142"),
+                                                               m(4, "I'm parked by door 3", 10, mine=True),
+                                                               m(5, "On my way out now", 2, read=False, frm="+17185550142")]}]}}
+
 
 
 def network_of(users, bridge: str = "", me: str = "") -> str:
@@ -145,10 +263,15 @@ class Messages(QObject):
         self._secret_ids = set()                                # rooms seen encrypted: nothing is ever sent to them in the clear
         self._open, self._query, self._busy = "", "", ""
         self._bridges = {}                                      # room → the bridge its state names (m.bridge)
+        self._names = ContactNames()
+        self._texts_read = {}                                   # text chat → its newest message seen here (read on the phone too, later)
+        self._sending = {}                                      # text chat → texts sent from here, until the phone has them
+        self._new_texts = {}                                    # "sms:<device>:new:<number>" → the number, before the phone has a thread
         self._only = ""                                         # the strip showing one service ("" all of them)
         self._prefs = {"stay": True, "preview": False}
         self._badge = -1
         self._focused = True
+        self._texts = PhoneTexts(self._texts_moved, demo)
         if demo:
             self._demo_fill()
             return
@@ -383,7 +506,7 @@ class Messages(QObject):
                  "!r3": [("@magnus:huginn.example", "Sent you the photos from the trip", 60)], "!r4": [("@val:huginn.example", "Moved the meeting to Thursday", 3000)], "!r5": [("@mum:matrix.example", "Call me when you can x", 9000)]}
         for rid, name, peer, enc, unread in people:
             self._rooms[rid] = {"id": rid, "name": name, "peer": peer, "encrypted": enc, "unread": unread, "members": 2 if peer else 6,
-                                "network": network_of([peer]) if peer else ("discord" if rid == "!r4" else "matrix")}
+                                "network": network_of([peer]) if peer else ("signal" if rid == "!r4" else "matrix")}
             self._timeline[rid] = [{"id": f"{rid}{i}", "sender": s, "name": s.split(":")[0].lstrip("@").title() if s != self._me else "You", "mine": s == self._me,
                                     "ts": now - m * 60000, "time": stamp_words(now - m * 60000), "kind": "text", "body": b, "file": None} for i, (s, b, m) in enumerate(lines[rid])]
         self._timeline["!r3"].append({"id": "!r3img", "sender": "@magnus:huginn.example", "name": "Magnus", "mine": False, "ts": now - 59 * 60000, "time": stamp_words(now - 59 * 60000),
@@ -413,7 +536,7 @@ class Messages(QObject):
 
     def _with_network(self, face: dict) -> dict:
         n = NETWORKS.get(face.get("network") or "matrix", NETWORKS["matrix"])
-        face["networkName"], face["networkColour"] = n["name"], n["colour"]
+        face["networkName"], face["networkColour"], face["networkMark"] = n["name"], n["colour"], n.get("mark") or n["name"][:1]
         face["bridgeBot"] = any(n2["bot"] and face.get("peer", "")[1:].split(":")[0] == n2["bot"] for n2 in NETWORKS.values())
         return face
 
@@ -428,7 +551,65 @@ class Messages(QObject):
 
     def _all_faces(self) -> list:
         rooms = list(self._rooms.values()) if self._demo else self._client_rooms()
-        return [self._room_face(r) for r in rooms]
+        return [self._room_face(r) for r in rooms] + self._text_faces()
+
+    # ---- the phone's texts, as chats
+    def _texts_moved(self) -> None:
+        for rid, numbers in list(self._new_texts.items()):          # a new conversation, now on the phone: open that
+            dev = rid.split(":")[1]
+            hit = next((t for t in (self._texts.data.get(dev) or {}).get("threads", []) if len(t["addresses"]) == 1 and same_number(t["addresses"][0], numbers)), None)
+            if hit:
+                del self._new_texts[rid]
+                if self._open == rid:
+                    self._open = f"sms:{dev}:{hit['id']}"
+        for rid, sent in list(self._sending.items()):               # sent from here: once the phone has it, it's the phone's
+            thread = self._text_thread(rid)
+            have = {m["body"] for m in (thread or {}).get("messages", []) if m.get("mine")}
+            self._sending[rid] = [x for x in sent if x["body"] not in have]
+        self.changed.emit()
+
+    def _text_thread(self, rid: str):
+        if not rid.startswith("sms:"):
+            return None
+        _, dev, tid = rid.split(":", 2)
+        return next((t for t in (self._texts.data.get(dev) or {}).get("threads", []) if str(t["id"]) == tid), None)
+
+    def _who(self, number: str) -> str:
+        return self._names.name(number) or number
+
+    def _text_faces(self) -> list:
+        out = []
+        for dev, d in self._texts.data.items():
+            for t in d.get("threads", []):
+                rid = f"sms:{dev}:{t['id']}"
+                msgs = t.get("messages") or []
+                last = msgs[-1] if msgs else {}
+                names = [self._who(a) for a in t.get("addresses", [])] or ["Unknown"]
+                seen = self._texts_read.get(rid, 0)
+                out.append({"id": rid, "name": ", ".join(names), "initials": initials(names[0]) if names[0][:1].isalpha() else "#",
+                            "encrypted": False, "unread": sum(1 for m in msgs if not m["mine"] and not m["read"] and m["date"] > seen),
+                            "members": len(t.get("addresses", [])) + 1, "peer": ";".join(t.get("addresses", [])),
+                            "last": ("You: " if last.get("mine") else "") + (last.get("body") or "")[:80],
+                            "when": stamp_words(last.get("date", 0)) if last else "", "ts": last.get("date", 0), "network": "texts",
+                            "device": dev, "deviceName": d.get("name", "your phone"), "phoneHere": bool(d.get("here"))})
+        for rid, number in self._new_texts.items():
+            dev = rid.split(":")[1]
+            out.append({"id": rid, "name": self._who(number), "initials": "#", "encrypted": False, "unread": 0, "members": 2, "peer": number,
+                        "last": "", "when": "", "ts": int(time.time() * 1000), "network": "texts", "device": dev,
+                        "deviceName": (self._texts.data.get(dev) or {}).get("name", "your phone"), "phoneHere": True})
+        return [self._with_network(f) for f in out]
+
+    def _text_rows(self, rid: str) -> list:
+        thread = self._text_thread(rid) or {}
+        rows = [{"id": f"t{m['id']}", "sender": "me" if m["mine"] else m.get("from", ""), "name": "You" if m["mine"] else self._who(m.get("from", "")),
+                 "mine": m["mine"], "ts": m["date"], "time": stamp_words(m["date"]), "kind": "text", "body": m["body"], "file": None}
+                for m in thread.get("messages", [])]
+        rows += [dict(x, time="Sending…") for x in self._sending.get(rid, [])]
+        return rows
+
+    @property
+    def _texts_phones(self) -> list:
+        return [{"id": k, "name": v.get("name", ""), "here": bool(v.get("here"))} for k, v in self._texts.data.items()]
 
     def _get_rooms(self) -> list:
         faces = self._all_faces()
@@ -447,11 +628,27 @@ class Messages(QObject):
         return [{"id": k, "name": n["name"], "colour": n["colour"], "chats": count[k], "unread": unread[k]} for k, n in NETWORKS.items() if k in count]
 
     def _get_services(self) -> list:
-        """Every service that can join through a bridge, and whether it has: for Account › Chat services."""
+        """Every service: your phone's texts (Phone's link), Matrix (an account), and those joining through bridges."""
         have = {f["network"] for f in self._all_faces() if not f.get("bridgeBot")}
         bots = {f["network"]: f["id"] for f in self._all_faces() if f.get("bridgeBot")}
-        return [{"id": k, "name": n["name"], "colour": n["colour"], "connected": k in have, "botChat": bots.get(k, ""), "note": CONNECT_NOTE.get(k, "")}
-                for k, n in NETWORKS.items() if k != "matrix"]
+        out = []
+        for k, n in NETWORKS.items():
+            how = "phone" if k == "texts" else "account" if k == "matrix" else "bridge"
+            on = bool(self._texts.data) if how == "phone" else self._state == "ready" if how == "account" else k in have
+            out.append({"id": k, "name": n["name"], "colour": n["colour"], "mark": n.get("mark") or n["name"][:1], "how": how, "connected": on, "botChat": bots.get(k, ""),
+                        "note": CONNECT_NOTE.get(k, ""), "needsMatrix": how == "bridge" and self._state != "ready"})
+        return out
+
+    def _open_app(self, *words) -> None:
+        import sys
+        if self._demo:
+            self.said.emit("(Demo: Phone would open, to pair your phone.)", False)
+            return
+        try:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "huginn_app.py"), *words], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as err:
+            self.said.emit(f"Couldn't open Phone: {err.strerror or err}", True)
 
     @Slot(str)
     def showOnly(self, network: str) -> None:
@@ -463,8 +660,13 @@ class Messages(QObject):
         """A chat with the service's bridge bot on your server (or the one given), which is asked to log in. The bot
         then asks for what the service needs, in that chat."""
         n = NETWORKS.get(network)
+        if network == "texts":
+            self._open_app("phone")                                 # (pairing is Phone's)
+            return ""
         if not n or not n["bot"]:
             return "That isn't a service Messages knows."
+        if self._state != "ready":
+            return "Bridged services come through a Matrix account: sign in to Matrix first."
         bot = (bot or "").strip() or f"@{n['bot']}:{server_of(self._me) or 'matrix.org'}"
         if not bot.startswith("@") or not server_of(bot):
             return "Type the bridge's address, like @telegrambot:your.server."
@@ -504,7 +706,7 @@ class Messages(QObject):
         return [{"id": rid, "name": r.display_name or "A chat", "by": r.user_name(r.inviter) if getattr(r, "inviter", None) else ""} for rid, r in self._client.invited_rooms.items()]
 
     def _get_thread(self) -> list:
-        rows = self._timeline.get(self._open, [])
+        rows = self._text_rows(self._open) if self._open.startswith("sms:") else self._timeline.get(self._open, [])
         out, last_sender, last_day = [], None, None
         for r in rows:
             day = dt.date.fromtimestamp(r["ts"] / 1000)
@@ -518,6 +720,8 @@ class Messages(QObject):
     def _get_current(self) -> dict:
         if not self._open:
             return {}
+        if self._open.startswith("sms:"):
+            return next((dict(f, more=False) for f in self._text_faces() if f["id"] == self._open), {})
         room = self._rooms.get(self._open) if self._demo else self._client.rooms.get(self._open) if self._client else None
         if room is None:
             return {}
@@ -526,6 +730,9 @@ class Messages(QObject):
         return face
 
     rooms = Property("QVariantList", _get_rooms, notify=changed)
+    # The inbox shows once Matrix is signed in, or before that when a phone's texts are here (Matrix is then optional)
+    inbox = Property(bool, lambda self: self._state == "ready" or (self._state in ("signin", "broken") and bool(self._texts.data)), notify=changed)
+    phones = Property("QVariantList", lambda self: self._texts_phones, notify=changed)
     networks = Property("QVariantList", _get_networks, notify=changed)
     services = Property("QVariantList", _get_services, notify=changed)
     only = Property(str, lambda self: self._only, notify=changed)
@@ -556,10 +763,18 @@ class Messages(QObject):
     @Slot(str)
     def open(self, rid: str) -> None:
         self._open = rid
+        if rid.startswith("sms:") and ":new:" not in rid:
+            _, dev, tid = rid.split(":", 2)
+            self._texts.ask(dev, int(tid))                          # (the whole conversation, from the phone)
         self._read_latest()
         self.changed.emit()
 
     def _read_latest(self) -> None:
+        if self._open.startswith("sms:"):
+            thread = self._text_thread(self._open)
+            if thread and thread.get("messages"):
+                self._texts_read[self._open] = thread["messages"][-1]["date"]
+            return
         rows = self._timeline.get(self._open, [])
         if rows and not self._demo:
             self._read(self._open, rows[-1]["id"])
@@ -684,6 +899,9 @@ class Messages(QObject):
         text = text.strip()
         if not text or not self._open:
             return
+        if self._open.startswith("sms:"):
+            self._send_text(text)
+            return
         if self._demo:
             now = int(time.time() * 1000)
             self._timeline[self._open].append({"id": f"d{now}", "sender": self._me, "name": "You", "mine": True, "ts": now, "time": stamp_words(now), "kind": "text", "body": text, "file": None})
@@ -703,6 +921,26 @@ class Messages(QObject):
             return await client.room_send(rid, "m.room.message", content, ignore_unverified_devices=True)
         self._run(go(), lambda r: self.said.emit("Not sent: " + _why(r), True) if not isinstance(r, nio.RoomSendResponse) else None)
 
+    def _send_text(self, text: str) -> None:
+        """A text, sent by the phone: shown as sending until the phone says it has it."""
+        rid = self._open
+        face = next((f for f in self._text_faces() if f["id"] == rid), None)
+        if face is None:
+            return
+        ok, why = self._texts.send(face["device"], face["peer"], text)
+        if not ok:
+            self.said.emit(f"Not sent: {why}", True)
+            return
+        now = int(time.time() * 1000)
+        if self._demo:
+            thread = self._text_thread(rid)
+            if thread is not None:
+                thread["messages"].append({"id": now, "body": text, "date": now, "mine": True, "read": True, "from": ""})
+        else:
+            self._sending.setdefault(rid, []).append({"id": f"s{now}", "sender": "me", "name": "You", "mine": True, "ts": now, "kind": "text",
+                                                      "body": text, "file": None})
+        self.changed.emit()
+
     @Slot(result="QVariantList")
     def fileChoices(self) -> list:
         out = []
@@ -717,6 +955,9 @@ class Messages(QObject):
 
     @Slot(str)
     def sendFile(self, path: str) -> None:
+        if self._open.startswith("sms:"):
+            self.said.emit("Pictures and files can't be sent as texts from here yet: send them from the phone.", True)
+            return
         path = QUrl(path).toLocalFile() if path.startswith("file:") else path
         p = Path(path)
         if self._demo or not self._open or not p.is_file():
@@ -821,8 +1062,21 @@ class Messages(QObject):
 
     @Slot(str, result=str)
     def startChat(self, who: str) -> str:
-        """A new, encrypted chat with someone (their Matrix address)."""
+        """A new chat: a phone number is a text (sent by the paired phone); a Matrix address, an encrypted chat."""
         who = who.strip()
+        if PHONE_LIKE.match(who):
+            phones = self._texts_phones
+            if not phones:
+                return "Pair your phone in Phone first (Services › Texts), and its texts come here."
+            dev = next((ph["id"] for ph in phones if ph["here"]), phones[0]["id"])
+            hit = next((f for f in self._text_faces() if f["device"] == dev and ";" not in f["peer"] and same_number(f["peer"], who)), None)
+            rid = hit["id"] if hit else f"sms:{dev}:new:{digits(who)}"
+            if not hit:
+                self._new_texts[rid] = who
+            self.open(rid)
+            return ""
+        if self._state != "ready":
+            return "Matrix addresses need a Matrix account: Services › Matrix."
         if not who.startswith("@"):
             who = "@" + who
         if not server_of(who):

@@ -317,6 +317,119 @@ fn load_splash() -> Option<(MemoryRenderBuffer, (i32, i32), std::time::Instant)>
     Some((buffer, (w, h), std::time::Instant::now()))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The handover from the sign-in screen. As its wake ends, the sign-in screen keeps its last picture of each screen
+// (shell/huginn_greeter.py: last-<screen>.png in the folder HUGINN_ARRIVAL_FRAMES names); the desktop's first frames
+// show that same picture over everything, so the first frame here is the sign-in screen's last, pixel for pixel, and
+// then it fades while the desktop's pieces come in under it. A screen whose picture isn't there (or isn't its size)
+// just has the still wallpaper under everything, as before.
+
+const ARRIVAL_HOLD_MS: f64 = 260.0;
+const ARRIVAL_FADE_MS: f64 = 640.0;
+const ARRIVAL_FRESH_SECS: u64 = 180;
+
+static ARRIVAL_SHOWN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// The first frame is on the screen (udev.rs, say_drawn): the hold and the fade count from now.
+pub fn arrival_shown() {
+    let _ = ARRIVAL_SHOWN.set(std::time::Instant::now());
+}
+
+thread_local! {
+    static ARRIVAL_FRAMES: std::cell::RefCell<std::collections::HashMap<String, Option<(MemoryRenderBuffer, (i32, i32))>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// How strongly the sign-in screen's picture still shows: 1 until the hold is over, then easing to 0; None after.
+pub fn arrival_alpha(since_ms: Option<f64>) -> Option<f32> {
+    let t = match since_ms {
+        None => return Some(1.0),
+        Some(ms) => ms,
+    };
+    if t <= ARRIVAL_HOLD_MS {
+        return Some(1.0);
+    }
+    let f = (t - ARRIVAL_HOLD_MS) / ARRIVAL_FADE_MS;
+    if f >= 1.0 {
+        return None;
+    }
+    let eased = if f < 0.5 { 2.0 * f * f } else { 1.0 - (-2.0 * f + 2.0).powi(2) / 2.0 };
+    Some((1.0 - eased) as f32)
+}
+
+/// The file a screen's last picture is in: its name kept to letters, digits, - and _ (as the greeter writes it).
+pub fn arrival_file_name(screen: &str) -> String {
+    let safe: String = screen.chars().take(64).map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    format!("last-{}.png", if safe.is_empty() { "screen" } else { &safe })
+}
+
+fn load_arrival_frame(screen: &str) -> Option<(MemoryRenderBuffer, (i32, i32))> {
+    let folder = std::path::PathBuf::from(std::env::var_os("HUGINN_ARRIVAL_FRAMES")?);
+    // (the sign-in service's own folder; anything else only when developing)
+    if folder != std::path::Path::new("/run/huginn-signin/frame") && std::env::var_os("HUGINN_DEV").is_none() {
+        return None;
+    }
+    let mut path = folder.join(arrival_file_name(screen));
+    if !path.exists() {
+        // (the greeter's name for the screen isn't ours: a lone picture is this screen's if its size is, checked below)
+        let pictures: Vec<_> = std::fs::read_dir(&folder).ok()?.flatten().map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("last-") && n.ends_with(".png")))
+            .collect();
+        if pictures.len() != 1 {
+            return None;
+        }
+        path = pictures[0].clone();
+    }
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > 96 << 20 {
+        return None;
+    }
+    let fresh = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age.as_secs() < ARRIVAL_FRESH_SECS);
+    if !fresh {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let picture = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8();
+    let (w, h) = (picture.width() as i32, picture.height() as i32);
+    if w < 16 || h < 16 || w > 16384 || h > 16384 {
+        return None;
+    }
+    let buffer = MemoryRenderBuffer::from_slice(&picture, smithay::backend::allocator::Fourcc::Abgr8888, (w, h), 1,
+                                                smithay::utils::Transform::Normal, None);
+    Some((buffer, (w, h)))
+}
+
+/// The sign-in screen's last picture of this screen, over everything, while it still shows.
+fn arrival_frame<R, E>(renderer: &mut R, output: &Output) -> Option<OutputRenderElements<R, E>>
+where
+    R: Look,
+    R::TextureId: Clone + Send + 'static,
+    E: RenderElement<R>,
+{
+    std::env::var_os("HUGINN_ARRIVAL_FRAMES")?;
+    let alpha = arrival_alpha(ARRIVAL_SHOWN.get().map(|t| t.elapsed().as_secs_f64() * 1000.0));
+    ARRIVAL_FRAMES.with(|frames| {
+        let mut frames = frames.borrow_mut();
+        let Some(alpha) = alpha else {
+            frames.clear();                                         // over: let the pictures go
+            return None;
+        };
+        let name = output.name();
+        let entry = frames.entry(name.clone()).or_insert_with(|| load_arrival_frame(&name));
+        let (buffer, (w, h)) = entry.as_ref()?;
+        let mode = output.current_mode()?;
+        let pixels = output.current_transform().transform_size(mode.size);
+        if (pixels.w, pixels.h) != (*w, *h) {
+            return None;                                            // (not this screen's size: the still does)
+        }
+        let scale = output.current_scale().fractional_scale();
+        let screen: smithay::utils::Size<i32, smithay::utils::Logical> = pixels.to_f64().to_logical(scale).to_i32_round();
+        let src: Rectangle<f64, smithay::utils::Logical> = Rectangle::from_size((*w as f64, *h as f64).into());
+        let e = MemoryRenderBufferRenderElement::from_buffer(renderer, (0.0, 0.0), buffer, Some(alpha), Some(src), Some(screen), Kind::Unspecified).ok()?;
+        Some(OutputRenderElements::Ghost(RescaleRenderElement::from_element(e, (0, 0).into(), 1.0)))
+    })
+}
+
 /// The still wallpaper for one screen, filling it (cropped to the screen's shape), or nothing once its time is up.
 fn splash<R, E>(renderer: &mut R, output: &Output) -> Option<OutputRenderElements<R, E>>
 where
@@ -508,6 +621,10 @@ where
         output_render_elements.extend(scene_elements(output, space, renderer, view));
         // under everything, for a session's first moments: the sign-in screen's wallpaper instead of black
         output_render_elements.extend(splash(renderer, output));
+        // over everything, for its very first moments: the sign-in screen's own last picture, fading (see arrival_frame)
+        if let Some(last) = arrival_frame(renderer, output) {
+            output_render_elements.insert(0, last);
+        }
         (output_render_elements, CLEAR_COLOR)
     }
 }

@@ -13,6 +13,8 @@ eight-character code. Then:
   org.huginn.Compositor PointerBy, PointerButton, Scroll, Key, TypeText); and the music playing here, played, paused,
   skipped, sought and turned up from the phone (every MPRIS player, with its cover);
   to the phone: files, words, a web address, the clipboard, a ping, ring it, silence a call, and text messages.
+  The phone's text messages (SMS and MMS, KDE Connect's SMS plugin): its conversations, each one's messages when asked,
+  and new ones as they come, for Messages. Kept in memory for the session only, never written to disk.
 
 Phone, the island and Shortcuts use it over D-Bus (session bus): org.huginn.Phone at /org/huginn/Phone (XML below);
 the session starts it, and D-Bus does if it isn't running. Its id, key and certificate and the phones it trusts are in
@@ -60,12 +62,13 @@ NAME_BAD = re.compile(r"[\"',;:.!?()\[\]<>]")
 
 # What this side takes in, and sends out (the phone turns on what matches)
 INCOMING = ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.telephony", "kdeconnect.notification", "kdeconnect.share.request",
-            "kdeconnect.mousepad.request", "kdeconnect.mpris.request",
+            "kdeconnect.mousepad.request", "kdeconnect.mpris.request", "kdeconnect.sms.messages",
             "kdeconnect.clipboard", "kdeconnect.clipboard.connect", "kdeconnect.findmyphone.request"]
 OUTGOING = ["kdeconnect.ping", "kdeconnect.findmyphone.request", "kdeconnect.share.request", "kdeconnect.clipboard", "kdeconnect.clipboard.connect",
             "kdeconnect.mousepad.keyboardstate", "kdeconnect.mousepad.echo", "kdeconnect.mpris",
             "kdeconnect.telephony.request_mute", "kdeconnect.sms.request", "kdeconnect.notification.request", "kdeconnect.notification.reply",
-            "kdeconnect.notification.action"]
+            "kdeconnect.notification.action", "kdeconnect.sms.request_conversations", "kdeconnect.sms.request_conversation"]
+TEXTS_KEPT = 400                          # a conversation's newest messages kept (in memory)
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
@@ -498,6 +501,7 @@ class Core:
         self.devices, self.tcp_port, self.server, self.udp = {}, 0, None, None
         self.seen, self.addresses, self.notes, self.gone = {}, [], {}, set()
         self.snapshot = "[]"
+        self.texts, self.texts_snap = {}, "{}"                 # device → thread id → {"addresses", "messages": {id: message}}
         self.downloads = downloads_folder()
         got = store.load()
         self.addresses = got["addresses"]
@@ -603,6 +607,7 @@ class Core:
             dev.protocol = link.protocol
             self._save()
             link.send("kdeconnect.mousepad.keyboardstate", {"state": True})     # (the phone's remote shows its keyboard)
+            link.send("kdeconnect.sms.request_conversations", {})                # (each conversation's newest text, for Messages)
         self._view()
         return True
 
@@ -650,9 +655,56 @@ class Core:
             self._remote(dev, body)
         elif kind == "kdeconnect.mpris.request":
             self.desk.media(dev.id, body)
+        elif kind == "kdeconnect.sms.messages":
+            self._texts_got(dev, body)
         elif kind == "kdeconnect.findmyphone.request":
             self.desk.notify(f"ring:{dev.id}", "Looking for this computer", f"{dev.name} is ringing it. Here it is.", urgency=2, category="call.incoming",
                              actions=[("found", "Found It")])
+
+    # ---- text messages
+    def _texts_got(self, dev: Device, body: dict) -> None:
+        """Texts from the phone: a conversation's newest (the list), a conversation's messages (asked for), or a new one."""
+        msgs = body.get("messages")
+        if not isinstance(msgs, list):
+            return
+        threads = self.texts.setdefault(dev.id, {})
+        for m in msgs[:5000]:
+            if not isinstance(m, dict):
+                continue
+            tid, mid = number(m.get("thread_id"), -1), number(m.get("_id"), -1)
+            if tid < 0 or mid < 0:
+                continue
+            t = threads.setdefault(tid, {"addresses": [], "messages": {}})
+            addrs = [str(a.get("address") or "").strip()[:64] for a in (m.get("addresses") or []) if isinstance(a, dict)]
+            if any(addrs):
+                t["addresses"] = [a for a in addrs if a][:20]
+            t["messages"][mid] = {"id": mid, "body": str(m.get("body") or "")[:20000], "date": number(m.get("date")),
+                                  "mine": number(m.get("type")) == 2, "read": number(m.get("read"), 1) != 0,
+                                  "from": addrs[0] if addrs and number(m.get("type")) != 2 else ""}
+            if len(t["messages"]) > TEXTS_KEPT:
+                for old in sorted(t["messages"], key=lambda k: t["messages"][k]["date"])[:-TEXTS_KEPT]:
+                    del t["messages"][old]
+        self._texts_view()
+
+    def _texts_view(self) -> None:
+        out = {}
+        for ident, threads in self.texts.items():
+            dev = self.devices.get(ident)
+            if not dev or not dev.paired:
+                continue
+            out[ident] = {"name": dev.name, "here": dev.link is not None,
+                          "threads": [{"id": tid, "addresses": t["addresses"], "messages": sorted(t["messages"].values(), key=lambda m: m["date"])}
+                                      for tid, t in threads.items()]}
+        snap = json.dumps(out, sort_keys=True)
+        if snap != self.texts_snap:
+            self.texts_snap = snap
+            self.desk.texts_changed()
+
+    def ask_texts(self, ident: str, thread: int) -> tuple:
+        """The conversations (thread below 0), or one conversation's messages, from the phone."""
+        if number(thread, -1) < 0:
+            return self.send(ident, "kdeconnect.sms.request_conversations", {}, "Asked for its conversations.")
+        return self.send(ident, "kdeconnect.sms.request_conversation", {"threadID": number(thread), "numberToRequest": 100}, "Asked for the conversation.")
 
     def _remote(self, dev: Device, body: dict) -> None:
         """The phone as a remote: its touchpad, buttons, scrolling, keys and typing, to the compositor."""
@@ -931,6 +983,7 @@ class Core:
         dev.paired, dev.cert_pem, dev.protocol = True, der_to_pem(dev.link.cert), dev.link.protocol
         self._save()
         dev.link.send("kdeconnect.mousepad.keyboardstate", {"state": True})
+        dev.link.send("kdeconnect.sms.request_conversations", {})
         self.desk.close(f"pair:{dev.id}")
         self.desk.notify(f"pair:{dev.id}", f"Paired with {dev.name}", "Open Phone to send it something.", glyph="phone")
         self._view()
@@ -992,10 +1045,12 @@ class Core:
         return self.send(ident, "kdeconnect.telephony.request_mute", {"action": "mute"}, "Silenced.")
 
     def sms(self, ident, num, text):
-        if not num or not text:
+        """A text to a number, or to several (a group text: numbers between semicolons)."""
+        nums = [n.strip() for n in str(num or "").split(";") if n.strip()][:20]
+        if not nums or not text:
             return False, "A number and a message, please."
-        return self.send(ident, "kdeconnect.sms.request", {"version": 2, "addresses": [{"address": num}], "phoneNumber": num, "sendSms": True,
-                                                            "messageBody": text}, "Sent.")
+        return self.send(ident, "kdeconnect.sms.request", {"version": 2, "addresses": [{"address": n} for n in nums], "phoneNumber": nums[0],
+                                                            "sendSms": True, "messageBody": text}, "Sent.")
 
     async def send_files(self, ident: str, paths: list) -> tuple:
         """Each file offered on a port of its own range; the device connects, TLS (the paired certificate only), and
@@ -1073,6 +1128,9 @@ class Core:
         if snap != self.snapshot:
             self.snapshot = snap
             self.desk.changed()
+        for ident in [i for i in self.texts if not (self.devices.get(i) and self.devices[i].paired)]:
+            del self.texts[ident]                              # (a phone no longer paired: its texts go)
+        self._texts_view()
 
 
 # KDE Connect's remote keys (specialKey), as evdev codes: Backspace, Tab, Linefeed, the arrows, Page Up and Down, Home,
@@ -1128,7 +1186,10 @@ XML = """<node><interface name="org.huginn.Phone">
   <method name="SendFiles"><arg type="s" name="id" direction="in"/><arg type="as" name="paths" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
   <method name="SendSms"><arg type="s" name="id" direction="in"/><arg type="s" name="number" direction="in"/><arg type="s" name="text" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
   <method name="Mute"><arg type="s" name="id" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
+  <method name="Texts"><arg type="s" direction="out"/></method>
+  <method name="AskTexts"><arg type="s" name="id" direction="in"/><arg type="x" name="thread" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
   <signal name="Changed"/>
+  <signal name="TextsChanged"/>
   <signal name="Call"><arg type="s" name="id"/><arg type="s" name="event"/><arg type="s" name="number"/><arg type="s" name="name"/></signal>
   <signal name="PairAsked"><arg type="s" name="id"/><arg type="s" name="name"/><arg type="s" name="key"/></signal>
 </interface></node>"""
@@ -1162,6 +1223,9 @@ class Desk:
 
     def changed(self) -> None:
         self._idle(self._emit, "Changed", None)
+
+    def texts_changed(self) -> None:
+        self._idle(self._emit, "TextsChanged", None)
 
     def call(self, ident, event, num, name) -> None:
         self._idle(self._emit, "Call", self.GLib.Variant("(ssss)", (ident, event, num, name)))
@@ -1262,12 +1326,16 @@ class Desk:
         if method == "Devices":
             invocation.return_value(GLib.Variant("(s)", (core.snapshot,)))
             return
+        if method == "Texts":
+            invocation.return_value(GLib.Variant("(s)", (core.texts_snap,)))
+            return
         if method == "Refresh":
             core.loop.call_soon_threadsafe(core.broadcast)
             invocation.return_value(None)
             return
         plain = {"Pair": core.pair, "Unpair": core.unpair, "Answer": core.answer, "Ring": core.ring, "Ping": core.ping, "SendText": core.share_text,
-                 "SendUrl": core.share_url, "SendClipboard": core.clipboard, "SendSms": core.sms, "Mute": core.mute}
+                 "SendUrl": core.share_url, "SendClipboard": core.clipboard, "SendSms": core.sms, "Mute": core.mute,
+                 "AskTexts": core.ask_texts}
         if method == "SendFiles":
             future = asyncio.run_coroutine_threadsafe(core.send_files(*args), core.loop)
         elif method in plain:

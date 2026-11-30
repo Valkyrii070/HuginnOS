@@ -232,6 +232,7 @@ class Greeter(QObject):
         if self._left:
             return
         self._left = True
+        keep_last_pictures(os.environ.get("HUGINN_SIGNIN_FRAMES", ""))
         if not self._send({"op": "leaving"}) or os.environ.get("HUGINN_GREETER_LEAVE_NOW"):
             self._leave()
             return
@@ -269,6 +270,40 @@ class Greeter(QObject):
     battery = Property(int, lambda self: self._battery, notify=changed)
     realm = Property(str, lambda self: self._look["realm"], constant=True)
     liveDir = Property(str, lambda self: live_dir(), constant=True)
+
+
+def screen_file_name(name: str) -> str:
+    """A screen's name as a file name: last-<name>.png (only letters, digits, - and _)."""
+    return "last-" + ("".join(c if c.isalnum() or c in "-_" else "_" for c in name)[:64] or "screen") + ".png"
+
+
+def keep_last_pictures(folder: str) -> list:
+    """The wake's last picture of each screen, as it is on that screen, for the desktop that follows: it shows the
+    same picture over itself for a moment and fades it (the compositor, render.rs), so the handover can't be seen.
+    Written beside, then put in place whole. Returns the files written."""
+    if not folder or not os.path.isdir(folder):
+        return []
+    from PySide6.QtQuick import QQuickWindow
+    written = []
+    for win in QGuiApplication.topLevelWindows():
+        if not isinstance(win, QQuickWindow) or not win.isVisible() or win.screen() is None:
+            continue
+        try:
+            img = win.grabWindow()
+        except RuntimeError:
+            continue
+        if img.isNull():
+            continue
+        target = os.path.join(folder, screen_file_name(win.screen().name()))
+        part = target + ".part"
+        if img.save(part, "PNG", 80):                            # (light compression: quick to write, quick to read)
+            try:
+                os.chmod(part, 0o644)
+                os.replace(part, target)
+                written.append(target)
+            except OSError:
+                pass
+    return written
 
 
 def main() -> int:

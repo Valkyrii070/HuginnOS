@@ -874,6 +874,9 @@ impl<B: Backend + 'static> HuginnState<B> {
         self.apply_numlock(); // Settings › Keyboard › Num Lock (input.rs)
         let mut cmd = Command::new(&self.huginn.session[0]);
         cmd.args(&self.huginn.session[1..]).env("XDG_SESSION_TYPE", "wayland");
+        if std::env::var_os("HUGINN_ARRIVAL_FRAMES").is_some() {
+            cmd.env("HUGINN_ARRIVAL_OVERLAY", "1");                 // (the shell: the sign-in screen's picture is shown over it here, render.rs)
+        }
         if let Some(socket) = &self.socket_name {
             cmd.env("WAYLAND_DISPLAY", socket);
         }
