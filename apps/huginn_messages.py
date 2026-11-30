@@ -1,4 +1,8 @@
-"""Messages: chat over Matrix, the open network anyone can run a server for (matrix.org is the biggest one).
+"""Messages: one inbox for your chats. It signs in with a Matrix account (Matrix is the open network anyone can run
+a server for; matrix.org is the biggest one), and Telegram, Signal, WhatsApp, Discord and others join it through
+bridges on that server (the mautrix bridges: each chat there is a Matrix room the bridge keeps in step). Each chat
+says which service it's on, and the strip can show one service at a time. Connecting a service is a chat with its
+bridge's bot ("login"), which asks for what that service needs (a code, a QR code to scan in the phone app).
 
 Conversations are end-to-end encrypted when python3-olm is installed (it is, in Huginn OS): new chats are made
 encrypted, and messages in them can only be read on the devices of the people in the chat. The sign-in token and the
@@ -27,6 +31,49 @@ from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Sign
 HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "messages"
 DRAWER = "matrix"
 FILE_LIMIT = 100 * 1024 * 1024
+
+# The services a chat can be on: Matrix itself, or one bridged in. Each bridge's bot and its people's addresses are the
+# mautrix bridges' (@telegrambot, @telegram_123…); a bridged room also says which bridge it is in its state (m.bridge,
+# or uk.half-shot.bridge as the bridges wrote it first).
+NETWORKS = {
+    "matrix": {"name": "Matrix", "colour": "#0DBD8B", "bot": "", "people": ()},
+    "telegram": {"name": "Telegram", "colour": "#2AABEE", "bot": "telegrambot", "people": ("telegram_",)},
+    "signal": {"name": "Signal", "colour": "#3A76F0", "bot": "signalbot", "people": ("signal_",)},
+    "whatsapp": {"name": "WhatsApp", "colour": "#25D366", "bot": "whatsappbot", "people": ("whatsapp_",)},
+    "discord": {"name": "Discord", "colour": "#5865F2", "bot": "discordbot", "people": ("discord_",)},
+    "instagram": {"name": "Instagram", "colour": "#E1306C", "bot": "instagrambot", "people": ("instagram_",)},
+    "messenger": {"name": "Messenger", "colour": "#0084FF", "bot": "facebookbot", "people": ("facebook_", "messenger_")},
+    "slack": {"name": "Slack", "colour": "#611F69", "bot": "slackbot", "people": ("slack_",)},
+    "gmessages": {"name": "Google Messages", "colour": "#1A73E8", "bot": "gmessagesbot", "people": ("gmessages_",)},
+}
+BRIDGE_ALIASES = {"facebook": "messenger", "meta": "messenger", "googlechat": "gmessages", "gmessages": "gmessages"}
+# What each service's bridge asks for when you connect, said before the chat with its bot opens
+CONNECT_NOTE = {
+    "telegram": "Telegram sends a code to your Telegram app; type it into the chat with the bridge.",
+    "signal": "Scan the QR code the bridge sends with Signal on your phone (Settings › Linked devices).",
+    "whatsapp": "Scan the QR code the bridge sends with WhatsApp on your phone (Linked devices).",
+    "discord": "Scan the QR code with Discord on your phone. Discord's rules don't allow programs to use a person's account, "
+               "so Discord could close an account that does: it's your call.",
+    "instagram": "The bridge asks for your Instagram sign-in.",
+    "messenger": "The bridge asks for your Facebook sign-in.",
+    "slack": "The bridge asks you to sign in to your Slack workspace.",
+    "gmessages": "Scan the QR code with Google Messages on your phone (Device pairing).",
+}
+
+
+def network_of(users, bridge: str = "", me: str = "") -> str:
+    """Which service a chat is on: what its bridge state says, else what its people's addresses say."""
+    b = BRIDGE_ALIASES.get(bridge, bridge)
+    if b in NETWORKS:
+        return b
+    for u in users:
+        if u == me or not u.startswith("@"):
+            continue
+        local = u[1:].split(":", 1)[0].lower()
+        for key, n in NETWORKS.items():
+            if n["bot"] and (local == n["bot"] or local.startswith(n["people"])):
+                return key
+    return "matrix"
 
 import importlib.util
 
@@ -97,6 +144,8 @@ class Messages(QObject):
         self._rooms, self._invites, self._timeline, self._prev = {}, {}, {}, {}
         self._secret_ids = set()                                # rooms seen encrypted: nothing is ever sent to them in the clear
         self._open, self._query, self._busy = "", "", ""
+        self._bridges = {}                                      # room → the bridge its state names (m.bridge)
+        self._only = ""                                         # the strip showing one service ("" all of them)
         self._prefs = {"stay": True, "preview": False}
         self._badge = -1
         self._focused = True
@@ -194,6 +243,7 @@ class Messages(QObject):
         self._client = client
         client.add_event_callback(self._on_event, (nio.RoomMessage, nio.MegolmEvent))
         client.add_event_callback(self._on_invite, (nio.InviteMemberEvent,))
+        client.add_event_callback(self._on_unknown, (nio.UnknownEvent,))
         first = True
         while True:
             try:
@@ -270,6 +320,13 @@ class Messages(QObject):
             self._read(rid, item["id"])
         self.changed.emit()
 
+    async def _on_unknown(self, room, event) -> None:
+        """A bridge's state in a room (m.bridge): which service it's on."""
+        if getattr(event, "type", "") in ("m.bridge", "uk.half-shot.bridge"):
+            proto = ((getattr(event, "source", {}) or {}).get("content") or {}).get("protocol") or {}
+            if isinstance(proto, dict) and proto.get("id"):
+                self._bridges[room.room_id] = str(proto["id"]).lower()
+
     async def _on_invite(self, room, event) -> None:
         self._back.emit(self.changed.emit)
 
@@ -318,14 +375,15 @@ class Messages(QObject):
     def _demo_fill(self) -> None:
         now = int(time.time() * 1000)
         self._me = "@val:huginn.example"
-        people = [("!r1", "Ingrid Solberg", "@ingrid:matrix.example", True, 0), ("!r2", "Book club", "", True, 3), ("!r3", "Magnus", "@magnus:huginn.example", True, 1),
-                  ("!r4", "Desk crew", "", False, 0), ("!r5", "Mum", "@mum:matrix.example", True, 0)]
+        people = [("!r1", "Ingrid Solberg", "@ingrid:matrix.example", True, 0), ("!r2", "Book club", "", True, 3), ("!r3", "Magnus", "@telegram_48151623:huginn.example", True, 1),
+                  ("!r4", "Desk crew", "", False, 0), ("!r5", "Mum", "@signal_5f1c2a:huginn.example", True, 0)]
         lines = {"!r1": [("@ingrid:matrix.example", "Are you still up for the ferry on Saturday?", 95), ("@val:huginn.example", "Yes! The 9:40 one?", 90), ("@ingrid:matrix.example", "Perfect. I'll bring coffee ☕", 88),
                          ("@val:huginn.example", "I'll bring the cinnamon buns then", 30), ("@ingrid:matrix.example", "Deal. See you at the pier", 4)],
                  "!r2": [("@sigrid:x.example", "Chapter nine was something else", 300), ("@tor:x.example", "No spoilers, I'm on six", 200), ("@sigrid:x.example", "Fine 🙊", 180)],
                  "!r3": [("@magnus:huginn.example", "Sent you the photos from the trip", 60)], "!r4": [("@val:huginn.example", "Moved the meeting to Thursday", 3000)], "!r5": [("@mum:matrix.example", "Call me when you can x", 9000)]}
         for rid, name, peer, enc, unread in people:
-            self._rooms[rid] = {"id": rid, "name": name, "peer": peer, "encrypted": enc, "unread": unread, "members": 2 if peer else 6}
+            self._rooms[rid] = {"id": rid, "name": name, "peer": peer, "encrypted": enc, "unread": unread, "members": 2 if peer else 6,
+                                "network": network_of([peer]) if peer else ("discord" if rid == "!r4" else "matrix")}
             self._timeline[rid] = [{"id": f"{rid}{i}", "sender": s, "name": s.split(":")[0].lstrip("@").title() if s != self._me else "You", "mine": s == self._me,
                                     "ts": now - m * 60000, "time": stamp_words(now - m * 60000), "kind": "text", "body": b, "file": None} for i, (s, b, m) in enumerate(lines[rid])]
         self._timeline["!r3"].append({"id": "!r3img", "sender": "@magnus:huginn.example", "name": "Magnus", "mine": False, "ts": now - 59 * 60000, "time": stamp_words(now - 59 * 60000),
@@ -338,15 +396,26 @@ class Messages(QObject):
             r = dict(room)
             last = self._timeline.get(r["id"], [{}])[-1]
             r.update(initials=initials(r["name"]), last=("You: " if last.get("mine") else "") + (last.get("body") or ""), when=last.get("time", ""), ts=last.get("ts", 0))
-            return r
+            return self._with_network(r)
         rows = self._timeline.get(room.room_id, [])
         last = rows[-1] if rows else {}
         peer = next((u for u in room.users if u != self._me), "") if room.member_count <= 2 else ""
         if room.encrypted:
             self._secret_ids.add(room.room_id)
-        return {"id": room.room_id, "name": room.display_name or room.room_id, "initials": initials(room.display_name or "?"), "encrypted": room.encrypted,
-                "unread": room.unread_notifications, "members": room.member_count, "peer": peer,
-                "last": ("You: " if last.get("mine") else "") + (last.get("body") or "")[:80], "when": last.get("time", ""), "ts": last.get("ts", 0)}
+        try:
+            users = list(room.users)
+        except RuntimeError:
+            users = []
+        return self._with_network({"id": room.room_id, "name": room.display_name or room.room_id, "initials": initials(room.display_name or "?"),
+                                   "encrypted": room.encrypted, "unread": room.unread_notifications, "members": room.member_count, "peer": peer,
+                                   "last": ("You: " if last.get("mine") else "") + (last.get("body") or "")[:80], "when": last.get("time", ""),
+                                   "ts": last.get("ts", 0), "network": network_of(users, self._bridges.get(room.room_id, ""), self._me)})
+
+    def _with_network(self, face: dict) -> dict:
+        n = NETWORKS.get(face.get("network") or "matrix", NETWORKS["matrix"])
+        face["networkName"], face["networkColour"] = n["name"], n["colour"]
+        face["bridgeBot"] = any(n2["bot"] and face.get("peer", "")[1:].split(":")[0] == n2["bot"] for n2 in NETWORKS.values())
+        return face
 
     def _client_rooms(self) -> list:
         """The rooms nio knows (it changes them on its own thread, so copy with care)."""
@@ -357,12 +426,75 @@ class Messages(QObject):
                 time.sleep(0.01)
         return []
 
-    def _get_rooms(self) -> list:
+    def _all_faces(self) -> list:
         rooms = list(self._rooms.values()) if self._demo else self._client_rooms()
-        faces = [self._room_face(r) for r in rooms]
+        return [self._room_face(r) for r in rooms]
+
+    def _get_rooms(self) -> list:
+        faces = self._all_faces()
         words = self._query.lower().split()
-        faces = [f for f in faces if all(w in f["name"].lower() for w in words)]
+        faces = [f for f in faces if all(w in f["name"].lower() for w in words) and (not self._only or f["network"] == self._only)]
         return sorted(faces, key=lambda f: -f["ts"])
+
+    def _get_networks(self) -> list:
+        """The services your chats are on (for the strip's filter): each with how many chats and how many unread."""
+        count, unread = {}, {}
+        for f in self._all_faces():
+            if f.get("bridgeBot"):
+                continue                                        # (the chat with a bridge's bot isn't a chat on that service)
+            count[f["network"]] = count.get(f["network"], 0) + 1
+            unread[f["network"]] = unread.get(f["network"], 0) + (f.get("unread") or 0)
+        return [{"id": k, "name": n["name"], "colour": n["colour"], "chats": count[k], "unread": unread[k]} for k, n in NETWORKS.items() if k in count]
+
+    def _get_services(self) -> list:
+        """Every service that can join through a bridge, and whether it has: for Account › Chat services."""
+        have = {f["network"] for f in self._all_faces() if not f.get("bridgeBot")}
+        bots = {f["network"]: f["id"] for f in self._all_faces() if f.get("bridgeBot")}
+        return [{"id": k, "name": n["name"], "colour": n["colour"], "connected": k in have, "botChat": bots.get(k, ""), "note": CONNECT_NOTE.get(k, "")}
+                for k, n in NETWORKS.items() if k != "matrix"]
+
+    @Slot(str)
+    def showOnly(self, network: str) -> None:
+        self._only = network if network in NETWORKS else ""
+        self.changed.emit()
+
+    @Slot(str, str, result=str)
+    def connectService(self, network: str, bot: str = "") -> str:
+        """A chat with the service's bridge bot on your server (or the one given), which is asked to log in. The bot
+        then asks for what the service needs, in that chat."""
+        n = NETWORKS.get(network)
+        if not n or not n["bot"]:
+            return "That isn't a service Messages knows."
+        bot = (bot or "").strip() or f"@{n['bot']}:{server_of(self._me) or 'matrix.org'}"
+        if not bot.startswith("@") or not server_of(bot):
+            return "Type the bridge's address, like @telegrambot:your.server."
+        if self._demo:
+            self.said.emit(f"(Demo: a chat with {bot} would open, and it would ask to log in to {n['name']}.)", False)
+            return ""
+        client = self._client
+        if client is None:
+            return "Messages isn't connected yet."
+        existing = next((r for r in self._client_rooms() if r.member_count <= 2 and bot in r.users), None)
+
+        async def go():
+            rid = existing.room_id if existing else None
+            if rid is None:
+                r = await client.room_create(is_direct=True, invite=[bot], preset=nio.RoomPreset.trusted_private_chat)
+                if not isinstance(r, nio.RoomCreateResponse):
+                    return r
+                rid = r.room_id
+            await client.room_send(rid, "m.room.message", {"msgtype": "m.text", "body": "login"}, ignore_unverified_devices=True)
+            return rid
+
+        def done(r):
+            if isinstance(r, str):
+                self._open = r
+                self.said.emit(f"Asked {n['name']}'s bridge to log in: follow it in the chat with it.", False)
+            else:
+                self.said.emit(f"Couldn't reach {n['name']}'s bridge at {bot}: " + _why(r) + ". Your Matrix server needs that bridge.", True)
+            self.changed.emit()
+        self._run(go(), done)
+        return ""
 
     def _get_invites(self) -> list:
         if self._demo:
@@ -394,6 +526,9 @@ class Messages(QObject):
         return face
 
     rooms = Property("QVariantList", _get_rooms, notify=changed)
+    networks = Property("QVariantList", _get_networks, notify=changed)
+    services = Property("QVariantList", _get_services, notify=changed)
+    only = Property(str, lambda self: self._only, notify=changed)
     invites = Property("QVariantList", _get_invites, notify=changed)
     thread = Property("QVariantList", _get_thread, notify=changed)
     current = Property("QVariantMap", _get_current, notify=changed)

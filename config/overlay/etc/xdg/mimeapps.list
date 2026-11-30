@@ -69,6 +69,7 @@ x-scheme-handler/geo=huginn-maps.desktop
 text/vcard=huginn-contacts.desktop
 text/x-vcard=huginn-contacts.desktop
 application/x-huginn-easel=huginn-easel.desktop;
+application/x-huginn-animation=huginn-animate.desktop;
 image/openraster=huginn-easel.desktop;
 image/tiff=huginn-photos.desktop
 image/avif=huginn-photos.desktop

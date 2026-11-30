@@ -16,7 +16,7 @@ APP_OF = {"privacy-report": "privacy", "video": "video", "updates": "settings", 
 START = ["getting-started", "privacy", "passwords", "sharing"]               # shown first, as "Start here"
 SHELF = {"Talk and plan": ["mail", "messages", "calendar", "contacts", "reminders", "phone"],
          "Write and work": ["writer", "sheets", "slides", "documents", "scan", "code", "notes", "translate", "print", "godot"],
-         "Look, listen, play": ["photos", "easel", "music", "video", "podcasts", "books", "feeds", "games", "clips", "tempo", "camera", "recorder"],
+         "Look, listen, play": ["photos", "easel", "animate", "music", "video", "podcasts", "books", "feeds", "games", "clips", "tempo", "camera", "recorder"],
          "Keep things safe": ["passwords", "authenticator", "privacy-report", "backup", "money"],
          "Find your way": ["maps", "weather", "clock", "calculator"],
          "Tools": ["files", "archives", "disks", "screenshot", "terminal", "machines", "monitor", "store", "settings", "updates", "accounts", "ai", "shortcuts", "characters", "fonts", "sharing", "welcome", "installer", "help"]}

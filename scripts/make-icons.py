@@ -110,6 +110,10 @@ PICS = {
                  f'<path fill="{{c}}" d="M128 96l-38 54h26l-8 42 40-56h-26z"/>',
     "money": f'<rect {W} opacity=".72" x="66" y="54" width="118" height="44" rx="12"/><rect {W} x="42" y="80" width="172" height="122" rx="24"/>'
              f'<rect fill="{{c}}" x="146" y="118" width="68" height="46" rx="16"/><circle {W} cx="170" cy="141" r="9"/>',
+    "animate": f'<circle {W} opacity=".3" cx="72" cy="96" r="18"/><circle {W} opacity=".55" cx="114" cy="72" r="20"/><circle {W} cx="164" cy="88" r="26"/>'
+               f'<path fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12" opacity=".7" d="M60 140q40-60 80-40t60 10"/>'
+               f'<rect {W} x="44" y="150" width="168" height="52" rx="12"/>'
+               + "".join(f'<rect fill="{{c}}" x="{60 + i * 30}" y="160" width="16" height="10" rx="3"/><rect fill="{{c}}" x="{60 + i * 30}" y="182" width="16" height="10" rx="3"/>' for i in range(5)),
     "gamemode": f'<rect {W} x="40" y="62" width="176" height="114" rx="18"/><rect {W} opacity=".7" x="104" y="182" width="48" height="10" rx="5"/>'
                 f'<rect {W} opacity=".7" x="88" y="194" width="80" height="10" rx="5"/>'
                 f'<rect fill="{{c}}" x="72" y="113" width="40" height="12" rx="6"/><rect fill="{{c}}" x="86" y="99" width="12" height="40" rx="6"/>'

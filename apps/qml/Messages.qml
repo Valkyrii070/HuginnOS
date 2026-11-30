@@ -1,8 +1,9 @@
 import QtQuick
 
-// Messages, "the people strip": the people and groups you talk to sit along the top as round faces (a dot when
-// something new came in), and the chosen conversation runs down the middle like a river of bubbles, yours on the
-// right in the app's blue. Writing happens in one floating island at the bottom.
+// Messages, "the people strip": one inbox for every chat service. The people and groups you talk to sit along the top
+// as round faces (a dot when something new came in, and the service's colour when it isn't Matrix), the services
+// above them to show one at a time, and the chosen conversation runs down the middle like a river of bubbles, yours on
+// the right in the app's blue. Writing happens in one floating island at the bottom.
 GlassWindow {
     id: win
     title: "Messages"; width: 1040; height: 760; minimumWidth: 720; minimumHeight: 520; glow: "bottom"
@@ -10,6 +11,9 @@ GlassWindow {
     property var sheet: null
     property string why: ""
     property bool otherServer: false
+    property string connecting: ""                      // Services: the one being connected (its note and bot shown)
+    readonly property bool filters: Backend.networks.length > 1
+    readonly property int stripY: filters ? 100 : 62
     function newChat() { sheet = { kind: "new" } }
     function account() { sheet = { kind: "account" } }
     function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h / 360 }
@@ -23,6 +27,7 @@ GlassWindow {
         Island { visible: Backend.state === "ready"; anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
             IslandField { width: 170; placeholder: "Find a chat"; onTextChanged: Backend.search(text) }
             Seg { icon: "plus"; text: "New Chat"; onClicked: { win.sheet = { kind: "new" }; whoBox.text = ""; whoBox.focusIn() } }
+            Seg { objectName: "servicesBtn"; icon: "link"; text: "Services"; onClicked: { win.connecting = ""; win.sheet = { kind: "services" } } }
             Seg { icon: "gear"; tip: "Account"; onClicked: win.sheet = { kind: "account" } } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 92 } },
 
@@ -30,12 +35,15 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 480; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "new" ? 230 : kind === "files" ? Math.min(win.height - 80, 130 + Math.max(1, files.count) * 38) : kind === "leave" ? 180 : 360
+                height: kind === "new" ? 250 : kind === "files" ? Math.min(win.height - 80, 130 + Math.max(1, files.count) * 38) : kind === "leave" ? 180
+                      : kind === "services" ? Math.min(win.height - 60, svcCol.height + 130) : 360
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
-                    text: ({ "new": "Start a chat", "account": "Your Matrix account", "files": "Send a file", "leave": "Leave “" + (Backend.current.name || "") + "”?" })[card.kind] || "" }
+                    text: ({ "new": "Start a chat", "account": "Your account", "files": "Send a file", "leave": "Leave “" + (Backend.current.name || "") + "”?",
+                             "services": "Chat services" })[card.kind] || "" }
                 Column { visible: card.kind === "new"; x: 24; y: 56; width: parent.width - 48; spacing: 10
-                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: "Their Matrix address. The chat is end-to-end encrypted; they're asked to join." }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: "Their Matrix address. The chat is end-to-end encrypted; they're asked to join. "
+                                                                                                     + "Chats on Telegram, Signal and the others come in by themselves once the service is connected (Services)." }
                     TextBox { id: whoBox; objectName: "whoBox"; width: parent.width; placeholder: "@name:matrix.org"; onAccepted: newOk.clicked() }
                     Label { visible: win.why !== "" && card.kind === "new"; color: Theme.t.danger; font.pixelSize: 12; text: win.why } }
                 Column { visible: card.kind === "account"; x: 24; y: 56; width: parent.width - 48; spacing: 10
@@ -49,6 +57,26 @@ GlassWindow {
                         Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; text: "Keep getting messages after the window closes" } }
                     Row { spacing: 10; Toggle { on: Backend.preview; onToggled: function (v) { Backend.setPref("preview", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; width: 380; wrapMode: Text.WordWrap; font.pixelSize: 12; text: "Show the words of a new message in its notice (otherwise only who it's from)" } } }
+                Column { id: svcCol; objectName: "services"; visible: card.kind === "services"; x: 24; y: 56; width: parent.width - 48; spacing: 6
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                        text: "Messages signs in with Matrix, and other services join it through bridges on your Matrix server (the mautrix bridges). "
+                              + "Connecting one opens a chat with its bridge, which asks for what that service needs." }
+                    Repeater { model: card.kind === "services" ? Backend.services : []
+                        Column { required property var modelData; width: svcCol.width; spacing: 4
+                            Row { width: parent.width; height: 34; spacing: 10
+                                Rectangle { width: 22; height: 22; radius: 11; color: modelData.colour; anchors.verticalCenter: parent.verticalCenter
+                                    Label { anchors.centerIn: parent; text: modelData.name.charAt(0); color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold } }
+                                Label { width: parent.width - 32 - 130; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.weight: Font.DemiBold }
+                                Label { visible: modelData.connected; anchors.verticalCenter: parent.verticalCenter; text: "Connected"; color: Theme.t.accent; font.pixelSize: 12 }
+                                Seg { visible: !modelData.connected; objectName: "connect-" + modelData.id; anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.botChat !== "" ? "Open Its Chat" : win.connecting === modelData.id ? "Cancel" : "Connect…"
+                                    onClicked: { if (modelData.botChat !== "") { win.sheet = null; Backend.open(modelData.botChat) } else win.connecting = win.connecting === modelData.id ? "" : modelData.id } } }
+                            Column { visible: win.connecting === modelData.id; x: 32; width: parent.width - 32; spacing: 6
+                                Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; text: modelData.note }
+                                TextBox { id: botBox; width: parent.width; placeholder: "Its bridge, if not the usual one on your server (like @" + modelData.id + "bot:your.server)" }
+                                Btn { primary: true; text: "Connect " + modelData.name
+                                    onClicked: { win.why = Backend.connectService(modelData.id, botBox.text); if (win.why === "") { win.sheet = null; win.connecting = "" } } }
+                                Label { visible: win.why !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.why } } } } }
                 Repeater { id: files; model: card.kind === "files" ? win.sheet.list : []
                     Pressable { required property var modelData; required property int index; x: 16; y: 56 + index * 38; width: card.width - 32; height: 36; radius: 9
                         onClicked: { Backend.sendFile(modelData.path); win.sheet = null }
@@ -58,7 +86,7 @@ GlassWindow {
                 Label { visible: card.kind === "leave"; x: 24; y: 56; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; text: "You'll stop getting its messages. Someone in it can ask you back." }
                 Btn { visible: card.kind === "account"; anchors { left: parent.left; leftMargin: 22; bottom: parent.bottom; bottomMargin: 20 } danger: true; text: "Sign Out"; onClicked: { win.sheet = null; Backend.signOut() } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
-                    Btn { text: card.kind === "account" || card.kind === "files" ? "Done" : "Cancel"; onClicked: { win.sheet = null; win.why = "" } }
+                    Btn { text: card.kind === "account" || card.kind === "files" || card.kind === "services" ? "Done" : "Cancel"; onClicked: { win.sheet = null; win.why = ""; win.connecting = "" } }
                     Btn { id: newOk; visible: card.kind === "new"; primary: true; text: "Start"; onClicked: { win.why = Backend.startChat(whoBox.text); if (win.why === "") win.sheet = null } }
                     Btn { visible: card.kind === "leave"; danger: true; text: "Leave"; onClicked: { var id = Backend.current.id; win.sheet = null; Backend.leave(id) } } } } }
     ]
@@ -67,9 +95,10 @@ GlassWindow {
     Column { visible: Backend.state === "signin"; anchors.centerIn: parent; spacing: 12; width: 380
         Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 84; height: 84; radius: 42; color: Theme.t.accent
             Glyph { anchors.centerIn: parent; name: "send"; size: 36; ink: Theme.t.onAccent } }
-        Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.Bold; text: "Sign in to Matrix" }
+        Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.Bold; text: "All your chats, in one place" }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
-            text: "Matrix is an open chat network: your friends can be on any Matrix app or server. Your sign-in is kept in your vault, with Passwords." }
+            text: "Messages signs in with a Matrix account, the open chat network. Telegram, Signal, WhatsApp, Discord and more join it through bridges on your Matrix server. "
+                  + "Your sign-in is kept in your vault, with Passwords." }
         TextBox { id: addr; objectName: "addr"; width: parent.width; placeholder: "Your Matrix address, like @name:matrix.org"; onAccepted: pass.focusIn() }
         TextBox { id: pass; objectName: "pass"; width: parent.width; secret: true; placeholder: "Password"; onAccepted: win.signIn() }
         TextBox { id: master; width: parent.width; secret: true; placeholder: "Your vault's master password (new vault: pick one)"; onAccepted: win.signIn() }
@@ -90,8 +119,15 @@ GlassWindow {
         Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: Backend.state === "broken" ? "info" : "history"; size: 36; ink: Theme.t.accent }
         Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: Backend.state === "broken" ? Backend.why : Backend.why || "Catching up…" } }
 
+    // ---------------- the services: all of them, or one
+    Row { objectName: "filters"; visible: Backend.state === "ready" && win.filters; x: 16; y: 62; spacing: 4
+        Seg { text: "All"; on: Backend.only === ""; onClicked: Backend.showOnly("") }
+        Repeater { model: Backend.networks
+            Seg { required property var modelData; objectName: "only-" + modelData.id; on: Backend.only === modelData.id; onClicked: Backend.showOnly(Backend.only === modelData.id ? "" : modelData.id)
+                text: modelData.name + (modelData.unread > 0 ? "  " + modelData.unread : "") } } }
+
     // ---------------- the people strip
-    ListView { id: strip; objectName: "strip"; visible: Backend.state === "ready"; x: 16; y: 62; width: parent.width - 32; height: 98; orientation: ListView.Horizontal; spacing: 6; clip: true
+    ListView { id: strip; objectName: "strip"; visible: Backend.state === "ready"; x: 16; y: win.stripY; width: parent.width - 32; height: 98; orientation: ListView.Horizontal; spacing: 6; clip: true
         boundsBehavior: Flickable.StopAtBounds
         header: Row { spacing: 6
             Repeater { model: Backend.invites
@@ -113,22 +149,32 @@ GlassWindow {
                     border.width: 2; border.color: Theme.t.dark ? "#1A1D24" : "#FFFFFF"
                     Label { id: badge; anchors.centerIn: parent; text: face.modelData.unread; font.pixelSize: 10; font.weight: Font.Bold; color: Theme.t.onAccent } }
                 Rectangle { visible: face.modelData.members > 2; anchors { right: parent.right; bottom: parent.bottom } width: 20; height: 20; radius: 10; color: Theme.t.menu_bg
-                    Glyph { anchors.centerIn: parent; name: "user"; size: 11 } } }
+                    Glyph { anchors.centerIn: parent; name: "user"; size: 11 } }
+                // the service it's on, when it isn't Matrix
+                Rectangle { objectName: "net-" + face.modelData.id; visible: face.modelData.network !== "matrix"; anchors { left: parent.left; bottom: parent.bottom; leftMargin: -2; bottomMargin: -2 }
+                    width: 22; height: 22; radius: 11; color: face.modelData.networkColour; border.width: 2; border.color: Theme.t.dark ? "#1A1D24" : "#FFFFFF"
+                    Label { anchors.centerIn: parent; text: face.modelData.networkName.charAt(0); color: "#FFFFFF"; font.pixelSize: 10; font.weight: Font.Bold } } }
             Label { anchors.horizontalCenter: parent.horizontalCenter; y: 70; width: 80; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; font.pixelSize: 11
                 font.weight: face.modelData.unread ? Font.Bold : Font.Normal; text: face.modelData.name } } }
 
     Column { visible: Backend.state === "ready" && Backend.rooms.length === 0 && Backend.invites.length === 0; anchors.centerIn: parent; spacing: 10; width: 360
         Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 20; font.weight: Font.Bold; text: "No chats yet" }
-        Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; text: "Start one with a friend's Matrix address. You're " + Backend.me + " if they want to start one with you." }
-        Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "New Chat"; onClicked: { win.sheet = { kind: "new" }; whoBox.focusIn() } } }
+        Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
+            text: "Start one with a friend's Matrix address (you're " + Backend.me + "), or connect Telegram, Signal, WhatsApp or Discord and your chats there come in here." }
+        Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
+            Btn { primary: true; text: "New Chat"; onClicked: { win.sheet = { kind: "new" }; whoBox.focusIn() } }
+            Btn { text: "Connect a Service"; onClicked: { win.connecting = ""; win.sheet = { kind: "services" } } } } }
 
     // ---------------- the conversation
-    Item { id: talk; visible: Backend.state === "ready" && !!Backend.current.id; x: 16; y: 168; width: parent.width - 32; height: parent.height - 168 - 84
+    Item { id: talk; visible: Backend.state === "ready" && !!Backend.current.id; x: 16; y: win.stripY + 106; width: parent.width - 32; height: parent.height - y - 84
         Item { id: head; width: parent.width; height: 34
             Label { anchors.horizontalCenter: parent.horizontalCenter; y: 0; text: Backend.current.name || ""; font.pixelSize: 16; font.weight: Font.Bold }
             Row { anchors.horizontalCenter: parent.horizontalCenter; y: 20; spacing: 6
                 Glyph { visible: !!Backend.current.encrypted; name: "lock"; size: 11; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
-                Label { font.pixelSize: 11; secondary: true; text: (Backend.current.encrypted ? "End-to-end encrypted" : "Not encrypted") + (Backend.current.members > 2 ? " · " + Backend.current.members + " people" : "") } }
+                Rectangle { visible: !!Backend.current.network && Backend.current.network !== "matrix"; width: 8; height: 8; radius: 4; color: Backend.current.networkColour || "transparent"; anchors.verticalCenter: parent.verticalCenter }
+                Label { font.pixelSize: 11; secondary: true
+                    text: (Backend.current.network && Backend.current.network !== "matrix" ? "On " + Backend.current.networkName + " · " : "")
+                          + (Backend.current.encrypted ? "End-to-end encrypted" : "Not encrypted") + (Backend.current.members > 2 ? " · " + Backend.current.members + " people" : "") } }
             Seg { anchors { right: parent.right; verticalCenter: undefined } y: 2; text: "Leave"; onClicked: win.sheet = { kind: "leave" } } }
         ListView { id: river; objectName: "river"; anchors { fill: parent; topMargin: 44 } clip: true; spacing: 3; model: Backend.thread; boundsBehavior: Flickable.StopAtBounds
             onCountChanged: Qt.callLater(positionViewAtEnd)

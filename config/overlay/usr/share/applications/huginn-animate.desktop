@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Animate
+Comment=2D animation: draw, tween between keyframes, and make videos and GIFs
+Exec=python3 /usr/share/huginn-apps/huginn_app.py animate %f
+Icon=huginn-animate
+Categories=Graphics;2DGraphics;VectorGraphics;
+MimeType=application/x-huginn-animation;
+Keywords=animation;flash;adobe animate;cartoon;tween;keyframe;gif;motion;
+StartupWMClass=huginn-animate
