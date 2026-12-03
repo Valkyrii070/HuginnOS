@@ -1477,6 +1477,49 @@ three things an editor is expected to have.
   `def` snippet tabbed through, the outline and sticky lines, a conflict settled and marked resolved, the Markdown
   preview.
 
+**Easel, round thirteen: big pictures** (`apps/huginn_easel.py`, `apps/huginn_easel_ui.py`, `apps/huginn_easel_more.py`;
+`scripts/tests/easel_round13_test.py`, 37 checks, every one against the long way to the last bit;
+`scripts/tests/easel_big_check.py` for timings at 48 or 100 megapixels). The cost of anything you do now goes with
+the screen, not with the picture. On a 48-megapixel, five-layer picture with an adjustment layer and a shadow, on a
+two-core test machine (before → after): at 100%, the canvas drawn 2254 → 212 ms, a screenful's pan 4065 → ~250 ms, a
+stroke's start and end 2514/2811 → 5/158 ms (2 ms a frame), an adjustment's slider 2254 → ~130 ms a step, Undo
+2301 → 256 ms; fitted to the window, a change to one layer redrawn 3278 → 327 ms; Open 10.6 → 3.1 s; history 8 steps
+in 3 GB → 35 in 2.2 GB. 100 megapixels with five layers works the same way in 3.8 GB.
+- *The canvas puts together only the window it shows* (`Document.composite_view`, `Easel.render_view`): what's on
+  screen and 30% more each side (so a short pan draws from what's there), at the size it shows (1/2, 1/4, 1/8 from the
+  layers' small copies, cut to the window). Blends, masks, clipping, groups, adjustment layers and styles all go
+  through it. The canvas (`EaselView`) tells Easel what it shows and asks again only when a pan or zoom leaves the
+  window or crosses a sharpness step. `render()` still gives the whole picture (the older tests and the fuzzers).
+  The last picture shown is kept until anything that shows changes (each layer's version, visibility, opacity,
+  blend, mask, clipping, adjustment settings or styles).
+- *Strokes draw into that window*: under and over the painted layer are put together for the window only (at its
+  size), each frame redoes the patch the new dabs touched, the stroke starts from the picture already showing, and
+  when it ends its frame is kept as the finished picture (checked equal). Merging a stroke works only on the box it
+  touched. Move and Free Transform preview a window at a time too.
+- *Small copies follow a stroke*: the shrink is now a block average (OpenCV's area resize on whole k×k blocks, the
+  edges repeated), so a patch shrunk alone is exactly that patch of the whole; after a stroke the layer's 1/2, 1/4,
+  1/8 copies are brought up to date where it was painted instead of being made again. Mask copies are kept by the
+  mask's own picture, so painting a layer leaves them good.
+- *Styles on a window, or on the small copy*: at full size a styled layer is styled on its window and as far round it
+  as its styles reach (shadow distance and blur, glow, outline), then cut: exact, and a screen's worth instead of 48
+  megapixels. Up to three windows are kept per layer, and a patch inside one is cut from it. Shown smaller than life,
+  styles are drawn on the layer's small copy with their sizes at that scale (looks the same; within a pixel's shift
+  at edges). Saving and exporting still style the whole layer.
+- *History in tiles*: every step but the last keeps only the 256-pixel tiles that differ from the step after it
+  (`Delta`; a picture just the same is kept as nothing), worked out in a background thread so nothing waits for it;
+  Undo and Redo make the next step whole again as they go. History goes back up to 100 steps within a budget of a
+  quarter of memory (1–4 GB), counted for real.
+- *Opening and saving*: layers are unpacked side by side on every core (OpenCV's PNG reader, which lets other threads
+  run; the same pixels as Qt's), the check that a file opened soundly puts together a window and the 1/8 copy instead
+  of all of it, and the file's preview is made from the small copies. *Blur and Sharpen* go in bands on every core,
+  each band with the rows the filter reaches round it (the same picture to the last bit).
+- Also: ending a move no longer copies the whole layer one more time than it needs to.
+- The canvas fuzz (`easel_view_fuzz.py`) now checks that the canvas's picture covers what shows and is exactly that
+  window of the picture; 1500 steps, 270 checks, nothing wrong. Every older Easel test still passes.
+- Not done: a graphics-card canvas. Measured, drawing the screen-size picture takes 2 to 5 ms a frame on the processor,
+  so it isn't where the time went; and that path can't be tried on the build machine. Layers aren't paged to disk
+  (see "Where Easel still falls short").
+
 **Easel, round twelve: actions and batches, photos merged** (`apps/huginn_easel_ui.py`, `apps/huginn_easel_more.py`,
 `apps/qml/Easel.qml`; `scripts/tests/easel_round12_test.py`, 30 checks, and `easel_round12_ui.py`, 11 in the window):
 - **Actions** (Automate › Start Recording … Stop Recording…): what's done to the whole picture or the layer in front is
@@ -1582,14 +1625,17 @@ three of the gaps listed under round eight, narrowed.
   longer blend list. **What this does not make Easel**: see "Where Easel still falls short" below.
 
 **Where Easel still falls short of Photoshop and Affinity Photo** (so nobody is surprised; kept up to date, last after
-round twelve):
+round thirteen):
 - *Colour depth and management*: 8 bits a channel, sRGB only. No 16- or 32-bit pictures, no ICC profiles, no CMYK, no
   soft proofing. This is the largest gap for print and for heavy tonal work, and it reaches into every pixel routine.
   (Round eleven takes the worst of the visible symptom away, steps in smooth tones, for gradients and for
   adjustment layers one over another; the pictures themselves are still 8-bit.)
-- *How pictures are held*: whole layers in memory, drawn on the processor. The big editors hold tiles, keep a pyramid
-  of sizes on disk and draw with the graphics card. Easel is comfortable at 12 megapixels and usable well past it; a
-  100-megapixel, 50-layer file is beyond it.
+- *How pictures are held*: each layer is still one whole picture in memory (round thirteen made everything else go
+  with the screen: the canvas, strokes, styles, history in tiles). So what fits is what the computer's memory holds:
+  100 megapixels with a handful of layers is smooth on a 7 GB, two-core machine; 100 megapixels with 50 layers
+  (20 GB of pixels) needs that much memory, where the big editors page layers out to a scratch disk. The canvas is
+  drawn by the processor, at screen size (2 to 5 ms a frame); filters and saving work on whole layers and take
+  seconds on a big picture (in bands on every core, so faster on more of them), with the window waiting.
 - *Selections*: no Select Subject or object selection (those need a trained model). Refine Edge and Colour Range
   have one control each, not Photoshop's whole workspaces.
 - *Brushes*: no textures, dual brushes, tilt, wet mixing or brush files from other programs (.abr).

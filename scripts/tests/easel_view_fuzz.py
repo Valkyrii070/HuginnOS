@@ -12,7 +12,7 @@ SRC = sys.argv[1] if len(sys.argv) > 1 else "/src"
 STEPS = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 sys.path.insert(0, SRC + "/apps"); sys.path.insert(0, SRC + "/shell")
-from PySide6.QtCore import QEvent, QEventLoop, QPoint, QPointF, QTimer, Qt
+from PySide6.QtCore import QRectF, QEvent, QEventLoop, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QGuiApplication, QHoverEvent, QImage, QKeyEvent, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtQuick import QQuickWindow
 app = QGuiApplication(sys.argv[:1])
@@ -110,9 +110,12 @@ for n in range(STEPS):
         paints += 1
         if e.doc and not view._img.isNull() and e._drag is None and e._xform is None and n % 5 == 0:
             compared += 1
-            if view._img.size() != e.doc.composite(e._live).size():
-                problem("the canvas holds a picture of the wrong size", f"{view._img.width()}x{view._img.height()} for {e.doc.w}x{e.doc.h}")
-            elif ez.image_to_array(view._img).tobytes() != ez.image_to_array(e.render()).tobytes():
+            # the canvas holds only the window it shows (and a margin), at the size it shows it (round thirteen)
+            rect, k = view._frame
+            vis = view._visible().intersected(QRectF(0, 0, e.doc.w, e.doc.h))
+            if not vis.isEmpty() and not QRectF(rect).adjusted(-0.5, -0.5, 0.5, 0.5).contains(vis):
+                problem("the canvas's picture doesn't cover what shows", f"{rect} for {vis}")
+            elif not vis.isEmpty() and ez.image_to_array(view._img).tobytes() != ez.image_to_array(e.doc.composite_view(rect, k, e._live)).tobytes():
                 problem("the canvas shows a picture that isn't the one Easel holds", op.__name__)
         z = view._zoom
         if not (isinstance(z, float) and 0.01 <= z <= 64.0) or not all(isinstance(v, (int, float)) and v == v and abs(v) < 1e12 for v in (view._ox, view._oy)):

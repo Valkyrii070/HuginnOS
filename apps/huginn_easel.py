@@ -106,6 +106,35 @@ def new_image(w: int, h: int, fill=None) -> QImage:
     return img
 
 
+def shrink(img: QImage, k: int) -> QImage:
+    """A picture at 1/k of its size: each new pixel the average of the k×k it covers (premultiplied, so see-through
+    edges stay right), the last row and column repeated to fill the last blocks. Only those k×k pixels decide each
+    new one, so a patch shrunk on its own is exactly that patch of the whole shrunk: a changed corner of a big layer
+    updates its small copies without shrinking the rest again."""
+    k = max(1, int(k))
+    w, h = img.width(), img.height()
+    sw, sh = -(-w // k), -(-h // k)
+    if k == 1:
+        return img if img.format() == FMT else img.convertToFormat(FMT)
+    if cv2 is None:
+        out = img.scaled(sw, sh, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        return out if out.format() == FMT else out.convertToFormat(FMT)
+    src = img if img.format() == FMT else img.convertToFormat(FMT)
+    a = np.frombuffer(src.constBits(), np.uint8, src.sizeInBytes()).reshape(h, src.bytesPerLine())[:, :w * 4].reshape(h, w, 4)
+    if sw * k != w or sh * k != h:
+        a = cv2.copyMakeBorder(a, 0, sh * k - h, 0, sw * k - w, cv2.BORDER_REPLICATE)
+    small = np.ascontiguousarray(cv2.resize(a, (sw, sh), interpolation=cv2.INTER_AREA))
+    return QImage(small.data, sw, sh, sw * 4, FMT).copy()
+
+
+def aligned(r: QRect, k: int, w: int, h: int) -> QRect:
+    """A rectangle of the picture grown out to whole k×k blocks (and kept inside the picture)."""
+    k = max(1, int(k))
+    x0, y0 = max(0, r.x()) // k * k, max(0, r.y()) // k * k
+    x1, y1 = min(w, -(-(r.x() + r.width()) // k) * k), min(h, -(-(r.y() + r.height()) // k) * k)
+    return QRect(x0, y0, max(0, x1 - x0), max(0, y1 - y0))
+
+
 def colour(text: str, fallback: str = "#000000") -> QColor:
     c = QColor(text or fallback)
     return c if c.isValid() else QColor(fallback)
@@ -154,6 +183,138 @@ def image_from_bytes(raw: bytes) -> QImage:
     img = QImage()
     img.loadFromData(raw)
     return img.convertToFormat(FMT) if not img.isNull() else img
+
+
+def layer_from_png(raw: bytes) -> QImage:
+    """A layer's PNG from inside an Easel file, unpacked by OpenCV where it can be (it lets other threads run while it
+    works, so the layers of a big picture unpack side by side on every core; Qt's reader holds them up). The same
+    picture either way: the straight colours Qt would read, then made premultiplied as Qt does."""
+    if cv2 is not None and raw[:8] == b"\x89PNG\r\n\x1a\n":
+        try:
+            a = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
+        except cv2.error:
+            a = None
+        if a is not None and a.dtype == np.uint8 and a.ndim == 3 and a.shape[2] == 4:
+            a = np.ascontiguousarray(a)                          # (blue, green, red, alpha in memory: Qt's ARGB32)
+            h, w = a.shape[:2]
+            return QImage(a.data, w, h, w * 4, QImage.Format.Format_ARGB32).convertToFormat(FMT)
+    return image_from_bytes(raw)
+
+
+# ------------------------------------------------------------------------------------------- history in tiles
+TILE = 256
+SAME = "same"                  # in a step of history: this picture is just as it is in the step after
+
+
+class Delta:
+    """A picture in a step of history, kept as only the 256-pixel tiles where it differs from the picture in the step
+    after it. A brush stroke on a 48-megapixel layer keeps a few megabytes instead of 192, so history can go back a
+    long way on a big picture."""
+    __slots__ = ("w", "h", "fmt", "tiles", "nbytes")
+
+    def __init__(self, w: int, h: int, fmt, tiles: dict):
+        self.w, self.h, self.fmt, self.tiles = w, h, fmt, tiles
+        self.nbytes = sum(t.nbytes for t in tiles.values())
+
+
+def _pixels(img: QImage) -> np.ndarray:
+    return np.frombuffer(img.constBits(), np.uint8, img.sizeInBytes()).reshape(img.height(), img.bytesPerLine())
+
+
+def tile_delta(old: QImage, new: QImage):
+    """`old` as a Delta from `new` (None when they can't be compared: different sizes or kinds)."""
+    if old.isNull() or new.isNull() or old.size() != new.size() or old.format() != new.format() or old.bytesPerLine() != new.bytesPerLine():
+        return None
+    w, h = old.width(), old.height()
+    bpp = old.depth() // 8 or 1
+    a, b = _pixels(old), _pixels(new)
+    tw = TILE * bpp
+    n = -(-w // TILE)
+    tiles = {}
+    for y0 in range(0, h, TILE):
+        ra, rb = a[y0:y0 + TILE, :w * bpp], b[y0:y0 + TILE, :w * bpp]
+        diff = ra != rb
+        pad = n * tw - diff.shape[1]
+        if pad:
+            diff = np.pad(diff, ((0, 0), (0, pad)))
+        changed = diff.reshape(diff.shape[0], n, tw).any(axis=(0, 2))
+        for t in np.flatnonzero(changed):
+            x0 = int(t) * TILE
+            tiles[(x0, y0)] = ra[:, x0 * bpp:min(w, x0 + TILE) * bpp].copy()
+    return Delta(w, h, old.format(), tiles)
+
+
+def tile_rebuild(delta: Delta, newer: QImage) -> QImage:
+    """The picture a Delta was made from, given the one after it."""
+    out = newer.copy()
+    bpp = out.depth() // 8 or 1
+    arr = np.frombuffer(out.bits(), np.uint8, out.sizeInBytes()).reshape(out.height(), out.bytesPerLine())
+    for (x0, y0), t in delta.tiles.items():
+        arr[y0:y0 + t.shape[0], x0 * bpp:x0 * bpp + t.shape[1]] = t
+    return out
+
+
+def _snap_pictures(snap: dict):
+    """(holder, key) of every picture in a step of history."""
+    for l in snap.get("layers", []):
+        for key in ("image", "mask", "source"):
+            if l.get(key) is not None:
+                yield l, key
+    if snap.get("selection") is not None:
+        yield snap, "selection"
+
+
+def _partner(newer: dict, holder: dict, key: str):
+    if holder.get("layers") is not None and key == "selection":
+        return newer.get("selection")
+    for l in newer.get("layers", []):
+        if l.get("id") == holder.get("id"):
+            return l.get(key)
+    return None
+
+
+def compact_snapshot(old: dict, newer: dict) -> None:
+    """A step of history (`old`) kept from now on as only what differs from the step after it (`newer`, whole).
+    In place. Pictures newer doesn't have, or can't be compared with, stay whole."""
+    for holder, key in list(_snap_pictures(old)):
+        pic, nxt = holder[key], _partner(newer, holder, key)
+        if not isinstance(pic, QImage) or not isinstance(nxt, QImage):
+            continue
+        if pic.cacheKey() == nxt.cacheKey():
+            holder[key] = SAME
+            continue
+        d = tile_delta(pic, nxt)
+        if d is not None and d.nbytes < pic.sizeInBytes():
+            holder[key] = d
+
+
+def expand_snapshot(old: dict, newer: dict) -> None:
+    """The other way: a step kept as differences made whole again, from the step after it (`newer`, whole)."""
+    for holder, key in list(_snap_pictures(old)):
+        pic = holder[key]
+        if isinstance(pic, QImage):
+            continue
+        nxt = _partner(newer, holder, key)
+        if not isinstance(nxt, QImage):                          # (can't happen: what was compared is still there)
+            holder[key] = new_image(getattr(pic, "w", 1), getattr(pic, "h", 1))
+        elif pic == SAME:
+            holder[key] = QImage(nxt)
+        else:
+            holder[key] = tile_rebuild(pic, nxt)
+
+
+def snapshot_bytes(snap: dict, now: dict = None) -> int:
+    """About how much memory a step of history holds of its own (pictures shared with `now` aren't counted)."""
+    total = 0
+    for holder, key in _snap_pictures(snap):
+        pic = holder[key]
+        if isinstance(pic, Delta):
+            total += pic.nbytes
+        elif isinstance(pic, QImage):
+            other = _partner(now, holder, key) if now is not None else None
+            if not (isinstance(other, QImage) and other.cacheKey() == pic.cacheKey()):
+                total += pic.sizeInBytes()
+    return total
 
 
 # ------------------------------------------------------------------------------------------- vector shapes
@@ -828,7 +989,23 @@ FILTERS = {"blur": "Blur", "sharpen": "Sharpen", "noise": "Add Noise", "pixelate
 
 
 def filter_array(rgba: np.ndarray, name: str, amount: float) -> np.ndarray:
-    """A filter on the whole of an RGBA picture (Pillow does the convolutions). amount is 0..1."""
+    """A filter on the whole of an RGBA picture (Pillow does the convolutions). amount is 0..1. Blur and Sharpen on a
+    big picture go in bands of rows side by side on every core, each with as many rows either side as the filter
+    reaches, so the answer is the same to the last bit (Pillow lets other threads run while it filters)."""
+    reach = {"blur": lambda a: int(3 * (0.5 + a * 30)) + 8, "sharpen": lambda a: int(3 * (2 + a * 3)) + 8}.get(name)
+    h, w = rgba.shape[:2]
+    if reach is not None and h * w >= 4_000_000 and (os.cpu_count() or 1) > 1:
+        m = reach(float(amount))
+        step = max(256, -(-h // (os.cpu_count() or 2)))
+        if step < h:
+            def band(y0: int) -> np.ndarray:
+                a, b = max(0, y0 - m), min(h, y0 + step + m)
+                return _filter_whole(np.ascontiguousarray(rgba[a:b]), name, amount)[y0 - a:y0 - a + min(step, h - y0)]
+            return np.concatenate(list(pool().map(band, range(0, h, step))))
+    return _filter_whole(rgba, name, amount)
+
+
+def _filter_whole(rgba: np.ndarray, name: str, amount: float) -> np.ndarray:
     from PIL import Image, ImageFilter, ImageOps
     img = Image.fromarray(rgba, "RGBA")
     if name == "blur":
@@ -1177,7 +1354,13 @@ class Document:
         self.selection = None
         self._vector_cache, self._mask_cache, self._fx_cache = {}, {}, {}
         try:
-            flat = self.flattened()
+            if self.w * self.h > 4_000_000:                     # a big picture: a window of it and its 1/8 copy, which draw
+                flat = self.composite_view(QRect(self.w // 2 - 128, self.h // 2 - 128, 256, 256))   # every layer the same
+                small = self.composite_small(8)                 # way, instead of all of it (seconds, for 48 megapixels)
+                if small.isNull():
+                    raise ValueError
+            else:
+                flat = self.flattened()
             if flat.isNull():
                 raise ValueError
         except Exception:                                      # noqa: BLE001
@@ -1292,7 +1475,10 @@ class Document:
             return img
         mask = layer["mask"]
         if self._mip and img.size() != mask.size():
-            mask = self._shrunk(mask, ("mask", layer["id"]), (layer.get("v", 0), self._mip, self.w, self.h))
+            # (kept by the mask's own picture, not the layer's version: painting on the layer leaves its mask's copies good)
+            mask = self._shrunk(mask, ("mask", layer["id"]), (mask.cacheKey(), self._mip, self.w, self.h))
+            if self._win is not None and mask.size() != img.size():
+                mask = mask.copy(self._win_small())
         elif self._win is not None and img.size() != mask.size():
             mask = mask.copy(self._win)
         out = img.copy()
@@ -1305,16 +1491,85 @@ class Document:
     def small_size(self, k: int) -> tuple:
         return max(1, -(-self.w // k)), max(1, -(-self.h // k))
 
+    def _styled_window(self, it, win: QRect) -> QImage:
+        """One window of a styled layer (or group) as it shows: the window and as much round it as the styles reach,
+        styled, then cut back to the window. The same as the window cut from the whole styled layer, at a cost that
+        goes with the window (at 100% on a big picture, the screen's worth instead of 48 megapixels). Kept for the
+        last window asked for, until the layer changes."""
+        import huginn_easel_more as more
+        head = it[1] if isinstance(it, tuple) else it
+        m = more.fx_reach(head)
+        region = win.adjusted(-m, -m, m, m).intersected(QRect(0, 0, self.w, self.h))
+        key = (head.get("v", 0), more.dumps(head.get("fx")), head.get("maskOn", True), head["mask"].cacheKey() if head.get("mask") is not None else 0,
+               self._inside_key(head))
+        kept = [e for e in self._fx_cache.get(("win", head["id"]), []) if e[0] == key]
+        for _key, at, img in kept:                                 # a window already styled that holds this one (a brush's patch
+            if at.contains(region):                                # inside the canvas's window)
+                return img.copy(win.translated(-at.x(), -at.y()))
+        self._win = QRect(region)
+        try:
+            if isinstance(it, tuple):
+                img = self._masked(head, self._stack(it[2]))
+            else:
+                img = self._masked(head, head["image"].copy(region))
+        finally:
+            self._win = win
+        img = more.render_fx(img, head)
+        self._fx_cache[("win", head["id"])] = ([(key, QRect(region), img)] + kept)[:3]
+        return img.copy(win.translated(-region.x(), -region.y()))
+
+    def _small_styled(self, layer: dict, extra=None) -> QImage:
+        """A layer at 1/k (k = self._mip) as it shows: its picture shrunk, then its styles drawn on that with their
+        sizes at 1/k (a shadow on a 48-megapixel layer is worked out on the small copy in a few hundredths of a
+        second, not on the whole in seconds; it looks the same at the size it's shown)."""
+        import huginn_easel_more as more
+        k = self._mip
+        self._mip = 0
+        try:
+            img = self.layer_image(layer, extra)
+        finally:
+            self._mip = k
+        small = shrink(img, k) if img is not None else new_image(*self.small_size(k))
+        return more.render_fx(small, more.fx_at(layer, k)) if more.has_fx(layer) else small
+
+    def _win_small(self) -> QRect:
+        """The window being put together (whole k×k blocks), in the pixels of the 1/k copies."""
+        k, r = self._mip, self._win
+        return QRect(r.x() // k, r.y() // k, -(-(r.x() + r.width()) // k) - r.x() // k, -(-(r.y() + r.height()) // k) - r.y() // k)
+
+    def mips_follow(self, layer: dict, old_v: int, r: QRect) -> None:
+        """A pixel layer changed only inside r (a brush stroke, a retouch): its kept smaller copies are brought up to
+        date there, a patch at a time, instead of the whole layer being shrunk again when it's next shown small. (For
+        a 48-megapixel layer that was most of a second after every stroke.) Exactly what shrinking it afresh gives."""
+        import huginn_easel_more as more
+        if layer.get("kind") != "pixel" or more.has_fx(layer) or r is None or r.isEmpty():
+            return
+        for (name, k), got in list(self._mip_cache.items()):
+            if name != layer["id"] or got[0][0] != old_v:
+                continue
+            rr = aligned(r, k, self.w, self.h)
+            if rr.isEmpty():
+                continue
+            piece = layer["image"].copy(rr)
+            if layer.get("mask") is not None and layer.get("maskOn", True):
+                p = QPainter(piece)
+                p.setCompositionMode(CM.CompositionMode_DestinationIn)
+                p.drawImage(0, 0, layer["mask"].copy(rr))
+                p.end()
+            small = QImage(got[1])
+            p = QPainter(small)
+            p.setCompositionMode(CM.CompositionMode_Source)
+            p.drawImage(rr.x() // k, rr.y() // k, shrink(piece, k))
+            p.end()
+            self._mip_cache[(name, k)] = ((layer.get("v", 0),) + tuple(got[0][1:]), small)
+
     def _shrunk(self, img: QImage, name=None, key=None) -> QImage:
         """A picture at 1/k of its size (k = self._mip), kept under `name` for as long as `key` stays the same."""
         if name is not None:
             got = self._mip_cache.get((name, self._mip))
             if got is not None and got[0] == key:
                 return got[1]
-        w, h = self.small_size(self._mip)
-        out = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        if out.format() != FMT:
-            out = out.convertToFormat(FMT)
+        out = shrink(img, self._mip)
         if name is not None:
             if len(self._mip_cache) > 6 * len(self.layers) + 24:   # (layers long gone: let their copies go)
                 self._mip_cache.clear()
@@ -1362,6 +1617,26 @@ class Document:
         finally:
             self._mip = 0
 
+    def stack_view(self, items: list, r: QRect, k: int = 1, live=None) -> QImage:
+        """A stack of layers put together for one window of the picture (whole k×k blocks) at 1/k of its size."""
+        k = max(1, int(k))
+        r = aligned(r, k, self.w, self.h)
+        if r.isEmpty():
+            return new_image(1, 1)
+        self._mip, self._win = (k if k > 1 else 0), QRect(r)
+        try:
+            return self._stack(items, live)
+        finally:
+            self._mip, self._win = 0, None
+
+    def composite_view(self, r: QRect, k: int = 1, live=None) -> QImage:
+        """What the canvas shows: one window of the picture (r, grown to whole k×k blocks) at 1/k of its size. Only
+        what's on screen is put together, so a change costs what the screen holds, not what the picture holds: at
+        100% on a 48-megapixel picture, a few hundredths of a second instead of seconds. At 1/k it's made from the
+        layers' kept 1/k copies (as composite_small), cut to the window."""
+        import huginn_easel_more as more
+        return self.stack_view(more.tree(self.layers), r, k, live)
+
     def composite_patch(self, r: QRect, live=None) -> QImage:
         """One rectangle of the finished picture, put together from that rectangle of every layer: blends, adjustment
         layers, masks, groups and clipping all as in the whole picture, at a cost that goes with the patch's size and
@@ -1387,50 +1662,76 @@ class Document:
         """One thing in a stack (a layer, or a group as a tuple) as a picture, before its own opacity and blend:
         (image, header). None for what isn't a picture of its own (an adjustment layer)."""
         import huginn_easel_more as more
+        if self._mip and self._win is not None:                    # a window of the smaller copy is wanted
+            if isinstance(it, tuple) and not more.has_fx(it[1]):   # a group: its insides, windowed the same way
+                return self._masked(it[1], self._stack(it[2], live)), it[1]
+            if live and not isinstance(it, tuple) and live[0] == it["id"] and len(live) > 4 and live[4] is not None:
+                return live[4](QRect(self._win), self._mip), it    # (the live layer's window, made small by its maker)
+            win = self._win                                        # a layer (or a styled group): its kept 1/k copy, cut
+            self._win = None
+            try:
+                got = self._item_image(it, live)
+            finally:
+                self._win = win
+            if got is None:
+                return None
+            return got[0].copy(self._win_small()), got[1]
         if self._mip:                                              # a smaller copy is wanted
             k = self._mip
             if isinstance(it, tuple):
                 header, inside = it[1], it[2]
-                if more.has_fx(header):                            # (styles are worked out at full size, then shrunk and kept)
-                    self._mip = 0
-                    try:
-                        full, _ = self._item_image(it, live)
-                    finally:
-                        self._mip = k
+                if more.has_fx(header):                            # (styles drawn on the group's 1/k picture, at 1/k)
                     busy = live is not None and any(l["id"] == live[0] for l in more.flatten_tree(inside))
                     key = (header.get("v", 0), k, self.w, self.h, more.dumps(header.get("fx")), self._inside_key(header))
-                    return (self._shrunk(full) if busy else self._shrunk(full, ("group", header["id"]), key)), header
+                    got = None if busy else self._mip_cache.get((("group", header["id"]), k))
+                    if got is not None and got[0] == key:
+                        return got[1], header
+                    out = more.render_fx(self._masked(header, self._stack(inside, live)), more.fx_at(header, k))
+                    if not busy:
+                        self._mip_cache[(("group", header["id"]), k)] = (key, out)
+                    return out, header
                 return self._masked(header, self._stack(inside, live)), header
             if it["kind"] == "adjust":
                 return None
             if live and live[0] == it["id"]:
                 if len(live) > 3 and live[3] is not None:          # (the caller can make the small picture itself)
                     return live[3](k), it
-                return self._shrunk(self.styled_image(it, live[1])), it
-            key = (it.get("v", 0), k, self.w, self.h, more.dumps(it.get("fx")), it.get("maskOn", True))
+                return self._small_styled(it, live[1]), it
+            key = (it.get("v", 0), k, self.w, self.h, more.dumps(it.get("fx")), it.get("maskOn", True),
+                   it["mask"].cacheKey() if it.get("mask") is not None else 0)
             got = self._mip_cache.get((it["id"], k))
             if got is not None and got[0] == key:
-                if CHECK_MIPS and image_to_array(self._shrunk(self.styled_image(it))).tobytes() != image_to_array(got[1]).tobytes():
+                if CHECK_MIPS and image_to_array(self._small_styled(it)).tobytes() != image_to_array(got[1]).tobytes():
                     raise AssertionError(f"a kept smaller copy of layer {it['name']!r} is out of date (version {it.get('v')})")
                 return got[1], it
-            return self._shrunk(self.styled_image(it), it["id"], key), it
+            out = self._small_styled(it)
+            if len(self._mip_cache) > 6 * len(self.layers) + 24:   # (layers long gone: let their copies go)
+                self._mip_cache.clear()
+            self._mip_cache[(it["id"], k)] = (key, out)
+            return out, it
         win = self._win
         if win is not None:                                        # only a patch is wanted
-            if isinstance(it, tuple) and more.has_fx(it[1]):       # (styles reach past a patch: from the group's kept picture)
-                self._win = None
-                try:
-                    full, header = self._item_image(it, None)
-                finally:
-                    self._win = win
-                return full.copy(win), header
+            if isinstance(it, tuple) and more.has_fx(it[1]):       # (styles reach past a patch: the group a bit wider, styled, cut)
+                if live is not None and any(l["id"] == live[0] for l in more.flatten_tree(it[2])):
+                    self._win = None
+                    try:
+                        full, header = self._item_image(it, None)
+                    finally:
+                        self._win = win
+                    return full.copy(win), header
+                return self._styled_window(it, win), it[1]
             if not isinstance(it, tuple):
                 if it["kind"] == "adjust":
                     return None
                 if live and live[0] == it["id"] and len(live) > 2 and live[2] is not None:
                     return self._masked(it, live[2](win)), it
+                if live and live[0] == it["id"] and live[1] is not None:   # (no maker for a patch: the whole, cut)
+                    return self.styled_image(it, live[1]).copy(win), it
                 if it["kind"] == "pixel" and not more.has_fx(it):
                     return self._masked(it, it["image"].copy(win)), it
-                return self.styled_image(it).copy(win), it         # shapes, smart objects, styled layers: kept pictures
+                if it["kind"] == "pixel" and not (live and live[0] == it["id"]):
+                    return self._styled_window(it, win), it        # a styled layer: the window, a bit wider, styled, cut
+                return self.styled_image(it).copy(win), it         # shapes, smart objects: kept pictures
         if isinstance(it, tuple):
             header, inside = it[1], it[2]
             img = self._masked(header, self._stack(inside, live))
@@ -1559,7 +1860,11 @@ class Document:
         """A list of layers and groups put together, bottom up. A layer marked "clip" shows only where the layer (or
         group) under it has something: the two (and any more clipped layers above) are put together first, keeping
         the lower one's shape, and then go onto the picture with the lower one's opacity and blend."""
-        out = new_image(*self.small_size(self._mip)) if self._mip else new_image(self.w, self.h) if self._win is None else new_image(self._win.width(), self._win.height())
+        if self._mip and self._win is not None:
+            ws = self._win_small()
+            out = new_image(ws.width(), ws.height())
+        else:
+            out = new_image(*self.small_size(self._mip)) if self._mip else new_image(self.w, self.h) if self._win is None else new_image(self._win.width(), self._win.height())
         k = 0
         while k < len(items):
             base = items[k]
@@ -1713,7 +2018,10 @@ class Document:
                     todo.append((f"masks/{l['id']}.png", l["mask"]))
             for (name, _), data in zip(todo, pool().map(lambda t: png_bytes(t[1], True), todo)):     # each layer packed on its own core
                 z.writestr(name, data, compress_type=zipfile.ZIP_STORED)
-            thumb = self.flattened().scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            k = 1                                                   # (the preview from the layers' small copies: a big picture
+            while max(self.w, self.h) // (k * 2) >= 1024 and k < 16:   # isn't put together whole just for 512 pixels of it)
+                k *= 2
+            thumb = (self.composite_small(k) if k > 1 else self.flattened()).scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             z.writestr("Thumbnails/thumbnail.png", png_bytes(thumb), compress_type=zipfile.ZIP_STORED)
         os.replace(part, path)
         self.path = path
@@ -1733,6 +2041,16 @@ class Document:
             doc = cls(w, h, None)
             doc.layers, doc.dpi = [], m.get("dpi", 72)
             names = set(z.namelist())
+            # every layer's picture unpacked side by side, each on its own core (read from the file one at a time first)
+            wanted = []
+            for e in m["layers"]:
+                for part, ok in ((f"smart/{e['id']}.png", e["kind"] == "smart"), (f"layers/{e['id']}.png", e["kind"] == "pixel"),
+                                 (f"masks/{e['id']}.png", bool(e.get("hasMask")))):
+                    if ok and part in names:
+                        wanted.append(part)
+            raws = [z.read(part) for part in wanted]
+            unpacked = dict(zip(wanted, pool().map(layer_from_png, raws)))
+            del raws
             for e in m["layers"]:
                 layer = new_layer(e["kind"], e.get("name", "Layer"), doc.w, doc.h)
                 layer.update({k: e[k] for k in ("id", "visible", "locked", "opacity", "blend", "maskOn", "group", "open", "fx", "place", "sfilters") if k in e})
@@ -1740,17 +2058,17 @@ class Document:
                     if e.get(k) is True:
                         layer[k] = True
                 if e["kind"] == "smart":
-                    layer["source"] = image_from_bytes(z.read(f"smart/{e['id']}.png")) if f"smart/{e['id']}.png" in names else new_image(1, 1)
+                    layer["source"] = unpacked.get(f"smart/{e['id']}.png") or new_image(1, 1)
                     layer.setdefault("place", {"cx": 0.5, "cy": 0.5, "sx": 1, "sy": 1, "rot": 0})
-                if e["kind"] == "pixel" and f"layers/{e['id']}.png" in names:
-                    img = image_from_bytes(z.read(f"layers/{e['id']}.png"))
+                if e["kind"] == "pixel" and f"layers/{e['id']}.png" in unpacked:
+                    img = unpacked.pop(f"layers/{e['id']}.png")
                     layer["image"] = img if img.size() == QSize(doc.w, doc.h) else _fit(img, doc.w, doc.h)
                 if e["kind"] == "vector":
                     layer["shapes"] = e.get("shapes", [])
                 if e["kind"] == "adjust":
                     layer["adjust"], layer["params"] = e.get("adjust", "light"), e.get("params", {})
-                if e.get("hasMask") and f"masks/{e['id']}.png" in names:
-                    layer["mask"] = image_from_bytes(z.read(f"masks/{e['id']}.png"))
+                if e.get("hasMask") and f"masks/{e['id']}.png" in unpacked:
+                    layer["mask"] = unpacked.pop(f"masks/{e['id']}.png")
                 doc.layers.append(layer)
             if not doc.layers:
                 doc.layers.append(new_layer("pixel", "Layer 1", doc.w, doc.h))

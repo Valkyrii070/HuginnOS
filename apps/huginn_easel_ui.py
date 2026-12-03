@@ -27,6 +27,21 @@ OPENABLE = (".easel", ".ora", ".psd", ".png", ".jpg", ".jpeg", ".webp", ".bmp", 
 PRESETS = [("Screen", 1920, 1080), ("4K screen", 3840, 2160), ("Square post", 1080, 1080), ("Story", 1080, 1920), ("A4 at 300 dpi", 2480, 3508),
            ("Letter at 300 dpi", 2550, 3300), ("App icon", 1024, 1024), ("Banner", 1500, 500), ("Phone wallpaper", 1290, 2796)]
 MIP_FROM = 2_000_000           # pictures with at least this many pixels are shown from smaller copies when zoomed out
+_HISTORY_POOL = None
+
+
+def history_budget() -> int:
+    """Memory Undo may keep: a quarter of the computer's, between 1 and 4 GB."""
+    try:
+        with open("/proc/meminfo") as fh:
+            total = next(int(l.split()[1]) * 1024 for l in fh if l.startswith("MemTotal:"))
+    except (OSError, StopIteration, ValueError):
+        total = 8 << 30
+    return max(1 << 30, min(4 << 30, total // 4))
+
+
+VIEW_MARGIN = 0.3              # the canvas's picture reaches this far past the screen on each side (a fraction of what shows),
+                               # so a short pan or scroll is drawn from what's there instead of putting the picture together again
 PIXEL_TOOLS = ["move", "transform", "select", "ellipsesel", "lasso", "wand", "quick", "brush", "eraser", "clone", "heal", "dodge", "smudge", "liquify", "fill", "gradient",
                "picker", "text", "crop", "hand", "zoom"]
 VECTOR_TOOLS = ["pointer", "nodes", "pen", "rect", "ellipse", "line", "star", "text", "fill", "picker", "hand", "zoom"]
@@ -87,10 +102,12 @@ class Easel(QObject):
         self.tolerance, self.contiguous, self.gradient_kind, self.gradient_clear = 0.12, True, "linear", False
         self.zoom = 1.0                                          # the view tells Easel, so handles and slack match the screen
         self._undo, self._redo = [], []
+        self._compacting = []                                    # steps of history being made into tiles in the background
         self._recording, self._replaying, self._batch = None, False, None      # actions: steps being kept; one playing; a folder's run
         self._actions = self._load_actions()
         self._drag = None
         self._live = None
+        self._viewport = None                                     # what the canvas shows: (rectangle of the picture, zoom)
         self._picked = []
         self._layer_picked = False                                    # the last thing picked was a layer: Delete takes it away
         self._mask_edit = ""
@@ -559,6 +576,7 @@ class Easel(QObject):
     def _fresh(self) -> None:
         self._drop_drag()
         self._undo, self._redo, self._picked, self._crop, self._pen, self._mask_edit, self._drag = [], [], [], None, None, "", None
+        self._compacting = []
         # nothing of the last picture carries into this one: a transform left open, a stroke's preview, the clone
         # source and the point being edited all pointed at its layers (and kept them, and their memory, alive)
         self._xform, self._live, self._clone_src, self._clone_off, self._node_sel, self._hover, self._guide_live = None, None, None, None, None, None, None
@@ -702,11 +720,74 @@ class Easel(QObject):
         if self._xform is not None:
             self.applyTransform()                                     # a free transform still open is applied first: the next
                                                                       # command (a resize, a merge) must not leave it holding the old picture
-        self._undo.append((name, self.doc.snapshot()))
-        per = self.doc.w * self.doc.h * 4                             # roughly what one step keeps: one changed layer
-        while len(self._undo) > 60 or (len(self._undo) * per > 900_000_000 and len(self._undo) > 8):
-            self._undo.pop(0)
+        self._trim_history()
+        snap = self.doc.snapshot()
+        if self._undo:                                                # the step before keeps only what differs from this one
+            self._compact_later(self._undo[-1][1], snap)              # (worked out in the background: nothing waits for it)
+        self._undo.append((name, snap))
         self._redo.clear()
+
+    def _compact_later(self, old: dict, newer: dict) -> None:
+        """A step of history made into tiles in the background (comparing two 48-megapixel layers takes a fifth of a
+        second: not something to wait for at the start of every stroke). Both pictures stay as they are meanwhile:
+        whatever paints next paints on a copy."""
+        global _HISTORY_POOL
+        if _HISTORY_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _HISTORY_POOL = ThreadPoolExecutor(1, thread_name_prefix="easel-history")
+        self._compacting.append(_HISTORY_POOL.submit(ez.compact_snapshot, old, newer))
+
+    def _settle_history(self) -> None:
+        """Wait for steps still being made into tiles (before history itself is touched)."""
+        pending, self._compacting = self._compacting, []
+        for f in pending:
+            try:
+                f.result()
+            except Exception:                                       # noqa: BLE001 (a step that couldn't be made smaller stays whole)
+                pass
+
+    def _trim_history(self) -> None:
+        """History goes back up to a hundred steps, as far as its budget of memory allows (counted for real: what
+        each step keeps of its own, which is only the tiles it changed for all but the last)."""
+        self._settle_history()
+        budget = history_budget()
+        now = {"layers": self.doc.layers, "selection": self.doc.selection} if self.doc else None
+        sizes = [ez.snapshot_bytes(snap, now if k == len(self._undo) - 1 else None) for k, (_n, snap) in enumerate(self._undo)]
+        while len(self._undo) > 100 or (len(self._undo) > 8 and sum(sizes) > budget):
+            self._undo.pop(0)
+            sizes.pop(0)
+
+    def _unpush(self):
+        """The last step taken back off the history (it changed nothing after all, or it's being cancelled): the
+        step under it is made whole again. Returns (name, snapshot) of what was taken off."""
+        self._settle_history()
+        name, snap = self._undo.pop()
+        if self._undo:
+            ez.expand_snapshot(self._undo[-1][1], snap)
+        return name, snap
+
+    def _step_back(self) -> None:
+        """One step of Undo: the picture as it was, and where it is now kept for Redo."""
+        self._settle_history()
+        name, snap = self._undo.pop()
+        cur = self.doc.snapshot()
+        if self._redo:
+            self._compact_later(self._redo[-1][1], cur)
+        self._redo.append((name, cur))
+        self.doc.restore(snap)
+        if self._undo:
+            ez.expand_snapshot(self._undo[-1][1], snap)
+
+    def _step_forward(self) -> None:
+        self._settle_history()
+        name, snap = self._redo.pop()
+        cur = self.doc.snapshot()
+        if self._undo:
+            self._compact_later(self._undo[-1][1], cur)
+        self._undo.append((name, cur))
+        self.doc.restore(snap)
+        if self._redo:
+            ez.expand_snapshot(self._redo[-1][1], snap)
 
     @Property("QVariantList", notify=changed)
     def history(self):
@@ -732,15 +813,11 @@ class Easel(QObject):
         for _ in range(max(0, now - k)):
             if not self._undo:
                 break
-            name, snap = self._undo.pop()
-            self._redo.append((name, self.doc.snapshot()))
-            self.doc.restore(snap)
+            self._step_back()
         for _ in range(max(0, k - now)):
             if not self._redo:
                 break
-            name, snap = self._redo.pop()
-            self._undo.append((name, self.doc.snapshot()))
-            self.doc.restore(snap)
+            self._step_forward()
         self._after_history()
 
     @Slot()
@@ -760,9 +837,7 @@ class Easel(QObject):
         if self._xform is not None:
             self.cancelTransform()
             return
-        name, snap = self._undo.pop()
-        self._redo.append((name, self.doc.snapshot()))
-        self.doc.restore(snap)
+        self._step_back()
         self._after_history()
 
     @Slot()
@@ -771,9 +846,7 @@ class Easel(QObject):
             self._settle()
         if not self._redo or not self.doc:
             return
-        name, snap = self._redo.pop()
-        self._undo.append((name, self.doc.snapshot()))
-        self.doc.restore(snap)
+        self._step_forward()
         self._after_history()
 
     def _after_history(self) -> None:
@@ -792,6 +865,54 @@ class Easel(QObject):
             return self._brush_frame(d)
         return self.doc.composite_small(self.mip(), self._live)
 
+    def setViewport(self, view: QRectF, zoom: float) -> None:
+        """The canvas says what it shows (a rectangle of the picture, in its pixels) and how big."""
+        if isinstance(view, QRectF) and all(math.isfinite(v) for v in (view.x(), view.y(), view.width(), view.height())):
+            self._viewport = (QRectF(view), float(zoom) if isinstance(zoom, (int, float)) and math.isfinite(zoom) and zoom > 0 else self.zoom)
+
+    def frame_rect(self, k: int) -> QRect:
+        """The part of the picture the canvas's picture covers: what shows, and some way past it on every side (in
+        whole k×k blocks). The whole picture when nothing has said what shows."""
+        doc = self.doc
+        whole = QRect(0, 0, doc.w, doc.h)
+        if self._viewport is None:
+            return whole
+        v = self._viewport[0].intersected(QRectF(whole))
+        if v.isEmpty():
+            return ez.aligned(QRect(0, 0, 1, 1), k, doc.w, doc.h)
+        mx, my = v.width() * VIEW_MARGIN, v.height() * VIEW_MARGIN
+        return ez.aligned(v.adjusted(-mx, -my, mx, my).toAlignedRect().intersected(whole), k, doc.w, doc.h)
+
+    def render_view(self, view: QRectF = None, zoom: float = None) -> tuple:
+        """What the canvas draws: (picture, the rectangle of the document it covers, k: how many times smaller than
+        life it is). Only what shows (and a margin round it) is put together: the cost of a change, a pan or a brush
+        frame goes with the screen, not with the picture, so a 50-megapixel picture at 100% keeps up like a small one."""
+        if view is not None:
+            self.setViewport(view, zoom if zoom else self.zoom)
+        if not self.doc:
+            return QImage(), QRect(), 1
+        k = self.mip()
+        f = self.frame_rect(k)
+        d = self._drag
+        if d and self._live is not None and d.get("which", "image") == "image" and (d.get("kind") == "brush" or d.get("patch") is not None):
+            return self._brush_frame(d, f, k), f, k
+        key = self._view_key(f, k) if self._live is None else None
+        last = getattr(self, "_last_view", None)
+        if key is not None and last is not None and last[0] == key:   # nothing that shows has changed: the same picture
+            return last[1], f, k
+        img = self.doc.composite_view(f, k, self._live)
+        self._last_view = (key, img) if key is not None else None
+        return img, f, k
+
+    def _view_key(self, f: QRect, k: int) -> tuple:
+        """Everything the canvas's picture depends on, for knowing it hasn't changed: each layer's version and how it
+        shows, the window and the size."""
+        doc = self.doc
+        return (id(doc), doc.w, doc.h, f.x(), f.y(), f.width(), f.height(), k,
+                tuple((l["id"], l.get("v", 0), l["visible"], l["opacity"], l["blend"], l.get("maskOn", True), bool(l.get("clip")), bool(l.get("lockAlpha")),
+                       l.get("group"), l.get("adjust"), more.dumps(l.get("fx")), more.dumps(l.get("params")), more.dumps(l.get("sfilters")),
+                       l["mask"].cacheKey() if l.get("mask") is not None else 0) for l in doc.layers))
+
     def mip(self) -> int:
         """How many times smaller than life the canvas's picture can be without anyone seeing: a big picture shown
         at half size or less is put together at half, a quarter or an eighth (see Document.composite_small)."""
@@ -807,7 +928,7 @@ class Easel(QObject):
     # from those two and the layer with the stroke so far. It holds when everything over the layer is drawn
     # normally (no blend modes or adjustment layers above, no styles on the layer itself); otherwise the whole
     # picture is made as before.
-    def _stroke_parts(self, layer: dict):
+    def _stroke_parts(self, layer: dict, f: QRect = None, k: int = 1):
         import huginn_easel_more as more
         doc = self.doc
         if layer["kind"] != "pixel" or more.has_fx(layer) or more.ancestors(doc.layers, layer):
@@ -823,7 +944,9 @@ class Easel(QObject):
             head = it[1] if isinstance(it, tuple) else it
             if head.get("kind") == "adjust" or head.get("blend", "normal") != "normal":
                 return None
-        return doc._stack(items[:at]), (doc._stack(above) if above else None)
+        if f is None:
+            return doc._stack(items[:at]), (doc._stack(above) if above else None)
+        return doc.stack_view(items[:at], f, k), (doc.stack_view(above, f, k) if above else None)    # (only the canvas's window)
 
     def _stroke_patch(self, d: dict, r: QRect) -> QImage:
         """The painted layer inside r, with the stroke so far (before its mask)."""
@@ -893,61 +1016,90 @@ class Easel(QObject):
         p.end()
         return out
 
-    def _brush_frame(self, d: dict) -> QImage:
+    def _brush_frame(self, d: dict, f: QRect = None, k: int = None) -> QImage:
+        """The canvas's picture while a stroke goes on: made once when it starts, then only the patch the new dabs
+        touched is made again. `f` and `k`: the window of the picture the canvas shows and how many times smaller
+        (render_view); without them, the whole picture (render)."""
         doc = self.doc
         layer = d["layer"]
-        if "parts" not in d:
-            d["parts"] = self._stroke_parts(layer)
+        if f is None:
+            k, f, whole = self.mip(), QRect(0, 0, doc.w, doc.h), True
+        else:
+            whole = False
+        key = (f.x(), f.y(), f.width(), f.height(), k, whole)
+        if "parts" not in d or d.get("fkey") != key:
+            first = "parts" not in d
             # with blend modes, adjustment layers, clipping or locked transparency in play the two-halves short cut
             # doesn't hold, but a patch of the picture can still be put together on its own (styles on the painted
             # layer, or on a group it's in, are the one thing that can't)
+            d["parts"] = self._stroke_parts(layer) if whole else self._stroke_parts(layer, f, k)
             d["patchy"] = d["parts"] is None and layer["kind"] == "pixel" and not more.has_fx(layer) \
                 and not any(more.has_fx(doc.layer(g)) for g in more.ancestors(doc.layers, layer))
-            d["mip"] = self.mip()                                  # (the frame is kept at the size the canvas shows it)
-            d["frame"] = doc.composite_small(d["mip"], self._live)
-            d["new"] = None
-            return d["frame"]
+            d["mip"], d["fkey"], d["frect"] = k, key, QRect(f)       # (the frame is kept at the size the canvas shows it)
+            last = getattr(self, "_last_view", None)
+            if first and not whole and (d["parts"] is not None or d["patchy"]) and last is not None and last[0] == self._view_key(f, k):
+                d["frame"] = QImage(last[1])                          # (the stroke's start: what the canvas shows already, and
+                if d.get("new") is None:                              # the dabs so far drawn into it as a patch, below)
+                    return d["frame"]
+            else:
+                d["frame"] = doc.composite_small(k, self._live) if whole else doc.composite_view(f, k, self._live)
+                d["new"] = None
+                return d["frame"]
         if d["parts"] is None and not d.get("patchy"):
-            return doc.composite_small(self.mip(), self._live)
-        k = d.get("mip", 1)
+            return doc.composite_small(k, self._live) if whole else doc.composite_view(f, k, self._live)
         patch = d.get("new")
         d["new"] = None
         if patch is None:
             return d["frame"]
-        r = patch.toAlignedRect().intersected(QRect(0, 0, doc.w, doc.h))
+        r = ez.aligned(patch.toAlignedRect().intersected(f), k, doc.w, doc.h)    # out to the small frame's own pixels
         if r.isEmpty():
             return d["frame"]
-        if k > 1:                                                      # out to the small frame's own pixels, so the patch shrinks cleanly
-            x0, y0 = r.x() // k * k, r.y() // k * k
-            r = QRect(x0, y0, min(doc.w, -(-(r.right() + 1) // k) * k) - x0, min(doc.h, -(-(r.bottom() + 1) // k) * k) - y0)
         if d["parts"] is None:
-            piece = doc.composite_patch(r, (layer["id"], None, lambda rr: self._layer_patch(d, rr)))
+            if whole or k == 1:
+                piece = doc.composite_patch(r, (layer["id"], None, lambda rr: self._layer_patch(d, rr)))
+                if k > 1:
+                    piece = ez.shrink(piece, k)
+            else:                                                      # small, from the layers' small copies (as the canvas
+                piece = doc.stack_view(more.tree(doc.layers), r, k,    # will be when the stroke is done)
+                                       (layer["id"], None, None, None, lambda rr, kk: ez.shrink(self._masked_patch(d, rr), kk)))
         else:
             below, above = d["parts"]
-            mine = self._layer_patch(d, r)
-            if layer.get("mask") is not None and layer.get("maskOn", True):
-                p = QPainter(mine)
-                p.setCompositionMode(ez.CM.CompositionMode_DestinationIn)
-                p.drawImage(0, 0, layer["mask"].copy(r))
-                p.end()
-            piece = below.copy(r)
-            if layer["visible"]:
-                ez.blend_onto(piece, mine, layer["blend"], layer["opacity"])
-            p = QPainter(piece)
-            if above is not None:
-                p.setOpacity(1.0)
-                p.setCompositionMode(ez.CM.CompositionMode_SourceOver)
-                p.drawImage(0, 0, above.copy(r))
-            p.end()
+            mine = self._masked_patch(d, r)
+            if whole:                                                  # (the whole picture: blended full size, then shrunk)
+                piece = below.copy(r)
+                if layer["visible"]:
+                    ez.blend_onto(piece, mine, layer["blend"], layer["opacity"])
+                if above is not None:
+                    p = QPainter(piece)
+                    p.drawImage(0, 0, above.copy(r))
+                    p.end()
+                if k > 1:
+                    piece = ez.shrink(piece, k)
+            else:                                                      # (the canvas's window: blended at its own size, as
+                rs = QRect((r.x() - f.x()) // k, (r.y() - f.y()) // k, -(-r.width() // k), -(-r.height() // k))    # the layers' small copies are)
+                piece = below.copy(rs)
+                if layer["visible"]:
+                    ez.blend_onto(piece, ez.shrink(mine, k) if k > 1 else mine, layer["blend"], layer["opacity"])
+                if above is not None:
+                    p = QPainter(piece)
+                    p.drawImage(0, 0, above.copy(rs))
+                    p.end()
         p = QPainter(d["frame"])
         p.setCompositionMode(ez.CM.CompositionMode_Source)
-        if k > 1:
-            small = piece.scaled(max(1, -(-r.width() // k)), max(1, -(-r.height() // k)), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            p.drawImage(r.x() // k, r.y() // k, small)
-        else:
-            p.drawImage(r.topLeft(), piece)
+        p.drawImage((r.x() - f.x()) // k, (r.y() - f.y()) // k, piece)
         p.end()
         return d["frame"]
+
+    def _masked_patch(self, d: dict, r: QRect) -> QImage:
+        """The painted layer inside r with the stroke so far, through its mask."""
+        layer = d["layer"]
+        mine = self._layer_patch(d, r)
+        if layer.get("mask") is not None and layer.get("maskOn", True):
+            p = QPainter(mine)
+            p.setCompositionMode(ez.CM.CompositionMode_DestinationIn)
+            p.drawImage(0, 0, layer["mask"].copy(r))
+            p.end()
+        return mine
 
     def overlay(self) -> dict:
         """What the canvas draws over the picture, in document pixels."""
@@ -1902,7 +2054,22 @@ class Easel(QObject):
         p.end()
         return out
 
-    def _merge(self, base: QImage, stroke: QImage, erase: bool, opacity: float, mask_mode: bool = False) -> QImage:
+    def _merge(self, base: QImage, stroke: QImage, erase: bool, opacity: float, mask_mode: bool = False, box: QRect = None) -> QImage:
+        """`box`: where the stroke has anything (a brush stroke's bounds): only that much is worked, the rest of the
+        picture is copied as it is (a stroke on a 48-megapixel layer: a few hundredths of a second, not most of one)."""
+        if box is not None and not box.isEmpty() and box != stroke.rect():
+            at = box.topLeft()
+            stroke = stroke.copy(box)
+            if self.doc.selection is not None and self._quick is None:
+                p = QPainter(stroke)
+                p.setCompositionMode(ez.CM.CompositionMode_DestinationIn)
+                p.drawImage(0, 0, self.doc.selection.copy(box))
+                p.end()
+            return self._merge_at(base, stroke, erase, opacity, mask_mode, at)
+        return self._merge_at(base, self._clip(stroke), erase, opacity, mask_mode, QPointF(0, 0))
+
+    def _merge_at(self, base: QImage, stroke: QImage, erase: bool, opacity: float, mask_mode: bool, at) -> QImage:
+        """(_merge, the stroke already cut to the selection, drawn with its top left at `at`)"""
         out = base.copy()
         p = QPainter(out)
         p.setOpacity(opacity)
@@ -1911,7 +2078,7 @@ class Easel(QObject):
         l = self.doc.layer() if self.doc else None
         if l and l.get("lockAlpha") and not mask_mode and not self._mask_edit and self._quick is None:
             # transparency locked: paint lands only on what's already there, and rubbing out paints the back colour
-            src = self._clip(stroke)
+            src = stroke
             if erase:
                 src = src.copy()
                 q = QPainter(src)
@@ -1919,11 +2086,11 @@ class Easel(QObject):
                 q.fillRect(src.rect(), QColor(self.bg))
                 q.end()
             p.setCompositionMode(ez.CM.CompositionMode_SourceAtop)
-            p.drawImage(0, 0, src)
+            p.drawImage(at, src)
             p.end()
             return out
         p.setCompositionMode(ez.CM.CompositionMode_DestinationOut if erase else ez.CM.CompositionMode_SourceOver)
-        p.drawImage(0, 0, self._clip(stroke))
+        p.drawImage(at, stroke)
         p.end()
         return out
 
@@ -2212,12 +2379,21 @@ class Easel(QObject):
         self._stroke_to(d, pt.x(), pt.y())
         d["painter"].end()
         layer = d["layer"]
+        box = d["box"].toAlignedRect().adjusted(-2, -2, 2, 2).intersected(QRect(0, 0, self.doc.w, self.doc.h)) if d.get("box") else None
+        keep = d["which"] != "mask" and d.get("fkey") is not None and not d["fkey"][5] and (d.get("parts") is not None or d.get("patchy"))
+        if keep:                                                      # the stroke's frame brought up to its last dabs: it's the
+            self._brush_frame(d, d["frect"], d["mip"])                # finished picture, so the canvas needn't make it again
         if d["which"] == "mask":
-            layer["mask"] = self._merge(d.get("mask0", layer["mask"]), d["stroke"], d["erase"], self.opacity, True)
+            layer["mask"] = self._merge(d.get("mask0", layer["mask"]), d["stroke"], d["erase"], self.opacity, True, box)
         else:
-            layer["image"] = self._merge(d.get("base0", layer["image"]), d["stroke"], d["erase"], self.opacity)
+            layer["image"] = self._merge(d.get("base0", layer["image"]), d["stroke"], d["erase"], self.opacity, box=box)
         self._last_point = (pt.x(), pt.y())
+        was = layer.get("v", 0)
         self.doc.touch(layer)
+        if d["which"] != "mask" and box is not None:                  # its small copies brought up to date where it was painted
+            self.doc.mips_follow(layer, was, box)
+        if keep:
+            self._last_view = (self._view_key(d["frect"], d["mip"]), d["frame"])
 
     # --- fill and gradient
     def _press_fill(self, pt: QPointF, mods: int) -> None:
@@ -2299,7 +2475,7 @@ class Easel(QObject):
     def _release_gradient(self, pt: QPointF, mods: int) -> None:
         d = self._drag
         if d.get("end") is None or math.hypot(d["end"].x() - d["start"].x(), d["end"].y() - d["start"].y()) < 2:
-            self._undo.pop()
+            self._unpush()
             return
         layer = d["layer"]
         grad = self._gradient_image(d["start"], d["end"])
@@ -2436,7 +2612,7 @@ class Easel(QObject):
                 self.doc.touch(x)
             return
         if l["kind"] == "pixel":
-            self._live = (l["id"], lambda img, d=d: self._shifted(d), None, lambda k, d=d: self._shifted_small(d, k))
+            self._live = (l["id"], lambda img, d=d: self._shifted(d), lambda r, d=d: self._shifted_window(d, r), lambda k, d=d: self._shifted_small(d, k))
         else:
             if "shapes0" not in d:
                 d["shapes0"] = json.loads(json.dumps(l["shapes"]))
@@ -2462,7 +2638,7 @@ class Easel(QObject):
 
     def _shifted(self, d: dict) -> QImage:
         l = d["layer"]
-        out = (d["rest"] if "rest" in d else ez.new_image(self.doc.w, self.doc.h)).copy()
+        out = d["rest"].copy() if "rest" in d else ez.new_image(self.doc.w, self.doc.h)
         p = QPainter(out)
         p.drawImage(QPointF(d["dx"], d["dy"]), d.get("floating", l["image"]))
         p.end()
@@ -2475,6 +2651,14 @@ class Easel(QObject):
             w, h = max(1, -(-img.width() // k)), max(1, -(-img.height() // k))
             kept[(name, k)] = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation).convertToFormat(ez.FMT)
         return kept[(name, k)]
+
+    def _shifted_window(self, d: dict, r: QRect) -> QImage:
+        """_shifted, only the window r of it (what the canvas shows at full size)."""
+        out = d["rest"].copy(r) if "rest" in d else ez.new_image(r.width(), r.height())
+        p = QPainter(out)
+        p.drawImage(QPointF(d["dx"] - r.x(), d["dy"] - r.y()), d.get("floating", d["layer"]["image"]))
+        p.end()
+        return out
 
     def _shifted_small(self, d: dict, k: int) -> QImage:
         """_shifted at 1/k size, for the canvas when it shows the picture smaller than life: the layer's small copy is
@@ -2491,7 +2675,7 @@ class Easel(QObject):
     def _release_move(self, pt: QPointF, mods: int) -> None:
         d = self._drag
         if abs(d["dx"]) < 0.5 and abs(d["dy"]) < 0.5:
-            self._undo.pop()
+            self._unpush()
             return
         if "members" in d:
             for x in d["members"]:
@@ -3257,7 +3441,7 @@ class Easel(QObject):
 
     def _release_drag(self, pt: QPointF, mods: int) -> None:
         if not self._drag.get("moved"):
-            self._undo.pop()
+            self._unpush()
 
     def _move_handle(self, pt: QPointF, mods: int) -> None:
         d = self._drag
@@ -3547,7 +3731,7 @@ class Easel(QObject):
             if self._drag and self._drag.get("kind") != "move":
                 self._drop_drag()
             if self._drag:
-                self._undo.pop()
+                self._unpush()
                 self._drag["dx"], self._drag["dy"] = dx, dy
                 self._release_move(QPointF(dx, dy), 0)
             self._drag = None
@@ -3594,6 +3778,18 @@ class Easel(QObject):
         p.end()
         return out
 
+    def _xform_window(self, r: QRect) -> QImage:
+        """_xform_image, only the window r of it."""
+        x = self._xform
+        out = x["rest"].copy(r)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setTransform(self._xform_matrix() * QTransform.fromTranslate(-r.x(), -r.y()))
+        p.drawImage(0, 0, x["floating"])
+        p.end()
+        return out
+
     def _xform_small(self, k: int) -> QImage:
         """_xform_image at 1/k size: the same picture drawn through the same matrix, straight onto a small canvas."""
         x = self._xform
@@ -3615,7 +3811,7 @@ class Easel(QObject):
                            "cx": pl["cx"], "cy": pl["cy"], "sx": pl["sx"], "sy": pl["sy"], "rot": pl.get("rot", 0.0),
                            "flipx": bool(pl.get("flipx")), "flipy": bool(pl.get("flipy")),
                            "quad": [list(c) for c in pl["quad"]] if pl.get("quad") else None}
-            self._live = (l["id"], lambda img: self._xform_image(), None, lambda k: self._xform_small(k))
+            self._live = (l["id"], lambda img: self._xform_image(), lambda r: self._xform_window(r), lambda k: self._xform_small(k))
             self.changed.emit()
             return True
         if l["kind"] != "pixel" or l["locked"]:
@@ -3640,7 +3836,7 @@ class Easel(QObject):
         p.end()
         self._xform = {"layer": l, "floating": floating.copy(box), "rest": rest, "cx": box.x() + box.width() / 2, "cy": box.y() + box.height() / 2,
                        "sx": 1.0, "sy": 1.0, "rot": 0.0, "flipx": False, "flipy": False, "sel": QImage(sel).copy(box) if sel is not None else None}
-        self._live = (l["id"], lambda img: self._xform_image(), None, lambda k: self._xform_small(k))
+        self._live = (l["id"], lambda img: self._xform_image(), lambda r: self._xform_window(r), lambda k: self._xform_small(k))
         self.changed.emit()
         return True
 
@@ -3688,7 +3884,7 @@ class Easel(QObject):
             return
         self._xform, self._live = None, None
         if self._undo:
-            _, snap = self._undo.pop()
+            _, snap = self._unpush()
             self.doc.restore(snap)
             self._selection_changed()
         self._refresh()
@@ -3934,7 +4130,7 @@ class Easel(QObject):
             if hit[1]["type"] != "path":
                 self._push("Edit points")
                 if not self._as_path(hit[1]):
-                    self._undo.pop()
+                    self._unpush()
                     return
                 self._touch_shapes([hit[1]])
             self._picked = [hit[1]["id"]]
@@ -4652,6 +4848,7 @@ class EaselView(QQuickPaintedItem):
         self._zoom, self._ox, self._oy = 1.0, 0.0, 0.0
         self._pads = (0.0, 0.0, 0.0, 0.0)                         # room the islands take: left, top, right, bottom
         self._img = QImage()
+        self._frame = None                                         # (the rectangle of the picture self._img covers, k)
         self._fitted = False
         self._pan = None
         self._space = False
@@ -4770,9 +4967,33 @@ class EaselView(QQuickPaintedItem):
         else:
             self.update(area)
 
+    def _visible(self) -> QRectF:
+        """The part of the picture on the canvas now, in the picture's pixels."""
+        z = max(1e-6, self._zoom)
+        return QRectF(-self._ox / z, -self._oy / z, self.width() / z, self.height() / z)
+
     def _fresh(self):
+        """The canvas's picture made again: only the window that shows (and a margin), at the size it shows."""
         self._stale = False
-        self._img = self._easel.render() if self._easel and self._easel.doc else QImage()
+        e = self._easel
+        if not e or not e.doc:
+            self._img, self._frame = QImage(), None
+            return
+        self._img, rect, k = e.render_view(self._visible(), self._zoom)
+        self._frame = (QRect(rect), k)
+
+    def _covered(self) -> bool:
+        """Does the picture in hand still cover what shows, at the sharpness it needs? (A pan inside the margin, or a
+        zoom that doesn't cross a sharpness step, is drawn from it as it is.)"""
+        e = self._easel
+        fr = getattr(self, "_frame", None)
+        if fr is None or not e or not e.doc:
+            return False
+        rect, k = fr
+        if k != e.mip():
+            return False
+        v = self._visible().intersected(QRectF(0, 0, e.doc.w, e.doc.h))
+        return v.isEmpty() or QRectF(rect).adjusted(-0.5, -0.5, 0.5, 0.5).contains(v)
 
     def _refit(self):
         if not self._fitted_by_user():
@@ -5036,20 +5257,25 @@ class EaselView(QQuickPaintedItem):
     # -------------------------------------------------------------- drawing
     def paint(self, p: QPainter):
         e = self._easel
-        if getattr(self, "_stale", False):
+        if e and e.doc:
+            self._keep()                                              # (the canvas may have been resized since)
+            e.setViewport(self._visible(), self._zoom)
+        if getattr(self, "_stale", False) or not self._covered():
             self._fresh()
         if not e or not e.doc or self._img.isNull():
             return
         doc = e.doc
-        self._keep()                                                  # (the canvas may have been resized since)
         z = self._zoom
         target = QRectF(self._ox, self._oy, doc.w * z, doc.h * z)
+        rect, k = self._frame
         p.save()
         p.fillRect(target.adjusted(2, 4, 2, 4), QColor(0, 0, 0, 50))  # a soft shadow under the canvas
         p.setBrushOrigin(target.topLeft())
         p.fillRect(target, QBrush(self._tile))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, z < 2)
-        p.drawImage(target, self._img)
+        # the window it has, where it goes (its last k×k blocks can run past the picture's edge: only the picture's part)
+        p.drawImage(QRectF(self._ox + rect.x() * z, self._oy + rect.y() * z, rect.width() * z, rect.height() * z), self._img,
+                    QRectF(0, 0, rect.width() / k, rect.height() / k))
         p.restore()
         if z >= 10:                                                   # the pixel grid, close up
             p.save()

@@ -117,6 +117,36 @@ def has_fx(layer: dict) -> bool:
     return any(((layer.get("fx") or {}).get(k) or {}).get("on") for k in STYLES)
 
 
+SIZED = {"shadow": ("distance", "size"), "glow": ("size",), "stroke": ("width",), "inner": ("distance", "size")}
+
+
+def fx_reach(layer: dict) -> int:
+    """How far a layer's styles reach past what's painted on it, in pixels (a shadow's distance and blur, a glow,
+    an outline): a window of the styled layer only needs that much more of the layer round it to be exact."""
+    reach = 0.0
+    for key in STYLES:
+        st = style_of(layer, key)
+        if not st.get("on"):
+            continue
+        size = float(st.get("size", 0) or 0)
+        reach = max(reach, float(st.get("distance", 0) or 0) + 2.0 * size + 3.0 * size * float(st.get("spread", 0) or 0) + float(st.get("width", 0) or 0))
+    return int(math.ceil(reach)) + 8
+
+
+def fx_at(layer: dict, k: int) -> dict:
+    """The layer with its styles' distances and sizes at 1/k: for drawing its styles on a 1/k copy of it (what the
+    canvas shows of a big picture), which looks the same at that size and costs 1/k² as much."""
+    fx = {}
+    for key, v in (layer.get("fx") or {}).items():
+        v = dict(v or {})
+        if key in SIZED:
+            full = style_of(layer, key)
+            for prop in SIZED[key]:
+                v[prop] = float(full[prop]) / k
+        fx[key] = v
+    return dict(layer, fx=fx)
+
+
 def _flat(alpha: np.ndarray, colour: str, opacity: float) -> np.ndarray:
     """A plain colour with this coverage, premultiplied."""
     a = np.clip(alpha * opacity, 0, 1)[..., None]
