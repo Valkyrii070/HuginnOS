@@ -7,8 +7,10 @@ import QtQuick
 // Clips), the arrangement's tools float as islands over it, and the lanes sit on a deeper pane, as dense as ever.
 GlassWindow {
     id: win
-    title: "Tempo"; heading: Backend.hasSong ? Backend.song.name : ""; glow: "bottom"; islandColor: glass; islandLineColor: glassLine; width: 1400; height: 880; minimumWidth: 1080; minimumHeight: 680
+    title: "Tempo"; heading: win.editing ? Backend.editor.name + (Backend.editor.dirty ? "  •" : "") : Backend.hasSong ? Backend.song.name : ""; glow: "bottom"; islandColor: glass; islandLineColor: glassLine; width: 1400; height: 880; minimumWidth: 1080; minimumHeight: 680
     property string bench: "auto"                 // auto | roll | drums | drummer | smart | mixer | keys
+    readonly property bool editing: Backend.editor.open     // the sound editor is showing (TempoEditor.qml)
+    property string edSheet: ""                   // its sheets: export | batch | close
     property bool benchOpen: true
     property string drawer: ""                    // loops | library | ""
     property string loopFamily: "All"
@@ -81,7 +83,7 @@ GlassWindow {
     function trackColour(t) { return t ? t.colour : hot }
     Connections { target: Backend; function onSaid(msg, bad) { toast.say(msg, bad) } }
     // ---- a film to score: its picture where the playhead is, above everything
-    Rectangle { id: picture; objectName: "pictureWindow"; visible: Backend.hasSong && !!Backend.video.name && win.showPicture; z: 50
+    Rectangle { id: picture; objectName: "pictureWindow"; visible: Backend.hasSong && !!Backend.video.name && win.showPicture && !win.editing; z: 50
         x: parent.width - width - 24; y: 84; width: 300; height: width * Math.max(0.3, Math.min(1.5, (Backend.video.height || 9) / Math.max(1, Backend.video.width || 16))) + 40
         radius: 12; color: "#E0101114"; border.width: 1; border.color: Theme.t.islandLine
         DragHandler { target: picture }
@@ -99,19 +101,20 @@ GlassWindow {
     property bool showPicture: true
     Shortcut { sequence: "Ctrl+Shift+P"; onActivated: win.showPicture = !win.showPicture }
     // MIDI files and sounds dropped on the window come in as tracks (loops have a drop area of their own)
-    DropArea { anchors.fill: parent; keys: ["text/uri-list"]; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
+    DropArea { anchors.fill: parent; enabled: !win.editing; keys: ["text/uri-list"]; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
 
-    Shortcut { sequence: "Space"; enabled: win.sheet === ""; onActivated: Backend.toggle() }
-    Shortcut { sequence: "R"; enabled: win.sheet === "" && !win.typing; onActivated: Backend.recording ? Backend.stop() : Backend.record() }
-    Shortcut { sequence: "Return"; enabled: win.sheet === ""; onActivated: Backend.toStart() }
-    Shortcut { sequence: "C"; enabled: win.sheet === "" && !win.typing; onActivated: Backend.setSong("cycle", Object.assign({}, win.song.cycle, { on: !win.song.cycle.on })) }
-    Shortcut { sequence: "K"; enabled: win.sheet === "" && !win.typing; onActivated: Backend.setSong("metronome", !win.song.metronome) }
-    Shortcut { sequences: [StandardKey.Undo]; onActivated: Backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: Backend.redo() }
-    Shortcut { sequence: "Ctrl+D"; onActivated: if (Backend.selectedRegion) Backend.duplicateRegion(Backend.selectedRegion) }
-    Shortcut { sequence: "Delete"; enabled: win.sheet === ""; onActivated: if (Backend.selectedRegion) Backend.removeRegion(Backend.selectedRegion) }
-    Shortcut { sequence: "Ctrl+T"; onActivated: if (Backend.selectedRegion) Backend.splitRegion(Backend.selectedRegion, Backend.position) }
-    Shortcut { sequence: "Ctrl+K"; onActivated: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } }
+    // (the sound editor has keys of its own while it's showing)
+    Shortcut { sequence: "Space"; enabled: win.sheet === "" && !win.editing; onActivated: Backend.toggle() }
+    Shortcut { sequence: "R"; enabled: win.sheet === "" && !win.typing && !win.editing; onActivated: Backend.recording ? Backend.stop() : Backend.record() }
+    Shortcut { sequence: "Return"; enabled: win.sheet === "" && !win.editing; onActivated: Backend.toStart() }
+    Shortcut { sequence: "C"; enabled: win.sheet === "" && !win.typing && !win.editing; onActivated: Backend.setSong("cycle", Object.assign({}, win.song.cycle, { on: !win.song.cycle.on })) }
+    Shortcut { sequence: "K"; enabled: win.sheet === "" && !win.typing && !win.editing; onActivated: Backend.setSong("metronome", !win.song.metronome) }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.editing; onActivated: Backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: !win.editing; onActivated: Backend.redo() }
+    Shortcut { sequence: "Ctrl+D"; enabled: !win.editing; onActivated: if (Backend.selectedRegion) Backend.duplicateRegion(Backend.selectedRegion) }
+    Shortcut { sequence: "Delete"; enabled: win.sheet === "" && !win.editing; onActivated: if (Backend.selectedRegion) Backend.removeRegion(Backend.selectedRegion) }
+    Shortcut { sequence: "Ctrl+T"; enabled: !win.editing; onActivated: if (Backend.selectedRegion) Backend.splitRegion(Backend.selectedRegion, Backend.position) }
+    Shortcut { sequence: "Ctrl+K"; enabled: !win.editing; onActivated: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } }
     // musical typing: the computer keyboard as a piano while it's on
     Item { id: keyCatcher; focus: win.typing
         Keys.onPressed: function (e) {
@@ -121,17 +124,29 @@ GlassWindow {
             var k = Backend.keyPitch(e.text); if (k >= 0) { Backend.noteOn(12 * (win.octave + 1) + k, 100); e.accepted = true } }
         Keys.onReleased: function (e) { if (e.isAutoRepeat) return; var k = Backend.keyPitch(e.text); if (k >= 0) { Backend.noteOff(12 * (win.octave + 1) + k); e.accepted = true } } }
 
+    function openRecording() { Picker.open("Edit a recording", [["Sounds", "*.wav *.flac *.mp3 *.ogg *.oga *.opus *.m4a *.aac *.aif *.aiff *.wma *.WAV *.MP3 *.FLAC *.M4A"]],
+                                           function (p) { if (p.length) { win.sheet = ""; Backend.editor.openFile(p[0]) } }) }
+    function leaveEditor() { if (Backend.editor.dirty && !Backend.editor.region) win.edSheet = "close"; else Backend.editor.close() }
     toolbar: [
-        Seg { icon: "download"; text: "Export"; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
-        Seg { objectName: "sfxButton"; icon: "bolt"; text: "Effect"; tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
-        Seg { icon: "sliders"; text: "Mixer"; on: win.benchOpen && win.benchKind === "mixer"; onClicked: { win.bench = win.bench === "mixer" ? "auto" : "mixer"; win.benchOpen = true } },
-        Seg { icon: "music"; text: "Instruments"; on: win.drawer === "library"; onClicked: win.drawer = win.drawer === "library" ? "" : "library" },
-        Seg { icon: "refresh"; text: "Loops"; on: win.drawer === "loops"; onClicked: win.drawer = win.drawer === "loops" ? "" : "loops" },
-        Seg { icon: "list"; tip: "Songs"; onClicked: win.sheet = "songs" }
+        Seg { visible: !win.editing; icon: "download"; text: "Export"; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
+        Seg { visible: !win.editing; objectName: "sfxButton"; icon: "bolt"; text: "Effect"; tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
+        Seg { visible: !win.editing; icon: "sliders"; text: "Mixer"; on: win.benchOpen && win.benchKind === "mixer"; onClicked: { win.bench = win.bench === "mixer" ? "auto" : "mixer"; win.benchOpen = true } },
+        Seg { visible: !win.editing; icon: "music"; text: "Instruments"; on: win.drawer === "library"; onClicked: win.drawer = win.drawer === "library" ? "" : "library" },
+        Seg { visible: !win.editing; icon: "refresh"; text: "Loops"; on: win.drawer === "loops"; onClicked: win.drawer = win.drawer === "loops" ? "" : "loops" },
+        Seg { visible: !win.editing; objectName: "editSoundButton"; icon: "wave"; tip: "Edit a recording on its own"; onClicked: win.openRecording() },
+        Seg { visible: !win.editing; icon: "list"; tip: "Songs"; onClicked: win.sheet = "songs" },
+        // the sound editor's (first is rightmost)
+        Seg { visible: win.editing; objectName: "edClose"; icon: Backend.editor.region ? "back" : "x"; text: Backend.editor.region ? "Back to the Song" : ""
+              tip: Backend.editor.region ? "" : "Close the recording"; onClicked: win.leaveEditor() },
+        Seg { visible: win.editing; objectName: "edSave"; icon: Backend.editor.region ? "check" : "save"; text: Backend.editor.region ? "Done" : "Save"; primary: Backend.editor.dirty
+              tip: Backend.editor.region ? "Put the edited sound back into the song" : "Save over the file (Ctrl+S)"; onClicked: Backend.editor.save() },
+        Seg { visible: win.editing && !Backend.editor.region; objectName: "edExport"; icon: "download"; text: "Save a Copy"; onClicked: win.edSheet = "export" },
+        Seg { visible: win.editing && !Backend.editor.region; objectName: "edBatch"; icon: "layers"; text: "Many Files"; tip: "A recipe on many files at once"; onClicked: win.edSheet = "batch" },
+        Seg { visible: win.editing && !Backend.editor.region; icon: "folderopen"; tip: "Open another recording"; onClicked: if (Backend.editor.dirty) win.edSheet = "close"; else win.openRecording() }
     ]
 
     // ================================================================ the transport display
-    Rectangle { id: transport; objectName: "transport"; z: 6; visible: Backend.hasSong; x: Math.max(win.titleEnd + 12, Math.min((parent.width - width) / 2 - 90, win.toolStart - width - 12)); y: 10; height: 50; width: tRow.width + 16; radius: 18
+    Rectangle { id: transport; objectName: "transport"; z: 6; visible: Backend.hasSong && !win.editing; x: Math.max(win.titleEnd + 12, Math.min((parent.width - width) / 2 - 90, win.toolStart - width - 12)); y: 10; height: 50; width: tRow.width + 16; radius: 18
         color: win.topGlass; border.width: 1; border.color: win.topGlassLine
         Row { id: tRow; x: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 3
             Seg { icon: "prev"; tip: "To the start (Return)"; onClicked: Backend.toStart() }
@@ -175,7 +190,7 @@ GlassWindow {
             Seg { icon: "keyboard"; tip: "Musical typing (Ctrl+K): A–K play notes, Z and X change octave"; on: win.typing; onClicked: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } } } }
 
     // ================================================================ the arrangement's tools: islands over it
-    Row { id: arrTools; objectName: "arrangeTools"; visible: Backend.hasSong; x: arrange.x; y: 70; height: 40; spacing: 8
+    Row { id: arrTools; objectName: "arrangeTools"; visible: Backend.hasSong && !win.editing; x: arrange.x; y: 70; height: 40; spacing: 8
         Island { objectName: "addIsland"; color: win.glass; border.color: win.glassLine
             Seg { icon: "plus"; text: "Instrument"; onClicked: Backend.addTrack("instrument", "grand") }
             Seg { text: "Drummer"; onClicked: Backend.addTrack("drummer", "drums") }
@@ -187,7 +202,7 @@ GlassWindow {
         Island { objectName: "undoIsland"; color: win.glass; border.color: win.glassLine
             Seg { icon: "undo"; enabled: Backend.canUndo; opacity: enabled ? 1 : 0.4; tip: "Undo (Ctrl+Z)"; onClicked: Backend.undo() }
             Seg { icon: "redo"; enabled: Backend.canRedo; opacity: enabled ? 1 : 0.4; tip: "Redo"; onClicked: Backend.redo() } } }
-    Row { objectName: "arrangeActions"; visible: Backend.hasSong; x: arrange.x + arrange.width - width; y: 70; height: 40; spacing: 8; layoutDirection: Qt.RightToLeft
+    Row { objectName: "arrangeActions"; visible: Backend.hasSong && !win.editing; x: arrange.x + arrange.width - width; y: 70; height: 40; spacing: 8; layoutDirection: Qt.RightToLeft
         Island { objectName: "zoomIsland"; color: win.glass; border.color: win.glassLine
             Item { width: 4; height: 1 }
             Glyph { name: "zoom"; size: 13; anchors.verticalCenter: parent.verticalCenter }
@@ -210,7 +225,7 @@ GlassWindow {
     // ================================================================ tracks and their lanes
     readonly property int headW: 218
     readonly property int rowH: 64
-    Rectangle { id: arrange; objectName: "arrange"; visible: Backend.hasSong; x: 12; y: 122; width: parent.width - 24 - (win.drawer !== "" ? 312 : 0)
+    Rectangle { id: arrange; objectName: "arrange"; visible: Backend.hasSong && !win.editing; x: 12; y: 122; width: parent.width - 24 - (win.drawer !== "" ? 312 : 0)
         height: parent.height - y - 12 - (win.benchOpen ? benchBox.height + 12 : 0); radius: 16; color: win.deepGlass; border.width: 1; border.color: win.glassLine; clip: true
         Behavior on width { NumberAnimation { duration: Theme.t.still ? 0 : 160; easing.type: Easing.OutCubic } }
         // the arrangement: Intro, Verse, Chorus… over the bars
@@ -445,7 +460,7 @@ GlassWindow {
         Label { visible: Backend.tracks.length === 0; anchors.centerIn: parent; secondary: true; text: "Add an instrument, a drummer or a microphone above, or drag in a loop." } }
 
     // ================================================================ the bench
-    Rectangle { id: benchBox; objectName: "bench"; visible: Backend.hasSong && win.benchOpen; x: 12; width: arrange.width; height: Math.min(330, win.height * 0.38); y: parent.height - height - 12; radius: 16
+    Rectangle { id: benchBox; objectName: "bench"; visible: Backend.hasSong && win.benchOpen && !win.editing; x: 12; width: arrange.width; height: Math.min(330, win.height * 0.38); y: parent.height - height - 12; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine; clip: true
         Row { id: benchTabs; x: 12; y: 8; spacing: 2; height: 30
             Repeater { model: [["roll", "Piano Roll"], ["drums", "Drum Grid"], ["drummer", "Drummer"], ["region", "Region"], ["smart", "Smart Controls"], ["mixer", "Mixer"], ["keys", "Keyboard"]]
@@ -610,6 +625,7 @@ GlassWindow {
                         Toggle { objectName: "reverseToggle"; anchors.verticalCenter: parent.verticalCenter; on: !!win.reg.reverse; onToggled: function (v) { Backend.setRegion(win.reg.id, "reverse", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Reverse"; font.pixelSize: 12 } }
                     Flow { width: 226; spacing: 4
+                        Seg { objectName: "editSoundRegion"; anchors.verticalCenter: undefined; icon: "wave"; text: "Edit the Sound…"; tip: "Clean it up, cut it, fix it, in the sound editor"; onClicked: Backend.editRegion(win.reg.id) }
                         Seg { objectName: "normalizeButton"; anchors.verticalCenter: undefined; text: "Normalize"; tip: "Its highest point to 1 dB under full"; onClicked: Backend.normalizeRegion(win.reg.id) }
                         Seg { objectName: "stripButton"; anchors.verticalCenter: undefined; text: "Strip Silence"; tip: "A region for each stretch of sound"; onClicked: Backend.stripSilence(win.reg.id, -45, 0.3) }
                         Seg { objectName: "variationsButton"; anchors.verticalCenter: undefined; text: "5 Variations"; tip: "Five slightly different copies after it"; onClicked: Backend.makeVariations(win.reg.id, 5, 1.5, 1.5) } } }
@@ -1009,12 +1025,12 @@ GlassWindow {
                         readonly property int pitch: 12 * (win.octave + 1) + [1, 3, 0, 6, 8, 10, 0][step] + 12 * Math.floor(index / 7)
                         x: (index + 1) * piano.ww - piano.ww * 0.3; width: piano.ww * 0.6; height: piano.height * 0.6; radius: 4; z: 2; color: mb.pressed ? win.hot : "#1C1C22"
                         MouseArea { id: mb; anchors.fill: parent; onPressed: Backend.noteOn(parent.pitch, 100); onReleased: Backend.noteOff(parent.pitch) } } } } } }
-    Pressable { visible: Backend.hasSong && !win.benchOpen; z: 5; anchors { horizontalCenter: arrange.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } width: 140; height: 30; radius: 15
+    Pressable { visible: Backend.hasSong && !win.benchOpen && !win.editing; z: 5; anchors { horizontalCenter: arrange.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } width: 140; height: 30; radius: 15
         color: hovered ? win.glassHover : win.glass; border.width: 1; border.color: win.glassLine; onClicked: win.benchOpen = true
         Label { anchors.centerIn: parent; text: "Show the Bench"; font.pixelSize: 11 } }
 
     // ================================================================ loops and instruments, from the right
-    Rectangle { id: drawerBox; objectName: "drawer"; visible: Backend.hasSong && win.drawer !== ""; x: parent.width - width - 12; y: 70; width: 300; height: parent.height - 82; radius: 16
+    Rectangle { id: drawerBox; objectName: "drawer"; visible: Backend.hasSong && win.drawer !== "" && !win.editing; x: parent.width - width - 12; y: 70; width: 300; height: parent.height - 82; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine; clip: true
         Label { x: 16; y: 14; text: win.drawer === "loops" ? "Loops" : "Instruments"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Label { x: 16; y: 36; width: parent.width - 32; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
@@ -1129,11 +1145,16 @@ GlassWindow {
 
     Toast { id: toast; z: 50; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 30 } }
 
+    // ================================================================ the sound editor: one recording on its own
+    property bool editorEver: false               // kept once made (what it's set to stays as it was)
+    onEditingChanged: if (editing) { editorEver = true; sheet = "" }
+    Loader { id: editorLoader; objectName: "editorLoader"; anchors.fill: parent; z: 45; active: win.editing || win.editorEver; visible: win.editing; source: "TempoEditor.qml" }
+
     // ================================================================ sheets: songs, key, export
     Item { anchors.fill: parent; z: 40; visible: win.sheet !== ""
         Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (Backend.hasSong) win.sheet = "" } }
         Rectangle { anchors.centerIn: parent; width: win.sheet === "songs" || win.sheet === "sfx" ? 760 : win.sheet === "game" ? 680 : 520
-            height: win.sheet === "songs" ? Math.min(win.height - 80, 600) : win.sheet === "game" || win.sheet === "sfx" ? Math.min(win.height - 60, 640) : win.sheet === "key" ? 250 : 330; radius: 18
+            height: win.sheet === "songs" ? Math.min(win.height - 80, 650) : win.sheet === "game" || win.sheet === "sfx" ? Math.min(win.height - 60, 640) : win.sheet === "key" ? 250 : 330; radius: 18
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
             Label { x: 24; y: 20; font.pixelSize: 18; font.weight: Font.DemiBold; text: win.sheet === "songs" ? "Make music" : win.sheet === "key" ? "The song's key" : win.sheet === "game" ? "Export for a game" : win.sheet === "sfx" ? "Make a sound effect" : "Share your song" }
@@ -1148,6 +1169,10 @@ GlassWindow {
                             Column { x: 14; y: 12; width: parent.width - 28; spacing: 4
                                 Label { text: modelData.name; font.weight: Font.DemiBold }
                                 Label { width: parent.width; wrapMode: Text.WordWrap; text: modelData.about; font.pixelSize: 11; secondary: true } } } } }
+                Row { spacing: 8; topPadding: 2
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "OR EDIT A RECORDING"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; rightPadding: 6 }
+                    Seg { objectName: "openRecording"; icon: "wave"; text: "Open a Recording…"; tip: "Clean up, cut and fix a recording on its own"; onClicked: win.openRecording() }
+                    Seg { objectName: "newRecording"; icon: "mic"; text: "Record Something New"; onClicked: { win.sheet = ""; Backend.editor.newRecording() } } }
                 Label { visible: songList.count > 0; text: "YOUR SONGS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 6 }
                 ListView { id: songList; width: parent.width; height: Math.min(200, count * 42); clip: true; model: win.sheet === "songs" ? Backend.songs() : []
                     delegate: Pressable { required property var modelData; width: songList.width; height: 40; radius: 10; color: hovered ? Theme.t.hover : "transparent"

@@ -4448,3 +4448,58 @@ the line, as it was. One undo step. Tests: `animate_lipsync_test.py` (31), again
 A note for test harnesses: a signal sent from a Python thread while a test waits in a nested `QEventLoop` inside a
 timer callback isn't delivered there (the app itself is fine). Drive a window with timers that return, as
 `real_lip`-style checks do, when a background job has to finish.
+
+## Tempo's sound editor (2026-12-03, later)
+
+Tempo edits one recording on its own as well as making songs, so Audacity isn't needed. It opens from Open With ›
+Tempo on a sound file (`huginn_app.py tempo <file>`: sound files go to the editor, MIDI and films into a song as
+before), the wave button in the toolbar, Open a Recording… / Record Something New in Make music, or Edit the Sound…
+on a song's recording (Done writes `<name>-edit-NNNNN.wav` beside it and points the region at it, one song undo).
+Music stays the player for sound files (mimeapps.list now names it for wav, m4a, opus and the x- types too).
+
+- **The document** (`apps/huginn_tempo_edit.py`, no Qt): a piece table, as Audacity keeps blocks. The sound is
+  (chunk, offset, frames) pieces of chunks that never change; cut and paste only rearrange pieces, an effect makes new
+  chunks for what it changed, and undo is the list as it was (200 steps). Chunks past 256 MB of new sound are written
+  to `~/.cache/huginn/tempo/editing/<pid>-<id>/` and read through numpy memmaps; a chunk nothing refers to any more is
+  deleted (weakref.finalize), the folder goes when the editor closes, and folders left by a crash go after a day.
+  Everything is 48 kHz float, one or two channels; the file's own rate, format and bits are kept for Save. Each chunk
+  keeps a summary (min, max, sum of squares, sum per 256 frames), so drawing, peaks, levels and the noise floor of an
+  hour of sound never read the sound itself. Labels move with the sound around them.
+- **Effects** run a minute at a time with some sound either side (filters settle; the joins are exact), so an hour is
+  never all in memory; where a filter's change meets untouched sound, 4 ms crossfades. Each is worked out in a thread
+  (`Doc.prepare`) and kept on the window's thread (`Doc.commit`, refused if the sound changed meanwhile).
+  - Noise: spectral gating against a profile (learned from a selection, or the quietest tenth of the frames of six
+    15-second windows), held open ±2 frames, smoothed across bins and frames.
+  - Clicks: linear prediction (order 20) forwards and backwards per 2048 frames; a click is where both miss by more
+    than 4–16× their usual miss, and nothing nearly as big is within 10 ms (a voice's own pulses are); filled by
+    least-squares autoregressive interpolation.
+  - Hum: 50 or 60 Hz found from a 1.5 Hz-resolution spectrum (the three clearest of five harmonics standing 8 dB over
+    3–12 Hz either side, and loud enough to hear), notched 2.5 Hz wide at each harmonic, zero-phase.
+  - Clipping: flat runs of 3+ samples redrawn by a cubic spline through the samples either side, then everything
+    brought under −1 dB. Esses: the band above 5.5 kHz split off without a phase shift and turned down only while it
+    is most of the sound and above 12 dB under the voice's usual level.
+  - Loudness (ITU-R BS.1770, streamed with filter state) then a look-ahead true-peak limiter (the attenuation's
+    release as a running maximum in log space, so it's vectorised), checked and corrected once.
+  - Clean Up Voice: centre, rumble out (70 Hz), hum if any, clicks, noise lowered by as much as the floor needs to
+    get under the use's quiet once the loudness is raised (within the strength's limits), esses, a gentle compressor,
+    loudness. One undo step; it says what it did.
+  - Also: rumble, centring, shorten pauses (pieces only, labels follow), bleep, gain, normalise, fades, compressor
+    (Tempo's), limiter, tone, telephone, speed (polyphase, exact block joins), tempo and pitch (Tempo's phase vocoder
+    twenty seconds at a time, joins crossfaded), reverse, repeat, echo, reverb, tone/noise/silence, and the
+    spectrogram box (STFT gain inside the box, soft at its edges).
+- **The check** (`Doc.check`) listens in its own background lane (it never holds up an edit) and gives each problem
+  with its fix, against the use chosen (podcast −16 LUFS, video −14, audiobook −19 with peaks under −3.5, radio and
+  TV −23, music −14).
+- **Recipes**: the effects used are kept as steps; saved to `~/.local/share/huginn/tempo/recipes.json`, run on the
+  recording or on many files (each saved into `Cleaned/` beside it, never over anything; originals untouched).
+- **On screen** (`apps/huginn_tempo_editor.py`, `apps/qml/TempoEditor.qml`, loaded over Tempo's window while
+  `Backend.editor.open`): `WaveView` paints the waveform (min/max with the RMS inside, a lane per side) and the
+  spectrogram (mel rows, warm colours) as numpy rasters, and the samples as joined dots below 2.5 frames a pixel;
+  the selection, cursor, playhead, labels and box are QML over it. Playback is a QAudioSink fed a block ahead;
+  recording a mono QAudioSource put in at the cursor when it stops. Tempo's own keys are off while it shows.
+- Tested: `scripts/tests/tempo_edit_test.py` (99: pieces, undo, labels, spilling to disk, every format in and out,
+  hum, noise, clicks, clipping, loudness and peaks, fades, a minute-at-a-time filter against one run, pauses, time and
+  pitch, esses, telephone, echo, reverb, makers, the box, Clean Up Voice, the check, recipes, batches),
+  `scripts/tests/tempo_editor_ui.py` (43, in the window).
+- Screenshots in an offscreen run: the launcher's own `--shot` timer quits the app, which closes the editor; set
+  `HUGINN_SHOT_DELAY` high when driving it.

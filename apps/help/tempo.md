@@ -73,3 +73,19 @@ A reference song is one that sounds the way you'd like yours to: choose one, and
 
 ## Scoring a film
 Drop a film on Tempo (or Export › Score a Film…) and it's the song's picture: the Picture window shows it where the playhead is, its sound comes in on a track of its own, and −¼ s and +¼ s move where in the film the song starts. Ctrl+Shift+P hides and shows the window. Export › The Film, With the Music saves the film with your song under it (the picture as it is, not made again).
+
+## The sound editor
+Tempo also edits one recording on its own, as Audacity does: open a sound file with Open With › Tempo, the wave button in the toolbar or Open a Recording… (Make music), record a new one, or pick a recording in a song and choose Edit the Sound… (Done puts the edited sound back; the song's undo takes it out again).
+Select with the mouse (Shift-click to stretch it, double-click a word to select just it). Space plays the selection, or from the cursor; the loop goes round it. Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste; Delete takes it out; Ctrl+T keeps only the selection; Ctrl+L makes it silent; Ctrl+D copies it straight after itself. Ctrl+= and Ctrl+− zoom (or Ctrl and the mouse wheel), Ctrl+E zooms to the selection and Ctrl+F shows all of it. R records into the cursor.
+
+## Check and Clean Up Voice
+As it opens, Tempo listens to the recording and says what it needs for where it's going (a podcast, a video, an audiobook, radio and TV, or music): its loudness, its peaks, background noise, hum, clicks, clipping, a waveform off its centre, long pauses. Each has a Fix. Clean Up Voice does what a spoken recording usually needs in one go: rumble and hum out, the noise lowered as far as it needs, clicks fixed, esses softened and the loudness set. Preview plays it first.
+
+## Effects
+Clean Up: reduce noise (found by itself, or select some noise alone and press Learn the Noise), remove clicks, remove hum, repair clipping, cut rumble, soften esses, centre the waveform, shorten pauses and bleep a word out. Volume: louder or quieter, normalise peaks, set loudness (LUFS), fades, a compressor and a limiter. Tone: bass, middle and treble, cut the lows or highs, and a telephone voice. Time & Pitch: speed, tempo, pitch, reverse and repeat. Space: echo and reverb. Make: a tone, noise or silence. Each works on the selection, or on all of it when nothing is selected; Preview plays it first, and Ctrl+R runs the last one again.
+
+## The spectrogram
+The spectrogram (beside the waveform, or on its own) shows every frequency and how loud it is over time. With the Box tool, draw a box around a sound that shouldn't be there (a phone, a cough, a squeak) and make just those frequencies quieter, or remove them. Zoom right in and the Draw tool draws the samples themselves, to fix a single click by hand.
+
+## Labels, saving and many files
+Ctrl+B adds a label (a spot, or the stretch selected); Label Every Stretch of Sound makes one for each stretch between pauses, and Save Each as Its Own File saves them one file each. Save writes over the file in its own format; Save a Copy saves WAV, FLAC, MP3, AAC, Ogg or Opus beside it, all of it, the selection or each label. The effects you use are kept in order: save them as a recipe (Recipes), and run it on this recording or on many files at once (Many Files), each saved into a Cleaned folder beside it.

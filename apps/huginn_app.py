@@ -6270,11 +6270,18 @@ def main() -> int:
             backend.showStep(step)
     elif args.app == "tempo":
         import huginn_tempo
+        import huginn_tempo_editor
+        from PySide6.QtQml import qmlRegisterType
+        qmlRegisterType(huginn_tempo_editor.WaveView, "Huginn.Tempo", 1, 0, "WaveView")
         backend = huginn_tempo.Tempo(args.demo)
         app.aboutToQuit.connect(backend.leaving)
-        if target is not None and not args.demo:                   # a song folder, a MIDI file or a sound to bring in
+        if args.demo and args.page == "editor":                    # previews: the sound editor with a recording in it
+            backend.editor.openDemo()
+        if target is not None and not args.demo:                   # a song folder, a MIDI file, a film, or a sound to edit
             if target.is_dir() and target.suffix == ".tempo":
                 backend.openProject(str(target))
+            elif target.is_file() and target.suffix.lower() in huginn_tempo_editor.ed.READS:
+                backend.editor.openFile(str(target))               # Open With › Tempo: the sound editor
             elif target.is_file():
                 backend.importFiles([str(target)])
     elif args.app == "devices":

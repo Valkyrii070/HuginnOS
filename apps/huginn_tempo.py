@@ -350,6 +350,10 @@ class Tempo(QObject):
         self._sel_track, self._sel_region = "", ""
         self._held = {}
         self._player = Player(self)
+        import huginn_tempo_editor as te                       # the sound editor: one recording at a time
+        self._editor = te.Editor(self)
+        self._editor.finished.connect(self._region_edited)
+        self._editor.changed.connect(lambda: self._editor.open and self._playing and self.stop())   # one thing playing at a time
         QTimer.singleShot(2500, lambda: (se.warm_up(), self._warm()))   # scipy and the song's instruments, in the background
         self._save_timer = QTimer(self, singleShot=True, interval=700)
         self._save_timer.timeout.connect(self._write)
@@ -588,6 +592,7 @@ class Tempo(QObject):
         return se.peaks(seg, count) if seg.size else []
 
     hasSong = Property(bool, lambda self: self._p is not None, notify=changed)
+    editor = Property(QObject, lambda self: self._editor, constant=True)
     song = Property("QVariantMap", lambda self: {k: v for k, v in (self._p or {}).items() if k not in ("tracks", "regions")}, notify=changed)
     tracks = Property("QVariantList", lambda self: [self._track_view(t) for t in (self._p or {}).get("tracks", [])], notify=changed)
     position = Property(float, lambda self: self._pos, notify=clockChanged)
@@ -3543,7 +3548,44 @@ class Tempo(QObject):
             self._coalesce = None
             self._keep()
 
+    @Slot(str)
+    def editRegion(self, rid: str) -> None:
+        """A sound region opened in the sound editor: what it plays (its take, if it has several), edited as a
+        recording on its own, then put back (Done) as a new file in the song's folder."""
+        if self._p is None:
+            return
+        r = self._r(rid)
+        if not r or r.get("kind") != "audio":
+            return
+        if r.get("comp") and r.get("takes"):
+            self.said.emit("Flatten its takes first (Takes › Flatten), then edit the sound.", True)
+            return
+        path = se.resolve(r.get("file", ""), self._folder)
+        if not path or not Path(path).is_file():
+            self.said.emit("That region's sound file isn't there.", True)
+            return
+        self.stop()
+        self._editor.editRegion(rid, path, r.get("name") or Path(path).stem)
+
+    def _region_edited(self, rid: str, path: str) -> None:
+        r = self._r(rid) if self._p is not None else None
+        if not r:
+            return
+        p = Path(path)
+        rel = f"audio/{p.name}" if self._folder and p.parent == self._folder / "audio" else str(p)
+        old = r.get("file")
+        self._before()
+        r["file"] = rel
+        for tk in r.get("takes") or []:                              # the take it played is the edited one now
+            if tk.get("file") == old:
+                tk["file"] = rel
+        for k in ("tune", "demoPeaks"):                               # found in the old sound: found again when asked
+            r.pop(k, None)
+        self._keep()
+        self.said.emit("The region plays the edited sound now (undo puts the old one back).", False)
+
     def leaving(self) -> None:
+        self._editor.leaving()
         self._player.stop()
         self._save_timer.stop()
         self._write()

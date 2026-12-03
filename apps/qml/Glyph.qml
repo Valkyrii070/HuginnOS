@@ -182,6 +182,15 @@ Canvas {
         case "filter": poly(3.5, 5, 20.5, 5, 14, 12.5, 14, 19, 10, 21, 10, 12.5); break
         case "sort": line(7, 4, 7, 20); line(4, 17, 7, 20, 10, 17); line(17, 20, 17, 4); line(14, 7, 17, 4, 20, 7); break
         case "zoomout": ring(10.5, 10.5, 6.5); line(15.5, 15.5, 20.5, 20.5); line(8, 10.5, 13, 10.5); break
+        // sound: a sine, fades, a low cut, a clipped wave, a waveform, a spectrum, a meter (Tempo's sound editor)
+        case "sine": c.beginPath(); c.moveTo(3, 12); c.quadraticCurveTo(6.5, 2.5, 10, 12); c.quadraticCurveTo(13.5, 21.5, 17, 12); c.quadraticCurveTo(19, 6.5, 21, 12); c.stroke(); break
+        case "fadein": line(3, 19, 21, 19, 21, 5, 3, 19); break
+        case "fadeout": line(3, 5, 3, 19, 21, 19, 3, 5); break
+        case "lowcut": c.beginPath(); c.moveTo(3, 20); c.bezierCurveTo(6.5, 19.5, 8, 9, 12.5, 8); c.lineTo(21, 8); c.stroke(); break
+        case "clipwave": line(2.5, 12, 5.5, 5.5, 9.5, 5.5, 12, 12, 14.5, 18.5, 18.5, 18.5, 21.5, 12); line(2, 4, 22, 4); line(2, 20, 22, 20); break
+        case "wave": line(4, 10.5, 4, 13.5); line(7, 7, 7, 17); line(10, 3.5, 10, 20.5); line(13, 8, 13, 16); line(16, 5, 16, 19); line(19, 9, 19, 15); break
+        case "spectrum": box(3, 3.5, 18, 17, 3); line(6.5, 16.5, 6.5, 13); line(10, 16.5, 10, 8); line(13.5, 16.5, 13.5, 10.5); line(17, 16.5, 17, 14); break
+        case "gauge": c.beginPath(); c.arc(12, 15.5, 8.5, Math.PI, 0); c.stroke(); line(12, 15.5, 16.5, 9.5); dot(12, 15.5, 1.5); line(3.5, 19.5, 20.5, 19.5); break
         case "fit": line(4, 9, 4, 4, 9, 4); line(15, 4, 20, 4, 20, 9); line(20, 15, 20, 20, 15, 20); line(9, 20, 4, 20, 4, 15); break
         case "shrink": line(10, 5, 10, 10, 5, 10); line(14, 19, 14, 14, 19, 14); break
         case "newfile": poly(6, 3, 14, 3, 18, 7, 18, 21, 6, 21); line(14, 3, 14, 7, 18, 7); line(12, 10.5, 12, 17.5); line(8.5, 14, 15.5, 14); break
