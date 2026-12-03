@@ -25,6 +25,8 @@ GlassWindow {
     property bool showMove: false                       // Make It Move
     property bool showEase: false                       // the easing picker
     property bool showLib: false                        // the library of symbols
+    property bool showLip: false                        // lip sync
+    readonly property var lipInfo: Backend.lipInfo
     property int renaming: -1                           // a layer being renamed
     property string symRenaming: ""
     property bool naming: false                         // the animation being named
@@ -226,6 +228,8 @@ GlassWindow {
                 Label { visible: Backend.tool === "select" && win.chosen.kind === "symbol"; text: "from " + ((win.chosen.first || 0) + 1); font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                 Seg { visible: Backend.tool === "select" && win.chosen.kind === "symbol"; text: "+"; onClicked: Backend.setInstance("first", Math.min((win.chosen.symLength || 1) - 1, win.chosen.first + 1)) }
                 Seg { visible: Backend.tool === "select" && win.chosen.kind === "symbol"; icon: "edit"; text: "Edit Inside"; onClicked: Backend.editSymbol(win.chosen.sym) }
+                Seg { visible: Backend.tool === "select" && win.chosen.kind === "symbol" && !Backend.editing.sym; objectName: "lipBtn"; icon: "smile"; text: "Lip Sync…"
+                    tip: "Change this mouth in time with a line of dialogue"; onClicked: win.showLip = true }
                 // the camera
                 Seg { visible: Backend.tool === "camera"; icon: "zoomout"; tip: "Camera out (shows more)"; onClicked: Backend.setCam("zoom", Backend.camZoom / 1.15) }
                 Label { visible: Backend.tool === "camera"; text: Math.round(Backend.camZoom * 100) + "%"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 44; horizontalAlignment: Text.AlignHCenter }
@@ -404,7 +408,59 @@ GlassWindow {
                         Column { x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                             Label { text: parent.parent.modelData.name; font.pixelSize: 13; font.weight: Font.DemiBold }
                             Label { text: parent.parent.modelData.about; font.pixelSize: 11; secondary: true } } } } } } }
-    MouseArea { anchors.fill: parent; z: 44; visible: win.showMove || win.showEase; onClicked: { win.showMove = false; win.showEase = false } }
+    MouseArea { anchors.fill: parent; z: 44; visible: win.showMove || win.showEase || win.showLip; onClicked: { win.showMove = false; win.showEase = false; win.showLip = false } }
+
+    // ---------------------------------------------------------------- lip sync
+    Rectangle { objectName: "lipPanel"; visible: win.showLip; z: 45; width: 520; height: Math.min(win.height - 80, lipCol.height + 24); radius: 16
+        x: win.width - width - 14; y: 58; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border; clip: true
+        MouseArea { anchors.fill: parent }
+        Flickable { anchors { fill: parent; margins: 12 } contentHeight: lipCol.height; boundsBehavior: Flickable.StopAtBounds
+            Column { id: lipCol; width: parent.width; spacing: 10
+                Row { spacing: 8; Glyph { name: "smile"; size: 16; ink: Theme.t.accent }
+                    Label { text: "Lip Sync"; font.weight: Font.DemiBold; font.pixelSize: 15 } }
+                Label { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; secondary: true
+                    text: "Animate listens to the line and changes the mouth to match, frame by frame, from where the sound starts. It works in any language." }
+                Label { visible: win.lipInfo.inSymbol === true; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: Theme.t.danger
+                    text: "Lip sync works on the scene's timeline: go back to the scene first." }
+                // the line
+                Label { text: "The line"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                Flow { width: parent.width; spacing: 4
+                    Repeater { model: win.lipInfo.sounds || []
+                        Seg { required property var modelData; objectName: "lipSound-" + modelData.id; icon: "music"; text: modelData.name; on: win.lipInfo.sound === modelData.id
+                            tip: "Starts at frame " + (modelData.start + 1); onClicked: Backend.setLipSound(modelData.id) } }
+                    Seg { visible: (win.lipInfo.sounds || []).length === 0; icon: "plus"; text: "Add the Line as a Sound…"; onClicked: win.addSound() } }
+                // the mouth
+                Label { text: "The mouth"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                Label { visible: !!win.lipInfo.mouth.sym; width: parent.width; font.pixelSize: 12
+                    text: "“" + (win.lipInfo.mouth.name || "") + "”: " + (win.lipInfo.mouth.drawings || 0) + " drawings" }
+                Label { visible: !win.lipInfo.mouth.sym; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; secondary: true
+                    text: "Choose the mouth on the stage: a symbol with a mouth drawing on each frame (label them Rest, M B P, Ee, Eh, Ah, Oh, Oo, F V, or Closed, Half, Open). Or start with a ready-made set:" }
+                Flow { width: parent.width; spacing: 4
+                    Seg { objectName: "makeCartoonMouths"; icon: "smile"; text: "Make Cartoon Mouths"; tip: "Eight shapes"; onClicked: Backend.makeMouths("cartoon") }
+                    Seg { objectName: "makeAnimeMouths"; icon: "smile"; text: "Make Anime Mouths"; tip: "Closed, half and open flaps"; onClicked: Backend.makeMouths("anime") } }
+                // which drawing is which
+                Row { visible: !!win.lipInfo.mouth.sym; spacing: 4
+                    Label { text: "Style"; font.pixelSize: 12; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter; rightPadding: 6 }
+                    Seg { objectName: "lipCartoon"; text: "Cartoon"; on: win.lipInfo.style === "cartoon"; tip: "Eight mouth shapes, from the vowels and consonants"; onClicked: Backend.setLipStyle("cartoon") }
+                    Seg { objectName: "lipAnime"; text: "Anime Flaps"; on: win.lipInfo.style === "anime"; tip: "Closed, half and open, from how loud it is"; onClicked: Backend.setLipStyle("anime") } }
+                Grid { visible: !!win.lipInfo.mouth.sym; columns: 2; spacing: 6
+                    Repeater { model: win.lipInfo.map || []
+                        Rectangle { required property var modelData; objectName: "lipShape-" + modelData.shape; width: (lipCol.width - 6) / 2; height: 62; radius: 10; color: Qt.alpha(Theme.t.text, 0.05)
+                            Rectangle { x: 6; y: 6; width: 50; height: 50; radius: 8; color: "white"
+                                Image { anchors.fill: parent; anchors.margins: 2; source: parent.parent.modelData.pic; fillMode: Image.PreserveAspectFit; smooth: true } }
+                            Column { x: 64; y: 7; width: parent.width - 64 - 66; spacing: 1
+                                Label { text: parent.parent.modelData.name; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                Label { width: parent.width; text: parent.parent.modelData.says; font.pixelSize: 10; secondary: true; elide: Text.ElideRight }
+                                Label { width: parent.width; text: "frame " + (parent.parent.modelData.frame + 1) + (parent.parent.modelData.label ? " · " + parent.parent.modelData.label : "")
+                                    font.pixelSize: 10; secondary: true; elide: Text.ElideRight } }
+                            Row { anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 0
+                                Seg { text: "‹"; tip: "The drawing before"; onClicked: Backend.stepLipFrame(parent.parent.modelData.shape, -1) }
+                                Seg { text: "›"; tip: "The drawing after"; onClicked: Backend.stepLipFrame(parent.parent.modelData.shape, 1) } } } } }
+                Row { spacing: 8
+                    Seg { objectName: "lipGo"; primary: true; enabled: win.lipInfo.ready === true; icon: "smile"; text: win.lipInfo.busy ? "Listening…" : "Lip Sync"
+                        onClicked: { Backend.lipSync() } }
+                    Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true; width: lipCol.width - 140; wrapMode: Text.Wrap
+                        text: "It writes keyframes on the mouth's own layer; change any of them after." } } } } }
 
     // ---------------------------------------------------------------- easing
     Rectangle { objectName: "easePanel"; visible: win.showEase; z: 45; width: 440; height: easeCol.height + 24; radius: 16; x: win.names + 120; y: timeline.y - height - 8
@@ -516,7 +572,7 @@ GlassWindow {
                         win.here.tween ? ["Ease: Slow Down", win.here.ease === "out" ? "✓" : "", "ease:out"] : null,
                         win.here.tween ? ["Ease: Smooth", win.here.ease === "inout" ? "✓" : "", "ease:inout"] : null,
                         win.here.tween ? ["More Easing…", "", "easing"] : null].filter(function (x) { return x !== null })
-                    : menuCol.kind === "layer" ? (menuCol.lay.kind === "sound" ? [["Start at the Playhead", "", "snd:start"], ["Louder", "", "snd:up"], ["Quieter", "", "snd:down"], ["-"], ["Delete", "", "ldelete"]]
+                    : menuCol.kind === "layer" ? (menuCol.lay.kind === "sound" ? [["Lip Sync a Mouth to This…", "", "lip"], ["-"], ["Start at the Playhead", "", "snd:start"], ["Louder", "", "snd:up"], ["Quieter", "", "snd:down"], ["-"], ["Delete", "", "ldelete"]]
                         : [["Rename…", "", "lrename"], ["Duplicate", "", "ldup"], menuCol.lay.kind === "folder" ? null : ["Put in a New Folder", "", "lfolder"],
                            menuCol.lay.parent ? ["Take Out of the Folder", "", "lout"] : null, ["-"],
                            ["Opacity 100%", menuCol.lay.opacity > 0.99 ? "✓" : "", "op:1"], ["Opacity 75%", Math.abs(menuCol.lay.opacity - 0.75) < 0.01 ? "✓" : "", "op:0.75"],
@@ -527,7 +583,7 @@ GlassWindow {
                                                    ["See-Through Background", menuCol.opts.bg ? "" : "✓", "o:bg"], ["Size " + Math.round((menuCol.opts.scale || 1) * 100) + "%", "change", "o:scale"],
                                                    ["Only the Chosen Frames", menuCol.opts.range === "chosen" ? "✓" : "", "o:range"]]
                     : menuCol.kind === "file" ? [["New…", "Ctrl+N", "new"], ["Open…", "Ctrl+O", "open"], ["Save", "Ctrl+S", "save"], ["Name It…", "", "name"], ["-"],
-                                                 ["Add a Sound…", "", "sound"], ["Background Colour…", "", "bg"], ["Show the Tips Again", "", "tips"]] : []
+                                                 ["Add a Sound…", "", "sound"], ["Lip Sync…", "", "lipsync"], ["Background Colour…", "", "bg"], ["Show the Tips Again", "", "tips"]] : []
                 Item { required property var modelData; width: menuCol.width; height: modelData[0] === "-" ? 9 : 30
                     Rectangle { visible: parent.modelData[0] === "-"; y: 4; width: parent.width; height: 1; color: Theme.t.islandLine }
                     Pressable { visible: parent.modelData[0] !== "-"; objectName: "do-" + (parent.modelData[2] || ""); anchors.fill: parent; radius: 9; color: hovered ? Theme.t.hover : "transparent"
@@ -563,6 +619,8 @@ GlassWindow {
         else if (what === "sound") addSound()
         else if (what === "bg") colourFor = "bg"
         else if (what === "tips") Backend.showTips()
+        else if (what === "lipsync") showLip = true
+        else if (what === "lip") { Backend.setLipSound((Backend.layers[i] || {}).id || ""); showLip = true }
         else if (what === "lrename") { renaming = i; renameBox.text = (Backend.layers[i] || {}).name || ""; renameBox.input.forceActiveFocus(); renameBox.input.selectAll() }
         else if (what === "ldup") Backend.duplicateLayer()
         else if (what === "lfolder") Backend.addFolder()

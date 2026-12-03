@@ -4425,3 +4425,26 @@ and what any frame shows), `huginn_animate_fill` (the paint bucket), `huginn_ani
   sizes from 25% to 400%, or only the chosen frames.
 
 Tests: `animate_pro_test.py` (98) beside `animate_test.py` (34).
+
+### Lip sync (2026-12-03, later)
+
+`huginn_animate_lipsync`: a mouth shape for every frame of a line of dialogue, from the sound itself (no speech
+recogniser: works in any language, Japanese included). Each frame is measured: loudness against the line's own quiet
+and loud, zero crossings and the share of energy above 3.5 kHz (hissed or voiced), and for voiced frames the first
+two resonances from an LPC fit (order 18 at 16 kHz, roots with bandwidth under 500 Hz). F1 says how open (ah high,
+ee and oo low), F2 how far forward (ee high, oo and oh low), both against the speaker's own range. Cartoon: Rest, M B
+P, Ee (also s, t, k), Eh, Ah, Oh, Oo (also w), F V. Anime: Closed, Half, Open by loudness. A pause of up to three
+frames inside speech is the lips closing; anything else lasts at least two frames (the drawing step, on twos or
+threes) so mouths don't flicker.
+
+The mouth is a symbol whose frames are its drawings; their labels say which is which (Huginn's names, Preston
+Blair's AI, E, O, U, WQ, etc, FV, MBP, rest, or Closed/Half/Open), otherwise they're taken in order, and shapes it
+hasn't got take the nearest it has. Make Cartoon Mouths / Make Anime Mouths add a labelled set, placed and chosen.
+Lip Sync (from the chosen symbol, the sound layer's menu, or the file menu) reads the sound in the background,
+moves the mouth to a layer of its own if it shared one (keeping how it moved), and writes keyframes from where the
+sound starts: the instance set to still on the shape's frame, tweened along if the head was moving there; after
+the line, as it was. One undo step. Tests: `animate_lipsync_test.py` (31), against synthesised vowels.
+
+A note for test harnesses: a signal sent from a Python thread while a test waits in a nested `QEventLoop` inside a
+timer callback isn't delivered there (the app itself is fine). Drive a window with timers that return, as
+`real_lip`-style checks do, when a background job has to finish.

@@ -32,6 +32,7 @@ from PySide6.QtQuick import QQuickPaintedItem
 import huginn_animate_doc as ad
 import huginn_animate_export as ax
 import huginn_animate_fill as af
+import huginn_animate_lipsync as lip
 import huginn_animate_starters as starters
 from huginn_animate_doc import (EASES, FORMAT, bounds, centred, clean, draw_shape, frame_image, hit, key_at, new_doc,  # noqa: F401
                                 render, shape_matrix, shape_path, shapes_at, thin)
@@ -113,6 +114,8 @@ class Animate(QObject):
         self._peaksReady.connect(self._peaks_ready)
         self._players = {}
         self._pics = {}                                    # symbols' pictures for the library: {id: (what it was made from, url)}
+        self._lip = {"sound": "", "style": "", "map": {}, "busy": False}     # lip sync: the sound layer, cartoon|anime ("" by the mouth), shape → frame
+        self._lipReady.connect(self._lip_ready)
         self._settings = QSettings("Huginn", "Animate")
         self._start = not demo and not (target and Path(target).is_file())
         self._tip = TIPS if demo else int(self._settings.value("tips", 0) or 0)
@@ -259,10 +262,230 @@ class Animate(QObject):
                 for sid, sym in self.lib().items()]
     symbols = Property("QVariantList", _symbols_view, notify=changed)
 
-    def _symbol_pic(self, sid: str) -> str:
+    # ------------------------------------------------------------------ lip sync
+    def _mouth(self):
+        """The mouth to lip-sync: the symbol chosen on this layer, or the only one on it. (layer index, shape) or (None, None)."""
+        la = self._cur()
+        if self._sym or la["kind"] != "art":
+            return None, None
+        here = [s for s in self._shapes_here() if s["kind"] == "symbol" and s.get("sym") in self.lib()]
+        chosen = [s for s in here if s["id"] in self._sel]
+        pick = chosen[0] if len(chosen) == 1 else here[0] if len(here) == 1 else None
+        return (self._layer, pick) if pick else (None, None)
+
+    def _sound_layers(self) -> list:
+        return [la for la in self._doc["layers"] if la["kind"] == "sound" and la["sound"]["file"]]
+
+    def _lip_style(self, sym: dict) -> str:
+        return self._lip["style"] or lip.style_for(len(sym["layers"][0]["keys"]) if sym["layers"] else 0)
+
+    def _lip_labels(self, sym: dict) -> list:
+        """A mouth symbol's drawings: (frame, label) for each keyframe of its first drawing layer."""
+        la = next((x for x in sym["layers"] if x["kind"] == "art"), None)
+        return [(k["frame"], k.get("label", "")) for k in la["keys"]] if la else []
+
+    def _lip_map(self, sym: dict, style: str) -> dict:
+        auto = lip.mapping(self._lip_labels(sym), style)
+        mine = {k: v for k, v in self._lip["map"].items() if k in auto}
+        return dict(auto, **mine)
+
+    def _lip_view(self) -> dict:
+        sounds = [{"id": la["id"], "name": la["name"], "start": la["sound"]["start"]} for la in self._sound_layers()]
+        if self._lip["sound"] not in [x["id"] for x in sounds]:
+            self._lip["sound"] = sounds[0]["id"] if sounds else ""
+        out = {"sounds": sounds, "sound": self._lip["sound"], "mouth": {}, "map": [], "style": self._lip["style"], "busy": self._lip["busy"],
+               "inSymbol": bool(self._sym)}
+        _, m = self._mouth()
+        if m is not None:
+            sym = self.lib()[m["sym"]]
+            style = self._lip_style(sym)
+            labels = self._lip_labels(sym)
+            mapping = self._lip_map(sym, style)
+            out["mouth"] = {"sym": m["sym"], "name": sym["name"], "drawings": len(labels), "length": sym["length"]}
+            out["style"] = style
+            names = dict(labels)
+            out["map"] = [{"shape": sh, "name": lip.NAMES[sh], "says": lip.SAYS[sh], "frame": mapping[sh], "label": names.get(mapping[sh], ""),
+                           "pic": self._symbol_pic(m["sym"], mapping[sh], 56)} for sh in (lip.CARTOON if style == "cartoon" else lip.ANIME)]
+        out["ready"] = bool(sounds) and bool(out["mouth"]) and not self._sym and not self._lip["busy"]
+        return out
+    lipInfo = Property("QVariantMap", _lip_view, notify=changed)
+
+    @Slot(str)
+    def setLipSound(self, lid: str) -> None:
+        self._lip["sound"] = lid
+        self.changed.emit()
+
+    @Slot(str)
+    def setLipStyle(self, style: str) -> None:
+        if style in ("", "cartoon", "anime"):
+            self._lip["style"], self._lip["map"] = style, {}
+            self.changed.emit()
+
+    @Slot(str, int)
+    def setLipFrame(self, shape: str, frame: int) -> None:
+        """Which of the mouth's frames shows a shape (its keyframes, stepped through)."""
+        _, m = self._mouth()
+        if m is None:
+            return
+        frames = [f for f, _ in self._lip_labels(self.lib()[m["sym"]])]
+        if frames:
+            self._lip["map"][shape] = frames[max(0, min(len(frames) - 1, int(frame)))] if frame not in frames else frame
+            self.changed.emit()
+
+    @Slot(str, int)
+    def stepLipFrame(self, shape: str, by: int) -> None:
+        _, m = self._mouth()
+        if m is None:
+            return
+        sym = self.lib()[m["sym"]]
+        frames = [f for f, _ in self._lip_labels(sym)]
+        now = self._lip_map(sym, self._lip_style(sym)).get(shape, frames[0] if frames else 0)
+        i = frames.index(now) if now in frames else 0
+        self._lip["map"][shape] = frames[(i + int(by)) % len(frames)]
+        self.changed.emit()
+
+    @Slot(str)
+    def makeMouths(self, style: str) -> None:
+        """A ready-made set of mouths as a symbol, one drawing a frame, each labelled with its shape, placed on a layer
+        of its own and chosen: to lip-sync straight away, and to redraw as your character's."""
+        if style not in ("cartoon", "anime"):
+            return
+        if self._sym:
+            self.said.emit("Lip sync works on the scene's timeline: leave the symbol first.", True)
+            return
+        self._keep()
+        keys = []
+        for n, (shape, drawings) in enumerate(lip.mouth_drawings(style)):
+            for d in drawings:
+                d["id"] = self._sid()
+            keys.append(dict(ad.new_key(n, drawings), label=lip.NAMES[shape]))
+        n = 1
+        while f"y{n}" in self.lib():
+            n += 1
+        sid = f"y{n}"
+        names = {sym["name"] for sym in self.lib().values()}
+        name = "Mouth" if "Mouth" not in names else next(f"Mouth {m}" for m in range(2, 999) if f"Mouth {m}" not in names)
+        self._doc.setdefault("symbols", {})[sid] = {"name": name, "length": len(keys), "layers": [dict(ad.new_layer("L1", "Mouths"), keys=keys)]}
+        la = ad.new_layer(self._lid(), name)
+        inst = {"id": self._sid(), "kind": "symbol", "sym": sid, "x": self._doc["w"] / 2, "y": self._doc["h"] * 0.62, "rot": 0, "sx": 1, "sy": 1,
+                "opacity": 1, "play": "still", "first": 0}
+        la["keys"] = [ad.new_key(0, [inst])]
+        self._layer = next((i for i, x in enumerate(self._layers()) if x["kind"] == "art"), 0)
+        self._insert_layer(la)
+        self._sel, self._tool = [inst["id"]], "select"
+        self._lip["style"], self._lip["map"] = style, {}
+        self._done()
+        self.said.emit(f"Made “{name}”: {len(keys)} mouths, labelled. Move it onto your character's face, redraw them inside (double-click) as you like, then Lip Sync.", False)
+
+    _lipReady = Signal("QVariantList", str, str)
+
+    @Slot()
+    def lipSync(self) -> None:
+        """The mouth changed in time with the sound, from where the sound starts: keyframes on the mouth's layer."""
+        if self._lip["busy"]:
+            return
+        view = self._lip_view()
+        if self._sym:
+            self.said.emit("Lip sync works on the scene's timeline: leave the symbol first.", True)
+            return
+        if not view["sounds"]:
+            self.said.emit("Add the line of dialogue as a sound first (the music note at the timeline's top left).", True)
+            return
+        if not view["mouth"]:
+            self.said.emit("Choose the mouth on the stage (a symbol whose frames are mouth shapes), or make a set of mouths.", True)
+            return
+        la = next(x for x in self._sound_layers() if x["id"] == self._lip["sound"])
+        if not ax.shutil.which("ffmpeg"):
+            self.said.emit("Lip sync reads the sound with ffmpeg, which isn't installed.", True)
+            return
+        self._lip["busy"] = True
+        self.changed.emit()
+        path, fps, style = la["sound"]["file"], self._doc["fps"], view["style"]
+        hold = max(2, self._doc.get("step", 1)) if fps >= 18 else 1
+
+        def work():
+            samples = lip.read(path)
+            if samples is None or not len(samples):
+                self._lipReady.emit([], "", "Couldn't read that sound.")
+                return
+            self._lipReady.emit(lip.shapes(lip.measure(samples, fps), style, hold), la["id"], "")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _lip_ready(self, shapes: list, sound_id: str, problem: str) -> None:
+        self._lip["busy"] = False
+        if problem or not shapes:
+            self.said.emit(problem or "There was nothing to lip-sync in that sound.", True)
+            self.changed.emit()
+            return
+        li, m = self._mouth()
+        snd = next((x for x in self._sound_layers() if x["id"] == sound_id), None)
+        if m is None or snd is None:
+            self.said.emit("The mouth or the sound isn't there any more.", True)
+            self.changed.emit()
+            return
+        sym = self.lib()[m["sym"]]
+        mapping = self._lip_map(sym, self._lip_style(sym))
+        self._keep()
+        li = self._own_layer(li, m["id"])
+        la = self._layers()[li]
+        before = copy.deepcopy(la)
+        start = snd["sound"]["start"]
+        end = start + len(shapes) - 1
+        changes = 0
+        la["keys"] = [k for k in la["keys"] if not (start <= k["frame"] <= end + 1)]
+        for i, sh in enumerate(shapes + [None]):
+            f = start + i
+            if sh is not None and i and sh == shapes[i - 1]:
+                continue
+            k0, _ = key_at(before, f)
+            if sh is None:                                       # after the line: as it was
+                if f >= self._doc["length"]:
+                    break
+                new = {"frame": f, "tween": k0["tween"], "ease": k0.get("ease", "linear"), "shapes": _strip(shapes_at(before, f))}
+            else:
+                drawn = _strip(shapes_at(before, f))
+                for s in drawn:
+                    if s["id"] == m["id"]:
+                        s["play"], s["first"] = "still", int(mapping.get(sh, 0))
+                new = {"frame": f, "tween": "motion" if k0.get("tween") == "motion" else "", "ease": "linear", "shapes": drawn}
+                changes += 1
+            la["keys"].append(new)
+        la["keys"].sort(key=lambda k: k["frame"])
+        if la["keys"][0]["frame"] != 0:
+            la["keys"].insert(0, ad.new_key(0, _strip(shapes_at(before, 0))))
+        self._tidy(la)
+        self._doc["length"] = max(self._doc["length"], end + 1)
+        self._layer, self._sel = li, [m["id"]]
+        self._done()
+        self.said.emit(f"Lip-synced {len(shapes) / self._doc['fps']:.1f} s of “{snd['name']}”: {changes} mouth changes on “{la['name']}”. "
+                       "Change any of them in the timeline (or the mouth's drawings inside it).", False)
+
+    def _own_layer(self, li: int, iid: str) -> int:
+        """The mouth on a layer of its own (lip sync rewrites that layer's keyframes): if it shares one, it's moved
+        to a new one just above, keeping how it moved; the other drawings stay where they were."""
+        L = self._layers()
+        la = L[li]
+        if not any(s["id"] != iid for k in la["keys"] for s in k["shapes"]):
+            return li
+        new = ad.new_layer(self._lid(), "Mouth")
+        new["parent"] = la.get("parent", "")
+        keys = []
+        for k in la["keys"]:
+            nk = {"frame": k["frame"], "tween": k["tween"], "ease": k.get("ease", "linear"), "shapes": [copy.deepcopy(s) for s in k["shapes"] if s["id"] == iid]}
+            for extra in ("curve", "path", "orient"):
+                if extra in k:
+                    nk[extra] = copy.deepcopy(k[extra])
+            keys.append(nk)
+            k["shapes"] = [s for s in k["shapes"] if s["id"] != iid]
+        new["keys"] = keys
+        L.insert(li, new)
+        self.said.emit("The mouth was moved to a layer of its own (“Mouth”), so the rest of that layer isn't touched.", False)
+        return li
+
+    def _symbol_pic(self, sid: str, frame: int = 0, size: int = 96) -> str:
         """A symbol's picture for the library (a small PNG in the cache, made again when the symbol changes)."""
-        made = json.dumps(self.lib().get(sid), sort_keys=True)
-        have = self._pics.get(sid)
+        made = json.dumps(self.lib().get(sid), sort_keys=True) + f"@{frame}:{size}"
+        have = self._pics.get((sid, frame, size))
         if have and have[0] == made:
             return have[1]
         folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation) or Path.home() / ".cache") / "huginn-animate-symbols"
@@ -270,11 +493,11 @@ class Animate(QObject):
             folder.mkdir(parents=True, exist_ok=True)
             out = folder / (hashlib.sha1(made.encode()).hexdigest()[:20] + ".png")
             if not out.exists():
-                ad.symbol_image(self._doc, sid, 96).save(str(out))
+                ad.symbol_image(self._doc, sid, size, frame).save(str(out))
             url = QUrl.fromLocalFile(str(out)).toString()
         except OSError:
             url = ""
-        self._pics[sid] = (made, url)
+        self._pics[(sid, frame, size)] = (made, url)
         return url
 
     def _recent(self) -> list:
