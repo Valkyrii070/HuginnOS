@@ -4383,3 +4383,45 @@ on its own ships Huginn from `vendor/huginn` (the commit is in `vendor/huginn/SO
   `casper-bottom/98huginn_live_userns` lifts the block there (Ubuntu's own live images do the same).
 - Huginn's own "make me the default browser" check only looks for a per-user install, so inside
   Huginn OS that setting is not shown; the system default already points at Huginn.
+
+## Animate, the pro round (2026-12-03)
+
+Asked for: "catch the animation app up to the other pro apps, but make it accessible": easy to pick up, for artists
+and storytellers making cartoons, anime and other media. Four modules now: `huginn_animate_doc` (the file, version 2,
+and what any frame shows), `huginn_animate_fill` (the paint bucket), `huginn_animate_export`, `huginn_animate_starters`
+(the start screen's sizes and scenes); `huginn_animate` is the app and the stage.
+
+- **Easy to pick up.** A start screen: sizes made for what you're making (Anime & Cartoons draws on twos with onion
+  skin on; Game Sprite is small at 12 fps; Storyboard has a camera ready), four starter scenes that already move
+  (a bouncing ball, a title card, a face whose eyes are a looping symbol, a storyboard with beats as labels and a
+  camera pushing in), recent files. Make It Move: ten ready-made motions (fade, pop, slide, drop and bounce, hop with
+  squash and stretch, float, pulse, spin, shake) for what's chosen or the whole layer, as ordinary keyframes to change.
+  A hint line says what the tool in hand does; four first-run tips; easing named for what it looks like (Steady,
+  Speed Up, Slow Down, Smooth, Wind Up, Overshoot, Bounce, Spring, Your Own) and drawn as curves.
+- **Drawing.** The brush feels a pen tablet's pressure and tapers a mouse line's ends; smoothing steadies it (each
+  point drawn part of the way to the pointer, catching up where it lifts). Variable width is one filled outline
+  (`stroke_outline`), so a faded stroke doesn't darken where it overlaps itself. The paint bucket rasterises the lines
+  (every visible layer's, or just this one's), closes gaps (none, small, medium, large), floods with OpenCV, grows the
+  colour back under the lines, and traces it into a path with holes (eyes stay open), put behind the lines; clicked
+  again, it recolours. The pen makes curves (click for corners, drag for curves, click the start to close). Eyedropper
+  (Alt-click with the brush too); side handles stretch one way; flip; zoom (Ctrl+wheel), pan (wheel, Space or middle
+  drag, the hand), fit.
+- **Time.** A run of frames chosen by dragging; copied and pasted, emptied, removed, reversed, held on ones, twos or
+  threes; keyframes dragged along (Alt: a copy). Keyframes left only repeating the one before are tidied away.
+  Labels on frames (story beats). New Drawing (D) steps on by the drawing step to an empty keyframe. Folders (hide,
+  fade, lock what's in them), layer opacity. Sound layers: ffmpeg reads a waveform per frame for the timeline; Qt
+  Multimedia plays them in step; video exports mix them in (adelay, volume, amix). Onion skin is blue before and orange
+  after (told apart without red and green), how many each way.
+- **Motion.** Move tweens can follow a motion path (drawn with the path tool; the shape rides the path, carried by how
+  far off it each end is; Turn Along Path); Morph tweens resample both outlines to 96 points and line them up so the
+  morph doesn't twist (drawings pair by id, then in order; any left over fade). Symbols: F8 turns a choice into a
+  library symbol with an instance in its place; double-click goes inside (its own timeline, drawn round its middle);
+  an instance loops, plays once or holds, from any of its frames, and keeps its own time across the keyframes it's moved
+  in. Never placed inside itself; drawn at most six deep. The camera is a layer of keyframes ({x, y, zoom, rot}, zoom
+  tweened at an even pace): its frame on the stage, Camera View to see through it, every export through it.
+- **Out.** MP4 and WebM with sound, GIF (Pillow when there's no ffmpeg), animated WebP and APNG, animated SVG (each frame
+  a group shown in its turn), PNG frames, and sprite sheets: a near-square grid, a JSON in the common "frames" hash
+  layout, and a Godot 4 SpriteFrames .tres (res:// path when it's inside a Godot project). See-through backgrounds,
+  sizes from 25% to 400%, or only the chosen frames.
+
+Tests: `animate_pro_test.py` (98) beside `animate_test.py` (34).
