@@ -38,7 +38,7 @@ Glass {
                 Label { x: 8; y: 74; width: parent.width - 16; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; font.pixelSize: 12
                     font.weight: Font.DemiBold; text: modelData.app.name || modelData.title }
                 Label { x: 8; y: 94; width: parent.width - 16; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; font.pixelSize: 11; secondary: true
-                    text: modelData.title !== modelData.app.name ? modelData.title : (modelData.minimised ? "Minimised" : "") }
+                    text: modelData.title !== modelData.app.name ? modelData.title : (modelData.minimised ? "Minimised" : (modelData.app.job || "")) }   // (an app with a name of its own: what it is)
                 MouseArea { anchors.fill: parent; onClicked: { sw.index = index; sw.commit() } }
             }
         }

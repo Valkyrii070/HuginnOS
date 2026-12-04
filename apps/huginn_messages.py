@@ -51,7 +51,7 @@ NETWORKS = {
 BRIDGE_ALIASES = {"facebook": "messenger", "meta": "messenger", "googlechat": "gmessages", "gmessages": "gmessages"}
 # What each service's bridge asks for when you connect, said before the chat with its bot opens
 CONNECT_NOTE = {
-    "texts": "Your phone's texts come in once the phone is paired in Bifrost (with the free KDE Connect app on it) and KDE Connect "
+    "texts": "Your phone's texts come in once the phone is paired in Bifrost, the phone link (with the free KDE Connect app on it), and KDE Connect "
              "may read and send its texts. They're sent from the phone, as it would.",
     "telegram": "Telegram sends a code to your Telegram app; type it into the chat with the bridge.",
     "signal": "Scan the QR code the bridge sends with Signal on your phone (Settings › Linked devices).",
@@ -1067,7 +1067,7 @@ class Messages(QObject):
         if PHONE_LIKE.match(who):
             phones = self._texts_phones
             if not phones:
-                return "Pair your phone in Bifrost first (Services › Texts), and its texts come here."
+                return "Pair your phone in Bifrost (Phone) first (Services › Texts), and its texts come here."
             dev = next((ph["id"] for ph in phones if ph["here"]), phones[0]["id"])
             hit = next((f for f in self._text_faces() if f["device"] == dev and ";" not in f["peer"] and same_number(f["peer"], who)), None)
             rid = hit["id"] if hit else f"sms:{dev}:new:{digits(who)}"

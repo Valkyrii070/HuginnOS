@@ -31,7 +31,7 @@ Row {
         var centre = appsIsland.x + main.x + item.x + item.width / 2
         if (app.name === "Huginn" && Tabs.installed) { if (inside) tabsX = centre; tabsWanted(inside); return }
         // Tracked by app, not by position: tiles move when an app opens or closes.
-        if (inside) { tipX = centre; tipFor = app.name; tipText = app.name + (open ? " · open" : "") }
+        if (inside) { tipX = centre; tipFor = app.name; tipText = app.name + (app.job ? " · " + app.job : "") + (open ? " · open" : "") }
         else if (tipFor === app.name) { tipFor = ""; tipText = "" }
     }
     onNativesChanged: { tipFor = ""; tipText = "" }
@@ -234,7 +234,7 @@ Row {
             visible: slot.inlineTip && hit.containsMouse && !(slot.app.name === "Huginn" && Tabs.installed); popup: true; radius: Theme.t.radiusControl
             width: tip.width + 16; height: 26
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 16 }
-            Label { id: tip; anchors.centerIn: parent; text: slot.app.name + ((Apps.badges[slot.app.name] || 0) > 0 ? " · " + Apps.badges[slot.app.name] + " unread" : slot.open ? " · open" : ""); font.pixelSize: 12 }
+            Label { id: tip; anchors.centerIn: parent; text: slot.app.name + (slot.app.job ? " · " + slot.app.job : "") + ((Apps.badges[slot.app.name] || 0) > 0 ? " · " + Apps.badges[slot.app.name] + " unread" : slot.open ? " · open" : ""); font.pixelSize: 12 }
         }
     }
 

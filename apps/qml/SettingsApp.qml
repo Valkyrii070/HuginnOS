@@ -45,6 +45,14 @@ GlassWindow {
                                     accounts: "SetAccounts", ai: "SetAI", displays: "SetDisplays", sound: "SetSound", power: "SetPower", input: "SetInput", keys: "SetKeys", time: "SetTime",
                                     language: "SetLanguage", users: "SetUsers", defaults: "SetDefaults", privacy: "SetPrivacy", updates: "SetUpdates", sync: "SetSync", about: "SetAbout",
                                     a11y: "SetAccessibility", printers: "SetPrinters", livemaker: "SetLiveMaker", graphics: "SetGraphics", controllers: "SetControllers", storage: "SetStorage" })
+    // Jobs that apps with names of their own do. Searching Settings for the job finds the app, under the plain word
+    // first ("Backup"), then the name ("Muninn"), and opens it.
+    readonly property var namedApps: [
+        ["backup", "Backup", "Muninn", "backup back up restore copy copies time machine snapshot lost files", "#6EE7B7", "history"],
+        ["phone", "Your phone", "Bifrost", "phone iphone android pair texts sms calls kde connect send to phone", "#5EEAD4", "phone"],
+        ["games", "Games", "Valhalla", "games steam epic gog amazon library play", "#FF6B81", "gamepad"],
+        ["monitor", "System monitor", "Lookout", "system monitor task manager processes cpu memory end task frozen slow", "#2EE6C8", "gauge"],
+        ["machines", "Virtual machines", "Hangar", "virtual machines vm windows linux iso test qemu", "#5C8DF6", "server"] ]
     readonly property var index: [
         ["a11y", "Screen reader", "orca blind read aloud speech voice spoken accessibility"], ["a11y", "Zoom", "magnifier magnify enlarge screen accessibility"],
         ["a11y", "Live captions", "subtitles captions transcribe deaf hard of hearing speech to text video call accessibility"],
@@ -119,6 +127,11 @@ GlassWindow {
             if (title === q) score += 10
             if (ok) out.push({ page: index[i][0], title: index[i][1], where: p.label, a: p.a, b: p.b, glyph: p.glyph, score: score })
         }
+        for (var k = 0; k < namedApps.length; k++) {                           // a job an app does: the app, said plainly
+            var n = namedApps[k], hay2 = (n[1] + " " + n[2] + " " + n[3]).toLowerCase(), ok2 = true, score2 = 2
+            for (var w2 = 0; w2 < words.length; w2++) if (hay2.indexOf(words[w2]) < 0) { ok2 = false; break }
+            if (ok2) out.push({ page: "app:" + n[0], title: n[1], where: "Done by " + n[2] + " · opens it", a: n[4], b: n[4], glyph: n[5], score: score2 + (n[1].toLowerCase() === q ? 10 : 0) })
+        }
         return out.sort(function (a, b) { return b.score - a.score })
     }
     function info(id) { for (var i = 0; i < pages.length; i++) if (pages[i].id === id) return pages[i]; return pages[0] }
@@ -128,7 +141,9 @@ GlassWindow {
         for (var i = 0; i < pages.length; i++) if (pages[i].id === n || pages[i].label.toLowerCase() === n) return pages[i].id
         return ""
     }
-    function go(id) { query = ""; search.text = ""; page = id }
+    function go(id) { query = ""; search.text = ""
+        if (String(id).indexOf("app:") === 0) { Backend.openApp(String(id).slice(4)); return }     // (a job done by an app: open it)
+        page = id }
     // sheets the pages use: a list to choose from, questions to answer, or a yes/no
     function pick(title, choices, current, done) { sheet = { kind: "pick", title: title, choices: choices, current: current, done: done }; pickFilter.text = "" }
     function ask(title, message, fields, button, done, danger) { sheet = { kind: "ask", title: title, message: message || "", fields: fields, button: button || "OK", done: done, danger: !!danger } }

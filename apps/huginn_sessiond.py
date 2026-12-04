@@ -746,7 +746,7 @@ class Session(QObject):
         QTimer.singleShot(7000, self.game_mode_note)
 
     GAME_NOTES = {
-        "no-steam": ("Game Mode needs Steam", "Install Steam from Valhalla › Get Steam, sign in to it once, then try Game Mode again."),
+        "no-steam": ("Game Mode needs Steam", "Install Steam from Valhalla (Games) › Get Steam, sign in to it once, then try Game Mode again."),
         "no-gamescope": ("Game Mode isn't installed", "gamescope, which Game Mode runs on, is missing. Software Update can put it back."),
         "failed": ("Game Mode couldn't start", "Steam or gamescope closed straight away, so you're back on the desktop. "
                    "Make a problem report in Settings › About to see why."),

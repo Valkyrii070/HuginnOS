@@ -33,6 +33,11 @@ Column {
             SetRow { required property var modelData; title: modelData.name; glyph: pg.kinds[modelData.kind] || "bluetooth"; sub: modelData.mac
                 Btn { text: "Pair"; primary: true; onClicked: Backend.pair(modelData.mac) } } }
         SetRow { title: pg.scanning ? "Looking for devices…" : "Look for devices"; chevron: !pg.scanning; onClicked: Backend.scanBluetooth() } }
+    // a phone: paired over Wi-Fi by an app with a name of its own, said plainly
+    SetCard { title: "Your phone"
+        SetRow { objectName: "openPhone"; title: "Link your phone"; glyph: "phone"; tile: "#5EEAD4"; chevron: true
+            sub: "Bifrost (Phone) brings your phone's texts, calls, files and notifications to this computer, over Wi‑Fi."
+            onClicked: Backend.openApp("phone") } }
     SetCard { visible: pg.b.available !== false && pg.b.present !== false; title: "Sound for headphones"
         note: "Headphones get the best codec both sides have."
         SetRow { title: "Built in"; glyph: "headphones"; tile: "#7D8CA3"; sub: "SBC, LDAC, aptX, aptX HD, LC3 and Opus" }

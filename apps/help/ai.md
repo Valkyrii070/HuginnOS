@@ -1,5 +1,5 @@
 # Huginn AI
-Ask questions in Search, and rewrite, summarise and draft in Writer, Mail and Forge. It's off until you turn it on in Settings › AI.
+Ask questions in Search, and rewrite, summarise and draft in Writer, Mail and Forge (the code editor). It's off until you turn it on in Settings › AI.
 
 ## Turn it on
 Open Settings › AI, turn on Huginn AI, and choose where it runs: on this computer, or with an account you have with an AI service. Nothing is sent anywhere until both are done, and then only what you ask about, when you ask.

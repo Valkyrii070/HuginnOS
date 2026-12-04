@@ -985,7 +985,7 @@ class Core:
         dev.link.send("kdeconnect.mousepad.keyboardstate", {"state": True})
         dev.link.send("kdeconnect.sms.request_conversations", {})
         self.desk.close(f"pair:{dev.id}")
-        self.desk.notify(f"pair:{dev.id}", f"Paired with {dev.name}", "Open Bifrost to send it something.", glyph="phone")
+        self.desk.notify(f"pair:{dev.id}", f"Paired with {dev.name}", "Open Bifrost (Phone) to send it something.", glyph="phone")
         self._view()
 
     def _untrust(self, dev: Device) -> None:

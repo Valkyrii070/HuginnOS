@@ -5734,6 +5734,10 @@ class System(QObject):
         return [{"name": k, "value": v} for k, v in rows if v]
 
 
+# Huginn's apps with names of their own, and what each is: said beside the name wherever someone new might meet it.
+NAMED_APPS = [("code", "Code editor"), ("easel", "Pictures & drawing"), ("clips", "Video editor"), ("tempo", "Music studio"), ("animate", "Animation"),
+              ("games", "Your games"), ("phone", "Phone link"), ("backup", "Backup"), ("monitor", "System monitor"), ("machines", "Virtual machines")]
+
 APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"), "mail": ("Mail", "Mail.qml"),
         "settings": ("Settings", "SettingsApp.qml"), "monitor": ("Lookout", "Monitor.qml"),
         "store": ("App Store", "Store.qml"), "video": ("Media Player", "Video.qml"), "music": ("Music", "Music.qml"),
@@ -6356,6 +6360,11 @@ def main() -> int:
     ctx.setContextProperty("startHidden", bool(args.background))
     logo = next((str(f) for f in (Path("/usr/share/icons/hicolor/256x256/apps/huginn-os.png"), HERE.parent / "config/overlay/usr/share/icons/hicolor/256x256/apps/huginn-os.png") if f.is_file()), "")
     ctx.setContextProperty("osLogo", QUrl.fromLocalFile(logo).toString() if logo else "")
+    if args.app == "welcome":                                     # the apps with names of their own, met once on the tour
+        def pic(key):
+            f = next((f for f in (Path(f"/usr/share/icons/hicolor/128x128/apps/huginn-{key}.png"), HERE.parent / f"config/overlay/usr/share/icons/hicolor/128x128/apps/huginn-{key}.png") if f.is_file()), None)
+            return QUrl.fromLocalFile(str(f)).toString() if f else ""
+        ctx.setContextProperty("namedApps", [{"name": APPS[k][0], "job": job, "icon": pic(k)} for k, job in NAMED_APPS])
     if args.app == "photos":
         engine.addImageProvider("roundthumb", RoundThumb())
         engine.addImageProvider("photoedit", EditView(backend))

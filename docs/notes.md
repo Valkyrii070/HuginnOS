@@ -4758,3 +4758,20 @@ Tests: animate (34), animate_pro (98), backup_inside (7), installer_dock (62), i
 messages_services (27), phone (108), store_ui (20), desk (33), desk_icons_ui (11), code rounds 12 (46) and 13 (51),
 signin (149), greeter (52); round 9 150 of 151 (matplotlib building its font cache on the first run after a restart,
 as before). The renamed apps all open for real, quiet. Not checked against trademark registers.
+
+**Named apps, said plainly wherever they're met.** The worry with names is everyday people not knowing what Muninn
+is when their files are gone. So the plain word sits beside the name wherever someone new might meet it:
+- *The desktop.* The dock's tip reads "Muninn · Backup · open"; the window switcher shows the job under a named app,
+  and an app's windows island beside its count. The overview's search finds windows by the job too. (The start
+  menu, the app's island and search results already showed it.)
+- *Other apps' first mention.* "paired in Bifrost (Phone)", "Open Muninn (Backup) to see why", "in Valhalla (Games)",
+  "Forge, the code editor".
+- *Settings.* Its sections keep their plain names. Searching it for a job ("backup", "phone", "games", "task
+  manager", "virtual machines") finds the plain word first ("Backup", done by Muninn) and opens the app. Storage
+  has a Backups row and Bluetooth a "Your phone" row, each naming the app with its job.
+- *Notices lead with what happened.* A scheduled backup that failed used to say nothing at all; now it says
+  "Backup failed" with why and "Open Muninn (Backup) for more". A week with the backup drive away says "No backup for
+  N days" (once a day at most).
+- *The Welcome tour* has a step of its own, "Some apps have names": the ten named apps, each with its job.
+Test: `named_apps_test.py` (24). desk (33), desk_icons_ui (11), glass_islands_ui (31), devices (75),
+ubuntu_move_ui (17), phone (108), messages_services (27) pass; Settings, Welcome and Messages open clean.

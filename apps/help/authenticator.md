@@ -14,4 +14,4 @@ In Google Authenticator, choose Transfer accounts, then Export accounts, and tak
 The code for a site also shows on its login in Passwords.
 
 ## Keep a way back in
-Codes live in your vault, so Muninn keeps them too. Losing your master password means losing them, so keep each site's backup codes somewhere safe.
+Codes live in your vault, so Muninn (Backup) keeps them too. Losing your master password means losing them, so keep each site's backup codes somewhere safe.

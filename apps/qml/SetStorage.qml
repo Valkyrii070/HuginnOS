@@ -49,6 +49,12 @@ Column {
                         Rectangle { width: 9; height: 9; radius: 3; color: modelData[2]; anchors.verticalCenter: parent.verticalCenter }
                         Label { text: modelData[0] + " " + pg.size(modelData[1]); secondary: true; font.pixelSize: 11 } } } } } }
 
+    // backups: done by an app with a name of its own, said plainly
+    SetCard { title: "Backups"
+        SetRow { objectName: "openBackup"; title: "Back up this computer"; glyph: "history"; tile: "#6EE7B7"; chevron: true
+            sub: "Muninn (Backup) keeps dated copies of your home folder on another drive or a server, and brings back what you lost."
+            onClicked: Backend.openApp("backup") } }
+
     // the apps
     SetCard { title: "Apps"
         note: pg.d.flatpak === false ? "" : "Apps you installed from the App Store. What's shown is the app itself plus what it keeps in your home folder. Huginn's own apps are part of the system and stay."

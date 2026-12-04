@@ -229,7 +229,7 @@ def run_step(step: dict, ctx: dict) -> str:
     if kind == "backup":
         done = subprocess.run([sys.executable, str(HERE / "huginn_more.py"), "backup-run"], capture_output=True, text=True, timeout=6 * 3600)
         if done.returncode:
-            raise RuntimeError("The backup didn't finish. Open Muninn to see why.")
+            raise RuntimeError("The backup didn't finish. Open Muninn (Backup) to see why.")
         return "Backed up."
     if kind == "volume":
         level = max(0, min(100, int(step.get("level") if step.get("level") is not None else 50)))
@@ -426,7 +426,7 @@ STARTERS = [
      "about": "At ten every night, the sound goes down."},
     {"name": "Phone's here", "colour": "#5EEAD4", "glyph": "phone", "when": {"kind": "phone", "name": ""},
      "steps": [{"do": "notify", "title": "{phone} connected", "text": "Files and the clipboard can go across now."}],
-     "about": "A notice when your phone (paired in Bifrost) comes within reach."},
+     "about": "A notice when your phone (paired in Bifrost, the phone link) comes within reach."},
     {"name": "Save the battery", "colour": "#FB7185", "glyph": "wifi", "when": {"kind": "battery", "below": 15},
      "steps": [{"do": "volume", "level": 0}, {"do": "notify", "title": "Battery low", "text": "Sound muted to save power. Plug in soon."}],
      "about": "Below 15%, mute and say so."},

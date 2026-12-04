@@ -1798,17 +1798,42 @@ class Backup(QObject):
         self.changed.emit()
 
 
-def backup_run_once() -> int:
-    """What the schedule runs: one backup, quietly. A drive that isn't there is not an error, just a missed turn."""
+def backup_notice(summary: str, body: str) -> None:
+    """A banner from Muninn. It leads with what happened ("Backup failed"), since that's what matters at a glance;
+    the app's name comes after, with its job, for whoever doesn't know Muninn yet."""
+    try:
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+                      GLib.Variant("(susssasa{sv}i)", ("Muninn", 0, "huginn-backup", summary, body, [],
+                                                       {"desktop-entry": GLib.Variant("s", "huginn-backup"), "urgency": GLib.Variant("y", 1)}, 0)),
+                      None, 0, 3000, None)
+    except Exception:                                      # noqa: BLE001  (no session to tell: the state file still says so)
+        pass
+
+
+BACKUP_NAG_DAYS = 7                                         # missed turns are quiet until there's been no backup for this long
+
+
+def backup_run_once(notice=backup_notice, now=None) -> int:
+    """What the schedule runs: one backup, quietly. A drive that isn't there is not an error, just a missed turn, but
+    after a week without a backup that's said (once a day at most). A backup that fails is said at once."""
+    now = time.time() if now is None else now
     cfg = backup_config()
     if not cfg["dest"] or not Path(cfg["dest"]).is_dir():
-        backup_state({"missed_at": time.time()})
+        state = backup_state({"missed_at": now})
+        last = state.get("ok_at") or 0
+        if cfg["dest"] and last and now - last > BACKUP_NAG_DAYS * 86400 and now - (state.get("nagged_at") or 0) > 86400:
+            days = int((now - last) // 86400)
+            notice(f"No backup for {days} days", f"The backup drive isn't plugged in. Plug it in, or pick another in Muninn (Backup).")
+            backup_state({"nagged_at": now})
         return 0
     result = run_backup(Path.home(), cfg["dest"], cfg["keep"])
     if result["ok"]:
-        backup_state({"ok_at": time.time(), "error": ""})
+        backup_state({"ok_at": now, "error": ""})
         return 0
-    backup_state({"error": result["error"], "error_at": time.time()})
+    backup_state({"error": result["error"], "error_at": now})
+    notice("Backup failed", f"{result['error']} Open Muninn (Backup) for more.".strip())
     return 1
 
 

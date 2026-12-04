@@ -28,7 +28,7 @@ Item {
         if (!q) return []
         for (var i = 0; i < all.length; i++) {
             var a = appFor(all[i].app)
-            if ((all[i].title || "").toLowerCase().indexOf(q) >= 0 || (a && a.name.toLowerCase().indexOf(q) >= 0)) out.push(all[i].id)
+            if ((all[i].title || "").toLowerCase().indexOf(q) >= 0 || (a && (a.name + " " + (a.job || "")).toLowerCase().indexOf(q) >= 0)) out.push(all[i].id)
         }
         return out
     }

@@ -33,7 +33,7 @@ Glass {
                 AppIcon { size: 24; anchors.verticalCenter: parent.verticalCenter; name: isle.app ? isle.app.name : ""; glyph: isle.app ? isle.app.glyph : ""; image: isle.app ? isle.app.image : ""; own: isle.app ? isle.app.own || "" : ""; web: isle.app ? isle.app.web : false }
                 Label { text: isle.app ? isle.app.name : ""; font.pixelSize: 15; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, Math.max(40, header.width - newButton.width - count.implicitWidth - 24 - 9 * 2 - 12)); elide: Text.ElideRight }
-                Label { id: count; text: isle.wins.length === 1 ? "1 window" : isle.wins.length + " windows"; secondary: true; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: count; text: (isle.app && isle.app.job ? isle.app.job + " · " : "") + (isle.wins.length === 1 ? "1 window" : isle.wins.length + " windows"); secondary: true; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
             }
             Rectangle {
                 id: newButton

@@ -4,20 +4,21 @@ import QtQuick
 GlassWindow {
     id: win
     title: "Welcome"; width: 780; height: 620; glow: "bottom"; padTop: 40
-    property int step: Math.max(0, Math.min(4, parseInt(startPage) || 0))
+    property int step: Math.max(0, Math.min(steps.length - 1, parseInt(startPage) || 0))
     readonly property var steps: [
         ["Welcome to Huginn OS", "A calm desktop built around the Huginn browser. This short tour shows where things are. It takes about a minute, and you can skip it."],
         ["The dock is home base", "The first button opens the launcher with all your apps and a search box. Next to it are your pinned apps; web apps you install from Huginn are round. A dot means an app is running."],
         ["The top bar tells you what's happening", "Time and date on the left, then the app you're using: click its name for its menus. On the right, Wi‑Fi, battery and the control center for quick settings and notifications."],
         ["Make it yours", "A realm sets the accent colour, the window tint and the wallpaper glow everywhere at once. Pick one, and choose light or dark. You can change both later in Settings."],
+        ["Some apps have names", "Huginn's bigger apps have names of their own, like Forge and Valhalla. Wherever you meet one, what it does is said beside it, and searching for the job (“backup”, “games”) finds it."],
         ["You're ready", "Find more apps in the App Store. Your files are in Files, and Settings has everything else. Nothing here needs a terminal."]]
     Item { anchors.fill: parent
         Rectangle { id: art; x: 24; y: 24; width: parent.width - 48; height: 250; radius: Theme.t.radiusTile; clip: true
             gradient: Gradient { GradientStop { position: 0; color: Theme.t.tintA } GradientStop { position: 1; color: Theme.t.tintB } }
             Image { visible: win.step === 0 && osLogo !== ""; anchors.centerIn: parent; width: 132; height: 132; source: osLogo; sourceSize: Qt.size(264, 264); smooth: true; mipmap: true }
-            Rectangle { visible: (win.step === 0 && osLogo === "") || win.step === 4; width: 110; height: 110; radius: 55; anchors.centerIn: parent
+            Rectangle { visible: (win.step === 0 && osLogo === "") || win.step === 5; width: 110; height: 110; radius: 55; anchors.centerIn: parent
                 gradient: Gradient { GradientStop { position: 0; color: Theme.t.glowA } GradientStop { position: 1; color: Theme.t.glowB } }
-                Glyph { visible: win.step === 4; anchors.centerIn: parent; name: "star"; size: 48; ink: "#FFFFFF" } }
+                Glyph { visible: win.step === 5; anchors.centerIn: parent; name: "star"; size: 48; ink: "#FFFFFF" } }
             Row { visible: win.step === 1; anchors.centerIn: parent; spacing: 10   // a little dock
                 Rectangle { width: 330; height: 64; radius: 20; color: Theme.t.popup; border.width: 1; border.color: Theme.t.line
                     Row { anchors.centerIn: parent; spacing: 10
@@ -36,6 +37,12 @@ GlassWindow {
                     Row { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } spacing: 10; Glyph { name: "wifi"; size: 16 } Rectangle { width: 22; height: 11; radius: 3; color: "transparent"; border.width: 1.2; border.color: Theme.t.text; anchors.verticalCenter: parent.verticalCenter } Rectangle { width: 16; height: 11; radius: 3; color: "transparent"; border.width: 1.5; border.color: Theme.t.text; anchors.verticalCenter: parent.verticalCenter } } }
                 Rectangle { x: 150; y: 84; width: 170; height: 130; radius: 10; color: Theme.t.popup; border.width: 1; border.color: Theme.t.line
                     Column { x: 8; y: 8; spacing: 2; Repeater { model: ["File", "Edit", "View", "History"]; Rectangle { required property string modelData; required property int index; width: 154; height: 26; radius: 7; color: index === 0 ? Theme.t.hover : "transparent"; Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData } } } } } }
+            Grid { objectName: "namedApps"; visible: win.step === 4; anchors.centerIn: parent; columns: 5; columnSpacing: 6; rowSpacing: 10   // the named apps, each with its job
+                Repeater { model: typeof namedApps === "undefined" ? [] : namedApps
+                    Column { required property var modelData; width: 136; spacing: 3
+                        Image { anchors.horizontalCenter: parent.horizontalCenter; width: 52; height: 52; source: parent.modelData.icon; sourceSize: Qt.size(104, 104); smooth: true; mipmap: true }
+                        Label { anchors.horizontalCenter: parent.horizontalCenter; text: parent.modelData.name; font.pixelSize: 13; font.weight: Font.DemiBold }
+                        Label { anchors.horizontalCenter: parent.horizontalCenter; text: parent.modelData.job; font.pixelSize: 11; secondary: true } } } }
             Row { visible: win.step === 3; anchors.centerIn: parent; spacing: 14
                 Repeater { model: Theme.t.realms
                     Column { required property var modelData; spacing: 8
