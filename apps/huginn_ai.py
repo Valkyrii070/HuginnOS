@@ -409,12 +409,8 @@ def ready(surface: str = "", cfg: dict = None) -> bool:
     return bool(cfg.get("enabled")) and cfg.get("provider", "") in PROVIDERS and (not surface or cfg.get("where", {}).get(surface, True) is not False)
 
 
-def ask_once(task: str, text: str, extra: dict = None, surface: str = "", stopped=lambda: False, max_tokens: int = 1024) -> str:
-    """One answer, all at once, for tools without a window of their own (dictation, Files' summaries, the lens).
-    Raises Failed with words for the person."""
-    cfg = load_config()
-    if not ready(surface, cfg):
-        raise Failed("Huginn AI is off. Turn it on in Settings › AI.")
+def model_for(cfg: dict) -> tuple:
+    """(where it runs, which model): the one chosen, or the likeliest the service offers. Raises Failed with words."""
     prov = cfg.get("provider", "")
     model = cfg.get("local", {}).get("model") if prov == "local" else cfg.get("models", {}).get(prov, "")
     if prov != "local" and not model:
@@ -422,6 +418,16 @@ def ask_once(task: str, text: str, extra: dict = None, surface: str = "", stoppe
         if not rows:
             raise Failed("No model to use there yet: pick one in Settings › AI.")
         model = rows[0]["id"]
+    return prov, model
+
+
+def ask_once(task: str, text: str, extra: dict = None, surface: str = "", stopped=lambda: False, max_tokens: int = 1024) -> str:
+    """One answer, all at once, for tools without a window of their own (dictation, Files' summaries, the lens).
+    Raises Failed with words for the person."""
+    cfg = load_config()
+    if not ready(surface, cfg):
+        raise Failed("Huginn AI is off. Turn it on in Settings › AI.")
+    prov, model = model_for(cfg)
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt(task, text, dict(extra or {}))}]
     return chat(prov, model, msgs, lambda piece: None, stopped, cfg, max_tokens=max_tokens).strip()
 

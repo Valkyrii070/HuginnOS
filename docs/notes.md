@@ -1359,6 +1359,41 @@ the window can pause for up to a quarter of a second while a slice is coloured. 
 lays out only the lines on screen, which would replace the TextEdit; that wasn't part of this round. Files over 8 MB
 still open read-only, as before.
 
+**Code, round twelve: Huginn AI across the project** (new `apps/huginn_code_ai.py`; `apps/huginn_code.py`,
+`apps/qml/Code.qml`, `apps/huginn_ai.py`; `scripts/tests/code_round12_test.py`, 46 checks against a stand-in AI service
+on localhost, the panel in the real window included). Huginn AI could already explain, fix or rewrite code in the file
+you were in. Now it can be asked about the whole project, and change several files at once.
+- *The panel*: the sparkle at the foot of the rail (shown when Huginn AI is on and allowed in Code; Ctrl+Alt+I, or
+  "AI: Ask About the Project…" in the palette). A conversation, follow-ups and all; a new one with the button at the
+  top. It knows the file you're in, where the cursor is, what's selected and the problems Code found there.
+- *It looks first.* Looking is plain text, so it works with every model Huginn AI can use, on this computer or a
+  service. The model replies with READ (a file, or some of its lines), FIND (text across the project's files) or
+  LIST (a folder). Code answers with what those find (an open file's unsaved changes included), up to six rounds, and
+  then it must answer. The panel lists what it looked at as it goes. A few words before the READ lines ("Let me
+  look…", as models do) still count as looking.
+- *What's sent, and what never is.* With the question go the project's files by name, the open file (all of it when
+  it's short, else 160 lines round the cursor) and what's selected. Files that look like secrets are never read:
+  .env, keys and certificates, .netrc, credentials and secrets files. The model can't read or change anything outside
+  the project or in .git. Under each answer the panel says what went to which service ("Nothing left this
+  computer" for a model running here). On this computer, everything fits its 16,000-token window.
+- *Changes, a file at a time.* The model writes them as SEARCH/REPLACE blocks. Each file shows in a list with what
+  it adds and removes; click one to see it in Code's diff view, then **Put In** or **Leave It** (or **Put All In**).
+  Each change is placed in the file as it is when you put it in, so what you typed meanwhile stays. A block is placed
+  where its lines are exactly, else with the spaces at line ends not counting, else with the indentation not counting
+  (the new lines then take the file's indentation). One that can't be placed is said so, and shown, to copy from.
+- *Put in, not saved.* Changes go into the file's tab (opened for it if needed) as unsaved changes, one step of
+  that file's Undo. A new file is made on disk and opened. Deleting and renaming files is left to you; the model is
+  told to say which.
+- Stop ends an answer part-way; turning Huginn AI off (or off for Code) says where to turn it on, and sends nothing.
+- The demo (`--demo`) has a scripted conversation, for screenshots: it reads two files and changes both.
+- Checked against a stand-in service speaking OpenAI's streaming API, with scripted replies. Its first message holds
+  the file names and the open file, and never what's in .env. READ, FIND and LIST come back right. Six changes are
+  offered: two put in, one a new file, one that doesn't match (said so), and two refused (outside the project, and
+  .git). A follow-up carries the conversation. A model that only looks is made to answer after six rounds. Stop,
+  a new conversation and Huginn AI turned off all work as described. Not tried: a real model. How well it answers is
+  the model's; the protocol and the placing are made to forgive the usual slips (code fences, a file name in bold,
+  a blank line more or less, indentation off).
+
 **Clips and Tempo in glass panels** (`apps/qml/Clips.qml`, `apps/qml/Tempo.qml`; the glass itself is now
 `GlassWindow`'s, shared by Code, Clips and Tempo: `glass`, `glassLine`, `deepGlass`, `topGlass`;
 `scripts/tests/glass_islands_ui.py`, 31 checks). A lighter pass than Code's, keeping the dense parts dense:

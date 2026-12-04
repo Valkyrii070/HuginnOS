@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QSyntax
 from PySide6.QtQuick import QQuickImageProvider
 
 import huginn_build as hb
+import huginn_code_ai as hca
 import huginn_code_more as more
 import huginn_container as hc
 import huginn_debug as hd
@@ -1106,6 +1107,7 @@ class Code(QObject):
         self._build.finished.connect(self._built)
         self._build.wantsTools.connect(self._tools_wanted)
         self._dbg = hd.Debugger(self)
+        self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
         self._dbg.landed.connect(self._landed)
         self._dbg.said.connect(self.said.emit)
         self._dbg.changed.connect(self._dbg_changed)
@@ -2376,6 +2378,7 @@ def advice(sky: Sky) -> str:
     home = Property(str, lambda self: str(Path.home()), constant=True)
     debug = Property(QObject, lambda self: self._dbg, constant=True)
     build = Property(QObject, lambda self: self._build, constant=True)
+    project = Property(QObject, lambda self: self._project, constant=True)
 
     # ---------------------------------------------------------------- build tasks and the tools they need
     askUnreal = Signal()                     # a task needs to know where Unreal Engine is: the window asks for its folder

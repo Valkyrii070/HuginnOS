@@ -60,7 +60,7 @@ GlassWindow {
     property int curCol: 1
     property var menuFor: null
     property string browseAt: Backend.home
-    readonly property int sideW: side ? 240 : 0
+    readonly property int sideW: !side ? 0 : panel === "ai" ? Math.max(300, Math.min(440, width * 0.3)) : 240
     readonly property int foot: zen ? 12 : 52              // room under the panels: the status islands
     // ---- the glass: the panels are Code's own tinted glass and the code sits on a deeper pane of it, with the window's
     // light coming through. Reduce Transparency makes them solid; a VS Code theme you imported keeps its own paper.
@@ -129,7 +129,19 @@ GlassWindow {
     function branches() { if (Backend.isGit) ask("branches"); else toast.say("This folder isn't a Git project.", false) }
     function toBracket() { var v = view(); if (!v) return; v.findPair(); if (v.pair.length === 2) { var to = v.pair[1]; v.cursorTo(to + (to > v.pair[0] ? 1 : 0)) } }
     function refreshOutline() { outlineRows = Backend.current >= 0 ? Backend.outline(Backend.current) : [] }
-    function showPanel(p) { side = true; panel = p; if (p === "outline") refreshOutline(); if (p === "search") Qt.callLater(function () { searchBox.forceActiveFocus() }); if (p === "tests" && Backend.tests.length === 0 && Backend.testBusy === "") Backend.discoverTests() }
+    // Huginn AI across the project: ask with what's open (where the cursor is, what's selected); its changes are
+    // looked at in the diff view and put in one file at a time (Backend.project, huginn_code_ai.py)
+    function askProject(q) {
+        var v = win.view(), lc = v ? v.lineCol() : [0, 0]
+        if (!q || !q.trim()) return
+        Backend.project.ask(q, { tab: Backend.current, line: lc[0], selected: v ? v.selected() : "" })
+        showPanel("ai")
+    }
+    function reviewProposal(k) {
+        var p = Backend.project.proposals[k]
+        if (p) win.ask("diff", { rel: p.rel + (p.isNew ? "  ·  a new file" : ""), staged: false, rows: Backend.project.reviewRows(k), proposal: k })
+    }
+    function showPanel(p) { side = true; panel = p; if (p === "outline") refreshOutline(); if (p === "search") Qt.callLater(function () { searchBox.forceActiveFocus() }); if (p === "ai") Qt.callLater(function () { askBox.forceActiveFocus() }); if (p === "tests" && Backend.tests.length === 0 && Backend.testBusy === "") Backend.discoverTests() }
     function syncDocs() {
         var tabs = Backend.tabs, i, j, k
         for (i = docModel.count - 1; i >= 0; i--) {
@@ -259,6 +271,7 @@ GlassWindow {
         { name: "Smaller Text", key: "Ctrl+-", run: function () { Backend.setSize(Backend.size - 1) } },
         { name: "New File", key: "Ctrl+N", run: function () { win.newFile() } },
         { name: "New File in a Language…", key: "", run: function () { win.ask("langs", { mode: "new" }) } },
+        { name: "AI: Ask About the Project…", key: "Ctrl+Alt+I", ai: true, run: function () { win.showPanel("ai") } },
         { name: "AI: Explain This Code", key: "", ai: true, run: function () { win.aiCode("explain", "") } },
         { name: "AI: Fix This Code", key: "", ai: true, run: function () { win.aiCode("fix", "") } },
         { name: "AI: Change This Code…", key: "", ai: true, run: function () { win.ask("aiask", { mode: "edit" }) } },
@@ -474,6 +487,7 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+H"; enabled: win.free("Ctrl+H"); onActivated: win.startFind(true) }
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free("Ctrl+Shift+F"); onActivated: win.showPanel("search") }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.free("Ctrl+Shift+E"); onActivated: win.showPanel("files") }
+    Shortcut { sequence: "Ctrl+Alt+I"; enabled: win.free("Ctrl+Alt+I") && win.aiOn; onActivated: win.side && win.panel === "ai" ? win.side = false : win.showPanel("ai") }
     Shortcut { sequence: "Ctrl+Shift+G"; enabled: win.free("Ctrl+Shift+G"); onActivated: win.showPanel("git") }
     Shortcut { sequence: "Ctrl+Shift+M"; enabled: win.free("Ctrl+Shift+M"); onActivated: win.showPanel("problems") }
     Shortcut { sequence: "Ctrl+Shift+\\"; enabled: win.free("Ctrl+Shift+\\"); onActivated: win.toBracket() }
@@ -847,6 +861,10 @@ GlassWindow {
                     Btn { visible: card.kind === "dirty"; text: "Don't Save"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.close(t, true) } }
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
                     Btn { text: card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
+                    Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
+                        text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
+                    Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true
+                        text: "Put In"; onClicked: { var k = win.sheet.proposal; win.sheet = null; var why = Backend.project.apply(k); if (why) toast.say(why, true); else toast.say("Put in as an unsaved change: Undo takes it back.", false) } }
                     Btn { visible: card.kind === "diff" && !!win.sheet.restore; text: "Go Back to This Version"; onClicked: { var r = win.sheet.restore; win.sheet = null; if (Backend.historyRestore(r.tab, r.id)) toast.say("That version is in the editor. Save to keep it; undo brings back what was here.", false) } }
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
@@ -881,8 +899,8 @@ GlassWindow {
     Rectangle { id: railBox; objectName: "rail"; visible: !win.zen; z: 3; x: 12; y: 64; width: 48; height: parent.height - y - win.foot; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine
         Grid { id: panes; columns: 1; x: 6; y: 6; spacing: 4
-            Repeater { model: [["files", "folder", "Files (Ctrl+Shift+E)"], ["search", "search", "Search (Ctrl+Shift+F)"], ["git", "route", "Changes (Ctrl+Shift+G)"], ["problems", "info", "Problems (Ctrl+Shift+M)"], ["tests", "check", "Tests (Ctrl+Shift+T)"], ["outline", "list", "Outline"]]
-                Seg { required property var modelData; objectName: "rail-" + modelData[0]; width: 36; height: 36; radius: 12; tipRight: true
+            Repeater { model: [["files", "folder", "Files (Ctrl+Shift+E)"], ["search", "search", "Search (Ctrl+Shift+F)"], ["git", "route", "Changes (Ctrl+Shift+G)"], ["problems", "info", "Problems (Ctrl+Shift+M)"], ["tests", "check", "Tests (Ctrl+Shift+T)"], ["outline", "list", "Outline"], ["ai", "sparkle", "Huginn AI: Ask About the Project (Ctrl+Alt+I)"]]
+                Seg { required property var modelData; objectName: "rail-" + modelData[0]; width: 36; height: 36; radius: 12; tipRight: true; visible: modelData[0] !== "ai" || win.aiOn
                     icon: modelData[1]; tip: modelData[2]; on: win.side && win.panel === modelData[0]
                     onClicked: if (on) win.side = false; else win.showPanel(modelData[0])
                     Rectangle { visible: (modelData[0] === "git" && Backend.changes.length > 0) || (modelData[0] === "problems" && Backend.problems.length > 0)
@@ -1050,6 +1068,74 @@ GlassWindow {
                     Seg { visible: tc.hovered; anchors { right: parent.right; rightMargin: 2 } y: 1; icon: "play"; tip: "Run this test"; onClicked: Backend.runTests([tc.modelData.id]) }
                     Text { id: msg; visible: tc.modelData.status === "failed" && tc.modelData.message !== ""; x: 24; y: 26; width: parent.width - 30; wrapMode: Text.WrapAnywhere; maximumLineCount: 6; elide: Text.ElideRight
                         text: tc.modelData.message; color: win.delInk; font.family: win.mono; font.pixelSize: 10; textFormat: Text.PlainText } } } }
+        // ---- Huginn AI across the project: a conversation; the changes it offers, put in a file at a time
+        Item { id: askPanel; objectName: "askPanel"; visible: win.panel === "ai"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
+            readonly property var pa: Backend.project
+            readonly property int lastChanges: { var e = pa.entries; for (var k = e.length - 1; k >= 0; k--) if (e[k].kind === "changes") return k; return -1 }
+            Row { id: askHead; spacing: 7; height: 28; width: parent.width - 34
+                Glyph { name: "sparkle"; size: 15; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: "Huginn AI"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: askPanel.pa.where; secondary: true; font.pixelSize: 11; elide: Text.ElideRight; width: Math.max(0, parent.width - x); anchors.verticalCenter: parent.verticalCenter } }
+            Seg { anchors { right: parent.right; top: parent.top; verticalCenter: undefined } icon: "newfile"; tip: "A new conversation"; visible: askPanel.pa.entries.length > 0; onClicked: askPanel.pa.clear() }
+            ListView { id: talk; objectName: "askTalk"; y: 34; width: parent.width; height: parent.height - y - composer.height - 12; clip: true; spacing: 8
+                boundsBehavior: Flickable.StopAtBounds; model: askPanel.pa.entries
+                onCountChanged: Qt.callLater(function () { talk.positionViewAtEnd() })
+                Connections { target: askPanel.pa; function onChanged() { if (askPanel.pa.busy) talk.positionViewAtEnd() } }
+                header: Column { width: talk.width; visible: talk.count === 0 && !askPanel.pa.busy; height: visible ? implicitHeight + 6 : 0; spacing: 8
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                        text: "Ask about the whole project: how something works, where something is done, or for a change that touches several files. Huginn AI looks at the files it needs first; changes come here, a file at a time, for you to look over and put in." } }
+                delegate: Item { id: entry; required property var modelData; required property int index; width: talk.width; height: body.height
+                    readonly property string kind: modelData.kind
+                    Rectangle { visible: entry.kind === "you"; anchors.right: parent.right; width: Math.min(parent.width - 30, youText.implicitWidth + 20); height: youText.height + 14; radius: 12
+                        color: Qt.alpha(Theme.t.accent, 0.18)
+                        Text { id: youText; x: 10; y: 7; width: Math.min(talk.width - 50, implicitWidth); wrapMode: Text.Wrap; text: entry.kind === "you" ? entry.modelData.text : ""; color: Theme.t.text; font.pixelSize: 13; textFormat: Text.PlainText } }
+                    Column { id: body; width: parent.width; spacing: 6
+                        Item { visible: entry.kind === "you"; width: 1; height: youText.height + 14 }
+                        Row { visible: entry.kind === "look"; spacing: 6
+                            Glyph { name: "search"; size: 12; ink: Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter }
+                            Label { text: entry.kind === "look" ? entry.modelData.text : ""; secondary: true; font.pixelSize: 11; font.family: win.mono; elide: Text.ElideMiddle; width: Math.min(implicitWidth, talk.width - 20) } }
+                        TextEdit { visible: entry.kind === "answer" || entry.kind === "trouble"; width: parent.width; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                            textFormat: entry.kind === "answer" ? TextEdit.MarkdownText : TextEdit.PlainText; text: visible ? entry.modelData.text : ""
+                            color: entry.kind === "trouble" ? Theme.t.danger : Theme.t.text; font.pixelSize: 13; selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent }
+                        Label { visible: entry.kind === "sent"; width: parent.width; wrapMode: Text.WordWrap; text: visible ? entry.modelData.text : ""; secondary: true; font.pixelSize: 10; font.italic: true }
+                        // the changes offered: one row per file (the latest answer's; an earlier one's are only counted)
+                        Label { visible: entry.kind === "changes" && entry.index !== askPanel.lastChanges; secondary: true; font.pixelSize: 11
+                            text: visible ? "Changes to " + entry.modelData.count + (entry.modelData.count === 1 ? " file" : " files") + " (an earlier answer)" : "" }
+                        Rectangle { visible: entry.kind === "changes" && entry.index === askPanel.lastChanges; width: parent.width; height: visible ? changeCol.height + 16 : 0; radius: 12
+                            color: Qt.alpha(Theme.t.text, 0.05); border.width: 1; border.color: Theme.t.islandLine
+                            Column { id: changeCol; x: 8; y: 8; width: parent.width - 16; spacing: 2
+                                Item { width: parent.width; height: 28
+                                    Label { anchors.verticalCenter: parent.verticalCenter; text: askPanel.pa.proposals.length === 1 ? "1 file to change" : askPanel.pa.proposals.length + " files to change"; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                                    Btn { objectName: "applyAllBtn"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; primary: true; text: "Put All In"
+                                        visible: askPanel.pa.proposals.filter(function (p) { return p.state === "waiting" }).length > 0
+                                        onClicked: toast.say(askPanel.pa.applyAll(), false) } }
+                                Repeater { model: entry.kind === "changes" && entry.index === askPanel.lastChanges ? askPanel.pa.proposals : []
+                                    Pressable { id: prow; objectName: "proposalRow"; required property var modelData; required property int index; width: changeCol.width; height: 34; radius: 8
+                                        color: hovered ? Theme.t.hover : "transparent"; enabled: modelData.state !== "failed" || modelData.placed === 0
+                                        onClicked: win.reviewProposal(index)
+                                        Glyph { x: 6; anchors.verticalCenter: parent.verticalCenter; size: 14; name: prow.modelData.isNew ? "newfile" : "file"
+                                            ink: prow.modelData.state === "failed" ? win.delInk : prow.modelData.state === "applied" ? "#3DDC84" : Theme.t.icon }
+                                        Column { x: 28; width: parent.width - 28 - acts.width - 6; anchors.verticalCenter: parent.verticalCenter
+                                            Label { width: parent.width; elide: Text.ElideLeft; text: prow.modelData.rel; font.pixelSize: 12; font.family: win.mono
+                                                font.strikeout: prow.modelData.state === "left"; opacity: prow.modelData.state === "left" ? 0.55 : 1 }
+                                            Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 10; secondary: prow.modelData.state !== "failed"; color: prow.modelData.state === "failed" ? win.delInk : Theme.t.text_secondary
+                                                text: prow.modelData.state === "failed" ? prow.modelData.why : prow.modelData.state === "applied" ? "Put in (unsaved)" : prow.modelData.state === "left" ? "Left as it is"
+                                                      : (prow.modelData.isNew ? "A new file, " + prow.modelData.added + " lines" : "+" + prow.modelData.added + "  −" + prow.modelData.removed) + (prow.modelData.missed ? " · " + prow.modelData.missed + " not placed" : "") } }
+                                        Row { id: acts; anchors { right: parent.right; verticalCenter: parent.verticalCenter } spacing: 2; visible: prow.modelData.state === "waiting"
+                                            Seg { icon: "check"; tip: "Put it in"; onClicked: { var why = askPanel.pa.apply(prow.index); if (why) toast.say(why, true) } }
+                                            Seg { icon: "x"; tip: "Leave it"; onClicked: askPanel.pa.discard(prow.index) } } } } } } } }
+                footer: Column { width: talk.width; visible: askPanel.pa.busy; height: visible ? implicitHeight + 8 : 0; topPadding: 8; spacing: 4
+                    Text { visible: askPanel.pa.live !== ""; width: parent.width; wrapMode: Text.Wrap; text: askPanel.pa.live; textFormat: Text.MarkdownText; color: Theme.t.text; font.pixelSize: 13 }
+                    Label { visible: askPanel.pa.live === ""; secondary: true; font.pixelSize: 12; text: "Thinking…" } } }
+            Rectangle { id: composer; y: parent.height - height - 4; width: parent.width; height: Math.min(140, Math.max(40, askBox.contentHeight + 18)); radius: 12
+                color: Theme.t.capsule; border.width: 1; border.color: askBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
+                Flickable { x: 10; y: 9; width: parent.width - 54; height: parent.height - 18; contentHeight: askBox.contentHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
+                    TextEdit { id: askBox; objectName: "askBox"; width: parent.width; wrapMode: TextEdit.Wrap; color: Theme.t.text; font.pixelSize: 13; selectByMouse: true
+                        selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent
+                        Keys.onPressed: function (e) { if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) { e.accepted = true; if (!askPanel.pa.busy) { win.askProject(text); text = "" } } }
+                        Text { visible: !askBox.text && !askBox.activeFocus; text: askPanel.pa.entries.length ? "Ask more, or for a change…" : "Ask about the project…"; color: Theme.t.text_secondary; font: askBox.font } } }
+                Seg { objectName: "askSend"; anchors { right: parent.right; rightMargin: 6; bottom: parent.bottom; bottomMargin: 6 } icon: askPanel.pa.busy ? "stop" : "send"; tip: askPanel.pa.busy ? "Stop" : "Ask (Enter)"
+                    onClicked: { if (askPanel.pa.busy) askPanel.pa.stop(); else { win.askProject(askBox.text); askBox.text = "" } } } } }
     }
     Timer { id: searchTimer; interval: 350; onTriggered: win.runSearch() }
     function runSearch() { Backend.search(searchBox.text, sCase.on2, sRe.on2, sWord.on2) }

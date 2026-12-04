@@ -62,3 +62,6 @@ indentation. Both can be switched off in the command list (Ctrl+Shift+P).
 ## A project's own rules (.editorconfig)
 If the project has an .editorconfig, Code follows it: tabs or spaces and how many, whether line ends are tidied and
 a last newline added when saving, and the line endings of new files. The status bar says when one is in force.
+
+## Ask about the project (Huginn AI)
+With Huginn AI on, the sparkle in the rail (or Ctrl+Alt+I) opens a conversation about the whole project. Ask how something works, or for a change that touches several files. It looks at the files it needs first. Changes are listed one file at a time: look at each in the diff view, then Put In or Leave It. They go in as unsaved changes, and Undo takes each one back. Help › Huginn AI says more.
