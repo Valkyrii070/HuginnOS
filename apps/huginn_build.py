@@ -336,6 +336,25 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     if not (root / "project.godot").is_file() and (any(root.glob("*.sln")) or any(root.glob("*.csproj"))) and shutil.which("dotnet"):
         out += [_task("dotnet:build", "Build", "dotnet build", "build", ".NET"), _task("dotnet:run", "Run", "dotnet run", "run", ".NET"), _task("dotnet:test", "Run Tests", "dotnet test", "test", ".NET")]
 
+    # Windows builds, tested through Proton (huginn_protontest.py): Godot's Windows presets (exported first when they
+    # haven't been), Unreal's staged and packaged builds, .exe files in the build folders
+    import huginn_protontest
+    tester = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_protontest.py'))}"
+    first = ""
+    for b in huginn_protontest.windows_builds(root)[:6]:
+        rel = os.path.relpath(b["exe"], root) if b["exe"].startswith(str(root)) else b["exe"]
+        if b["ready"]:
+            out.append(_task(f"proton:{rel}", f"Test in Proton: {b['name']}", f"{tester} run {q(b['exe'])}", "run", f"{rel}, through Proton, as Linux and Steam Deck players run it"))
+            first = first or b["exe"]
+        elif b.get("preset"):
+            export = next((t["command"] for t in out if t["id"] == f"godot:export:{b['preset']}"), "")
+            if export:
+                out.append(_task(f"proton:{rel}", f"Export and Test in Proton: {b['name']}", f"{export} && {tester} run {q(b['exe'])}", "run",
+                                 f"exports {rel}, then runs it through Proton"))
+    if first:
+        out.append(_task("proton:every", "Test in Every Proton (1 min each)", f"{tester} every {q(first)} --seconds 60", "test",
+                         f"{os.path.basename(first)}: starts in each Proton installed and passes if it's still running a minute later"))
+
     if uses_lfs(root) and not shutil.which("git-lfs"):
         out.append(_task("setup:Git LFS", "This project uses Git LFS: add it", "", "setup", "its large files are placeholders until then"))
     elif uses_lfs(root):

@@ -53,7 +53,7 @@ pub enum Request {
     SpaceDo(String),
     /// Where the dock's tiles are, and how windows hide into them (JSON)
     DockLayout(String),
-    /// Pictures of every screen (capture.rs): JSON, [{"path", "w", "h", "x", "y", "lw", "lh"}]
+    /// Pictures of every screen (capture.rs): JSON, [{"path", "w", "h", "name", "x", "y", "lw", "lh"}]
     Capture(mpsc::Sender<String>),
     /// The screens, as kscreen-doctor -j lists them (displays.rs)
     Displays(mpsc::Sender<String>),

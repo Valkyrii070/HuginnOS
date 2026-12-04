@@ -41,6 +41,9 @@ F2 renames the thing under the cursor everywhere it's used, across the project (
 ## Run and the terminal
 Ctrl+` opens a terminal under the code, in the project's folder. Run (Ctrl+F5) saves everything and runs the project its usual way (make, cargo run, npm run dev, go run…) or the file in front. Set the Run command… keeps your own in a file called .huginn-run.
 
+## Test a Windows build in Proton
+For a game, the Build menu has Test in Proton for each Windows build the project has: a Godot export preset for Windows (Export and Test in Proton when it hasn't been exported yet), an Unreal staged or packaged Windows build, or an .exe in the build folders. It runs the build through Proton, as Linux and Steam Deck players will, with Proton's log on, and at the end says how it went and what the log found (a missing DLL, a crash, graphics or Steamworks that wouldn't start). Test in Every Proton runs it for a minute in each Proton installed. The runs are listed in Valhalla › Testing › Windows Builds.
+
 ## Debugging
 Click beside a line number (or press F9) to put a red breakpoint there, then press F5. The program runs until it reaches one and stops; that line is marked, and the Debug panel shows the call stack, what every variable holds (open lists and objects a level at a time) and a console where you can work out an expression in the stopped program. F5 carries on, F10 steps over a line, F11 steps into a function, Shift+F11 steps out, Shift+F5 stops. Breakpoints stay with the project and move with their lines as you edit.
 Python is debugged with debugpy. C, C++, Rust and Go use GDB on the program you built (build it with debugging information, such as gcc -g or cargo build): Code asks which program the first time, guesses the newest one in the build folders, and keeps it in .huginn-debug.

@@ -286,7 +286,14 @@ impl<B: Backend + 'static> HuginnState<B> {
                 }));
                 for output in outputs {
                     let geo = self.space.output_geometry(&output).unwrap_or_default();
-                    let name = format!("\"x\":{},\"y\":{},\"lw\":{},\"lh\":{}", geo.loc.x, geo.loc.y, geo.size.w, geo.size.h);
+                    let name = format!(
+                        "\"name\":{},\"x\":{},\"y\":{},\"lw\":{},\"lh\":{}",
+                        serde_json::Value::String(output.name()),
+                        geo.loc.x,
+                        geo.loc.y,
+                        geo.size.w,
+                        geo.size.h
+                    );
                     crate::capture::ask_shot(&output, collect.clone(), name);
                 }
             }
@@ -1187,7 +1194,8 @@ impl<B: Backend + 'static> HuginnState<B> {
             });
             let surface = here.as_ref().and_then(|w| w.wl_surface().map(|s| smithay::reexports::wayland_server::Resource::id(&*s)));
             let app = here.as_ref().map(|w| Self::window_names(w).0).unwrap_or_default();
-            crate::frames::watch(&output.name(), surface, &app, full.is_some());
+            let pid = here.as_ref().map(|w| self.window_pid(w)).unwrap_or(0);
+            crate::frames::watch(&output.name(), surface, &app, full.is_some(), pid);
         }
         let mut games = std::collections::BTreeSet::new();
         if !self.is_locked() {

@@ -1645,7 +1645,7 @@ def main() -> int:
     ap.add_argument("--socket", default="huginn-0", help="--compositor: the Wayland socket apps connect to")
     ap.add_argument("--no-services", action="store_true", help="--compositor: don't start the session's services in it")
     ap.add_argument("--shot", metavar="PNG")
-    ap.add_argument("--open", choices=["cc", "launcher", "tabs", "search", "live", "layouts"], default="")
+    ap.add_argument("--open", choices=["cc", "launcher", "tabs", "search", "live", "layouts", "gamebar"], default="")
     ap.add_argument("--query", default="", help="with --open search or launcher in a preview: what's typed")
     ap.add_argument("--realm", default="")
     ap.add_argument("--menus", action="store_true", help="preview: start with the app menus open")
@@ -1710,6 +1710,9 @@ def main() -> int:
     status = System(demo=args.preview, apps=apps)              # battery, network, Bluetooth, levels, the app in front
     apps.changed.connect(status._name_windows)                  # an app just installed: its open windows are its now
     ctx.setContextProperty("Status", status)
+    from huginn_gametest import GameTest
+    gametest = GameTest(status, demo=bool(args.preview))          # test runs, bug reports, the last 30 seconds (Super+Alt+R, Super+Alt+B)
+    ctx.setContextProperty("GameTest", gametest)
     from huginn_stacks import Stacks
     stacks = Stacks(demo=args.preview, icon=own_icon)               # the dock's stacks: Downloads, and folders put there
     ctx.setContextProperty("Stacks", stacks)

@@ -850,6 +850,7 @@ class Games(QObject):
 
     def __init__(self, demo: bool = False, target=None):
         super().__init__()
+        self._testing = None
         self._back.connect(lambda fn: fn())
         self._demo, self._file = demo, DATA_HOME / "games.json"
         self._own, self._profiles, self._steam, self._accounts, self._protons, self._heroic, self._hhomes = [], {}, [], [], [], [], []
@@ -867,6 +868,16 @@ class Games(QObject):
         self._watch.start()
         if target and Path(str(target)).is_file():
             QTimer.singleShot(0, lambda: self.addGame(str(target)))
+
+    def _get_testing(self):
+        """Testing: test runs, bug reports and Windows builds through Proton (huginn_gametesting.py), made when the
+        Testing page is first shown."""
+        if self._testing is None:
+            import huginn_gametesting
+            self._testing = huginn_gametesting.Testing(self._demo, self)
+        return self._testing
+
+    testing = Property(QObject, _get_testing, constant=True)
 
     # ---- what's kept
     def _load(self) -> None:

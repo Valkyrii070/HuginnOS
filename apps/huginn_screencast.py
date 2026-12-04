@@ -2,6 +2,7 @@
 """Record the screen to a video file, the way a Wayland desktop allows it.
 
     huginn_screencast.py /path/to/output.webm
+    huginn_screencast.py --ring FOLDER --seconds 30     the last half minute, kept (bug reports: huginn_gametest.py)
 
 It asks the desktop's own "share your screen" service (the xdg-desktop-portal ScreenCast interface) for a screen or
 a window; the desktop shows its picker, so you choose what is recorded and nothing is captured behind your back. The
@@ -9,7 +10,13 @@ picture stream it hands back (PipeWire) is written to the file by GStreamer. Pri
 stop it with Ctrl+C or SIGTERM, and the file is finished properly. Prints ERROR: … and exits 1 when it can't.
 
 Records what the computer is playing too, unless --no-sound is given (and carries on silently if sound can't be
-captured). Needs: python3-gi, xdg-desktop-portal with a backend for the desktop, PipeWire, and
+captured).
+
+With --ring it keeps only the last stretch: short WebM pieces (PIECE seconds each, at most 1280×720 and 30 frames a
+second, so the game in front loses as little as can be) in FOLDER: a few files (part00000.webm and on) written over in
+turn, the oldest first. huginn_bugcapture.py joins the newest into one clip when a bug is captured.
+
+Needs: python3-gi, xdg-desktop-portal with a backend for the desktop, PipeWire, and
 gstreamer1.0-pipewire with gstreamer1.0-plugins-good (VP8, WebM, PulseAudio) and -base (Opus); H.264 in MP4 is used
 instead when x264 is there.
 """
@@ -34,8 +41,39 @@ def pipeline(fd: int, node: int, target: str, sound: bool = False) -> list:
     return out
 
 
+PIECE = 5
+
+
+def ring_pipeline(source: list, folder: str, seconds: int, sound: bool = False) -> list:
+    """The GStreamer command that keeps the last `seconds` of `source` (its elements, up to the first "!") as
+    pieces in `folder`, with what the computer plays when `sound`."""
+    keep = max(3, -(-int(seconds) // PIECE) + 2)                 # a piece more each side: the one being written, and its partner
+    out = ["gst-launch-1.0", "-e", "splitmuxsink", "name=mux", f"location={folder}/part%05d.webm", "muxer-factory=webmmux",
+           f"max-size-time={PIECE * 1_000_000_000}", f"max-files={keep}", "send-keyframe-requests=true"]
+    out += source + ["!", "videorate", "max-rate=30", "!", "videoscale", "!", "videoconvert", "!",
+                     "video/x-raw,format=I420,width=[16,1280],height=[16,720],pixel-aspect-ratio=1/1", "!", "queue", "!",
+                     "vp8enc", "deadline=1", "cpu-used=16", "target-bitrate=4000000", "keyframe-max-dist=150", "threads=4", "!",
+                     "queue", "!", "mux.video"]
+    if sound:
+        out += ["pulsesrc", "device=@DEFAULT_MONITOR@", "do-timestamp=true", "!", "audioconvert", "!", "audioresample", "!",
+                "opusenc", "bitrate=96000", "!", "queue", "!", "mux.audio_0"]
+    return out
+
+
 def main() -> int:
-    args = [a for a in sys.argv[1:] if a != "--no-sound"]
+    ring = "--ring" in sys.argv[1:]
+    seconds = 30
+    args, it = [], iter(sys.argv[1:])
+    for a in it:
+        if a == "--ring":
+            continue
+        if a == "--seconds":
+            try:
+                seconds = max(5, min(300, int(next(it, "30"))))
+            except ValueError:
+                seconds = 30
+        elif a != "--no-sound":
+            args.append(a)
     if len(args) != 1:
         print("ERROR: say where to save the recording.", flush=True)
         return 1
@@ -102,7 +140,7 @@ def main() -> int:
         except GLib.Error as err:
             fail("Couldn't open the screen's stream: " + err.message[:120])
             return
-        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        os.makedirs(target if ring else (os.path.dirname(target) or "."), exist_ok=True)
         state.update(fd=fd, node=node)
         launch(want_sound)
         print("STARTED", flush=True)
@@ -111,7 +149,12 @@ def main() -> int:
     def launch(sound: bool) -> None:
         import time
         state.update(sound=sound, since=time.monotonic())
-        state["gst"] = subprocess.Popen(pipeline(state["fd"], state["node"], target, sound), pass_fds=[state["fd"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if ring:
+            source = ["pipewiresrc", f"fd={state['fd']}", f"path={state['node']}", "do-timestamp=true", "keepalive-time=1000"]
+            argv = ring_pipeline(source, target, seconds, sound)
+        else:
+            argv = pipeline(state["fd"], state["node"], target, sound)
+        state["gst"] = subprocess.Popen(argv, pass_fds=[state["fd"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     def watch() -> bool:
         gst = state["gst"]
@@ -121,7 +164,12 @@ def main() -> int:
             if gst.returncode != 0 and state.get("sound") and not state.get("stopping") and time.monotonic() - state["since"] < 4:
                 print("NOTE: the computer's sound couldn't be recorded, so this video is silent.", flush=True)
                 try:
-                    os.unlink(target)
+                    if ring:
+                        for f in os.listdir(target):
+                            if f.startswith("part") and f.endswith(".webm"):
+                                os.unlink(os.path.join(target, f))
+                    else:
+                        os.unlink(target)
                 except OSError:
                     pass
                 launch(False)                                      # the picture is what matters: carry on without sound

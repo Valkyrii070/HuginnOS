@@ -1451,6 +1451,8 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym, raw: Opt
             "frames" => KeyAction::Shell("frames"),
             "gamestats" => KeyAction::Shell("gamestats"),
             "gamebar" => KeyAction::Shell("gamebar"),
+            "gamerecord" => KeyAction::Shell("gamerecord"),
+            "bugcapture" => KeyAction::Shell("bugcapture"),
             "reader" => KeyAction::Shell("reader"),
             "layout" => KeyAction::NextLayout,
             "files" | "settings" | "terminal" => KeyAction::Run(format!("open:{name}")),

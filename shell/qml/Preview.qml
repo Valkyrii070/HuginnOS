@@ -19,6 +19,8 @@ Window {
     TopBar { id: bar; width: parent.width; menuOpen: win.open === "menu"; onAppMenu: function (group) { win.open = win.open === "menu" ? "" : "menu" }
              onControlCentre: win.open = win.open === "cc" ? "" : "cc"; onLauncher: win.open = win.open === "launcher" ? "" : "launcher"; onSearch: win.open = win.open === "search" ? "" : "search" }
     Layouts { z: 30; anchors.fill: parent; shown: win.open === "layouts"; forId: "2"; onDone: win.open = "" }
+    GameBar { z: 30; anchors.fill: parent; shown: win.open === "gamebar"; stats: GameTest.stats; screenName: "DP-1"; onDone: win.open = ""
+              Component.onCompleted: GameTest.sample() }      // (--open gamebar: GameTest's made-up game)
     AppMenuIsland { z: 20; visible: win.open === "menu"; shown: win.open === "menu"; only: ""; x: Math.max(6, bar.nameLeft - 6); y: 3; onDone: win.open = "" }   // (--menus)
     Dock {
         id: dock

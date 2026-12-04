@@ -60,9 +60,10 @@ def raw_image(raw: str):
     return "the picture couldn't be read" if image.isNull() else image
 
 
-def own_grab(out_png: str) -> str | None:
+def own_grab(out_png: str, screen: str = "") -> str | None:
     """Every screen from Huginn's own compositor, as one PNG: None when it isn't running, '' when out_png was
-    written, else why not. It answers with a raw picture per screen and where each screen is on the desktop."""
+    written, else why not. It answers with a raw picture per screen and where each screen is on the desktop (and its
+    name: `screen` keeps just that one, when it's there)."""
     try:
         from gi.repository import Gio
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -80,18 +81,19 @@ def own_grab(out_png: str) -> str | None:
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
     parts, why = json.loads(text), ""
+    keep = [p for p in parts if screen and p.get("name") == screen] or parts
     try:
         if not parts:
             return "the compositor couldn't take the picture"
-        k = max(p["w"] / max(1, p["lw"]) for p in parts)                  # the sharpest screen's pixels
-        x0, y0 = min(p["x"] for p in parts), min(p["y"] for p in parts)
-        w = max(p["x"] + p["lw"] for p in parts) - x0
-        h = max(p["y"] + p["lh"] for p in parts) - y0
+        k = max(p["w"] / max(1, p["lw"]) for p in keep)                  # the sharpest screen's pixels
+        x0, y0 = min(p["x"] for p in keep), min(p["y"] for p in keep)
+        w = max(p["x"] + p["lw"] for p in keep) - x0
+        h = max(p["y"] + p["lh"] for p in keep) - y0
         canvas = QImage(round(w * k), round(h * k), QImage.Format_RGB32)
         canvas.fill(0)
         painter = QPainter(canvas)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        for p in parts:
+        for p in keep:
             image = raw_image(p["path"])
             if isinstance(image, str):
                 why = image

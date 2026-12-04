@@ -16,6 +16,7 @@ GlassWindow {
     property bool demoGameMode: false     // (pictures) the Game Mode button without gamescope
     property bool profile: false
     property bool renaming: false
+    property bool testing: false          // the Testing page (GameTesting.qml): test runs, bug reports, Windows builds
     // The carousel is fed the games' ids, and only when the line-up really changes: the backend hands over a fresh
     // list after every little change, and a carousel that rebuilt each time would jump back to the start.
     property var ids: []
@@ -43,6 +44,10 @@ GlassWindow {
     Component.onCompleted: {
         lineUp()
         // previews: "profile" opens the profile of the game picked, "profile:<id>" of that one
+        if (typeof startPage !== "undefined" && startPage.indexOf("testing") === 0) {
+            testing = true
+            testingPage.go(startPage)
+        }
         if (typeof startPage !== "undefined" && startPage.indexOf("profile") === 0) {
             var id = startPage.indexOf(":") > 0 ? startPage.slice(startPage.indexOf(":") + 1) : ""
             if (id) Backend.choose(id)
@@ -50,7 +55,8 @@ GlassWindow {
         }
     }
     DropArea { anchors.fill: parent; onDropped: function (drop) { if (drop.hasUrls) for (var i = 0; i < drop.urls.length; i++) Backend.addGame(drop.urls[i]) } }
-    Item { id: keys; focus: true; Keys.onLeftPressed: win.go(-1); Keys.onRightPressed: win.go(1); Keys.onReturnPressed: if (win.cur.id && win.sheet === "" && !win.cur.running) Backend.play(win.cur.id) }
+    Item { id: keys; focus: true; Keys.onLeftPressed: if (!win.testing) win.go(-1); Keys.onRightPressed: if (!win.testing) win.go(1)
+        Keys.onReturnPressed: if (!win.testing && win.cur.id && win.sheet === "" && !win.cur.running) Backend.play(win.cur.id) }
 
     // A game's box: its cover if the shop gave one, otherwise a poster drawn from its name, so no two look alike.
     // Rounded without shaders (so it also draws on a computer with no graphics acceleration): the drawn poster keeps
@@ -96,10 +102,12 @@ GlassWindow {
             Seg { icon: "user"; tip: "Steam accounts"; onClicked: win.sheet = "accounts" }
             Seg { objectName: "gameModeButton"; visible: Backend.gameModeReady || win.demoGameMode; icon: "gamepad"; text: "Game Mode"; tip: "Steam's big-screen interface, as on SteamOS"; onClicked: win.sheet = "gamemode" }
             Seg { objectName: "geButton"; text: "Proton-GE"; tip: "GE-Proton for Steam: fixes many Windows games"; onClicked: { win.sheet = "ge"; if (!Backend.ge.latest) Backend.geCheck() } }
-            Seg { icon: "history"; tip: "Look again"; onClicked: Backend.refresh() }
+            Seg { objectName: "testingButton"; icon: "bug"; text: "Testing"; on: win.testing; tip: "Test runs, bug reports and Windows builds through Proton"
+                  onClicked: { win.testing = !win.testing; win.profile = false; if (win.testing) Backend.testing.refresh() } }
+            Seg { icon: "history"; tip: "Look again"; onClicked: win.testing ? Backend.testing.refresh() : Backend.refresh() }
             Seg { icon: "plus"; text: "Add a Game"; onClicked: win.openAdd() } },
         // ---------------- the shops, as chips
-        Island { objectName: "shops"; visible: win.has; x: Math.max(12, (win.stageW - width) / 2); y: 62
+        Island { objectName: "shops"; visible: win.has && !win.testing; x: Math.max(12, (win.stageW - width) / 2); y: 62
             Repeater { model: Backend.shelves
                 Pressable { id: sh; required property var modelData; readonly property bool on: Backend.filter === modelData.id; width: shRow.width + 22; height: 30; radius: 11; anchors.verticalCenter: parent.verticalCenter
                     color: on ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"; opacity: modelData.count > 0 || on ? 1 : 0.45; onClicked: Backend.setFilter(modelData.id)
@@ -115,7 +123,7 @@ GlassWindow {
                     Label { text: Backend.summary.running; font.pixelSize: 11; color: runChip.on ? Theme.t.onAccent : Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter } } } },
 
         // ---------------- the film strip: every game in the line-up, small, to jump straight to one
-        Rectangle { id: strip; objectName: "strip"; visible: win.has && win.ids.length > 1; z: 6; height: 62; radius: 20; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
+        Rectangle { id: strip; objectName: "strip"; visible: win.has && win.ids.length > 1 && !win.testing; z: 6; height: 62; radius: 20; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
             width: Math.min(win.stageW - 24, win.ids.length * 40 + 16); x: Math.max(12, (win.stageW - width) / 2); anchors { bottom: parent.bottom; bottomMargin: 14 }
             MouseArea { anchors.fill: parent }
             ListView { id: frames; anchors { fill: parent; leftMargin: 8; rightMargin: 8 } orientation: ListView.Horizontal; clip: true; spacing: 6; model: win.ids; currentIndex: reel.currentIndex; boundsBehavior: Flickable.StopAtBounds
@@ -233,7 +241,7 @@ GlassWindow {
     ]
 
     // ---------------- nothing yet
-    Column { visible: !win.has; anchors.centerIn: parent; spacing: 12; width: 500
+    Column { visible: !win.has && !win.testing; anchors.centerIn: parent; spacing: 12; width: 500
         Glyph { name: "gamepad"; size: 64; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
         Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.Bold; text: "No games yet" }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
@@ -244,7 +252,9 @@ GlassWindow {
             Btn { text: "Add a Game"; onClicked: win.openAdd() } } }
 
     // ---------------- the big screen
-    Item { id: stage; visible: win.has; width: win.stageW; height: parent.height
+    GameTesting { id: testingPage; objectName: "testingPage"; visible: win.testing; anchors { fill: parent; topMargin: win.topY + 50; leftMargin: 14; rightMargin: 14; bottomMargin: 14 }
+        Connections { target: Backend.testing; function onSaid(msg, wrong) { toast.say(msg, wrong) } } }
+    Item { id: stage; visible: win.has && !win.testing; width: win.stageW; height: parent.height
         Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         PathView { id: reel; objectName: "shelf"; x: 0; y: 112; width: parent.width; height: win.boxH + 24; model: win.ids; clip: true
             pathItemCount: Math.min(win.ids.length, width > 900 ? 7 : 5); preferredHighlightBegin: 0.5; preferredHighlightEnd: 0.5; highlightRangeMode: PathView.StrictlyEnforceRange; highlightMoveDuration: 260; snapMode: PathView.SnapToItem
@@ -296,7 +306,7 @@ GlassWindow {
             Btn { visible: Backend.filter === "own"; anchors.horizontalCenter: parent.horizontalCenter; text: "Add a Game"; onClicked: win.openAdd() } } }
 
     // ---------------- a game's profile
-    Rectangle { id: pane; objectName: "pane"; visible: win.profile && win.has && !!win.cur.id; anchors { right: parent.right; rightMargin: 12; top: parent.top; topMargin: 64; bottom: parent.bottom; bottomMargin: 14 } width: 378; radius: 22; z: 6
+    Rectangle { id: pane; objectName: "pane"; visible: win.profile && win.has && !!win.cur.id && !win.testing; anchors { right: parent.right; rightMargin: 12; top: parent.top; topMargin: 64; bottom: parent.bottom; bottomMargin: 14 } width: 378; radius: 22; z: 6
         color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine; clip: true
         readonly property var g: win.cur
         readonly property bool mine: g.kind === "own"

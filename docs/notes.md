@@ -4819,3 +4819,59 @@ and many Unreal studios use Perforce.
 - Round eleven's long-file check now asks whether the file was coloured lazily rather than whether colouring is
   still going: on a busy machine the slices could all be done before it looked, and the last commit's code failed it
   too.
+
+## Game testing tools (2026-12-04, later)
+
+For a studio testing its own game as much as for a player: frame times recorded and compared, a bug report from one
+key, and Windows builds run through Proton the way Linux and Steam Deck players run them. Valhalla's new Testing
+page keeps all three.
+
+- *Frame times, every one.* The compositor's game report (`frames.rs`) now carries every gap between the game
+  window's frames over the last three seconds, a running count of them, and the window's process. The shell asks
+  once a second, so `huginn_gametest.FrameKeeper` keeps each frame exactly once (the count says which are new) for
+  the last minute; another process on that screen starts afresh. Unit tests in `frames.rs` (`cargo test`).
+- *The overlay and the game bar.* Both draw the last 2.5 seconds as bars (`FrameGraph.qml`), a hitch in amber, a
+  dashed line at 60 a second; the overlay adds the 1% low. The game bar gains Record a Test Run, Capture a Bug and
+  Keep the Last 30 Seconds. Whatever the stats setting, the corner says when a run is recording, the screen is being
+  kept, or a bug report is being made.
+- *Test runs* (Super+Alt+R, again to stop; `huginn_gametest.GameTest`, `huginn_frametimes.py`). Every frame with
+  the graphics card's and processor's readings, into Documents › Game Tests as .csv in MangoHud's columns (a line
+  about the computer, then a line a frame), written as it goes (`.part` until it's finished, flushed each second).
+  It stops when the game's process ends, or after four hours. A banner sums it up with Open in Valhalla.
+  - The figures: average fps, the 1% and 0.1% lows (1000 over the 99th and 99.9th percentile frame time, nearest
+    rank), the usual frame (median), the longest, hitches (over twice the median and 5 ms longer) and a minute's
+    worth, and how many frames were close to the usual one.
+  - Not tried in other tools: the columns are MangoHud's, so CapFrameX or FlightlessSomething should read them.
+- *Bug reports* (Super+Alt+B; `huginn_bugcapture.py`, run apart from the shell at a low priority). A folder in
+  Documents › Bug Reports and a .zip beside it: the game's screen (the compositor's Capture now names each screen,
+  so only that one is kept), its frames over the last half minute, the logs it wrote since its process started
+  (found from its folder, its program's folder, a Windows game's prefix in AppData, Godot's `app_userdata`, Unity's
+  `unity3d`, Proton's `steam-*.log`, Valhalla's own record; the last 2 MB of each), and system.txt: the game (its
+  program, how long it had run, Proton and prefix, Steam app), the readings, Huginn OS, kernel, processor, memory,
+  graphics card and driver, Vulkan, the screens. Text goes through the problem report's Scrubber.
+- *The last 30 seconds* (`huginn_screencast.py --ring`): the desktop's screen sharing (so on more than one screen it
+  asks which), at most 1280×720 and 30 a second in VP8, into a few 5-second WebM pieces in the runtime folder,
+  which splitmuxsink writes over in turn. A capture joins the newest by time (copying the one still being written)
+  and keeps the last 30 seconds with ffmpeg, without re-encoding. Off until turned on, never kept past signing out.
+  - The image has no gst-plugins-bad or -ugly (no H.264, no MPEG-TS), hence WebM; tried with GStreamer's test
+    picture in the image, not with a real screen through the portal.
+- *Windows builds through Proton* (`huginn_protontest.py`). Builds are found in a project (Godot's Windows export
+  presets, exported or not; Unreal's staged and packaged builds; .exe files in build folders, not crash reporters,
+  installers or helpers). A run uses Valhalla's own launch (umu-run when it's there, else `proton run`), with a
+  prefix per build and per Proton, or a fresh one thrown away after; `PROTON_LOG=1` into the run's own folder with
+  the game's output. Closed after a minute, it passes if still running; Test in Every Proton does that in each.
+  - What went wrong, in plain words with what to do: missing DLLs (Visual C++ runtime, DirectX's extras, .NET,
+    Steamworks), crashes, DXVK/VKD3D failures, SteamAPI_Init, Unreal's and Unity's fatal errors, Easy Anti-Cheat and
+    BattlEye.
+  - The last ten runs of a build keep their logs. Forge's Build menu has Test in Proton, Export and Test in Proton,
+    and Test in Every Proton; Valhalla › Testing › Windows Builds runs them and lists every run.
+  - Tried with a stand-in Proton script, not a real Proton (none can be fetched here).
+- *Valhalla › Testing* (`huginn_gametesting.py`, `GameTesting.qml`): Test Runs (figures, frame times over the
+  run, Compare With… another run with the changes coloured), Bug Reports (picture, clip, logs, a note that goes in
+  the .zip as note.txt), Windows Builds. Long runs are summed up on a thread and remembered by size and time.
+- Shortcuts: Super+Alt+R and Super+Alt+B, in Settings › Keyboard Shortcuts with the others.
+- Tested: `game_testing_test.py` (73: the figures, MangoHud's logs, the keeper, recording and its ends, the ring
+  with the real pipeline and the clip joined, a bug report's logs and scrubbing, the shell's capture through its
+  own process, Proton runs that pass, crash, close, stop and fail, Forge's tasks, Valhalla's page with real files,
+  the game bar drawn in the shell's preview); and code rounds 7, 8, 10, 13 and 14, Godot Manager, Game Mode, sound,
+  named apps, desk, devices, sign-in, smoke and a real open.

@@ -179,13 +179,16 @@ QtObject {
     // the game stats overlay (Super+Alt+G, Settings › Desktop & Dock): the game's own frame rate (its window's frames,
     // counted by the compositor), the graphics card and processor, top left of the screen the game fills (else the
     // screen of the window in front). Takes no clicks; read once a second only while it shows.
-    property var gameStats: ({})
+    // The frames are GameTest's (huginn_gametest.py): it keeps them as they pass for test runs (Super+Alt+R) and bug
+    // reports (Super+Alt+B), and adds each window's frame-time graph and 1% low.
+    readonly property var gameStats: GameTest.stats
+    function clockOf(s) { return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) }
     // a game has the screen: the shell's JavaScript lets go of its garbage too (huginn_system.py: trimMemory)
     property Connections gameRoom: Connections { target: Status; function onGamePlayingChanged() { if (Status.gamePlaying) gc() } }
     property string gameBarOn: ""               // the screen the game bar opened on
     property Timer gameTick: Timer {
         interval: 1000; repeat: true; running: Settings.gameStats || shell.open === "gamebar"; triggeredOnStart: true
-        onTriggered: { try { shell.gameStats = JSON.parse(Status.gameStats()) } catch (e) { shell.gameStats = ({}) } }
+        onTriggered: GameTest.sample()
     }
     function gameScreen() {     // where the overlay goes: a screen a window fills, else the one with the window in front
         var w = shell.gameStats.windows || []
@@ -194,14 +197,17 @@ QtObject {
         return shell.mainScreen ? shell.mainScreen.name : ""
     }
     property Instantiator gameIslands: Instantiator {
-        model: Settings.gameStats ? Status.screenList : []
+        // the stats when they're on; and, whatever the stats, a line while a test run records, the last 30 seconds are
+        // kept (the screen is being recorded: that's always said) or a bug report is being put together
+        model: Settings.gameStats || GameTest.recording || GameTest.replay || GameTest.replayStarting || GameTest.capturing ? Status.screenList : []
         delegate: Window {
             id: gwin
             required property var modelData
             readonly property var win: (shell.gameStats.windows || []).filter(function (r) { return r.screen === gwin.modelData.name })[0] || null
             readonly property var gpu: shell.gameStats.gpu || ({})
             readonly property var cpu: shell.gameStats.cpu || ({})
-            readonly property bool here: shell.gameScreen() === modelData.name
+            readonly property bool here: GameTest.recording && GameTest.recordScreen ? GameTest.recordScreen === modelData.name : shell.gameScreen() === modelData.name
+            readonly property bool stats: Settings.gameStats
             function hot(t) { return t >= 90 ? "#FF8A8D" : t >= 80 ? "#F5C46B" : "#D5DAE0" }
             visible: here; width: gcol.width + 36; height: gcol.height + 30 + (win && win.full ? 0 : 38); color: "transparent"
             flags: Qt.WindowTransparentForInput
@@ -217,21 +223,31 @@ QtObject {
                 color: Qt.rgba(0.04, 0.05, 0.07, 0.78); border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.12)
                 Column {
                     id: gcol; x: 12; y: 8; spacing: 3
-                    Text { visible: !!gwin.win && !!gwin.win.app; text: gwin.win ? gwin.win.app : ""; color: "#B9C2CC"; font.pixelSize: 11; font.family: Theme.t.font
+                    Row { objectName: "gsRec"; visible: GameTest.recording; spacing: 6
+                        Rectangle { width: 8; height: 8; radius: 4; color: "#FF5A5F"; anchors.verticalCenter: parent.verticalCenter
+                            SequentialAnimation on opacity { running: GameTest.recording; loops: Animation.Infinite; NumberAnimation { to: 0.35; duration: 700 } NumberAnimation { to: 1; duration: 700 } } }
+                        Text { text: "Recording a test run  " + shell.clockOf(GameTest.recordSeconds) + "   Super+Alt+R stops"; color: "#F5F7FA"; font.pixelSize: 11; font.family: Theme.t.font } }
+                    Row { objectName: "gsKept"; visible: GameTest.replay || GameTest.replayStarting; spacing: 6
+                        Rectangle { width: 8; height: 8; radius: 4; color: GameTest.replay ? "#FF5A5F" : "#B9C2CC"; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: GameTest.replay ? "Keeping the last 30 seconds of the screen" : "Starting to keep the last 30 seconds…"; color: "#D5DAE0"; font.pixelSize: 11; font.family: Theme.t.font } }
+                    Text { objectName: "gsCapturing"; visible: GameTest.capturing; text: "Capturing a bug report…"; color: "#F5C46B"; font.pixelSize: 11; font.family: Theme.t.font }
+                    Text { visible: gwin.stats && !!gwin.win && !!gwin.win.app; text: gwin.win ? gwin.win.app : ""; color: "#B9C2CC"; font.pixelSize: 11; font.family: Theme.t.font
                         width: Math.min(implicitWidth, 260); elide: Text.ElideRight }
-                    Row { spacing: 8
+                    Row { visible: gwin.stats; spacing: 8
                         Text { text: gwin.win && gwin.win.fps > 0 ? gwin.win.fps : "\u2013"; color: "#F5F7FA"; font.pixelSize: 26; font.weight: Font.DemiBold; font.family: Theme.t.font }
                         Column { anchors.verticalCenter: parent.verticalCenter
                             Text { text: "frames a second"; color: "#B9C2CC"; font.pixelSize: 10; font.family: Theme.t.font }
-                            Text { visible: !!gwin.win && gwin.win.fps > 1; text: gwin.win ? gwin.win.frameMs.toFixed(1) + " ms, longest " + gwin.win.worstMs.toFixed(1) : ""
+                            Text { visible: !!gwin.win && gwin.win.fps > 1; text: gwin.win ? gwin.win.frameMs.toFixed(1) + " ms, longest " + gwin.win.worstMs.toFixed(1) + (gwin.win.low1 > 0 ? "  ·  1% low " + Math.round(gwin.win.low1) : "") : ""
                                 color: gwin.win && gwin.win.worstMs > 3 * Math.max(1, gwin.win.frameMs) ? "#F5C46B" : "#D5DAE0"; font.pixelSize: 10; font.family: Theme.t.font } } }
-                    Text { visible: gwin.gpu.load !== undefined || gwin.gpu.temp !== undefined; color: "#D5DAE0"; font.pixelSize: 12; font.family: Theme.t.font; textFormat: Text.StyledText
+                    FrameGraph { objectName: "gsGraph"; visible: gwin.stats && !!gwin.win && (gwin.win.graph || []).length > 4; width: 240; height: 30
+                        values: gwin.win ? gwin.win.graph || [] : [] }
+                    Text { visible: gwin.stats && (gwin.gpu.load !== undefined || gwin.gpu.temp !== undefined); color: "#D5DAE0"; font.pixelSize: 12; font.family: Theme.t.font; textFormat: Text.StyledText
                         text: "<b>GPU</b>  " + [gwin.gpu.load !== undefined ? gwin.gpu.load + "%" : "",
                                                 gwin.gpu.temp !== undefined ? "<font color='" + gwin.hot(gwin.gpu.hot || gwin.gpu.temp) + "'>" + gwin.gpu.temp + "\u00b0C" + (gwin.gpu.hot ? " (hot spot " + gwin.gpu.hot + ")" : "") + "</font>" : "",
                                                 gwin.gpu.ghz ? gwin.gpu.ghz.toFixed(2) + " GHz" : "", gwin.gpu.watts ? gwin.gpu.watts + " W" : ""].filter(Boolean).join("  \u00b7  ") }
-                    Text { visible: gwin.gpu.memTotal !== undefined; color: "#D5DAE0"; font.pixelSize: 12; font.family: Theme.t.font; textFormat: Text.StyledText
+                    Text { visible: gwin.stats && gwin.gpu.memTotal !== undefined; color: "#D5DAE0"; font.pixelSize: 12; font.family: Theme.t.font; textFormat: Text.StyledText
                         text: "<b>VRAM</b>  " + gwin.gpu.memUsed + " of " + gwin.gpu.memTotal + " GB" + (gwin.gpu.fan !== undefined ? "  \u00b7  fan " + gwin.gpu.fan + " rpm" : "") }
-                    Text { visible: gwin.cpu.load !== undefined || gwin.cpu.temp !== undefined; color: "#D5DAE0"; font.pixelSize: 12; font.family: Theme.t.font; textFormat: Text.StyledText
+                    Text { visible: gwin.stats && (gwin.cpu.load !== undefined || gwin.cpu.temp !== undefined); color: "#D5DAE0"; font.pixelSize: 12; font.family: Theme.t.font; textFormat: Text.StyledText
                         text: "<b>CPU</b>  " + [gwin.cpu.load !== undefined ? gwin.cpu.load + "%" : "",
                                                 gwin.cpu.temp !== undefined ? "<font color='" + gwin.hot(gwin.cpu.temp) + "'>" + gwin.cpu.temp + "\u00b0C</font>" : "",
                                                 gwin.cpu.memTotal ? "RAM " + gwin.cpu.memUsed + " of " + gwin.cpu.memTotal + " GB" : ""].filter(Boolean).join("  \u00b7  ") }
@@ -311,8 +327,10 @@ QtObject {
             else if (what === "frames") Settings.set("frameTimes", Settings.frameTimes ? "false" : "true")
             else if (what === "gamestats") Settings.set("gameStats", Settings.gameStats ? "false" : "true")
             else if (what === "gamebar") {      // on the screen the game fills: read where that is first
-                if (shell.open !== "gamebar") { try { shell.gameStats = JSON.parse(Status.gameStats()) } catch (e) {} shell.gameBarOn = shell.gameScreen() }
+                if (shell.open !== "gamebar") { GameTest.sample(); shell.gameBarOn = shell.gameScreen() }
                 shell.open = shell.open === "gamebar" ? "" : "gamebar" }
+            else if (what === "gamerecord") GameTest.toggleRecording()
+            else if (what === "bugcapture") GameTest.captureBug()
             else if (what === "layout") Status.readLayouts()
             else if (what === "reader") Status.toggleReader()
             else if (what === "bell") Status.playEffect("bell")     // an app's bell (the compositor flashes the screen itself, if Settings says)

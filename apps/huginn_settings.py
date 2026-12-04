@@ -858,6 +858,8 @@ SHORTCUTS = [  # id, what it does, group, default keys ("|" between more than on
     ("frames", "Show frame times (again: hide them)", "Screen", "Super+Alt+F"),
     ("gamestats", "Show game stats: frame rate, graphics card, processor (again: hide them)", "Screen", "Super+Alt+G"),
     ("gamebar", "Game bar: stats, Do Not Disturb, microphone, volume, a screenshot (again: close it)", "Screen", "Super+G"),
+    ("gamerecord", "Record a test run of a game's frame times (again: stop and save it)", "Screen", "Super+Alt+R"),
+    ("bugcapture", "Capture a bug: the last half minute, the game's log and this computer, in one folder", "Screen", "Super+Alt+B"),
     ("layout", "The next keyboard layout", "Typing and reading", "Super+Ctrl+Space"),
     ("reader", "Screen reader on or off", "Typing and reading", "Super+Alt+S"),
     ("captions", "Live captions on or off", "Typing and reading", "Super+Ctrl+L"),

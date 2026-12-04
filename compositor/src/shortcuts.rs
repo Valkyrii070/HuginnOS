@@ -28,6 +28,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("frames", "Super+Alt+F"),
     ("gamestats", "Super+Alt+G"),
     ("gamebar", "Super+G"),
+    ("gamerecord", "Super+Alt+R"),
+    ("bugcapture", "Super+Alt+B"),
     ("layout", "Super+Ctrl+Space"),
     ("reader", "Super+Alt+S"),
     ("files", "Super+E"),

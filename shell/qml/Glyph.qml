@@ -44,6 +44,7 @@ Canvas {
         case "eye": c.beginPath(); c.moveTo(2.5, 12); c.bezierCurveTo(6, 6, 18, 6, 21.5, 12); c.bezierCurveTo(18, 18, 6, 18, 2.5, 12); c.stroke(); ring(12, 12, 2.8); break
         case "shield": c.beginPath(); c.moveTo(12, 3); c.lineTo(19.5, 6); c.lineTo(19.5, 11.5); c.bezierCurveTo(19.5, 16, 16.5, 19.5, 12, 21); c.bezierCurveTo(7.5, 19.5, 4.5, 16, 4.5, 11.5); c.lineTo(4.5, 6); c.closePath(); c.stroke(); line(8.8, 12, 11.2, 14.4, 15.4, 9.8); break
         case "record": ring(12, 12, 8.5); dot(12, 12, 4.2); break
+        case "bug": c.beginPath(); c.ellipse(7.5, 8, 9, 12); c.stroke(); line(12, 10, 12, 20); line(7.5, 13, 4, 12); line(16.5, 13, 20, 12); line(7.5, 17, 4, 19); line(16.5, 17, 20, 19); line(9.5, 8.5, 8, 5); line(14.5, 8.5, 16, 5); break
         case "stop": box(6.5, 6.5, 11, 11, 2); break
         case "folder": poly(3, 7, 3, 18, 21, 18, 21, 9, 12, 9, 10, 6, 4, 6); break
         case "file": poly(6, 3, 14, 3, 18, 7, 18, 21, 6, 21); line(14, 3, 14, 7, 18, 7); break

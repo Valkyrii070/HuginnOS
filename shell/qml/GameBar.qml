@@ -3,12 +3,14 @@ import QtQuick
 // The game bar (Super+G, again or Escape to close): over the game, at the top of its screen. The game's frame rate
 // (its window's own frames, counted by the compositor) and the graphics card's and processor's readings, read once a
 // second while it shows; and what's wanted mid-game without leaving it: Do Not Disturb, the microphone, the sound's
-// volume, a screenshot of the screen, the stats kept in the corner (the overlay, Super+Alt+G), GameMode's state.
+// volume, a screenshot of the screen, the stats kept in the corner (the overlay, Super+Alt+G), GameMode's state. And
+// for testing a game (GameTest, huginn_gametest.py): its frame times over the last moments, a test run recorded
+// (Super+Alt+R), a bug captured (Super+Alt+B), and the screen's last 30 seconds kept for the bug reports.
 Item {
     id: root
     signal done()
     property bool shown: false
-    property var stats: ({})                  // Status.gameStats(): {windows: [{screen, app, fps, frameMs, worstMs, full}], gpu, cpu}
+    property var stats: ({})                  // GameTest.stats: {windows: [{screen, app, fps, frameMs, worstMs, full, graph, low1}], gpu, cpu}
     property string screenName: ""
     readonly property var win: (stats.windows || []).filter(function (r) { return r.screen === root.screenName })[0] || null
     readonly property var gpu: stats.gpu || ({})
@@ -53,6 +55,36 @@ Item {
                     line: [root.cpu.temp !== undefined ? root.cpu.temp + "°C" : "", root.cpu.memTotal ? "RAM " + root.cpu.memUsed + " of " + root.cpu.memTotal + " GB" : ""].filter(Boolean).join(" · ")
                     tint: root.cpu.temp !== undefined ? root.hot(root.cpu.temp) : Theme.t.text }
             }
+            // the frame times: the last two and a half seconds, a bar a frame; a hitch stands out in amber
+            Rectangle {
+                objectName: "gbGraph"; width: parent.width; height: 92; radius: 14; color: Theme.t.hover
+                readonly property var graph: root.win ? root.win.graph || [] : []
+                Label { x: 14; y: 10; text: "Frame times"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                Label { anchors { right: parent.right; rightMargin: 14 } y: 10; font.pixelSize: 11; color: Theme.t.text_secondary
+                    text: parent.graph.length > 4 ? [root.win.low1 > 0 ? "1% low " + Math.round(root.win.low1) + " a second" : "", "the line is 60 a second"].filter(Boolean).join("  ·  ")
+                                                  : "" }
+                FrameGraph { x: 14; y: 32; width: parent.width - 28; height: 48; values: parent.graph; visible: parent.graph.length > 4
+                    ink: Theme.t.accent; hitchInk: "#E0A33A"; guideInk: Qt.rgba(Theme.t.text.r, Theme.t.text.g, Theme.t.text.b, 0.25) }
+                Label { visible: parent.graph.length <= 4; x: 14; y: 40; width: parent.width - 28; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.text_secondary
+                    text: root.win && root.win.app ? "Waiting for " + root.win.app + " to draw…" : "Frame times show for the game in front, on Huginn's own desktop." }
+            }
+            // testing a game
+            Row {
+                spacing: 10
+                Switch { objectName: "gbRecord"; glyph: GameTest.recording ? "stop" : "record"; on: GameTest.recording
+                    label: GameTest.recording ? "Stop Recording  " + Math.floor(GameTest.recordSeconds / 60) + ":" + ("0" + GameTest.recordSeconds % 60).slice(-2) : "Record a Test Run"
+                    onFlip: GameTest.toggleRecording() }
+                Switch { objectName: "gbBug"; glyph: "bug"; label: GameTest.capturing ? "Capturing…" : "Capture a Bug"; on: false
+                    onFlip: if (!GameTest.capturing) { root.done(); bugLater.restart() } }
+                Timer { id: bugLater; interval: 350; onTriggered: GameTest.captureBug() }         // once the bar has gone, so the picture is of the game
+                Switch { objectName: "gbKeep"; glyph: "history"; on: GameTest.replay || GameTest.replayStarting
+                    label: GameTest.replayStarting ? "Starting…" : "Keep the Last 30 Seconds"
+                    onFlip: GameTest.setReplay(!(GameTest.replay || GameTest.replayStarting)) }
+            }
+            Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: Theme.t.text_secondary
+                text: "Super+Alt+R records a test run, Super+Alt+B captures a bug, even with this bar closed. "
+                      + (GameTest.replay ? "The screen's last 30 seconds go in each bug report. " : "With the last 30 seconds kept, a bug report has a clip of them; keeping them costs the game a little. ")
+                      + "Runs and reports are in Valhalla › Testing." }
             // what's wanted mid-game
             Row {
                 spacing: 10

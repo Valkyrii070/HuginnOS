@@ -22,7 +22,7 @@ ALERTS = [("bell", "Bell", "bell.oga"), ("chime", "Chime", "complete.oga"), ("so
           ("knock", "Knock", "window-attention.oga"), ("question", "Question", "window-question.oga"),
           ("warning", "Warning", "dialog-warning.oga"), ("none", "None", "")]
 DEFAULTS = {"alert": "bell", "alertVolume": 0.7, "volumeFeedback": True}
-FILES = {"message": "message-new-instant.oga", "volume": "audio-volume-change.oga", "alarm": "alarm-clock-elapsed.oga"}
+FILES = {"message": "message-new-instant.oga", "volume": "audio-volume-change.oga", "alarm": "alarm-clock-elapsed.oga", "capture": "camera-shutter.oga"}
 
 
 def settings() -> dict:
