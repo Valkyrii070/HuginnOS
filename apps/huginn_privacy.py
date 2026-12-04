@@ -40,7 +40,7 @@ def app_name(pid: int) -> str:
         return ""
     for i, a in enumerate(argv):
         if a.endswith("huginn_app.py") and i + 1 < len(argv):
-            return {"recorder": "Voice Recorder", "screenshot": "Screenshot", "print": "Print & Scan", "store": "App Store", "monitor": "Pulse"}.get(argv[i + 1], argv[i + 1].title())
+            return {"recorder": "Voice Recorder", "screenshot": "Screenshot", "print": "Print & Scan", "store": "App Store", "monitor": "Lookout"}.get(argv[i + 1], argv[i + 1].title())
         if a.endswith("safari_browser.py"):
             return "Huginn"
         if a.endswith("huginn_phoned.py"):

@@ -840,7 +840,7 @@ def demo_data() -> dict:
             ("huginn:writer", "Writer", "huginn-writer", 0.6, 0.21 * G, 0.0, 0, 1),
             ("huginn:music", "Music", "huginn-music", 1.1, 0.16 * G, 0.4, 0.02e6, 2),
             ("flatpak:com.discordapp.Discord", "Discord", "com.discordapp.Discord", 1.4, 0.58 * G, 1.1, 0.05e6, 9),
-            ("huginn:monitor", "Pulse", "huginn-monitor", 0.9, 0.12 * G, 0.0, 0, 1)]
+            ("huginn:monitor", "Lookout", "huginn-monitor", 0.9, 0.12 * G, 0.0, 0, 1)]
     bg = [("huginn-compositor", 3.2, 0.21 * G, 18.3), ("huginn-shell", 0.8, 0.11 * G, 0.6), ("Xwayland", 0.4, 0.09 * G, 0.2),
           ("pipewire", 0.6, 0.02 * G, 0), ("wireplumber", 0.1, 0.03 * G, 0), ("huginn-sessiond", 0.1, 0.04 * G, 0),
           ("xdg-desktop-portal", 0.0, 0.02 * G, 0), ("gamemoded", 0.0, 0.01 * G, 0)]

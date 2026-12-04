@@ -4743,7 +4743,7 @@ pass changes PICS in place), so only `--only <app>` was used for the apps, and t
 
 **Names for the flagship apps** (chosen: the flagships get names, everyday apps keep plain ones, as macOS does with
 Safari and Xcode beside Mail and Notes). Forge (was Code), Flipbook (Animate), Valhalla (Games), Bifrost (Phone, the
-bridge to your phone), Muninn (Backup: Huginn's twin raven, memory), Pulse (System Monitor), Hangar (Machines). Easel,
+bridge to your phone), Muninn (Backup: Huginn's twin raven, memory), Lookout (System Monitor; first called Pulse, changed since Linux people hear PulseAudio), Hangar (Machines). Easel,
 Clips and Tempo already had names. Only what people see changed: window and top-bar names, the launcher entries,
 help pages, the app menu, notices, and every place one app names another ("paired in Bifrost", "opened in Forge").
 App ids, file names, settings and D-Bus names are the same, so nothing anyone has saved moves.

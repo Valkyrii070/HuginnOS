@@ -5735,7 +5735,7 @@ class System(QObject):
 
 
 APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"), "mail": ("Mail", "Mail.qml"),
-        "settings": ("Settings", "SettingsApp.qml"), "monitor": ("Pulse", "Monitor.qml"),
+        "settings": ("Settings", "SettingsApp.qml"), "monitor": ("Lookout", "Monitor.qml"),
         "store": ("App Store", "Store.qml"), "video": ("Media Player", "Video.qml"), "music": ("Music", "Music.qml"),
         "notes": ("Notes", "Notes.qml"), "photos": ("Photos", "Photos.qml"), "documents": ("PDF Reader", "Documents.qml"),
         "calculator": ("Calculator", "Calculator.qml"), "clock": ("Clock", "Clock.qml"), "terminal": ("Terminal", "Terminal.qml"),

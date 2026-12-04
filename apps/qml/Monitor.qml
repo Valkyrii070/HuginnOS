@@ -12,7 +12,7 @@ import QtQuick
 // Select a row for End and More…; right-click for everything (pause, priority, location, details, force stop).
 GlassWindow {
     id: win
-    title: "Pulse"; heading: ({ apps: "Apps", procs: "Processes", perf: "Performance", startup: "Startup" })[view] || ""
+    title: "Lookout"; heading: ({ apps: "Apps", procs: "Processes", perf: "Performance", startup: "Startup" })[view] || ""
     width: 1200; height: 780; minimumWidth: 900; glow: "top"; padTop: 58
     property string view: "apps"                 // apps | procs | perf | startup
     onViewChanged: if (view === "startup") Backend.loadStartup()
@@ -162,7 +162,7 @@ GlassWindow {
         Seg { icon: "apps"; text: "Apps"; on: win.view === "apps"; onClicked: win.view = "apps" }
     ]
 
-    Label { visible: !Backend.supported; anchors.centerIn: parent; secondary: true; text: "Pulse reads Linux's process list, which this system doesn't have." }
+    Label { visible: !Backend.supported; anchors.centerIn: parent; secondary: true; text: "Lookout reads Linux's process list, which this system doesn't have." }
 
     Item {
         visible: Backend.supported
