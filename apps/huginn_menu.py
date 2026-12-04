@@ -193,7 +193,7 @@ APP_MENUS = {
     "archives": [("Archive", [item("Unpack all", "qml:extractAll", "Ctrl+E"), item("Show the folder", "qml:showFolder", "Ctrl+Shift+F")])],
     "shortcuts": [("Shortcut", [item("New shortcut", "qml:newShortcut", "Ctrl+N"), item("Run now", "qml:runNow", "Ctrl+R")])],
     "sharing": [("Sharing", [item("Share my screen", "qml:startSharing", "Ctrl+Shift+S"), item("Stop sharing", "qml:stopSharing", "Ctrl+Shift+X")])],
-    "backup": [("Backup", [item("Back up now", "qml:backUpNow", "Ctrl+B"), item("Choose a drive…", "qml:chooseDrive", "Ctrl+Shift+D")])],
+    "backup": [("Muninn", [item("Back up now", "qml:backUpNow", "Ctrl+B"), item("Choose a drive…", "qml:chooseDrive", "Ctrl+Shift+D")])],
     "fonts": [("Fonts", [item("Add fonts…", "qml:addFonts", "Ctrl+N")])],
     "authenticator": [("Codes", [item("Add a code…", "qml:addCode", "Ctrl+N"), item("Lock", "qml:lockNow", "Ctrl+L")])],
     "clock": [("File", [item("New Alarm…", "qml:newAlarm", "Ctrl+N"), item("Add a City…", "qml:addCity", "Ctrl+Shift+N")]),

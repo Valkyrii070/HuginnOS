@@ -47,9 +47,9 @@ def parse_target(text: str) -> dict:
         host = where
     host = host.strip()
     if not _HOST.match(host) or host.startswith("-"):
-        raise ValueError(f"“{host}” isn't a computer's name Code can use.")
+        raise ValueError(f"“{host}” isn't a computer's name Forge can use.")
     if user and not _USER.match(user):
-        raise ValueError(f"“{user}” isn't a user name Code can use.")
+        raise ValueError(f"“{user}” isn't a user name Forge can use.")
     if port and not 1 <= port <= 65535:
         raise ValueError("That port number is out of range.")
     if "\n" in path or "\0" in path or len(path) > 1024:
@@ -88,7 +88,7 @@ def mount_command(remote: dict, mount) -> str:
     ssh = " ".join(shlex.quote(o) for o in ["ssh"] + ssh_options(remote))
     where = f"{remote['spec']}:{remote['path']}"
     return (f"mkdir -p -m 700 {shlex.quote(str(Path.home() / '.ssh'))} {shlex.quote(str(mount))} && sshfs -o reconnect,idmap=user,follow_symlinks,ServerAliveInterval=15,ssh_command={shlex.quote(ssh)} "
-            f"{shlex.quote(where)} {shlex.quote(str(mount))} && echo 'Connected: Code is opening the folder.'")
+            f"{shlex.quote(where)} {shlex.quote(str(mount))} && echo 'Connected: Forge is opening the folder.'")
 
 
 def remote_root(remote: dict) -> str:

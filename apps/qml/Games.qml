@@ -7,7 +7,7 @@ import QtQuick.Shapes
 // Right move, Enter plays. A game's profile is an island that slides in on the right.
 GlassWindow {
     id: win
-    title: "Games"; width: 1080; height: 760; minimumWidth: 900; minimumHeight: 660; glow: "none"
+    title: "Valhalla"; width: 1080; height: 760; minimumWidth: 900; minimumHeight: 660; glow: "none"
     readonly property color pick: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.18)
     readonly property var cur: Backend.picked !== "" ? Backend.current : Backend.featured
     readonly property bool has: Backend.summary.games > 0

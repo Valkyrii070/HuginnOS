@@ -1,4 +1,4 @@
-# System Monitor
+# Pulse
 What the computer is busy with.
 
 ## See what's using it

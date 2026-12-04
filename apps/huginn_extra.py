@@ -205,7 +205,7 @@ class Phone(Worker):
             return
 
         def done(result):
-            ok, msg = result if isinstance(result, tuple) else (False, "Phone's link didn't answer.")
+            ok, msg = result if isinstance(result, tuple) else (False, "Bifrost's link didn't answer.")
             self.said.emit(msg, not ok)
             if then:
                 then(ok)

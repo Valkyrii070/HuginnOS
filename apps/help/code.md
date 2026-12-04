@@ -1,4 +1,4 @@
-# Code
+# Forge
 Huginn's code editor: your project's files, tabs, Git, a terminal and the language tools VS Code uses.
 
 ## Open a project

@@ -550,7 +550,7 @@ def steam_game_script(profile: dict, have: dict, flatpak: bool, screen: tuple = 
     if not flatpak and profile.get("gamemode") and have.get("gamemoderun"):
         wrap.append(have["gamemoderun"])
     hud = mangohud_config(profile)
-    lines = ["# Made by Huginn's Games for this game. Change it there: it's written again each time."]
+    lines = ["# Made by Huginn's Valhalla for this game. Change it there: it's written again each time."]
     env = dict(common, **parse_env(profile.get("env")))
     if env:
         lines.append("export " + " ".join(f"{k}={q(v)}" for k, v in env.items()))

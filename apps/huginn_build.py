@@ -41,7 +41,7 @@ TOOL_PACKS = {
     "C++ build tools": {"apt": ["build-essential", "clang", "lld", "clangd", "cmake", "ninja-build", "gdb"], "have": ["clang", "cmake", "ninja", "clangd"],
                         "about": "Compilers, CMake and Ninja, the debugger, and clangd for suggestions and problems as you type."},
     "Godot 4": {"flatpak": ["org.godotengine.Godot"], "have": [],
-                "about": "The Godot editor, from Flathub. Code runs your game with it and takes GDScript suggestions from it while it's open."},
+                "about": "The Godot editor, from Flathub. Forge runs your game with it and takes GDScript suggestions from it while it's open."},
     "Godot 4 (.NET)": {"flatpak": ["org.godotengine.GodotSharp"], "apt": ["dotnet-sdk-10.0"], "have": [],
                        "about": "Godot with C# support, and the .NET SDK it builds with."},
     "Shader tools": {"apt": ["glslang-tools", "spirv-tools"], "have": ["glslangValidator"],
@@ -595,7 +595,7 @@ class Builder(QObject):
         if first:
             self.run(first["id"])
         else:
-            self.said.emit("This project has nothing to build yet. A Makefile, CMakeLists.txt, Cargo.toml, project.godot or .uproject is what Code looks for." if self._root
+            self.said.emit("This project has nothing to build yet. A Makefile, CMakeLists.txt, Cargo.toml, project.godot or .uproject is what Forge looks for." if self._root
                            else "Open a project folder first.", True)
 
     @Slot()

@@ -1,7 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Games
+Name=Valhalla
+GenericName=Game Library
+X-Huginn-Job=Game Library
 Comment=Your games from Steam, Epic, GOG and Amazon, and your own
+Keywords=games;steam;epic;gog;heroic;library;play;
 Exec=python3 /usr/share/huginn-apps/huginn_app.py games %f
 Icon=huginn-games
 Categories=Game;

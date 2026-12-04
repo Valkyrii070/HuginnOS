@@ -6,7 +6,7 @@ import Huginn.Machines
 // and settings slide in from the right like a service panel.
 GlassWindow {
     id: win
-    title: "Machines"; heading: Backend.openId !== "" ? (Backend.current.name || "") : ""; glow: "bottom"; width: 1280; height: 820; minimumWidth: 960; minimumHeight: 620
+    title: "Hangar"; heading: Backend.openId !== "" ? (Backend.current.name || "") : ""; glow: "bottom"; width: 1280; height: 820; minimumWidth: 960; minimumHeight: 620
     property string sheet: ""                  // new
     property string panel: ""                  // snapshots | settings
     property var made: ({ iso: "", name: "", memory: 4096, cpus: 2, disk: 40, tpm: false, share: "", kind: "" })

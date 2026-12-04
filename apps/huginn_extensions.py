@@ -86,9 +86,9 @@ def describe(manifest: dict, have=None) -> dict:
     if manifest.get("main") or manifest.get("browser"):
         leaves.append("its program (that part runs only inside VS Code)")
     if n["grammars"]:
-        leaves.append("its syntax colouring (Code colours the languages it knows itself)")
+        leaves.append("its syntax colouring (Forge colours the languages it knows itself)")
     if n["debuggers"]:
-        leaves.append("its debugger (Code debugs with debugpy and GDB)")
+        leaves.append("its debugger (Forge debugs with debugpy and GDB)")
     return {"takes": ", ".join(takes), "leaves": ", ".join(leaves), "useful": bool(takes)}
 
 
@@ -262,12 +262,12 @@ def _get(url: str, cap: int, timeout: int = 30) -> bytes:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:      # noqa: S310 (checked above)
             if not _allowed(r.geturl()):
-                raise ValueError("The registry sent Code somewhere else, which it doesn't follow.")
+                raise ValueError("The registry sent Forge somewhere else, which it doesn't follow.")
             blob = r.read(cap + 1)
     except OSError as err:
         raise ValueError(f"The Open VSX registry couldn't be reached ({getattr(err, 'reason', err)}).") from err
     if len(blob) > cap:
-        raise ValueError("That is larger than Code will fetch.")
+        raise ValueError("That is larger than Forge will fetch.")
     return blob
 
 

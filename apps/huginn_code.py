@@ -607,7 +607,7 @@ class Doc:
         p = Path(self.path)
         import stat as _stat
         if not _stat.S_ISREG(p.stat().st_mode):               # a pipe, a device, a socket: reading one can wait for ever, or never end
-            self.binary, self.why, self.read_only = True, "This isn't an ordinary file, so Code can't open it.", True
+            self.binary, self.why, self.read_only = True, "This isn't an ordinary file, so Forge can't open it.", True
             return
         with open(p, "rb") as f:
             data = f.read(TEXT_LIMIT + 1)                     # (never more than this, whatever the file says its size is)
@@ -621,7 +621,7 @@ class Doc:
             except UnicodeDecodeError:
                 self.wide = b""
         if not self.wide and b"\0" in data[:8192]:
-            self.binary, self.why, self.read_only = True, "This file isn't text, so Code can't show it.", True
+            self.binary, self.why, self.read_only = True, "This file isn't text, so Forge can't show it.", True
             return
         self.bom = data.startswith(b"\xef\xbb\xbf")
         if not self.wide:
@@ -1317,7 +1317,7 @@ class Code(QObject):
             known = {k: shlex.quote(str(v)) for k, v in self._vs_vars().items()}       # (a file's name is one word to the shell, whatever is in it)
             line = vsc.substitute(rows[index]["run"], known, None, missing)
             if missing:
-                self.said.emit(f"“{rows[index]['title']}” asks for {missing[0]}, which Code can't answer.", True)
+                self.said.emit(f"“{rows[index]['title']}” asks for {missing[0]}, which Forge can't answer.", True)
                 return
             self.run(line)
 
@@ -5446,7 +5446,7 @@ def advice(sky: Sky) -> str:
         code, _out = door.probe(where, "command -v gdb >/dev/null" if tool == "gdb" else "python3 -c 'import debugpy'")
         place = f"in the container “{where['label']}”" if door is hc else f"on {where['spec']}"
         if code == 255:
-            self.said.emit(f"Couldn't reach the debugger {place}." + ("" if door is hc else " Is it still connected? (Code doesn't type passwords: the connection made in the terminal is the one reused.)"), True)
+            self.said.emit(f"Couldn't reach the debugger {place}." + ("" if door is hc else " Is it still connected? (Forge doesn't type passwords: the connection made in the terminal is the one reused.)"), True)
             return
         if code != 0:
             self.said.emit((f"Debugging {place} needs GDB 14 or later there (the gdb package)." if tool == "gdb" else f"Debugging Python {place} needs debugpy there (python3-debugpy, or pip install debugpy)."), True)

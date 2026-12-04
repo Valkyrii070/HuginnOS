@@ -123,7 +123,7 @@ def read(root, load=None) -> dict:
             raise ValueError("dockerComposeFile names no file.")
         service = raw.get("service")
         if not (isinstance(service, str) and _NAME.match(service)):
-            raise ValueError("A Compose dev container names the service Code works in (\"service\").")
+            raise ValueError("A Compose dev container names the service Forge works in (\"service\").")
         image, dockerfile = "", ""
     elif not image and not dockerfile:
         raise ValueError(f"{path.name} names neither an image nor a Dockerfile.")

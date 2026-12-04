@@ -57,7 +57,7 @@ def ball() -> dict:
     sun1 = dict(sun0, y=260, opacity=1, fill="#FFB43B")
     b = shape("s3", "ellipse", w=140, h=140, fill="#7B61FF", stroke="#3B2A9E", sw=6)
     path = [(0, 260, 200, 1, 1), (12, 760, 760, 1.18, 0.78), (24, 1160, 300, 1, 1), (36, 1520, 760, 1.18, 0.78), (47, 1700, 520, 1, 1)]
-    title = shape("s4", "text", x=960, y=120, text="Animate", size=96, fill="#1B1F24")
+    title = shape("s4", "text", x=960, y=120, text="Flipbook", size=96, fill="#1B1F24")
     doc["layers"] = [
         layer("L3", "Ball", [key(f, [dict(b, x=x, y=y, sx=sx, sy=sy, rot=f * 15)], "motion", "in" if n % 2 == 0 else "out") for n, (f, x, y, sx, sy) in enumerate(path)]),
         layer("L2", "Sky", [key(0, [sun0, title], "motion", "inout"), key(40, [sun1, title])]),

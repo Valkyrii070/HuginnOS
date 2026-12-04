@@ -3657,7 +3657,7 @@ class Documents(QObject):
                 import sys
                 from PySide6.QtCore import QProcess
                 QProcess.startDetached(sys.executable, [str(Path(__file__).resolve()), "code", str(source)])
-                self._kind, self._why = "other", f"“{source.name}” opened in Code, Huginn's code editor."
+                self._kind, self._why = "other", f"“{source.name}” opened in Forge, Huginn's code editor."
             else:
                 data = source.read_bytes()
                 self._bom = data.startswith(b"\xef\xbb\xbf")
@@ -5735,18 +5735,18 @@ class System(QObject):
 
 
 APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"), "mail": ("Mail", "Mail.qml"),
-        "settings": ("Settings", "SettingsApp.qml"), "monitor": ("System Monitor", "Monitor.qml"),
+        "settings": ("Settings", "SettingsApp.qml"), "monitor": ("Pulse", "Monitor.qml"),
         "store": ("App Store", "Store.qml"), "video": ("Media Player", "Video.qml"), "music": ("Music", "Music.qml"),
         "notes": ("Notes", "Notes.qml"), "photos": ("Photos", "Photos.qml"), "documents": ("PDF Reader", "Documents.qml"),
         "calculator": ("Calculator", "Calculator.qml"), "clock": ("Clock", "Clock.qml"), "terminal": ("Terminal", "Terminal.qml"),
         "screenshot": ("Screenshot", "Screenshot.qml"), "lens": ("Look Up", "Lens.qml"), "archives": ("Archives", "Archives.qml"), "welcome": ("Welcome", "Welcome.qml"),
         "writer": ("Writer", "Writer.qml"), "sheets": ("Sheets", "Sheets.qml"), "slides": ("Slides", "Slides.qml"),
         "passwords": ("Passwords", "Passwords.qml"), "contacts": ("Contacts", "Contacts.qml"), "weather": ("Weather", "Weather.qml"),
-        "backup": ("Backup", "Backup.qml"), "disks": ("Disks", "Disks.qml"), "camera": ("Camera", "Camera.qml"),
+        "backup": ("Muninn", "Backup.qml"), "disks": ("Disks", "Disks.qml"), "camera": ("Camera", "Camera.qml"),
         "recorder": ("Voice Recorder", "Recorder.qml"),
-        "reminders": ("Reminders", "Reminders.qml"), "phone": ("Phone", "Phone.qml"), "print": ("Print & Scan", "PrintScan.qml"), "maps": ("Maps", "Maps.qml"), "podcasts": ("Podcasts", "Podcasts.qml"), "books": ("Books", "Books.qml"), "translate": ("Translate", "Translate.qml"), "games": ("Games", "Games.qml"),
-        "authenticator": ("Authenticator", "Authenticator.qml"), "feeds": ("Feeds", "Feeds.qml"), "money": ("Money", "Money.qml"), "shortcuts": ("Shortcuts", "Shortcuts.qml"), "clips": ("Clips", "Clips.qml"), "privacy": ("Privacy Report", "Privacy.qml"), "messages": ("Messages", "Messages.qml"), "characters": ("Characters", "Characters.qml"), "godot": ("Godot Manager", "Godot.qml"), "gamemode": ("Game Mode", "GameMode.qml"), "animate": ("Animate", "Animate.qml"), "fonts": ("Fonts", "Fonts.qml"), "sharing": ("Screen Sharing", "Sharing.qml"), "help": ("Help", "Help.qml"), "code": ("Code", "Code.qml"),
-        "easel": ("Easel", "Easel.qml"), "scan": ("Scan", "Scan.qml"), "machines": ("Machines", "Machines.qml"), "tempo": ("Tempo", "Tempo.qml"), "devices": ("Devices", "Devices.qml"),
+        "reminders": ("Reminders", "Reminders.qml"), "phone": ("Bifrost", "Phone.qml"), "print": ("Print & Scan", "PrintScan.qml"), "maps": ("Maps", "Maps.qml"), "podcasts": ("Podcasts", "Podcasts.qml"), "books": ("Books", "Books.qml"), "translate": ("Translate", "Translate.qml"), "games": ("Valhalla", "Games.qml"),
+        "authenticator": ("Authenticator", "Authenticator.qml"), "feeds": ("Feeds", "Feeds.qml"), "money": ("Money", "Money.qml"), "shortcuts": ("Shortcuts", "Shortcuts.qml"), "clips": ("Clips", "Clips.qml"), "privacy": ("Privacy Report", "Privacy.qml"), "messages": ("Messages", "Messages.qml"), "characters": ("Characters", "Characters.qml"), "godot": ("Godot Manager", "Godot.qml"), "gamemode": ("Game Mode", "GameMode.qml"), "animate": ("Flipbook", "Animate.qml"), "fonts": ("Fonts", "Fonts.qml"), "sharing": ("Screen Sharing", "Sharing.qml"), "help": ("Help", "Help.qml"), "code": ("Forge", "Code.qml"),
+        "easel": ("Easel", "Easel.qml"), "scan": ("Scan", "Scan.qml"), "machines": ("Hangar", "Machines.qml"), "tempo": ("Tempo", "Tempo.qml"), "devices": ("Devices", "Devices.qml"),
         "installer": ("Install Huginn OS", "Installer.qml")}
 
 

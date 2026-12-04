@@ -5,4 +5,4 @@ Read PDFs.
 Open a PDF from Files. Page thumbnails run down the side; find, zoom and fit-to-width are in the islands.
 
 ## Text and code files
-Plain text files (.txt) open in Writer, and code opens in Code. PDF Reader is only for reading PDFs.
+Plain text files (.txt) open in Writer, and code opens in Forge. PDF Reader is only for reading PDFs.

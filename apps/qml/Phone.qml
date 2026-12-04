@@ -4,7 +4,7 @@ import QtQuick
 // battery is; what you can do to it sits around it in a ring of round buttons.
 GlassWindow {
     id: win
-    title: "Phone"; width: 820; height: 640; glow: "centre"
+    title: "Bifrost"; width: 820; height: 640; glow: "centre"
     readonly property color pick: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.18)
     readonly property var dev: Backend.device
     readonly property bool live: !!dev.id && dev.paired && dev.here
@@ -41,10 +41,10 @@ GlassWindow {
     // ---------------- nothing to talk to
     Column { visible: !Backend.ready || Backend.devices.length === 0; anchors.centerIn: parent; spacing: 10; width: 440
         Glyph { name: "phone"; size: 54; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
-        Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 20; font.weight: Font.DemiBold; text: Backend.ready ? "Looking for your phone…" : "Phone's link is missing" }
+        Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 20; font.weight: Font.DemiBold; text: Backend.ready ? "Looking for your phone…" : "Bifrost's link is missing" }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
             text: Backend.ready ? "Install the free KDE Connect app on the phone (Android or iPhone), put both on the same Wi-Fi, and open it. The phone will appear here."
-                                : "Phone talks to your phone through Huginn's phone link, which this computer doesn't have. An update puts it back." } }
+                                : "Bifrost talks to your phone through Huginn's phone link, which this computer doesn't have. An update puts it back." } }
 
     // ---------------- the phone, and what you can do to it
     component Orb: Item { id: orb; property string icon: ""; property string label: ""; property string hint: ""; signal clicked(); width: 150; height: 96

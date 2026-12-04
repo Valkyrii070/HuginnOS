@@ -687,11 +687,12 @@ def icon_theme() -> str:
 
 DEMO_APPS = [("News", True), ("Maps", True), ("Huginn", False), ("Files", False), ("Mail", False),
              ("Calendar", False), ("Notes", False), ("Writer", False), ("Music", False), ("Terminal", False),
-             ("Settings", False), ("Photos", False), ("App Store", False)]
+             ("Settings", False), ("Photos", False), ("App Store", False), ("Forge", False), ("Valhalla", False)]
+DEMO_JOBS = {"Forge": ("code", "Code Editor"), "Valhalla": ("games", "Game Library")}     # apps with names of their own: their picture, and what they are
 DEMO_RUNNING = ["Huginn", "Files", "Writer"]
 DEMO_GROUPS = {"News": "internet", "Maps": "utilities", "Huginn": "internet", "Files": "system", "Mail": "internet", "Calendar": "work",
                "Notes": "utilities", "Writer": "work", "Music": "media", "Terminal": "system", "Settings": "system", "Photos": "media",
-               "App Store": "system"}
+               "App Store": "system", "Forge": "create", "Valhalla": "games"}
 # The start menu's groups, from a .desktop file's Categories (first rule that matches wins).
 GROUP_RULES = (("games", {"Game"}), ("utilities", {"Utility", "Accessibility"}),
                ("internet", {"Network", "WebBrowser", "Email", "Chat", "InstantMessaging", "Feed", "News", "Telephony", "RemoteAccess", "P2P"}),
@@ -807,8 +808,9 @@ class Apps(QObject):
         self._demo = demo
         if demo:
             self._apps = [{"name": n, "exec": "", "icon": "", "web": w, "glyph": DEMO_GLYPHS.get(n, ""), "image": "", "group": DEMO_GROUPS.get(n, "utilities"),
-                           "keywords": "", "about": "",
-                           "own": "" if w else own_icon({"Huginn": "browser", "App Store": "store"}.get(n) or next((k for k in APP_GLYPHS if k == n.lower() or n.lower().startswith(k)), ""))} for n, w in DEMO_APPS]
+                           "keywords": "", "about": DEMO_JOBS.get(n, ("", ""))[1], "job": DEMO_JOBS.get(n, ("", ""))[1],
+                           "own": "" if w else own_icon({"Huginn": "browser", "App Store": "store"}.get(n) or DEMO_JOBS.get(n, ("", ""))[0]
+                                                        or next((k for k in APP_GLYPHS if k == n.lower() or n.lower().startswith(k)), ""))} for n, w in DEMO_APPS]
             colours = app_colours()
             for a in self._apps:
                 a.update({"execRaw": "", "mimes": [], "actions": [{"name": "New Window", "exec": ""}] if a["name"] in ("Huginn", "Files", "Writer") else [],
@@ -944,6 +946,7 @@ class Apps(QObject):
                              "keywords": " ".join(filter(None, (entry.get("GenericName", ""), entry.get("Keywords", "").replace(";", " "),
                                                                entry.get("Comment", "")))),
                              "about": entry.get("GenericName", "") or entry.get("Comment", ""),
+                             "job": entry.get("X-Huginn-Job", ""),          # an app with a name of its own (Forge): what it is, under the name
                              "colours": colours.get(key, []),
                              "wm": entry.get("StartupWMClass", "") or (f"huginn-{key}" if key else path.stem),
                              "web": entry.get(WEB_APP_KEY, "false").lower() == "true",

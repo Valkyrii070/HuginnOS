@@ -1,5 +1,5 @@
 # Huginn AI
-Ask questions in Search, and rewrite, summarise and draft in Writer, Mail and Code. It's off until you turn it on in Settings › AI.
+Ask questions in Search, and rewrite, summarise and draft in Writer, Mail and Forge. It's off until you turn it on in Settings › AI.
 
 ## Turn it on
 Open Settings › AI, turn on Huginn AI, and choose where it runs: on this computer, or with an account you have with an AI service. Nothing is sent anywhere until both are done, and then only what you ask about, when you ask.
@@ -28,11 +28,11 @@ The sparkle at the end of the formatting island: make it clearer, shorter, frien
 The sparkle beside Forward: summarise the message, or draft a reply (saying yes, no, or asking for time). Use It opens the reply with the draft in it. While writing, Improve makes what you've written clearer and keeps your signature and the quoted message as they are.
 
 ## In Code
-In the command palette (Ctrl+Shift+P): AI: Explain This Code, Fix This Code (it's told about the problems Code found), Change This Code… and Write Code…. They work on what's selected, or the whole file. The code is shown first; Replace or Insert puts it in, and Undo takes it back.
+In the command palette (Ctrl+Shift+P): AI: Explain This Code, Fix This Code (it's told about the problems Forge found), Change This Code… and Write Code…. They work on what's selected, or the whole file. The code is shown first; Replace or Insert puts it in, and Undo takes it back.
 
-Ask about the whole project with the sparkle in Code's rail (or Ctrl+Alt+I): how something works, where something is done, or for a change across several files. Huginn AI looks at the files it needs first, and you can see which. Changes come as a list, one file at a time: click one to see it, then Put In or Leave It, or Put All In. They go in as unsaved changes (Undo takes each file's back), so nothing is saved until you save. It never sees .env files or keys, and it can't change anything outside the project. Under each answer it says what was sent, and where.
+Ask about the whole project with the sparkle in Forge's rail (or Ctrl+Alt+I): how something works, where something is done, or for a change across several files. Huginn AI looks at the files it needs first, and you can see which. Changes come as a list, one file at a time: click one to see it, then Put In or Leave It, or Put All In. They go in as unsaved changes (Undo takes each file's back), so nothing is saved until you save. It never sees .env files or keys, and it can't change anything outside the project. Under each answer it says what was sent, and where.
 
 AI: Suggest as I Type (or Settings › AI › Suggest code as you type) shows a suggestion in grey when you pause: Tab takes it, Escape or carrying on typing drops it. It's off until you turn it on; with a service, each pause sends the file you're in.
 
 ## Turning it off here and there
-Settings › AI › Where it shows turns it off for Search, Writer, Mail or Code on their own. Turning Huginn AI off hides it everywhere.
+Settings › AI › Where it shows turns it off for Search, Writer, Mail or Forge on their own. Turning Huginn AI off hides it everywhere.

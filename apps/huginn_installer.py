@@ -56,7 +56,7 @@ SLIDES = [("browser", "Huginn", "The browser at the heart of it all. Private by 
           ("easel", "Easel", "Paint, retouch and design, with layers, masks and type along a path."),
           ("clips", "Clips", "Cut films from several cameras at once, with titles that follow what moves."),
           ("tempo", "Tempo", "Make music: instruments, drums, takes and a full mixer."),
-          ("code", "Code", "Write, run and test your code, with Git built in."),
+          ("code", "Forge", "Write, run and test your code, with Git built in."),
           ("writer", "Huginn Office", "Writer, Sheets and Slides, for documents that open anywhere."),
           ("photos", "Photos", "Every picture, sorted by when and where, edited without losing the original."),
           ("passwords", "Passwords", "One vault for the browser, Mail and Messages, under one master password.")]

@@ -136,7 +136,7 @@ Column {
         Repeater { model: [["search", "Search", "search", "Ask a question from Search everything: type it, then Ctrl+Enter."],
                            ["writer", "Writer", "doc", "Rewrite, proofread, summarise or carry on what you've written."],
                            ["mail", "Mail", "mail", "Summarise a message, draft a reply, improve what you've written."],
-                           ["code", "Code", "code", "Explain, fix or write code, from the command palette."],
+                           ["code", "Forge", "code", "Explain, fix or write code, from the command palette."],
                            ["notes", "Notes", "edit", "Tidy up a note, make a checklist of it, summarise it or carry it on."],
                            ["documents", "PDF Reader", "doc", "Summarise a PDF, or ask questions about it."],
                            ["feeds", "Feeds", "list", "Summarise a story."],
@@ -147,7 +147,7 @@ Column {
             SetRow { required property var modelData; title: modelData[1]; glyph: modelData[2]; sub: modelData[3]
                 Toggle { on: !pg.st.where || pg.st.where[modelData[0]] !== false; onToggled: function (v) { AI.setWhere(modelData[0], v) } } } }
         SetRow { title: "Suggest code as you type"; glyph: "code"
-            sub: "In Code, when you pause: grey text after the cursor, Tab takes it." + (pg.st.provider === "local" ? "" : " Each pause sends the file you're in to the service.")
+            sub: "In Forge, when you pause: grey text after the cursor, Tab takes it." + (pg.st.provider === "local" ? "" : " Each pause sends the file you're in to the service.")
             Toggle { on: !!pg.st.inline; onToggled: function (v) { AI.setInline(v) } } } }
 
     // ------------------------------------------------------------------ try it

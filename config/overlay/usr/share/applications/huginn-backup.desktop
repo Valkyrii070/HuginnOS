@@ -1,7 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Backup
+Name=Muninn
+GenericName=Backup
+X-Huginn-Job=Backup
 Comment=Keep a copy of your files on another drive
+Keywords=backup;back up;copy;restore;snapshot;time machine;
 Exec=python3 /usr/share/huginn-apps/huginn_app.py backup 
 Icon=huginn-backup
 Categories=Utility;Archiving;

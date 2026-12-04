@@ -10,7 +10,7 @@ import Huginn.Animate
 GlassWindow {
     id: win
     objectName: "animateWin"
-    title: "Animate"; heading: Backend.title + (Backend.editing.sym ? "  ›  " + Backend.editing.name : "")
+    title: "Flipbook"; heading: Backend.title + (Backend.editing.sym ? "  ›  " + Backend.editing.name : "")
     width: 1320; height: 880; minimumWidth: 1000; minimumHeight: 660; glow: "top"; padTop: 60; padBottom: 0
     property real cw: 16                                // a frame's width in the timeline (zoomed with − and +)
     readonly property real rowH: 30
@@ -419,7 +419,7 @@ GlassWindow {
                 Row { spacing: 8; Glyph { name: "smile"; size: 16; ink: Theme.t.accent }
                     Label { text: "Lip Sync"; font.weight: Font.DemiBold; font.pixelSize: 15 } }
                 Label { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; secondary: true
-                    text: "Animate listens to the line and changes the mouth to match, frame by frame, from where the sound starts. It works in any language." }
+                    text: "Flipbook listens to the line and changes the mouth to match, frame by frame, from where the sound starts. It works in any language." }
                 Label { visible: win.lipInfo.inSymbol === true; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: Theme.t.danger
                     text: "Lip sync works on the scene's timeline: go back to the scene first." }
                 // the line

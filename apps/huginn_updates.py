@@ -261,7 +261,7 @@ def os_view(demo: bool = False) -> dict:
     canGoBack, problem, applied: {date, kept, compositor}, live}."""
     if demo:
         return {"known": True, "date": "2026-11-27", "commit": "db47fe0", "staged": {"date": "2026-11-28", "commit": "4b1e9c2", "title": "Tempo: sound for games",
-                                                                                     "news": ["Tempo: sound for games", "Code: notebooks and workspaces"]},
+                                                                                     "news": ["Tempo: sound for games", "Forge: notebooks and workspaces"]},
                 "canGoBack": True, "problem": "", "applied": {}, "live": False, "ready": True}
     import huginn_osupdate as osu
     have, st = osu.source(OS_ROOT), osu.load_state(OS_ROOT)

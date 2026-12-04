@@ -103,7 +103,7 @@ def _token(challenge: str) -> str:
     parts = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
     realm = parts.pop("realm", "")
     if not realm.startswith(("https://", "http://127.0.0.1", "http://localhost")):
-        raise FeatureError("The registry asked to sign in somewhere Code won't go.")
+        raise FeatureError("The registry asked to sign in somewhere Forge won't go.")
     data, _ = _get(realm + "?" + urllib.parse.urlencode(parts), limit=1 << 20)
     got = json.loads(data)
     return got.get("token") or got.get("access_token") or ""
@@ -124,11 +124,11 @@ def _registry_get(ref: dict, path: str, accept: str = "", token: list = None) ->
             if err.code == 404:
                 raise FeatureError(f"{ref['ref']}: the registry has no such Feature.")
             if err.code in (401, 403):
-                raise FeatureError(f"{ref['ref']}: the registry wants a sign-in for it (Code fetches public Features only).")
+                raise FeatureError(f"{ref['ref']}: the registry wants a sign-in for it (Forge fetches public Features only).")
             raise FeatureError(f"{ref['ref']}: the registry said {err.code}.")
         except (urllib.error.URLError, OSError) as err:
             raise FeatureError(f"{ref['ref']}: couldn't reach {ref['registry']} ({getattr(err, 'reason', err)}).")
-    raise FeatureError(f"{ref['ref']}: the registry wouldn't let Code in.")
+    raise FeatureError(f"{ref['ref']}: the registry wouldn't let Forge in.")
 
 
 def _unpack(data: bytes, into: Path) -> None:

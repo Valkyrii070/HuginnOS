@@ -316,7 +316,7 @@ class ProjectAI(QObject):
             out = "\n".join(kids[:300]) if kids else "(no such folder)"
             budget[0] -= len(out)
             return f"=== LIST {folder or '.'}\n{out}"
-        return f"{verb}: not something Code can do."
+        return f"{verb}: not something Forge can do."
 
     def _context(self, ctx: dict, budget: list) -> tuple:
         """What's said with the question: the project's files by name, the open file (all of a short one, else what's
@@ -351,7 +351,7 @@ class ProjectAI(QObject):
                     parts.append(f"Selected in it:\n{sel[:8000]}")
                 probs = [p for p in d.problems if p.get("severity", 1) <= 2][:10]
                 if probs:
-                    parts.append("Problems Code found in it:\n" + "\n".join(f"line {p['line'] + 1}: {p['message']}" for p in probs))
+                    parts.append("Problems Forge found in it:\n" + "\n".join(f"line {p['line'] + 1}: {p['message']}" for p in probs))
         return "\n\n".join(parts), sent
 
     # ---------------------------------------------------------------- asking
@@ -362,7 +362,7 @@ class ProjectAI(QObject):
             return
         ctx = dict(ctx or {})
         if not getattr(self.host, "_demo", False) and not hai.ready("code"):
-            self._entries = self._entries + [{"kind": "you", "text": question}, {"kind": "trouble", "text": "Huginn AI is off for Code. Turn it on in Settings › AI."}]
+            self._entries = self._entries + [{"kind": "you", "text": question}, {"kind": "trouble", "text": "Huginn AI is off for Forge. Turn it on in Settings › AI."}]
             self.changed.emit()
             return
         self._entries = self._entries + [{"kind": "you", "text": question}]
@@ -492,7 +492,7 @@ class ProjectAI(QObject):
                           "why": "" if placed else "Its changes don't match the file as it is: see them, and put them in by hand."})
         for path in refused:
             props.append({"rel": path, "abs": None, "blocks": [], "isNew": False, "added": 0, "removed": 0, "placed": 0, "missed": 0,
-                          "state": "failed", "why": "Outside the project, in .git, or a file that may hold secrets: Code won't change it."})
+                          "state": "failed", "why": "Outside the project, in .git, or a file that may hold secrets: Forge won't change it."})
         self._props = props
 
     def _after(self, text, blocks) -> tuple:

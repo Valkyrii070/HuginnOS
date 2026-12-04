@@ -985,7 +985,7 @@ class Core:
         dev.link.send("kdeconnect.mousepad.keyboardstate", {"state": True})
         dev.link.send("kdeconnect.sms.request_conversations", {})
         self.desk.close(f"pair:{dev.id}")
-        self.desk.notify(f"pair:{dev.id}", f"Paired with {dev.name}", "Open Phone to send it something.", glyph="phone")
+        self.desk.notify(f"pair:{dev.id}", f"Paired with {dev.name}", "Open Bifrost to send it something.", glyph="phone")
         self._view()
 
     def _untrust(self, dev: Device) -> None:
@@ -1233,7 +1233,7 @@ class Desk:
     def pair_asked(self, ident, name, key) -> None:
         self._idle(self._emit, "PairAsked", self.GLib.Variant("(sss)", (ident, name, key)))
 
-    def notify(self, key, summary, body, app="Phone", image="", actions=(), reply=False, urgency=1, category="", glyph="phone", target="") -> None:
+    def notify(self, key, summary, body, app="Bifrost", image="", actions=(), reply=False, urgency=1, category="", glyph="phone", target="") -> None:
         self._idle(self._notify, key, summary, body, app, image, list(actions), reply, urgency, category, glyph, target)
 
     def close(self, key) -> None:

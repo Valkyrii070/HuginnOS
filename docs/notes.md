@@ -4740,3 +4740,21 @@ The Huginn theme's graphics-category icon follows the new Easel. The theme's bal
 date with its source and is redrawn from it. `icon_coverage_test.py` passes (16).
 Not right: a full run of make-icons.py fits the shared pictures twice for the theme's device and status icons (the app
 pass changes PICS in place), so only `--only <app>` was used for the apps, and the theme was left as committed.
+
+**Names for the flagship apps** (chosen: the flagships get names, everyday apps keep plain ones, as macOS does with
+Safari and Xcode beside Mail and Notes). Forge (was Code), Flipbook (Animate), Valhalla (Games), Bifrost (Phone, the
+bridge to your phone), Muninn (Backup: Huginn's twin raven, memory), Pulse (System Monitor), Hangar (Machines). Easel,
+Clips and Tempo already had names. Only what people see changed: window and top-bar names, the launcher entries,
+help pages, the app menu, notices, and every place one app names another ("paired in Bifrost", "opened in Forge").
+App ids, file names, settings and D-Bus names are the same, so nothing anyone has saved moves.
+- Each renamed launcher entry keeps its old name and its job among its search words (search "code", "backup" or
+  "system monitor" and the renamed app comes up). It also says what it is (`X-Huginn-Job`, also its GenericName).
+  The start menu shows that job in small type under the name ("Forge", then "Code Editor"); the app's island and
+  search results already showed it.
+- Left as they were: "games", "code" and "phone" as ordinary words (Store categories, Settings › Games, "Send to
+  Phone", Writer's Code style, "Add a Code" in Authenticator), and other products' names (VS Code's folders).
+- The desktop preview has Forge and Valhalla in its start menu.
+Tests: animate (34), animate_pro (98), backup_inside (7), installer_dock (62), installer_gaps (29),
+messages_services (27), phone (108), store_ui (20), desk (33), desk_icons_ui (11), code rounds 12 (46) and 13 (51),
+signin (149), greeter (52); round 9 150 of 151 (matplotlib building its font cache on the first run after a restart,
+as before). The renamed apps all open for real, quiet. Not checked against trademark registers.

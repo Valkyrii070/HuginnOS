@@ -61,7 +61,7 @@ def parse(text: str) -> dict:
             raise ValueError("This notebook is in the old format (before 2015). Jupyter can convert it: jupyter nbconvert --to notebook.")
         raise ValueError("This isn't a notebook: it has no cells.")
     if raw.get("nbformat") not in (4, None):
-        raise ValueError(f"This notebook is format {raw.get('nbformat')}, and Code reads format 4.")
+        raise ValueError(f"This notebook is format {raw.get('nbformat')}, and Forge reads format 4.")
     cells, seen = [], set()
     for c in raw["cells"]:
         if not isinstance(c, dict):
@@ -159,7 +159,7 @@ def not_python(source: str) -> str:
     for line in source.splitlines():
         s = line.lstrip()
         if s.startswith("%%") or (s.startswith("%") and re.match(r"%[A-Za-z_]", s)):
-            return f"“{s.split()[0]}” is an IPython magic, not Python. Code runs plain Python: take the line out, or do the same in Python."
+            return f"“{s.split()[0]}” is an IPython magic, not Python. Forge runs plain Python: take the line out, or do the same in Python."
         if s.startswith("!") and len(s) > 1:
             return "A line starting with ! is IPython's way to run a shell command. In plain Python: import subprocess; subprocess.run([...])"
     return ""

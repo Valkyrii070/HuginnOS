@@ -1608,7 +1608,7 @@ def demo_state() -> dict:
         "defaults": {"categories": [{"id": k, "label": l, "glyph": g, "current": f"huginn-{a}.desktop", "currentName": n, "currentIcon": "",
                                      "choices": [{"id": f"huginn-{a}.desktop", "name": n, "icon": ""}] + ([{"id": "org.mozilla.firefox.desktop", "name": "Firefox", "icon": ""}] if k == "browser" else [])}
                                     for (k, l, g, _), (a, n) in zip(CATEGORIES, [("", "Huginn"), ("mail", "Mail"), ("calendar", "Calendar"), ("photos", "Photos"), ("music", "Music"),
-                                                                                  ("video", "Media Player"), ("documents", "Documents"), ("code", "Code"), ("files", "Files"), ("terminal", "Terminal")])],
+                                                                                  ("video", "Media Player"), ("documents", "Documents"), ("code", "Forge"), ("files", "Files"), ("terminal", "Terminal")])],
                      "startup": [{"file": "/a/huginn-mail.desktop", "name": "Mail (watch the inbox)", "on": True, "icon": ""},
                                  {"file": "/a/syncthing.desktop", "name": "Syncthing", "on": False, "icon": ""}],
                      "addable": [{"id": "huginn-notes.desktop", "name": "Notes", "icon": ""}, {"id": "huginn-music.desktop", "name": "Music", "icon": ""}]},
@@ -1627,7 +1627,7 @@ def demo_state() -> dict:
                                {"id": "weather", "label": "Weather", "sub": "Your first place in Weather", "sizes": ["small", "wide"], "size": "small", "before": True},
                                {"id": "pc", "label": "This PC", "sub": "Updates, finished downloads and the battery", "sizes": ["small", "wide"], "size": "small", "before": True},
                                {"id": "music", "label": "Now Playing", "sub": "What last played", "sizes": ["small", "wide"], "size": "wide", "before": False},
-                               {"id": "app:huginn.code.build", "label": "Code · Last Build", "sub": "From Code · Passed or failed, which project, and when",
+                               {"id": "app:huginn.code.build", "label": "Forge · Last Build", "sub": "From Forge · Passed or failed, which project, and when",
                                 "sizes": ["small", "wide"], "size": "small", "before": False, "app": True},
                                {"id": "app:huginn.tempo.song", "label": "Tempo · Current Song", "sub": "From Tempo · The song you were last working on",
                                 "sizes": ["small", "wide"], "size": "wide", "before": False, "app": True}],

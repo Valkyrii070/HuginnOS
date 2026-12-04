@@ -51,7 +51,7 @@ NETWORKS = {
 BRIDGE_ALIASES = {"facebook": "messenger", "meta": "messenger", "googlechat": "gmessages", "gmessages": "gmessages"}
 # What each service's bridge asks for when you connect, said before the chat with its bot opens
 CONNECT_NOTE = {
-    "texts": "Your phone's texts come in once the phone is paired in Phone (with the free KDE Connect app on it) and KDE Connect "
+    "texts": "Your phone's texts come in once the phone is paired in Bifrost (with the free KDE Connect app on it) and KDE Connect "
              "may read and send its texts. They're sent from the phone, as it would.",
     "telegram": "Telegram sends a code to your Telegram app; type it into the chat with the bridge.",
     "signal": "Scan the QR code the bridge sends with Signal on your phone (Settings › Linked devices).",
@@ -158,12 +158,12 @@ class PhoneTexts:
         if self._demo:
             return True, "Sent."
         if self._bus is None:
-            return False, "Phone's link isn't running."
+            return False, "Bifrost's link isn't running."
         try:
             ok, msg = self._call("SendSms", (device, number, text), "(sss)", 15000)
             return bool(ok), str(msg)
         except Exception as err:                                   # noqa: BLE001
-            return False, f"Phone's link didn't answer ({type(err).__name__})."
+            return False, f"Bifrost's link didn't answer ({type(err).__name__})."
 
 
 def demo_texts() -> dict:
@@ -642,13 +642,13 @@ class Messages(QObject):
     def _open_app(self, *words) -> None:
         import sys
         if self._demo:
-            self.said.emit("(Demo: Phone would open, to pair your phone.)", False)
+            self.said.emit("(Demo: Bifrost would open, to pair your phone.)", False)
             return
         try:
             subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "huginn_app.py"), *words], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError as err:
-            self.said.emit(f"Couldn't open Phone: {err.strerror or err}", True)
+            self.said.emit(f"Couldn't open Bifrost: {err.strerror or err}", True)
 
     @Slot(str)
     def showOnly(self, network: str) -> None:
@@ -1067,7 +1067,7 @@ class Messages(QObject):
         if PHONE_LIKE.match(who):
             phones = self._texts_phones
             if not phones:
-                return "Pair your phone in Phone first (Services › Texts), and its texts come here."
+                return "Pair your phone in Bifrost first (Services › Texts), and its texts come here."
             dev = next((ph["id"] for ph in phones if ph["here"]), phones[0]["id"])
             hit = next((f for f in self._text_faces() if f["device"] == dev and ";" not in f["peer"] and same_number(f["peer"], who)), None)
             rid = hit["id"] if hit else f"sms:{dev}:new:{digits(who)}"

@@ -599,10 +599,10 @@ class Live(QObject):
         device, event, number, name = params.unpack()
         ident = "call:" + (number or name or "unknown")
         if event == "ringing":
-            self._items[ident] = {"id": ident, "kind": "call", "app": "Phone", "title": name or number or "Unknown caller", "sub": "Calling · your phone",
+            self._items[ident] = {"id": ident, "kind": "call", "app": "Bifrost", "title": name or number or "Unknown caller", "sub": "Calling · your phone",
                                   "number": number, "device": device, "glyph": "phone", "tone": TONES["call"], "since": time.time(),
                                   "initials": initials(name or number), "replies": ["Can't talk now", "I'll call you back soon"],
-                                  "actions": [{"id": "silence", "label": "Silence", "glyph": "mute"}, {"id": "open", "label": "Phone", "glyph": "phone"}]}
+                                  "actions": [{"id": "silence", "label": "Silence", "glyph": "mute"}, {"id": "open", "label": "Bifrost", "glyph": "phone"}]}
             QTimer.singleShot(60000, lambda: self._end_call(ident))
         else:
             self._end_call(ident)
@@ -674,9 +674,9 @@ def demo_items(scenario: str) -> list:
     if scenario == "one":
         return [music]
     if scenario == "call":
-        call = {"id": "call:+3545551234", "kind": "call", "app": "Phone", "title": "Kári Jónsson", "sub": "Calling · your phone", "glyph": "phone", "tone": "#3DDC84",
+        call = {"id": "call:+3545551234", "kind": "call", "app": "Bifrost", "title": "Kári Jónsson", "sub": "Calling · your phone", "glyph": "phone", "tone": "#3DDC84",
                 "initials": "KJ", "since": now, "replies": ["Can't talk now", "I'll call you back soon"],
-                "actions": [{"id": "silence", "label": "Silence", "glyph": "mute"}, {"id": "open", "label": "Phone", "glyph": "phone"}]}
+                "actions": [{"id": "silence", "label": "Silence", "glyph": "mute"}, {"id": "open", "label": "Bifrost", "glyph": "phone"}]}
         return [music, download, call]
     if scenario in ("share", "announce"):
         share = dict(privacy_item("screen", [{"name": "Discord", "since": now - 300}]), announce=scenario == "announce")

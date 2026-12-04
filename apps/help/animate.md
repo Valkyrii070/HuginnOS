@@ -1,4 +1,4 @@
-# Animate
+# Flipbook
 2D animation, drawn and tweened, the way Adobe's Animate (once Flash) works.
 
 ## Drawing

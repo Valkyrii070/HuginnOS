@@ -8,7 +8,7 @@ import QtQuick
 GlassWindow {
     id: win
     dropOpens: true                                     // a file dragged onto the window opens here
-    title: "Code"; heading: Backend.rootName; width: 1280; height: 820; minimumWidth: 900; minimumHeight: 560; glow: "left"; glowBoost: 1.3
+    title: "Forge"; heading: Backend.rootName; width: 1280; height: 820; minimumWidth: 900; minimumHeight: 560; glow: "left"; glowBoost: 1.3
     islandColor: glass; islandLineColor: glassLine
     visible: true
     property string panel: "files"
@@ -640,7 +640,7 @@ GlassWindow {
                                     TextEdit { id: globBox; width: parent.width; text: setRow.modelData.kind === "globs" ? setRow.modelData.value : ""; color: Theme.t.text; font.family: win.mono; font.pixelSize: 12; selectByMouse: true
                                         onActiveFocusChanged: if (!activeFocus && setRow.modelData.kind === "globs" && text !== setRow.modelData.value) setList.set(setRow.modelData.key, text) } } } }
                         Row { visible: !setRow.wide; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 6; opacity: setRow.modelData.where === "project" ? 0.55 : 1
-                            Seg { visible: setRow.modelData.changed; icon: "refresh"; tip: "Back to Code's own"; onClicked: { setList.keepY = setList.contentY; Backend.resetSetting(setRow.modelData.key) } }
+                            Seg { visible: setRow.modelData.changed; icon: "refresh"; tip: "Back to Forge's own"; onClicked: { setList.keepY = setList.contentY; Backend.resetSetting(setRow.modelData.key) } }
                             Toggle { visible: setRow.modelData.kind === "bool"; anchors.verticalCenter: parent.verticalCenter; on: setRow.modelData.kind === "bool" && setRow.modelData.value === true; onToggled: function (v) { setList.set(setRow.modelData.key, v) } }
                             Repeater { model: setRow.modelData.choices
                                 Seg { required property string modelData; text: modelData; on: setRow.modelData.value === modelData; onClicked: setList.set(setRow.modelData.key, modelData) } }
@@ -651,7 +651,7 @@ GlassWindow {
                                     onEditingFinished: if (!readOnly && text !== "" + setRow.modelData.value) setList.set(setRow.modelData.key, setRow.modelData.kind === "int" ? (parseInt(text) || 0) : text) } } } } }
                 Row { visible: card.kind === "settings"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 4
                     Seg { text: "Keyboard Shortcuts…"; onClicked: win.ask("keys") }
-                    Seg { text: "settings.json"; tip: "Open Code's settings file to edit by hand"; tipAbove: true; onClicked: { win.sheet = null; Backend.openSettingsFile() } }
+                    Seg { text: "settings.json"; tip: "Open Forge's settings file to edit by hand"; tipAbove: true; onClicked: { win.sheet = null; Backend.openSettingsFile() } }
                     Seg { text: "Import a Theme…"; onClicked: win.ask("theme", { now: "" }) }
                     Seg { text: "Extensions…"; onClicked: win.ask("extensions") }
                     Seg { visible: Backend.vscodeFolder !== ""; text: "Bring from VS Code"; tip: "Your snippets, settings and key bindings, from " + Backend.vscodeFolder; tipAbove: true; onClicked: toast.say(Backend.importFromVSCode(), false) } }
@@ -741,7 +741,7 @@ GlassWindow {
                         Label { anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } secondary: true; font.pixelSize: 12
                             text: fileHistRow.modelData.lines + (fileHistRow.modelData.lines === 1 ? " line" : " lines") + (fileHistRow.index === 0 ? "  ·  the latest" : "") } } }
                 Label { visible: card.kind === "history" && fileHist.count === 0; anchors.centerIn: parent; width: parent.width - 80; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
-                    text: Backend.options.history ? "Nothing kept yet. Code keeps a copy each time this file is saved, for a month." : "Keeping a history is switched off in Settings." }
+                    text: Backend.options.history ? "Nothing kept yet. Forge keeps a copy each time this file is saved, for a month." : "Keeping a history is switched off in Settings." }
                 // ---- Keyboard Shortcuts: click a command, press its new keys
                 Item { id: keysPage; visible: card.kind === "keys"; x: 24; y: 56; width: parent.width - 48; height: parent.height - 56 - 66
                     property string taking: ""                            // the command whose new shortcut is being pressed
@@ -776,7 +776,7 @@ GlassWindow {
                             Label { anchors { right: parent.right; rightMargin: 44; verticalCenter: parent.verticalCenter } font.pixelSize: 12; font.family: keyRow.taking ? Theme.t.font : win.mono
                                 font.weight: keyRow.modelData.own ? Font.DemiBold : Font.Normal; color: keyRow.taking ? Theme.t.accent : keyRow.modelData.own || keyRow.modelData.other ? Theme.t.text : Theme.t.text_secondary
                                 text: keyRow.taking ? "Press the keys  (Esc: leave it, Backspace: none)" : keyRow.modelData.key || "—" }
-                            Seg { visible: keyRow.modelData.own && !keyRow.taking; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } icon: "refresh"; tip: "Back to Code's own"
+                            Seg { visible: keyRow.modelData.own && !keyRow.taking; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } icon: "refresh"; tip: "Back to Forge's own"
                                 onClicked: Backend.resetKey(keyRow.modelData.name) } } } }
                 Row { visible: card.kind === "keys"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 4
                     Seg { text: "Settings…"; onClicked: win.ask("settings") }
@@ -1070,7 +1070,7 @@ GlassWindow {
                 Seg { icon: "refresh"; tip: "Find the tests again"; onClicked: Backend.discoverTests() }
                 Seg { visible: Backend.testOutput !== ""; icon: "list"; tip: "What the last run printed"; onClicked: win.ask("diff", { rel: "", staged: false, rows: Backend.testOutput.split("\n").map(function (l) { return { text: l, kind: "same", old: "", new: "" } }) }) } }
             Label { y: 36; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
-                text: Backend.testBusy !== "" ? Backend.testBusy : !Backend.testKind ? "No tests found. Code runs pytest, cargo test and go test." :
+                text: Backend.testBusy !== "" ? Backend.testBusy : !Backend.testKind ? "No tests found. Forge runs pytest, cargo test and go test." :
                       (Backend.tests.length + " tests (" + ({ pytest: "pytest", cargo: "cargo test", go: "go test" })[Backend.testKind] + ")" + (testPanel.passed + testPanel.failed ? "  ·  " + testPanel.passed + " passed" + (testPanel.failed ? ", " + testPanel.failed + " failed" : "") : "")) }
             ListView { id: testList; objectName: "testList"; y: 60; width: parent.width; height: parent.height - 60; clip: true; model: Backend.tests; boundsBehavior: Flickable.StopAtBounds
                 section.property: "group"
@@ -1958,9 +1958,9 @@ GlassWindow {
         Column { visible: Backend.tabs.length === 0; anchors.centerIn: parent; spacing: 14; width: 420
             Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 76; height: 76; radius: 22; color: Theme.t.accent
                 Text { anchors.centerIn: parent; text: "{ }"; color: Theme.t.onAccent; font.family: win.mono; font.pixelSize: 28; font.bold: true } }
-            Label { anchors.horizontalCenter: parent.horizontalCenter; text: Backend.root ? Backend.rootName : "Code"; font.pixelSize: 26; font.weight: Font.Bold }
+            Label { anchors.horizontalCenter: parent.horizontalCenter; text: Backend.root ? Backend.rootName : "Forge"; font.pixelSize: 26; font.weight: Font.Bold }
             Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true
-                text: Backend.root ? "Pick a file on the left, or press Ctrl+P and type part of its name." : "Open a project folder to start. Code reads its files, its Git history and speaks to your language's tools." }
+                text: Backend.root ? "Pick a file on the left, or press Ctrl+P and type part of its name." : "Open a project folder to start. Forge reads its files, its Git history and speaks to your language's tools." }
             Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
                 Btn { visible: !Backend.root; primary: true; text: "Open Folder…"; onClicked: { win.browseAt = Backend.home; win.ask("open") } }
                 Btn { text: "New File"; onClicked: win.newFile() }
@@ -2028,7 +2028,7 @@ GlassWindow {
                             Label { x: 30; width: parent.width - 36; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; secondary: packRow.adding; text: packRow.adding ? "Adding " + packRow.modelData.name + "…" : "Add " + packRow.modelData.name }
                             onHoveredChanged: buildPanel.hint = hovered ? modelData.about : "" } } }
                 Label { visible: taskList.count === 0; y: 20; width: taskList.width - 12; x: 6; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                    text: Backend.root ? "Nothing to build was found here. Code looks for project.godot, a .uproject, CMakeLists.txt, Cargo.toml, a Makefile, go.mod, package.json, or your own .huginn-tasks.json." : "Open a project folder to see what it can build." } }
+                    text: Backend.root ? "Nothing to build was found here. Forge looks for project.godot, a .uproject, CMakeLists.txt, Cargo.toml, a Makefile, go.mod, package.json, or your own .huginn-tasks.json." : "Open a project folder to see what it can build." } }
             Rectangle { x: taskList.width + 4; width: 1; height: parent.height; color: Theme.t.islandLine }
             Item { x: taskList.width + 14; width: parent.width - x; height: parent.height
                 Row { id: buildHead; height: 26; spacing: 6

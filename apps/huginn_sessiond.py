@@ -746,7 +746,7 @@ class Session(QObject):
         QTimer.singleShot(7000, self.game_mode_note)
 
     GAME_NOTES = {
-        "no-steam": ("Game Mode needs Steam", "Install Steam from Games › Get Steam, sign in to it once, then try Game Mode again."),
+        "no-steam": ("Game Mode needs Steam", "Install Steam from Valhalla › Get Steam, sign in to it once, then try Game Mode again."),
         "no-gamescope": ("Game Mode isn't installed", "gamescope, which Game Mode runs on, is missing. Software Update can put it back."),
         "failed": ("Game Mode couldn't start", "Steam or gamescope closed straight away, so you're back on the desktop. "
                    "Make a problem report in Settings › About to see why."),
@@ -761,7 +761,7 @@ class Session(QObject):
             return
         if why in self.GAME_NOTES:
             title, body = self.GAME_NOTES[why]
-            self.notes.notify("Games", 0, "huginn-games", title, body, [], {"desktop-entry": "huginn-games"}, 0)
+            self.notes.notify("Valhalla", 0, "huginn-games", title, body, [], {"desktop-entry": "huginn-games"}, 0)
 
     LAST_APPS = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "huginn" / "last-apps.json"
     NOT_REOPENED = ("huginn-installer", "huginn-welcome", "huginn-authenticate")

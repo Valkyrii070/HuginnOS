@@ -64,7 +64,7 @@ GlassWindow {
                         Label { anchors.verticalCenter: parent.verticalCenter; width: 380; wrapMode: Text.WordWrap; font.pixelSize: 12; text: "Show the words of a new message in its notice (otherwise only who it's from)" } } }
                 Column { id: svcCol; objectName: "services"; visible: card.kind === "services"; x: 24; y: 56; width: parent.width - 48; spacing: 6
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                        text: "Your phone's texts come in through Phone. Matrix is an account of its own, and Signal, Telegram and the others join it through "
+                        text: "Your phone's texts come in through Bifrost. Matrix is an account of its own, and Signal, Telegram and the others join it through "
                               + "bridges on your Matrix server (the mautrix bridges): connecting one opens a chat with its bridge, which asks for what it needs." }
                     Repeater { model: card.kind === "services" ? Backend.services : []
                         Column { required property var modelData; width: svcCol.width; spacing: 4
@@ -84,7 +84,7 @@ GlassWindow {
                                 Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; text: modelData.needsMatrix ? "This comes through a Matrix account: sign in to Matrix first." : modelData.note }
                                 TextBox { id: botBox; visible: modelData.how === "bridge" && !modelData.needsMatrix; width: parent.width
                                     placeholder: "Its bridge, if not the usual one on your server (like @" + modelData.id + "bot:your.server)" }
-                                Btn { visible: !modelData.needsMatrix; primary: true; text: modelData.how === "phone" ? "Open Phone" : "Connect " + modelData.name
+                                Btn { visible: !modelData.needsMatrix; primary: true; text: modelData.how === "phone" ? "Open Bifrost" : "Connect " + modelData.name
                                     onClicked: { win.why = Backend.connectService(modelData.id, botBox.text); if (win.why === "") { win.sheet = null; win.connecting = "" } } }
                                 Label { visible: win.why !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.why } } } } }
                 Repeater { id: files; model: card.kind === "files" ? win.sheet.list : []
@@ -107,7 +107,7 @@ GlassWindow {
             Glyph { anchors.centerIn: parent; name: "send"; size: 36; ink: Theme.t.onAccent } }
         Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.Bold; text: "All your chats, in one place" }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
-            text: "Your phone's texts come in once it's paired in Phone. A Matrix account, the open chat network, brings Matrix chats, and Signal, Telegram, "
+            text: "Your phone's texts come in once it's paired in Bifrost. A Matrix account, the open chat network, brings Matrix chats, and Signal, Telegram, "
                   + "WhatsApp and more through bridges on your Matrix server. Your sign-in is kept in your vault, with Passwords." }
         TextBox { id: addr; objectName: "addr"; width: parent.width; placeholder: "Your Matrix address, like @name:matrix.org"; onAccepted: pass.focusIn() }
         TextBox { id: pass; objectName: "pass"; width: parent.width; secret: true; placeholder: "Password"; onAccepted: win.signIn() }

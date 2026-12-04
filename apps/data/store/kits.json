@@ -2,7 +2,7 @@
   "_note": "The App Store's kits (apps/huginn_storefront.py): each starts from Huginn OS's own apps (own: their keys, as huginn_app.py's APPS names them) and adds only what they don't do (add: Flathub ids, ticked; optional: unticked, with why). A Huginn app goes in a kit only where it is the right tool for that work.",
   "kits": [
     {"id": "game", "tag": "Game development", "name": "Make a game", "ink": "#7CC4FF", "tint": "#2361AE",
-     "line": "Code, Easel and Tempo cover code, art and sound, and Godot Manager gets any Godot. It adds Blender for 3D.",
+     "line": "Forge, Easel and Tempo cover code, art and sound, and Godot Manager gets any Godot. It adds Blender for 3D.",
      "own": ["code", "godot", "easel", "tempo"], "add": ["org.blender.Blender"],
      "optional": [{"id": "org.mapeditor.Tiled", "why": "For 2D maps and levels"}]},
     {"id": "music", "tag": "Music and sound", "name": "Record and produce", "ink": "#A995FF", "tint": "#563AD1",

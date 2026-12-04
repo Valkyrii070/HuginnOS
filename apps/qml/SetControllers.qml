@@ -86,7 +86,7 @@ Column {
 
     SetCard { title: "Pairing and Steam"
         SetRow { title: "Pair a wireless controller"; sub: "In Bluetooth"; glyph: "bluetooth"; chevron: true; onClicked: win.page = "bluetooth" }
-        SetRow { title: "Game Mode"; sub: "Steam's big-screen interface, made for a controller: in Games or the start menu"; glyph: "gamepad" } }
+        SetRow { title: "Game Mode"; sub: "Steam's big-screen interface, made for a controller: in Valhalla or the start menu"; glyph: "gamepad" } }
 
     // ------------------------------------------------------------ the drawn controller's parts
     component Part: Rectangle {

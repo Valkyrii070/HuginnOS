@@ -439,9 +439,9 @@ Window {
                 Flickable { visible: win.stepId === "apps"; anchors.fill: parent; contentHeight: appCol.height + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
                     Column { id: appCol; width: parent.width; spacing: 8
                         Repeater { model: [["Essentials", "Always", "Everything for the day: the browser, Files, Mail, Calendar, Notes, Photos, Music, Settings and more."],
-                                           ["Pro Studio", "Included", "For making things: Easel for pictures, Code, Clips for films and Tempo for music."],
+                                           ["Pro Studio", "Included", "For making things: Easel for pictures, Forge for code, Clips for films and Tempo for music."],
                                            ["Office", "Included", "Writer, Sheets and Slides, which open Word, Excel and PowerPoint files."],
-                                           ["Games", "Included", "Your Steam, Epic, GOG and Amazon games in one place, with Game Mode for full speed."]]
+                                           ["Valhalla", "Included", "Your Steam, Epic, GOG and Amazon games in one place, with Game Mode for full speed."]]
                             Rectangle { required property var modelData; width: appCol.width; height: 58; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: win.edge
                                 Column { x: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 130; spacing: 2
                                     Label { text: modelData[0]; font.weight: Font.DemiBold }
@@ -450,7 +450,7 @@ Window {
                                     Label { id: incl; anchors.centerIn: parent; text: modelData[1]; color: win.teal; font.pixelSize: 12; font.weight: Font.DemiBold } } } }
                         Rectangle { width: appCol.width; height: gdev.height + 20; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: Backend.apps.gamedev ? win.teal : win.edge
                             Switch { id: gdev; objectName: "gamedev"; x: 14; y: 10; width: parent.width - 28; title: "Game development"
-                                line: "Godot, and Code's tools for games ready to go: Git with large files, compilers for Unreal Engine's builds, and containers."
+                                line: "Godot, and Forge's tools for games ready to go: Git with large files, compilers for Unreal Engine's builds, and containers."
                                 on: !!Backend.apps.gamedev; onFlipped: function (v) { Backend.setApp("gamedev", v) } } }
                         Rectangle { width: appCol.width; height: fh.height + 20; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: win.edge
                             Switch { id: fh; x: 14; y: 10; width: parent.width - 28; title: "Flathub in the App Store"

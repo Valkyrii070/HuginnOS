@@ -172,14 +172,14 @@ def clean(doc: dict) -> dict:
     """A document as read from a file, made safe to use: sizes and numbers in range, keys in order, shapes it knows
     (an older Animate file comes out as a version 2 one)."""
     if not isinstance(doc, dict) or doc.get("format") not in (FORMAT,) + OLD_FORMATS:
-        raise ValueError("That isn't an Animate file.")
+        raise ValueError("That isn't a Flipbook file.")
     out = {"format": FORMAT, "w": int(_num(doc.get("w", 1920), 16, 8192, 1920)), "h": int(_num(doc.get("h", 1080), 16, 8192, 1080)),
            "fps": int(_num(doc.get("fps", 24), 1, 120, 24)), "bg": str(doc.get("bg") or "#FFFFFF"), "length": int(_num(doc.get("length", 48), 1, 100000, 48))}
     if not QColor(out["bg"]).isValid():
         out["bg"] = "#FFFFFF"
     out["step"] = int(_num(doc.get("step", 1), 1, 4, 1))         # (each new drawing lasts this many frames: on ones, twos, threes)
     if not isinstance(doc.get("layers", []), list):
-        raise ValueError("That isn't an Animate file.")
+        raise ValueError("That isn't a Flipbook file.")
     out["layers"] = _layers(doc.get("layers"))
     if not any(la["kind"] in ("art", "folder") for la in out["layers"]):
         out["layers"].append(new_layer("L1", "Layer 1"))

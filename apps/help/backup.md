@@ -1,4 +1,4 @@
-# Backup
+# Muninn
 Dated copies of your home folder on another drive or server.
 
 ## Set it up

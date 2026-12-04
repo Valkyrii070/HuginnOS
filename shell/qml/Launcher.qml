@@ -365,9 +365,16 @@ Item {
                 Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack } }
             }
             Label {
-                anchors { top: icon.bottom; topMargin: 7; horizontalCenter: parent.horizontalCenter }
+                id: tileName
+                anchors { top: icon.bottom; topMargin: t.app.job ? 5 : 7; horizontalCenter: parent.horizontalCenter }
                 width: parent.width - 10; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
                 text: t.app.name; font.pixelSize: 12; color: t.here ? Theme.t.text : Theme.t.text_secondary
+            }
+            Label {   // an app with a name of its own says what it is under it: "Forge", then "Code Editor"
+                objectName: "tileJob"; visible: !!t.app.job
+                anchors { top: tileName.bottom; horizontalCenter: parent.horizontalCenter }
+                width: parent.width - 10; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                text: t.app.job || ""; font.pixelSize: 10; color: Theme.t.text_tertiary
             }
             Rectangle {   // already open
                 visible: Apps.running.indexOf(t.app.name) >= 0

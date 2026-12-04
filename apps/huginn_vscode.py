@@ -221,7 +221,7 @@ def tasks(root, known: dict = None, config: dict = None) -> list:
         command = command_of(label, (), missing)
         why = ""
         if missing:
-            why, command = "needs " + ", ".join("${" + m + "}" for m in missing[:3]) + ", which Code can't answer", ""
+            why, command = "needs " + ", ".join("${" + m + "}" for m in missing[:3]) + ", which Forge can't answer", ""
         elif not command:
             why = f"a “{row.get('type', 'shell')}” task, which only a VS Code extension can run"
         if row.get("hide"):
@@ -263,7 +263,7 @@ def launches(root, known: dict = None, config: dict = None) -> list:
         args = [str(a) for a in cfg["args"]] if isinstance(cfg.get("args"), list) else shlex.split(cfg["args"]) if isinstance(cfg.get("args"), str) else []
         kind, launch, why = "", {}, ""
         if missing:
-            why = "needs " + ", ".join("${" + m + "}" for m in missing[:3]) + ", which Code can't answer"
+            why = "needs " + ", ".join("${" + m + "}" for m in missing[:3]) + ", which Forge can't answer"
         elif request == "attach" and kind_in in PYTHON_TYPES + GDB_TYPES:
             # join a program that is running: by its process number (asked for when the file says "pick"), or where
             # debugpy or gdbserver is listening
@@ -285,7 +285,7 @@ def launches(root, known: dict = None, config: dict = None) -> list:
                 kind = "python-attach" if python else "gdb-attach"
                 launch = {"pid": pid, "pick": pick, "host": host, "port": port, "program": str(cfg.get("program") or ""), "mappings": maps}
         elif request != "launch":
-            why = f"“{request}” isn't a way of starting Code knows"
+            why = f"“{request}” isn't a way of starting Forge knows"
         elif kind_in in PYTHON_TYPES:
             kind = "python"
             launch = {"type": "python", "request": "launch", "name": str(cfg["name"]), "cwd": cwd, "console": "internalConsole", "args": args, "env": env,
