@@ -4775,3 +4775,47 @@ is when their files are gone. So the plain word sits beside the name wherever so
 - *The Welcome tour* has a step of its own, "Some apps have names": the ten named apps, each with its job.
 Test: `named_apps_test.py` (24). desk (33), desk_icons_ui (11), glass_islands_ui (31), devices (75),
 ubuntu_move_ui (17), phone (108), messages_services (27) pass; Settings, Welcome and Messages open clean.
+
+**Forge and Files, round fourteen: studio version control** (new `apps/huginn_vcs.py`; `apps/huginn_code.py`,
+`apps/qml/Code.qml`, `apps/huginn_app.py` (Files), `apps/qml/Files.qml`, `apps/huginn_vscode.py` (a setting);
+`scripts/tests/code_round14_test.py`, 58 checks, with `scripts/tests/fake_p4.py`). Game art doesn't fit in plain Git,
+and many Unreal studios use Perforce.
+- *Git LFS* (git-lfs was already in the image). The Changes panel has a Git LFS row.
+  - *Setting it up* offers what to keep for the project: Unreal's .uasset and .umap, Godot's binary scenes,
+    pictures, sound, models, and Easel, Flipbook and Tempo files. Each row is ticked when the project has some, and
+    the ones nobody can merge are marked lockable.
+  - *The row* says how many files LFS keeps, how many are only a pointer (with Download), and how many are locked.
+- *Locks.*
+  - A lockable file someone else has locked opens read-only, and the status bar says "Locked by bob".
+  - One nobody has opens editable (Git LFS keeps such files read-only until locked), and starting to change it
+    locks it for you. Saving locks it at the latest.
+  - Changed files carry their lock in the list. Hovering one gives Lock or Unlock, and the lock button lists
+    everyone's locks (let go of yours, break someone else's).
+  - Git LFS itself refuses to let go of a lock while the file has changes not committed.
+- *Perforce* (Huginn doesn't include p4: it comes from perforce.com, and Forge says so in a folder that looks like a
+  workspace).
+  - A folder inside a workspace (`p4 info`) gets Perforce's panel instead of Git's: the workspace and stream, what's
+    checked out (who else has each open, locks, numbered changelists), Submit with a description, Get Latest, and
+    Reconcile (what changed without Perforce being told: look first, then open them).
+  - Files are read-only until checked out, as p4 leaves them; Forge opens them editable and checks one out when you
+    start changing it.
+  - A file someone has open exclusively (+l) says "bob has Hero.uasset checked out, and only one person can".
+  - Diff against the depot, lock, unlock, revert (asked first).
+  - p4 is spoken to with `-G` (marshalled records), so nothing is parsed out of messages meant for people.
+- *Claiming on edit* is a Forge setting, "Check out or lock a file when you start changing it", on by default.
+- *Files.* In a Perforce workspace, or a repository with lockable LFS files, a file someone has shows a small lock:
+  in the accent colour when it's yours, red when it's someone else's, with who when you point at it (a list row says
+  it in words). Right-click: Lock or Check Out, Unlock or Revert If Unchanged.
+- *Speed.* Version control is asked on a worker thread, and every asking is numbered, so a late answer never covers
+  a newer one. Its news has its own signal, so open tabs aren't stirred. The repository is found on disk rather than
+  by starting git: round eleven's timing showed that starting programs from a thread while a long file opens is
+  felt. LFS's file list is counted at most every 30 seconds between saves.
+- *Checked against stand-ins.* The real git-lfs 3.4 talked to an LFS server written in the test (the batch API for
+  uploads and downloads, and the locking API, with two people telling themselves apart by a header): set-up, push,
+  a clone that skipped the large files and downloads them, locks both ways, refusals, editor guards, Files' marks.
+  Perforce is a stand-in p4 holding a depot and two workspaces, in -G's format.
+  - Not tried: a real Perforce server, or a real LFS host (GitHub, GitLab). Real p4 may word a few messages
+    differently from the stand-in; the exclusive-file message is matched on "exclusive" and "already opened".
+- Round eleven's long-file check now asks whether the file was coloured lazily rather than whether colouring is
+  still going: on a busy machine the slices could all be done before it looked, and the last commit's code failed it
+  too.

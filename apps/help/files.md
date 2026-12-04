@@ -20,6 +20,9 @@ Every hour, Huginn OS keeps a copy of your home folder as it was: each one from 
 ## Rename several at once
 Select them all and choose Rename: they get a shared name and numbers.
 
+## Locked and checked-out files
+In a Perforce workspace, or a Git repository whose large files can be locked (Git LFS), Files shows who has a file: a small lock, in your accent colour when it's yours, red when it's someone else's, saying who when you point at it. Right-click a file for Lock or Check Out, and Unlock or Revert If Unchanged.
+
 ## Tabs
 Ctrl+T opens a tab, Ctrl+W closes it, and middle-clicking a folder opens it in a new tab.
 

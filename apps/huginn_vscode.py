@@ -673,9 +673,10 @@ SCHEMA = [
     ("files.insertFinalNewline", "Saving", "bool", True, "End files with a newline when saving", "", None),
     ("files.autoSave", "Saving", "choice", "off", "Save automatically", "afterDelay: a second after you stop typing. onFocusChange: when you go to another tab or app.", ("off", "afterDelay", "onFocusChange")),
     ("huginn.localHistory", "Saving", "bool", True, "Keep a history of each file", "A copy at every save, kept for a month, to compare with and go back to.", None),
+    ("huginn.claimOnEdit", "Saving", "bool", True, "Check out or lock a file when you start changing it", "In Perforce, and for Git LFS files that can be locked, so nobody changes it at the same time as you.", None),
     ("files.exclude", "Files", "globs", {}, "Hide from the file list and search", "Patterns such as **/*.o or **/Generated, one to a line.", None),
     ("workbench.colorTheme", "Look", "text", "", "Colour theme", "A VS Code theme you imported, or empty for the system's light and dark.", None),
-    ("huginn.keymap", "Keys", "choice", "Huginn", "Keyboard shortcuts", "VS Code: the shortcuts VS Code uses on Linux, where they differ from Code's.", ("Huginn", "VS Code")),
+    ("huginn.keymap", "Keys", "choice", "Huginn", "Keyboard shortcuts", "VS Code: the shortcuts VS Code uses on Linux, where they differ from Forge's.", ("Huginn", "VS Code")),
     ("zenMode.hideLineNumbers", "Look", "bool", False, "Zen mode hides line numbers", "", None),
 ]
 DEFAULTS = {row[0]: row[3] for row in SCHEMA}

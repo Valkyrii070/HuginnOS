@@ -27,6 +27,14 @@ The branch icon on the left shows what changed. Click a file to see its changes,
 
 The coloured marks beside the line numbers show what's different from the last commit as you type: green for new lines, blue for changed ones, red where lines were removed. F7 jumps to the next change and Shift+F7 to the one before. To undo just one of them, put the cursor on it and choose Put This Change Back in Ctrl+Shift+P (Ctrl+Z brings it back).
 
+## Big files and locks (Git LFS)
+Art, sound and level files make a Git repository slow to clone. The Changes panel's Git LFS row sets up Git LFS: it suggests what to keep there for the project (an Unreal project's .uasset and .umap files, a Godot project's binary scenes, pictures, sound, models, and Easel, Flipbook and Tempo files), and which of those are lockable, since nobody can merge them. Files that are only a pointer (not downloaded yet) are counted there, with a button to download them.
+A lockable file opens read-only if someone else has it locked, and the status bar says who. Otherwise starting to change it locks it for you, so nobody else changes it at the same time. Hover a changed file for Lock and Unlock; the lock button lists everyone's locks, where you can let go of yours, or break someone else's if you must. A lock can't be let go while its file has changes that aren't committed.
+
+## Perforce
+Many studios keep their projects in Perforce (Helix Core). Huginn doesn't include Perforce's own p4 command: install the Helix Command-Line Client from perforce.com and Forge works with any folder inside one of your Perforce workspaces. The Changes panel then shows the workspace: what you have checked out, Submit with a description, Get Latest, and a way to find files changed without Perforce being told (Reconcile).
+Files stay read-only until they're checked out, as Perforce leaves them. Starting to change one checks it out; a file someone else has open exclusively says who has it. Hover a checked-out file to lock it or revert it. To check out only when you choose, turn off “Check out or lock a file when you start changing it” in Forge's settings.
+
 ## Rename and find every use
 F2 renames the thing under the cursor everywhere it's used, across the project (the language server knows where; open files change but aren't saved until you save them). Shift+F12 lists every place it's used in the Search panel. Without a language server, rename changes whole words in the file and the list is found by name.
 

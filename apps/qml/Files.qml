@@ -179,6 +179,8 @@ GlassWindow {
         else if (act === "redo") Backend.redo()
         else if (act === "look") look(place(sel[0]))
         else if (act === "versions") sheet = { kind: "versions", path: sel[0], list: Backend.versions(sel[0]) }
+        else if (act === "claim") Backend.vcsClaim(sel[0])
+        else if (act === "release") Backend.vcsRelease(sel[0])
         else if (act === "pin") Backend.togglePin(sel.length === 1 && entryOf(sel[0]) && entryOf(sel[0]).dir ? sel[0] : "")
         else if (act === "tab") Backend.newTab(sel.length === 1 ? sel[0] : "")
         else if (act === "server") { Backend.scanNetwork(); sheet = { kind: "server", name: "", why: "" } }
@@ -201,6 +203,11 @@ GlassWindow {
         if (one && e && !e.dir && /\.(txt|md|text)$/i.test(sel[0])) m.push({ text: "Translate…", icon: "translate", act: "translate" })
         if (one) m.push({ text: "Quick Look", icon: "search", act: "look" })
         if (one && e && !e.dir && Backend.versions(sel[0]).length > 0) m.push({ text: "Earlier Versions…", icon: "history", act: "versions" })
+        if (one && e && !e.dir && Backend.vcsKind !== "") {        // Perforce, or a Git LFS repository with lockable files
+            var mk = Backend.vcsMarks[e.name]
+            if (!mk) m.push({ text: Backend.vcsKind === "p4" ? "Check Out" : "Lock", icon: "lock", act: "claim", line: true })
+            else if (mk.mine) m.push({ text: Backend.vcsKind === "p4" ? "Revert If Unchanged" : "Unlock", icon: "unlock", act: "release", line: true })
+        }
         if (e && e.dir) m.push({ text: "Pin", icon: "star", act: "pin" })
         m.push({ text: "Details", icon: "info", act: "details" }); m.push({ text: "Move to Trash", icon: "trash", act: "trash", danger: true, line: true })
         return m
@@ -224,6 +231,19 @@ GlassWindow {
         return m
     }
     function popup(from, mx, my, items) { var p = from.mapToItem(stage, mx, my); menu = { x: p.x, y: p.y, items: items } }
+
+    component VcsMark: Rectangle {         // who has a file: checked out in Perforce, or locked in Git LFS
+        property var mark: null
+        property bool wide: false
+        visible: mark !== null; height: 20; radius: 10; width: wide ? vmL.width + 30 : 20
+        color: mark && mark.mine ? Qt.alpha(Theme.t.accent, 0.9) : "#D9534F"
+        Glyph { x: wide ? 6 : 4; anchors.verticalCenter: parent.verticalCenter; name: "lock"; size: 12; ink: "#FFFFFF" }
+        Label { id: vmL; visible: parent.wide; x: 22; anchors.verticalCenter: parent.verticalCenter; text: parent.mark ? parent.mark.text : ""; font.pixelSize: 10; color: "#FFFFFF" }
+        MouseArea { id: vmHit; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+        Rectangle { visible: vmHit.containsMouse && !parent.wide; z: 9; color: Theme.t.tooltip_bg; border.width: 1; border.color: Theme.t.menu_border; radius: 6
+            width: vmTip.width + 14; height: 24; x: (parent.width - width) / 2; y: parent.height + 6
+            Label { id: vmTip; anchors.centerIn: parent; text: parent.parent.mark ? parent.parent.mark.text : ""; font.pixelSize: 11 } }
+    }
 
     component DropSpot: DropArea {            // somewhere files can be let go of; `dest` is a folder's path or "trash:"
         property string dest: ""
@@ -621,6 +641,7 @@ GlassWindow {
                     Image { id: thumb; width: 64; height: 54; y: 12; anchors.horizontalCenter: parent.horizontalCenter; asynchronous: true; visible: status === Image.Ready && implicitWidth > 8
                         source: modelData.thumb ? "image://filethumb/" + encodeURIComponent(modelData.path) + "?" + modelData.stamp : "" }
                     Label { y: 76; width: parent.width - 12; x: 6; text: modelData.name; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideMiddle; font.pixelSize: 12 }
+                    VcsMark { objectName: "vcsMark"; mark: Backend.vcsMarks[modelData.name] || null; x: parent.width / 2 + 22; y: 4 }
                     Label { visible: win.trash || win.deep; y: 94; width: parent.width - 12; x: 6; text: win.deep ? (modelData.line || modelData.from) : modelData.modified; horizontalAlignment: Text.AlignHCenter; elide: modelData.line ? Text.ElideRight : Text.ElideMiddle; secondary: true; font.pixelSize: 10 }
                     Entry { entry: modelData; at: index; tile: tile }
                     DropSpot { dest: modelData.path; on: modelData.dir && !win.trash && !tile.picked }
@@ -647,7 +668,8 @@ GlassWindow {
                     border.width: !picked && win.cursor === index ? 1 : 0; border.color: Theme.t.islandLine
                     opacity: Backend.cutPaths.indexOf(modelData.path) >= 0 ? 0.45 : 1
                     Glyph { x: 12; anchors.verticalCenter: parent.verticalCenter; name: modelData.kind; ink: modelData.dir ? Theme.t.accent : Theme.t.icon }
-                    Label { x: 44; width: parent.width - 350 - (row.wide ? 170 : 0); anchors.verticalCenter: parent.verticalCenter; text: modelData.name; elide: Text.ElideMiddle }
+                    Label { id: rowName; x: 44; width: Math.min(implicitWidth, parent.width - 350 - (row.wide ? 170 : 0) - (rowMark.visible ? rowMark.width + 8 : 0)); anchors.verticalCenter: parent.verticalCenter; text: modelData.name; elide: Text.ElideMiddle }
+                    VcsMark { id: rowMark; mark: Backend.vcsMarks[modelData.name] || null; x: rowName.x + rowName.width + 8; anchors.verticalCenter: parent.verticalCenter; wide: true }
                     Label { visible: row.wide; x: parent.width - 470; width: 160; anchors.verticalCenter: parent.verticalCenter; text: modelData.line || modelData.from; elide: modelData.line ? Text.ElideRight : Text.ElideMiddle; secondary: true; font.pixelSize: 12 }
                     Label { x: parent.width - 300; anchors.verticalCenter: parent.verticalCenter; text: modelData.modified; secondary: true; font.pixelSize: 12 }
                     Label { x: parent.width - 140; anchors.verticalCenter: parent.verticalCenter; text: modelData.dir ? "Folder" : modelData.size; secondary: true; font.pixelSize: 12 }

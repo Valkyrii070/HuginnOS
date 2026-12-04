@@ -611,14 +611,14 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind !== "dirty") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                width: kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
-                height: kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
+                width: kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
+                height: kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
                              "new": win.sheet && win.sheet.dir ? "New folder" : "New file", "rename": "Rename “" + (win.sheet ? win.sheet.name : "") + "”",
                              "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?",
-                             "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
+                             "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
                              "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : "") })[card.kind] || "" }
                 // ---- Settings: Code's own, kept in its settings.json under VS Code's names; a project's .vscode/settings.json lies over them
                 ListView { id: setList; objectName: "settingsList"; visible: card.kind === "settings"; x: 24; y: 58; width: parent.width - 48; height: parent.height - 58 - 66; clip: true; boundsBehavior: Flickable.StopAtBounds
@@ -800,6 +800,49 @@ GlassWindow {
                             visible: modelData.canAdd || modelData.adding; enabled: !modelData.adding; text: modelData.adding ? "Adding…" : "Add"
                             onClicked: { var lang = modelData.name; Backend.addLanguage(lang) } } } }
                 // Branches: switch to one, start a new one from here, or delete one that's merged
+                // ---- Git LFS: which kinds of file it keeps, the ones nobody can merge lockable
+                Column { objectName: "lfsSheet"; visible: card.kind === "lfs"; x: 24; y: 52; width: parent.width - 48; spacing: 8
+                    Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                        text: "Big art, sound and level files are kept on the LFS server, with a small pointer in Git, so the repository stays quick to clone. " +
+                              "Lockable ones (they can't be merged) stay read-only until you lock them, and a lock tells everyone who's changing it." } }
+                ListView { id: lfsList; objectName: "lfsList"; visible: card.kind === "lfs"; x: 12; y: 118; width: parent.width - 24; height: parent.height - 118 - 70; clip: true
+                    boundsBehavior: Flickable.StopAtBounds; model: card.kind === "lfs" && win.sheet ? win.sheet.rows : []
+                    delegate: Pressable { id: lr; required property var modelData; required property int index; width: lfsList.width; height: 34; radius: 8
+                        color: hovered ? Theme.t.hover : "transparent"; enabled: !modelData.tracked
+                        onClicked: { var rows = win.sheet.rows.slice(); rows[index] = Object.assign({}, rows[index], { on: !rows[index].on }); win.sheet = Object.assign({}, win.sheet, { rows: rows }) }
+                        Rectangle { x: 10; width: 16; height: 16; radius: 5; anchors.verticalCenter: parent.verticalCenter; color: lr.modelData.on || lr.modelData.tracked ? Theme.t.accent : "transparent"
+                            border.width: 1.5; border.color: lr.modelData.on || lr.modelData.tracked ? Theme.t.accent : Theme.t.line
+                            Glyph { visible: lr.modelData.on || lr.modelData.tracked; anchors.centerIn: parent; name: "check"; size: 11; ink: Theme.t.onAccent } }
+                        Label { x: 36; anchors.verticalCenter: parent.verticalCenter; text: lr.modelData.pattern; font.family: win.mono; font.pixelSize: 12; opacity: lr.modelData.tracked ? 0.6 : 1 }
+                        Label { x: 150; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
+                            text: lr.modelData.tracked ? "kept already" : lr.modelData.here ? lr.modelData.here + (lr.modelData.here === 1 ? " file here" : " files here") : "none yet" }
+                        Pressable { visible: !lr.modelData.tracked; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } height: 24; width: lkL.width + 30; radius: 12
+                            color: lr.modelData.lockable ? Qt.alpha(Theme.t.accent, 0.2) : Theme.t.hover
+                            onClicked: { var rows = win.sheet.rows.slice(); rows[lr.index] = Object.assign({}, rows[lr.index], { lockable: !rows[lr.index].lockable }); win.sheet = Object.assign({}, win.sheet, { rows: rows }) }
+                            Glyph { x: 8; anchors.verticalCenter: parent.verticalCenter; name: lr.modelData.lockable ? "lock" : "unlock"; size: 11 }
+                            Label { id: lkL; x: 22; anchors.verticalCenter: parent.verticalCenter; text: lr.modelData.lockable ? "Lockable" : "Not lockable"; font.pixelSize: 11 } } } }
+                // ---- Perforce: files changed, added or deleted without it being told (edited without checking out, say)
+                Label { visible: card.kind === "reconcile"; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                    text: win.sheet && win.sheet.rows && win.sheet.rows.length ? "These differ from what Perforce has, and aren't checked out. Opening them puts them in your changelist." : "Everything matches what Perforce has." }
+                ListView { objectName: "reconcileList"; visible: card.kind === "reconcile"; x: 12; y: 96; width: parent.width - 24; height: parent.height - 96 - 70; clip: true
+                    model: card.kind === "reconcile" && win.sheet ? win.sheet.rows : []
+                    delegate: Item { required property var modelData; width: ListView.view.width; height: 28
+                        readonly property string act: modelData.action.indexOf("add") >= 0 ? "added" : modelData.action.indexOf("delete") >= 0 ? "deleted" : "changed"
+                        Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: win.gitLetter(parent.act); color: win.gitInk(parent.act); font.weight: Font.Bold; font.pixelSize: 11 }
+                        Label { x: 30; width: parent.width - 40; elide: Text.ElideLeft; anchors.verticalCenter: parent.verticalCenter; text: modelData.path; font.pixelSize: 12 } } }
+                // ---- the locks on the LFS server: yours to let go of, others' to break if you must
+                Label { visible: card.kind === "locks"; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                    text: Backend.vcs.lockWhy ? "The LFS server didn't answer: " + Backend.vcs.lockWhy : Backend.vcs.locks.length ? "Locked files can only be changed by whoever locked them." : "Nobody has a file locked." }
+                ListView { id: lockList; objectName: "lockList"; visible: card.kind === "locks"; x: 12; y: 90; width: parent.width - 24; height: parent.height - 90 - 70; clip: true
+                    boundsBehavior: Flickable.StopAtBounds; model: card.kind === "locks" ? Backend.vcs.locks : []
+                    delegate: Item { id: lk; required property var modelData; width: lockList.width; height: 40
+                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "lock"; size: 13; ink: lk.modelData.mine ? Theme.t.accent : win.delInk }
+                        Column { x: 32; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 32 - lkBtn.width - 16
+                            Label { width: parent.width; elide: Text.ElideLeft; text: lk.modelData.path; font.pixelSize: 12 }
+                            Label { text: lk.modelData.mine ? "Yours" : lk.modelData.who; font.pixelSize: 10; secondary: true } }
+                        Btn { id: lkBtn; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                            text: lk.modelData.mine ? "Unlock" : "Break Lock"; danger: !lk.modelData.mine
+                            onClicked: { var why = Backend.unlockFile(lk.modelData.path, !lk.modelData.mine); if (why) toast.say(why, true) } } } }
                 property var branchRows: card.kind === "branches" ? Backend.branches() : []
                 Row { visible: card.kind === "branches"; x: 24; y: 52; width: parent.width - 48; spacing: 8
                     TextBox { id: branchName; width: parent.width - newBranchBtn.width - 8; mono: true; placeholder: "a new branch, from here"; onAccepted: newBranchBtn.clicked() }
@@ -860,7 +903,7 @@ GlassWindow {
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: card.kind === "dirty"; text: "Don't Save"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.close(t, true) } }
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
-                    Btn { text: card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
+                    Btn { text: card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
                     Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true
@@ -868,19 +911,21 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !!win.sheet.restore; text: "Go Back to This Version"; onClicked: { var r = win.sheet.restore; win.sheet = null; if (Backend.historyRestore(r.tab, r.id)) toast.say("That version is in the editor. Save to keep it; undo brings back what was here.", false) } }
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
-                    Btn { id: sheetOk; visible: card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
-                        text: ({ "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
+                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
+                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
                             if (s.kind === "open" && s.add) { var why = Backend.addFolder(win.browseAt); if (why) { toast.say(why, true); return } win.sheet = null; return }
                             if (s.kind === "space") { var bad = Backend.saveWorkspace(nameBox.text); if (bad) { toast.say(bad, true); return } win.sheet = null; toast.say("The workspace was written to " + Backend.workspaceFile + ".", false); return }
                             if (s.kind === "open") { win.sheet = null; Backend.openFolder(win.browseAt); return }
+                            if (s.kind === "reconcile") { win.sheet = null; if (s.rows.length) Backend.p4Reconcile(true); return }
+                            if (s.kind === "lfs") { var no = Backend.setUpLfs(s.rows.filter(function (r) { return r.on })); if (no) { toast.say(no, true); return } win.sheet = null; return }
                             if (s.kind === "dirty") { if (Backend.save(s.tab, false) === "") { win.sheet = null; Backend.close(s.tab, true) } return }
                             if (s.kind === "clash") { win.sheet = null; Backend.save(s.tab, true); return }
                             if (s.kind === "new") why = Backend.create(s.folder, nameBox.text, s.dir)
                             else if (s.kind === "rename") why = Backend.rename(s.path, nameBox.text)
                             else if (s.kind === "trash") why = Backend.remove(s.path)
-                            else if (s.kind === "discard") why = Backend.discard(s.rel)
+                            else if (s.kind === "discard") why = s.p4 ? Backend.p4Do("revert", s.rel) : Backend.discard(s.rel)
                             else if (s.kind === "run") { Backend.setRun(nameBox.text); win.sheet = null; return }
                             else if (s.kind === "renamesym") { win.sheet = null; Backend.renameSymbol(s.tab, s.line, s.col, nameBox.text); return }
                             else if (s.kind === "remote") { var bad = Backend.remoteConnect(nameBox.text); if (bad) { toast.say(bad, true); return } win.sheet = null; win.bottom = "terminal"; win.term = true; return }
@@ -979,9 +1024,43 @@ GlassWindow {
                             Label { id: cnt; anchors.centerIn: parent; text: rp.modelData.count; font.pixelSize: 10 } } } }
                 Rectangle { width: parent.width; height: 1; color: Theme.t.islandLine } }
             readonly property real repoTop: repoList.visible ? repoList.height + 8 : 0
-            Column { visible: !Backend.isGit; width: parent.width; spacing: 10; y: gitPanel.repoTop + 20
+            Column { visible: !Backend.isGit && Backend.vcs.kind !== "p4"; width: parent.width; spacing: 10; y: gitPanel.repoTop + 20
                 Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: Backend.root ? "This folder isn't a Git repository yet." : "Open a folder first." }
-                Btn { visible: !!Backend.root; text: "Make It a Repository"; onClicked: Backend.initRepo() } }
+                Label { objectName: "p4Hint"; visible: !!Backend.vcs.p4hint; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                    text: "It looks like a Perforce workspace. Install Perforce's p4 command (from perforce.com, “Helix Command-Line Client”) and Forge works with it here." }
+                Btn { visible: !!Backend.root && !Backend.vcs.p4hint; text: "Make It a Repository"; onClicked: Backend.initRepo() } }
+            // ---- Perforce: the workspace, what's checked out, submit, get latest, reconcile
+            Column { id: p4Col; objectName: "p4Panel"; visible: Backend.vcs.kind === "p4"; y: gitPanel.repoTop; width: parent.width; spacing: 8
+                Row { spacing: 6; height: 30
+                    Glyph { name: "server"; size: 14; anchors.verticalCenter: parent.verticalCenter; ink: Theme.t.accent }
+                    Label { anchors.verticalCenter: parent.verticalCenter; width: p4Col.width - 104; elide: Text.ElideRight; font.weight: Font.DemiBold
+                        text: (Backend.vcs.p4.client || "") + (Backend.vcs.p4.stream ? "  ·  " + Backend.vcs.p4.stream : "") }
+                    Seg { objectName: "p4Sync"; icon: "down"; tip: "Get Latest"; onClicked: Backend.p4Sync() }
+                    Seg { objectName: "p4Reconcile"; icon: "refresh"; tip: "Find changes Perforce wasn't told about"; onClicked: win.ask("reconcile", { rows: Backend.p4Reconcile(false) }) } }
+                Label { text: "Perforce · " + (Backend.vcs.p4.user || "") + " on " + (Backend.vcs.p4.server || ""); font.pixelSize: 10; secondary: true; width: parent.width; elide: Text.ElideRight }
+                TextBox { id: p4Box; objectName: "p4Box"; width: parent.width; lines: 3; placeholder: "What changed? (the changelist's description)" }
+                Row { spacing: 8
+                    Btn { objectName: "p4Submit"; primary: true; text: "Submit"; enabled: Backend.vcs.p4files.length > 0
+                        onClicked: { var why = Backend.p4Submit(p4Box.many, "default"); if (why) toast.say(why, true); else p4Box.many = "" } }
+                    Label { visible: Backend.vcs.busy !== ""; anchors.verticalCenter: parent.verticalCenter; text: Backend.vcs.busy + "…"; secondary: true; font.pixelSize: 11 } }
+                Label { text: Backend.vcs.p4why ? Backend.vcs.p4why : Backend.vcs.p4files.length ? Backend.vcs.p4files.length + " checked out" : "Nothing checked out. Changing a file checks it out."
+                    font.pixelSize: 11; secondary: true; topPadding: 4; width: parent.width; wrapMode: Text.WordWrap } }
+            ListView { id: p4List; objectName: "p4List"; visible: Backend.vcs.kind === "p4"; y: p4Col.y + p4Col.height + 8; width: parent.width; height: parent.height - y; clip: true
+                model: Backend.vcs.p4files; boundsBehavior: Flickable.StopAtBounds
+                delegate: Pressable { id: pf; required property var modelData; width: p4List.width; height: 30; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                    onClicked: win.ask("diff", { rel: modelData.path, staged: false, rows: Backend.p4Diff(modelData.path), canStage: false })
+                    onDoubleClicked: Backend.openRel(modelData.path, -1, 0)
+                    readonly property string act: modelData.action.indexOf("add") >= 0 ? "added" : modelData.action.indexOf("delete") >= 0 ? "deleted" : modelData.action.indexOf("move") >= 0 ? "renamed" : "changed"
+                    Text { x: 6; width: 14; anchors.verticalCenter: parent.verticalCenter; text: win.gitLetter(pf.act); color: win.gitInk(pf.act); font.weight: Font.Bold; font.pixelSize: 11 }
+                    Label { x: 24; width: parent.width - 24 - (pf.hovered ? 84 : 26 + (pf.modelData.others.length ? 60 : 0)); elide: Text.ElideLeft; anchors.verticalCenter: parent.verticalCenter; text: pf.modelData.path; font.pixelSize: 12 }
+                    Row { visible: !pf.hovered; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 6
+                        Label { visible: pf.modelData.others.length > 0; text: "also " + pf.modelData.others.map(function (o) { return o.split("@")[0] }).join(", "); font.pixelSize: 10; color: "#E3B341" }
+                        Label { visible: pf.modelData.change !== "default"; text: "#" + pf.modelData.change; font.pixelSize: 10; secondary: true }
+                        Glyph { visible: pf.modelData.locked; name: "lock"; size: 11; ink: Theme.t.accent } }
+                    Row { visible: pf.hovered; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 2
+                        Seg { icon: pf.modelData.locked ? "unlock" : "lock"; tip: pf.modelData.locked ? "Unlock" : "Lock (nobody else can submit it)"
+                            onClicked: { var why = Backend.p4Do(pf.modelData.locked ? "unlock" : "lock", pf.modelData.path); if (why) toast.say(why, true) } }
+                        Seg { icon: "back"; tip: "Revert (throw away these changes)"; onClicked: win.ask("discard", { rel: pf.modelData.path, p4: true }) } } } }
             Row { id: gSwitch; visible: Backend.isGit; spacing: 2; height: 30; y: gitPanel.repoTop
                 Seg { text: "Changes"; on: win.gitView === "changes"; onClicked: win.gitView = "changes" }
                 Seg { objectName: "historyTab"; text: "History"; on: win.gitView === "history"; onClicked: { win.gitView = "history"; win.historyRows = Backend.history("") } } }
@@ -1019,16 +1098,36 @@ GlassWindow {
                     Btn { primary: true; text: "Commit"; onClicked: { var why = Backend.commit(commitBox.many); if (why) toast.say(why, true); else commitBox.many = "" } }
                     Btn { text: "Stage All"; onClicked: Backend.stageAll() }
                     Label { visible: Backend.busy !== ""; anchors.verticalCenter: parent.verticalCenter; text: Backend.busy + "…"; secondary: true; font.pixelSize: 11 } }
+                Rectangle { objectName: "lfsStrip"; visible: Backend.vcs.kind === "git"; width: parent.width; height: 44; radius: 10; color: Theme.t.hover
+                    Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "layers"; size: 14; ink: Backend.vcs.lfs.on ? Theme.t.accent : Theme.t.icon }
+                    Column { x: 32; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 32 - lfsBtns.width - 10; spacing: 1
+                        Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 12; font.weight: Font.DemiBold
+                            text: !Backend.vcs.lfs.installed ? "Git LFS isn't installed" : Backend.vcs.lfs.on ? "Git LFS" : "Big art or sound files?" }
+                        Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 10; secondary: true
+                            text: Backend.vcs.busy ? Backend.vcs.busy + "…" : !Backend.vcs.lfs.installed ? "Install the git-lfs package" : !Backend.vcs.lfs.on ? "Keep them in Git LFS" :
+                                  [Backend.vcs.lfs.files + (Backend.vcs.lfs.files === 1 ? " file" : " files"), Backend.vcs.lfs.missing ? Backend.vcs.lfs.missing + " not here" : "",
+                                   Backend.vcs.lfs.lockable ? Backend.vcs.locks.length + (Backend.vcs.locks.length === 1 ? " lock" : " locks") : ""].filter(function (x) { return x !== "" }).join(" · ") } }
+                    Row { id: lfsBtns; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 2
+                        Seg { objectName: "lfsDownload"; visible: Backend.vcs.lfs.missing > 0 && !Backend.vcs.busy; icon: "download"; tip: "Download them"; onClicked: Backend.lfsDownload("") }
+                        Seg { objectName: "lfsLocks"; visible: Backend.vcs.lfs.lockable; icon: "lock"; tip: "Locks"; onClicked: { Backend.refreshLocks(); win.ask("locks") } }
+                        Seg { objectName: "lfsSetUp"; visible: Backend.vcs.lfs.installed; icon: Backend.vcs.lfs.on ? "plus" : "gear"; tip: Backend.vcs.lfs.on ? "Keep more kinds of file" : "Set Up Git LFS…"
+                            onClicked: win.ask("lfs", { rows: Backend.lfsSuggest(), on: Backend.vcs.lfs.on }) } } }
                 Label { text: Backend.changes.length ? Backend.changes.length + " changed" : "Nothing changed since the last commit"; font.pixelSize: 11; secondary: true; topPadding: 4 } }
             ListView { id: changeList; visible: Backend.isGit && win.gitView === "changes"; y: gCol.y + gCol.height + 8; width: parent.width; height: parent.height - y; clip: true; model: Backend.changes; boundsBehavior: Flickable.StopAtBounds
                 delegate: Pressable { id: ch; required property var modelData; width: changeList.width; height: 30; radius: 8; color: hovered ? Theme.t.hover : "transparent"
                     onClicked: win.ask("diff", { rel: modelData.path, staged: modelData.staged && !modelData.unstaged, rows: Backend.diff(modelData.path, modelData.staged && !modelData.unstaged), canStage: modelData.unstaged })
                     onDoubleClicked: Backend.openRel(modelData.path, -1, 0)
                     Text { x: 6; width: 14; anchors.verticalCenter: parent.verticalCenter; text: win.gitLetter(ch.modelData.kind); color: win.gitInk(ch.modelData.kind); font.weight: Font.Bold; font.pixelSize: 11 }
-                    Label { x: 24; width: parent.width - 24 - (ch.hovered ? 84 : 26); elide: Text.ElideLeft; anchors.verticalCenter: parent.verticalCenter; text: ch.modelData.path; font.pixelSize: 12 }
+                    readonly property var lock: Backend.vcs.lockMap[modelData.path] || null
+                    Label { x: 24; width: parent.width - 24 - (ch.hovered ? 112 : ch.lock ? 44 : 26); elide: Text.ElideLeft; anchors.verticalCenter: parent.verticalCenter; text: ch.modelData.path; font.pixelSize: 12 }
+                    Glyph { objectName: "changeLock"; visible: !!ch.lock && !ch.hovered; anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter } name: "lock"; size: 11
+                        ink: ch.lock && ch.lock.mine ? Theme.t.accent : win.delInk }
                     Rectangle { visible: ch.modelData.staged && !ch.hovered; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } width: 8; height: 8; radius: 4; color: win.addInk }
                     Row { visible: ch.hovered; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 2
                         Seg { visible: ch.modelData.kind === "conflict"; icon: "check"; tip: "Settled: mark it resolved"; onClicked: { var why = Backend.markResolved(ch.modelData.path); if (why) toast.say(why, !/resolved/.test(why)) } }
+                        Seg { visible: Backend.vcs.lfs.lockable && (!!ch.lock ? ch.lock.mine : Backend.isLockable(ch.modelData.path)); icon: ch.lock ? "unlock" : "lock"
+                            tip: ch.lock ? "Unlock (others can change it again)" : "Lock (only you can change it)"
+                            onClicked: { var why = ch.lock ? Backend.unlockFile(ch.modelData.path, false) : Backend.lockFile(ch.modelData.path); if (why) toast.say(why, true) } }
                         Seg { icon: "back"; tip: "Throw away these changes"; onClicked: win.ask("discard", { rel: ch.modelData.path }) }
                         Seg { icon: ch.modelData.staged && !ch.modelData.unstaged ? "x" : "plus"; tip: ch.modelData.staged && !ch.modelData.unstaged ? "Unstage" : "Stage"
                             onClicked: ch.modelData.staged && !ch.modelData.unstaged ? Backend.unstage(ch.modelData.path) : Backend.stage(ch.modelData.path) } } } } }
@@ -2136,6 +2235,12 @@ GlassWindow {
                 Row { id: bxRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { visible: !!Backend.container.running || !!Backend.container.starting; width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.container.running ? win.addInk : Theme.t.text_secondary }
                     Label { font.pixelSize: 11; text: Backend.container.running ? "Container: " + Backend.container.title : Backend.container.starting ? "Container: starting…" : "Open in Container" } } }
+            StatusPill { objectName: "vcsPill"; visible: !!win.tab && !!Backend.fileVcs.text; width: vcRow.width + 24
+                onClicked: if (Backend.fileVcs.state === "needs") { var why = Backend.claimFile(Backend.current); if (why) toast.say(why, true) } else win.showPanel("git")
+                Row { id: vcRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
+                    Glyph { name: Backend.fileVcs.state === "mine" ? "unlock" : "lock"; size: 11; anchors.verticalCenter: parent.verticalCenter
+                        ink: Backend.fileVcs.state === "mine" ? win.addInk : Backend.fileVcs.state === "blocked" ? win.delInk : "#E3B341" }
+                    Label { font.pixelSize: 11; text: Backend.fileVcs.text || "" } } }
             StatusPill { objectName: "buildPill"; visible: win.bld.running || win.bld.errors + win.bld.warnings > 0; width: bpRow.width + 24; onClicked: win.showBuild()
                 Row { id: bpRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: win.bld.running ? win.modInk : win.bld.errors ? win.delInk : "#E3B341" }

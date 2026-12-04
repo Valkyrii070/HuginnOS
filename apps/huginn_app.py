@@ -235,6 +235,8 @@ class Files(QObject):
     _found = Signal(int)
     summarized = Signal(str, str, str)   # a file's path, its summary, or why there isn't one (Huginn AI)
     _summed = Signal(str, str, str)
+    vcsChanged = Signal()
+    _vcs_got = Signal(str, str, object)  # a folder, "p4" / "lfs" / "", {name: mark}: who has which file (Perforce, Git LFS locks)
 
     def __init__(self, start: Path, persist: bool = True):
         super().__init__()
@@ -247,6 +249,9 @@ class Files(QObject):
         self._undo, self._undo_note, self._redo = None, "", None
         self._trash_n = None
         self._inside, self._notes = False, {}
+        self._vcs_kind, self._vcs_marks, self._vcs_run = "", {}, 0     # Perforce check-outs and Git LFS locks in the folder shown
+        self._vcs_got.connect(self._vcs_back)
+        QTimer.singleShot(0, self._vcs_look)                    # (for the folder it opens on)
         self._tabs, self._tab = [None], 0                        # the open tab's state is live; the others wait in here
         self._gvfs = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{_uid()}") / "gvfs"
         self._net_proc, self._net_wait, self._net_reply = None, threading.Event(), None
@@ -447,6 +452,65 @@ class Files(QObject):
         self._find_run += 1
         self._watch_here()
         self.changed.emit()
+        self._vcs_look()
+
+    def _vcs_look(self) -> None:
+        """Who has which file here, asked on a worker thread: Perforce (when its p4 is installed and this is in a
+        workspace) or Git LFS's locks (in a repository with lockable files). Nothing is asked anywhere else."""
+        self._vcs_run += 1
+        run, folder = self._vcs_run, self._path
+        self._vcs_kind, self._vcs_marks = "", {}
+        self.vcsChanged.emit()
+        if self._in_trash or str(folder).startswith(str(self._gvfs)):
+            return
+
+        def work():
+            try:
+                import huginn_vcs
+                kind = "p4" if huginn_vcs.p4_installed() and huginn_vcs.p4_info(folder) else ""
+                if not kind:
+                    top = huginn_vcs.top_of(folder) if shutil.which("git") else None
+                    if top is not None and huginn_vcs.lfs_installed():
+                        try:
+                            pats = huginn_vcs.parse_gitattributes((top / ".gitattributes").read_text(encoding="utf-8", errors="replace"))
+                        except OSError:
+                            pats = []
+                        kind = "lfs" if any(p["lockable"] for p in pats) else ""
+                marks = huginn_vcs.folder_marks(folder) if kind else {}
+            except Exception:                                   # noqa: BLE001  (no marks is the quiet answer)
+                kind, marks = "", {}
+            if run == self._vcs_run:
+                self._vcs_got.emit(str(folder), kind, marks)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _vcs_back(self, folder: str, kind: str, marks) -> None:
+        if folder == str(self._path) and not self._in_trash:
+            self._vcs_kind, self._vcs_marks = kind, dict(marks)
+            self.vcsChanged.emit()
+
+    vcsKind = Property(str, lambda self: self._vcs_kind, notify=vcsChanged)
+    vcsMarks = Property("QVariantMap", lambda self: self._vcs_marks, notify=vcsChanged)
+
+    @Slot(str)
+    def vcsClaim(self, path: str) -> None:
+        """Lock (Git LFS) or check out (Perforce) a file, so only you change it."""
+        import huginn_vcs
+        why = huginn_vcs.claim(path)
+        if why:
+            self.failed.emit(why)
+        else:
+            self.said.emit(f"{'Checked out' if self._vcs_kind == 'p4' else 'Locked'} {Path(path).name}")
+        self._vcs_look()
+
+    @Slot(str)
+    def vcsRelease(self, path: str) -> None:
+        import huginn_vcs
+        why = huginn_vcs.release(path)
+        if why:
+            self.failed.emit(why)
+        else:
+            self.said.emit(f"{'Reverted' if self._vcs_kind == 'p4' else 'Unlocked'} {Path(path).name}")
+        self._vcs_look()
 
     @Slot(str)
     def open(self, path: str) -> None:

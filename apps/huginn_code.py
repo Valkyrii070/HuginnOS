@@ -3,6 +3,7 @@ underneath, Git built in, search across the project, and language servers (the s
 completions, live problems and go-to-definition.
 
 Opening a file when Code is already running hands it to the open window (one Code at a time)."""
+import fnmatch
 import itertools
 import json
 import os
@@ -29,6 +30,7 @@ import huginn_emmet as emmet
 import huginn_extensions as hx
 import huginn_notebook as nbk
 import huginn_remote as hr
+import huginn_vcs as vcs
 import huginn_vscode as vsc
 
 STATE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "code.json"
@@ -239,6 +241,7 @@ class CodeStyler(QSyntaxHighlighter):
     def __init__(self, document, language: str, colours: dict, lazy: bool = False):
         super().__init__(None)
         self.frontier = None                                  # where the long pass has got to (None: every line coloured when asked)
+        self.lazy = False                                     # (set when the long pass is used: shown first, coloured after)
         _, self.line, self.block, words, *_ = LANGS.get(language, LANGS["Text"])
         self.words = set(words.split())
         self.types = TYPES.get(language, frozenset())
@@ -257,6 +260,7 @@ class CodeStyler(QSyntaxHighlighter):
         self.fmt["comment"].setFontItalic(True)
         if document is not None and lazy and language not in ("Text", "Markdown", "Diff"):
             self.frontier = 0
+            self.lazy = True
             document.contentsChange.connect(self._moved)      # (before the highlighter's own reading of it: it asks where the pass is)
             QTimer.singleShot(0, self._slice)
         if document is not None:
@@ -587,6 +591,7 @@ class Doc:
         self.path, self.text, self.saved = path, "", ""
         self.encoding, self.bom, self.crlf, self.mtime = "utf-8", False, False, 0.0
         self.read_only, self.why, self.lang, self.version = False, "", "Text", 1
+        self.guard, self.guard_who, self.claiming = "", "", False      # Perforce / Git LFS: to check out or lock before it can be saved
         self.problems, self.marks, self.binary = [], {}, False
         self.wide = b""                                       # a UTF-16 file's byte-order mark
         self.head = None                                      # its text at the last commit (None: not committed, or not asked yet)
@@ -1057,6 +1062,9 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
 
 
 # ============================================================================================ the app
+VCS_EMPTY = {"lfs": {}, "locks": {}, "lockWhy": "", "p4": None, "p4files": [], "p4changes": [], "p4why": "", "busy": ""}
+
+
 class Code(QObject):
     changed = Signal()            # tabs, status, problems, git
     treeChanged = Signal()
@@ -1070,6 +1078,8 @@ class Code(QObject):
     _back = Signal(object)
     signature = Signal(int, str, int, int, str)   # tab, the call's label, the argument being typed (from, to), its notes
     fixesFound = Signal(int, "QVariantList")      # tab, [{title}]
+    _vcs_done = Signal(object)                    # (root, what Git LFS or Perforce says), from a worker thread
+    vcsChanged = Signal()                         # what Git LFS / Perforce says (and with every `changed`): the window's tabs aren't stirred by it
 
     def __init__(self, demo: bool = False, target: str = "", shell_class=None, settings=None, trash=None):
         super().__init__()
@@ -1108,6 +1118,10 @@ class Code(QObject):
         self._build.wantsTools.connect(self._tools_wanted)
         self._dbg = hd.Debugger(self)
         self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
+        self._vcs = dict(VCS_EMPTY)                                 # Git LFS and its locks, or Perforce: what's known of the project
+        self._vcs_seq, self._vcs_shown, self._locks_shown = 0, 0, 0  # each asking numbered: an older answer never covers a newer one
+        self._vcs_done.connect(self._vcs_after)
+        self.changed.connect(self.vcsChanged)
         self._dbg.landed.connect(self._landed)
         self._dbg.said.connect(self.said.emit)
         self._dbg.changed.connect(self._dbg_changed)
@@ -1542,6 +1556,8 @@ def advice(sky: Sky) -> str:
         except (OSError, RuntimeError):
             saved = {}
         self._open_folder(path, restore)
+        self._vcs = dict(VCS_EMPTY)
+        self._vcs_refresh(network=True)                            # Git LFS and its locks, or Perforce
         if self._root:                                             # the project's breakpoints come back with it
             self._dbg.set_all(saved)
             self._keep()
@@ -1861,6 +1877,7 @@ def advice(sky: Sky) -> str:
             eol = self._config(d).get("end_of_line")
             if eol in ("crlf", "lf"):
                 d.crlf = eol == "crlf"
+        self._guard(d)                                         # checked in to Perforce, or a lockable LFS file
         self._stash_apply(d)
         self._docs.append(d)
         idx = len(self._docs) - 1
@@ -2058,6 +2075,8 @@ def advice(sky: Sky) -> str:
         self._stash.start()
         if d.dirty != was_dirty:
             self.changed.emit()
+        if d.guard and not d.claiming:                        # a checked-in or lockable file: yours first
+            self._claim_soon(d)
         self.typed.emit(i)
 
     @Slot(int, str)
@@ -2145,6 +2164,11 @@ def advice(sky: Sky) -> str:
         d = self._docs[i]
         self._stamps.clear()                                  # (saving follows the .editorconfig as it is this moment)
         self._nb_flush(d)
+        if d.guard and not d.read_only:                       # checked in, or lockable: checked out or locked before it's written
+            why = self._claim_now(d)
+            if why:
+                self.said.emit(f"{Path(d.path).name} wasn't saved: {why}", True)
+                return "failed"
         if d.read_only:
             self.said.emit(d.why or "This file is read only.", True)
             return "failed"
@@ -2344,7 +2368,7 @@ def advice(sky: Sky) -> str:
     # ---------------------------------------------------------------- what QML sees
     def _tab(self, d: Doc) -> dict:
         return {"path": d.path, "name": Path(d.path).name, "dirty": d.dirty, "lang": d.lang, "readOnly": d.read_only, "why": d.why,
-                "rel": os.path.relpath(d.path, self._root) if self._root and d.path.startswith(str(self._root)) else d.path,
+                "rel": os.path.relpath(d.path, self._root) if self._root and d.path.startswith(str(self._root)) else d.path, "vcs": self._vcs_note(d),
                 "errors": sum(1 for p in d.problems if p["severity"] == 1), "binary": d.binary, "notebook": d.path.lower().endswith(".ipynb") and not d.binary}
 
     def _get_status(self) -> dict:
@@ -3493,6 +3517,7 @@ def advice(sky: Sky) -> str:
             self._git, self._branch, self._changes = False, "", []
             self._repos = self._other_repos()
             self._build_tree()
+            self._vcs_refresh(network=False)                      # (Perforce, maybe)
             self.changed.emit()
             return
         branch, changes = parse_status(out.stdout)
@@ -3504,6 +3529,7 @@ def advice(sky: Sky) -> str:
         self._ahead = branch
         self._repos = self._other_repos()
         self._build_tree()
+        self._vcs_refresh(network=False)
         self.changed.emit()
 
     def _status_of(self, folder: Path):
@@ -3798,6 +3824,362 @@ def advice(sky: Sky) -> str:
         if not any(c["staged"] for c in self._changes):
             self._git_do("add", "-A")
         return self._git_do("commit", "-m", message.strip(), then_say="Committed")
+
+
+    # ---- large files and locks (Git LFS), and Perforce: huginn_vcs.py does the asking
+    def _vcs_refresh(self, network: bool = True, wait: bool = False) -> None:
+        """Ask again what Git LFS (and, over the network, its locks) or Perforce says of the project, on a worker
+        thread; the window hears when it's known. network=False keeps the locks already known (after a save, say).
+        Each asking is numbered, so an answer that comes back late never covers a newer one."""
+        if self._demo or not self._root:
+            self._vcs = dict(VCS_EMPTY)
+            return
+        self._vcs_seq += 1
+        root, is_git, seq = self._root, self._git, self._vcs_seq
+        count = network or time.monotonic() - getattr(self, "_lfs_counted", 0) > 30     # (LFS's file list: not at every save)
+        if count:
+            self._lfs_counted = time.monotonic()
+        known = self._vcs.get("lfs") or {}
+
+        def work():
+            st = dict(VCS_EMPTY)
+            try:
+                if is_git:
+                    st["lfs"] = vcs.lfs_info(root, count)
+                    if not count and known.get("top") == st["lfs"]["top"]:
+                        st["lfs"].update(files=known.get("files", 0), missing=known.get("missing", []))
+                    if network and any(p["lockable"] for p in st["lfs"]["patterns"]) and st["lfs"]["installed"]:
+                        st["locks"], st["lockWhy"] = vcs.lfs_locks(root)
+                else:
+                    info = vcs.p4_info(root)
+                    if info:
+                        st["p4"] = info
+                        st["p4files"], st["p4why"] = vcs.p4_files(root)
+                        st["p4changes"] = vcs.p4_changes(root, info)
+            except Exception as e:                            # noqa: BLE001  (it's said, not raised into the window)
+                st["p4why"] = st["lockWhy"] = str(e)[:300]
+            return root, st, seq, network
+        if wait:
+            self._vcs_after(work())
+            return
+        def run():
+            got = work()
+            try:
+                self._vcs_done.emit(got)
+            except RuntimeError:                              # (the window closed meanwhile)
+                pass
+        threading.Thread(target=run, daemon=True).start()
+
+    def _vcs_after(self, res) -> None:
+        root, st, seq, network = res
+        if root != self._root:
+            return
+        before = (self._vcs, [(d.guard, d.guard_who, d.read_only) for d in self._docs])
+        fresh_locks = network and seq > self._locks_shown
+        if fresh_locks:
+            self._locks_shown = seq
+        if seq < self._vcs_shown:                             # late: only its locks, when they're the newest asked for
+            if not fresh_locks:
+                return
+            self._vcs["locks"], self._vcs["lockWhy"] = st["locks"], st["lockWhy"]
+        else:
+            if not fresh_locks:
+                st["locks"], st["lockWhy"] = self._vcs.get("locks") or {}, self._vcs.get("lockWhy", "")
+            st["busy"] = self._vcs.get("busy", "")
+            self._vcs_shown = seq
+            self._vcs = st
+        for d in self._docs:
+            if not d.claiming:
+                self._guard(d)
+        if [(d.guard, d.guard_who, d.read_only) for d in self._docs] != before[1]:     # a file became (or stopped being) yours to change
+            self.changed.emit()
+        elif self._vcs != before[0]:                         # only what the panel and the status bar show
+            self.vcsChanged.emit()
+
+    def _lfs_rel(self, path: str) -> str:
+        top = (self._vcs.get("lfs") or {}).get("top")
+        return os.path.relpath(path, top) if top and path.startswith(top + os.sep) else ""
+
+    def _guard(self, d: Doc) -> None:
+        """Perforce and Git LFS keep some files read-only until they're checked out or locked. Such a file opens
+        editable here and is checked out or locked when you start changing it (or when you save, at the latest);
+        one someone else has locked stays read-only, saying who has it."""
+        d.guard, d.guard_who = "", ""
+        if d.why.startswith("Locked by"):                     # (asked again: whoever had it may have let go)
+            d.read_only = not os.access(d.path, os.W_OK)
+            d.why = "You don't have permission to change this file." if d.read_only else ""
+        if self._demo or d.binary or d.path.startswith("untitled:") or not self._root:
+            return
+        p, st = Path(d.path), self._vcs
+        if st.get("p4"):
+            if not d.path.startswith(st["p4"]["root"].rstrip("/") + "/") or any(f["abs"] == d.path for f in st["p4files"]):
+                return
+            if p.exists() and not os.access(p, os.W_OK):
+                d.guard = "p4"
+        elif (st.get("lfs") or {}).get("patterns"):
+            rel = self._lfs_rel(d.path)
+            if not rel:
+                return
+            lock = st["locks"].get(rel)
+            if lock and lock["mine"]:
+                if d.why.startswith("Locked by"):
+                    d.read_only, d.why = False, ""
+                return
+            if not any(pt["lockable"] and (fnmatch.fnmatch(p.name, pt["pattern"]) or fnmatch.fnmatch(rel, pt["pattern"])) for pt in st["lfs"]["patterns"]):
+                return
+            d.guard = "lfs"
+            if lock:
+                d.guard_who = lock["who"]
+                d.read_only, d.why = True, f"Locked by {lock['who']}: you can look, but only they can change it until they unlock it."
+                return
+        if d.guard and d.read_only and d.why.startswith("You don't have permission"):
+            d.read_only, d.why = False, ""
+
+    def _claim_now(self, d: Doc) -> str:
+        """Check d out (Perforce) or lock it (Git LFS), now. "" when it's yours to change."""
+        if d.guard == "p4":
+            why = vcs.p4_do(Path(d.path).parent, "edit", [d.path])
+        elif d.guard == "lfs":
+            top = (self._vcs.get("lfs") or {}).get("top", "")
+            why = vcs.lfs_lock(Path(top), self._lfs_rel(d.path)) if top else "This file isn't in the repository."
+        else:
+            return ""
+        if not why:
+            kind, d.guard, d.guard_who = d.guard, "", ""
+            if d.read_only and (d.why.startswith("You don't have permission") or d.why.startswith("Locked by")):
+                d.read_only, d.why = False, ""
+            if kind == "lfs":
+                self._vcs["locks"] = dict(self._vcs.get("locks") or {}, **{self._lfs_rel(d.path): {"who": "you", "mine": True, "id": "", "since": ""}})
+        return why
+
+    def _claim_soon(self, d: Doc) -> None:
+        """You've started changing a checked-in or lockable file: check it out or lock it, on a worker thread."""
+        if d.claiming or not d.guard or not self.setting("huginn.claimOnEdit"):
+            return
+        d.claiming = True
+        kind, name = d.guard, Path(d.path).name
+
+        def work():
+            why = self._claim_now(d)
+
+            def back():
+                d.claiming = False
+                if why:
+                    d.guard_who = d.guard_who or "someone"
+                    self.said.emit(f"{name}: {why} Your changes stay here until it's yours to save.", True)
+                else:
+                    self.said.emit(f"Checked out {name}" if kind == "p4" else f"Locked {name} for you", False)
+                self.changed.emit()
+                self._vcs_refresh(network=True)
+            self._back.emit(back)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _vcs_note(self, d: Doc) -> dict:
+        """For the status bar: what Perforce or Git LFS says of this file. {} when nothing."""
+        st = self._vcs
+        if st.get("p4") and d.path.startswith(st["p4"]["root"].rstrip("/") + "/"):
+            row = next((f for f in st["p4files"] if f["abs"] == d.path), None)
+            if row:
+                others = [o.split("@")[0] for o in row["others"]]
+                return {"kind": "p4", "state": "mine", "text": "Checked out" + (" · locked" if row["locked"] else "") + (f" · also by {', '.join(others)}" if others else "")}
+            return {"kind": "p4", "state": "blocked" if d.guard_who else "needs", "text": f"{d.guard_who.split('@')[0]} has it" if d.guard_who else
+                    "Checked in · changing it checks it out" if self.setting("huginn.claimOnEdit") else "Checked in · Check Out to change it"} if d.guard else {}
+        rel = self._lfs_rel(d.path)
+        if not rel or not (st.get("lfs") or {}).get("patterns"):
+            return {}
+        lock = (st.get("locks") or {}).get(rel)
+        if lock:
+            return {"kind": "lfs", "state": "mine" if lock["mine"] else "blocked", "text": "Locked by you" if lock["mine"] else f"Locked by {lock['who']}"}
+        if d.guard == "lfs":
+            return {"kind": "lfs", "state": "needs", "text": "Lockable · changing it locks it" if self.setting("huginn.claimOnEdit") else "Lockable · Lock to change it"}
+        return {}
+
+    vcs = Property("QVariantMap", lambda self: self._vcs_view(), notify=vcsChanged)
+    fileVcs = Property("QVariantMap", lambda self: self._vcs_note(self._docs[self._at]) if 0 <= self._at < len(self._docs) else {}, notify=vcsChanged)
+
+    def _vcs_view(self) -> dict:
+        st, lfs = self._vcs, self._vcs.get("lfs") or {}
+        top, root = lfs.get("top", ""), str(self._root or "")
+        by_rel = {}
+        for path, l in (st.get("locks") or {}).items():          # the locks again, by path from the project folder (as the changes are)
+            full = os.path.join(top, path)
+            if root and full.startswith(root + os.sep):
+                by_rel[os.path.relpath(full, root)] = l
+        return {"kind": "p4" if st.get("p4") else "git" if self._git else "",
+                "lfs": {"installed": bool(lfs.get("installed")), "on": bool(lfs.get("patterns")), "patterns": len(lfs.get("patterns") or []),
+                        "lockable": any(p["lockable"] for p in lfs.get("patterns") or []), "files": lfs.get("files", 0), "missing": len(lfs.get("missing") or []),
+                        "kind": lfs.get("kind", ""), "hooked": bool(lfs.get("hooked"))},
+                "locks": sorted([{"path": k, "who": v["who"], "mine": v["mine"], "since": v.get("since", "")} for k, v in (st.get("locks") or {}).items()],
+                                key=lambda r: (not r["mine"], r["path"].lower())),
+                "lockMap": by_rel, "lockWhy": st.get("lockWhy", ""), "busy": st.get("busy", ""),
+                "p4": st.get("p4") or {}, "p4files": st.get("p4files") or [], "p4changes": st.get("p4changes") or [], "p4why": st.get("p4why", ""),
+                "p4installed": vcs.p4_installed(),
+                "p4hint": not self._git and not st.get("p4") and not vcs.p4_installed() and bool(self._root) and not self._demo
+                          and any((self._root / n).exists() for n in (".p4config", "p4config.txt", ".p4ignore", "P4CONFIG"))}
+
+    def _vcs_busy(self, what: str, work, done) -> None:
+        """Something slow (a download, a sync, a submit) on a worker thread, said while it runs; done(result) after."""
+        self._vcs["busy"] = what
+        self.changed.emit()
+
+        def run():
+            try:
+                res = work()
+            except Exception as e:                            # noqa: BLE001
+                res = e
+
+            def back():
+                self._vcs["busy"] = ""
+                done(res)
+                self.refreshGit() if self._git else None
+                self._vcs_refresh(network=True)
+                self.changed.emit()
+            self._back.emit(back)
+        threading.Thread(target=run, daemon=True).start()
+
+    @Slot(result="QVariantList")
+    def lfsSuggest(self) -> list:
+        if not self._root:
+            return []
+        return vcs.suggestions(self._root, (self._vcs.get("lfs") or {}).get("patterns") or [])
+
+    @Slot("QVariantList", result=str)
+    def setUpLfs(self, patterns: list) -> str:
+        if not self._root or not self._git:
+            return "Open a Git repository first."
+        rows = [{"pattern": str(p.get("pattern", "")), "lockable": bool(p.get("lockable"))} for p in patterns or [] if p.get("pattern")]
+        why = vcs.lfs_setup(self._root, rows)
+        if not why:
+            self.said.emit(f"Git LFS keeps {len(rows)} kinds of file now" if rows else "Git LFS is set up", False)
+        self.refreshGit()
+        self._vcs_refresh(network=True, wait=True)
+        return why
+
+    @Slot(str)
+    def lfsDownload(self, rel: str) -> None:
+        """Download what's only a pointer: one file (from the project folder) or "" for all."""
+        if not self._root:
+            return
+        top = (self._vcs.get("lfs") or {}).get("top", "")
+        paths = [os.path.relpath(self._root / rel, top)] if rel and top else []
+        n = len((self._vcs.get("lfs") or {}).get("missing") or []) if not rel else 1
+        self._vcs_busy("Downloading large files", lambda: vcs.lfs_download(self._root, paths),
+                       lambda why: self.said.emit(str(why), True) if why else self.said.emit(f"Downloaded {n} large file{'s' if n != 1 else ''}", False))
+
+    def _lock_target(self, rel: str):
+        top = (self._vcs.get("lfs") or {}).get("top", "")
+        if not top or not self._root:
+            return None, ""
+        return Path(top), os.path.relpath((self._root / rel).resolve(), top)
+
+    @Slot(str, result=str)
+    def lockFile(self, rel: str) -> str:
+        top, path = self._lock_target(rel)
+        if top is None:
+            return "This isn't a Git LFS repository."
+        why = vcs.lfs_lock(top, path)
+        if not why:
+            self.said.emit(f"Locked {Path(path).name}", False)
+        self._vcs_refresh(network=True, wait=True)
+        return why
+
+    @Slot(str, bool, result=str)
+    def unlockFile(self, rel: str, force: bool) -> str:
+        top, path = self._lock_target(rel)
+        if top is None:
+            return "This isn't a Git LFS repository."
+        why = vcs.lfs_unlock(top, path, force)
+        if not why:
+            self.said.emit(f"Unlocked {Path(path).name}", False)
+        self._vcs_refresh(network=True, wait=True)
+        return why
+
+    @Slot(str, result=bool)
+    def isLockable(self, rel: str) -> bool:
+        """Whether a file (from the project folder) is one Git LFS keeps lockable."""
+        if not self._root:
+            return False
+        full, name = str(self._root / rel), Path(rel).name
+        inner = self._lfs_rel(full)
+        return any(p["lockable"] and (fnmatch.fnmatch(name, p["pattern"]) or fnmatch.fnmatch(inner, p["pattern"]))
+                   for p in (self._vcs.get("lfs") or {}).get("patterns") or [])
+
+    @Slot()
+    def refreshLocks(self) -> None:
+        self._vcs_refresh(network=True)
+
+    @Slot(int, result=str)
+    def claimFile(self, i: int) -> str:
+        """The status bar's Check Out / Lock, for the file in tab i."""
+        if not 0 <= i < len(self._docs):
+            return ""
+        d = self._docs[i]
+        if not d.guard:
+            self._guard(d)
+        why = self._claim_now(d)
+        if not why:
+            self.said.emit(f"{Path(d.path).name} is yours to change", False)
+        self._vcs_refresh(network=True, wait=True)
+        return why
+
+    # Perforce
+    @Slot(str, str, result=str)
+    def p4Do(self, verb: str, rel: str) -> str:
+        """edit / add / delete / revert / lock / unlock a file (from the project folder)."""
+        if not self._root or not self._vcs.get("p4"):
+            return "This folder isn't in a Perforce workspace."
+        path = str((self._root / rel).resolve())
+        why = vcs.p4_do(self._root, verb, [path])
+        if not why and verb == "revert":
+            for i, d in enumerate(self._docs):
+                if d.path == path:
+                    self.reload(i)
+        self._vcs_refresh(network=True, wait=True)
+        for d in self._docs:
+            if d.path == path:
+                self._guard(d)
+        self.changed.emit()
+        return why
+
+    @Slot()
+    def p4Sync(self) -> None:
+        if not self._root or not self._vcs.get("p4"):
+            return
+        self._vcs_busy("Getting the latest", lambda: vcs.p4_sync(self._root),
+                       lambda res: self.said.emit(str(res), True) if isinstance(res, Exception) or res[1] else
+                       self.said.emit("Up to date" if not res[0] else f"Got {res[0]} file{'s' if res[0] != 1 else ''}", False))
+
+    @Slot(str, str, result=str)
+    def p4Submit(self, description: str, change: str) -> str:
+        if not self._root or not self._vcs.get("p4"):
+            return "This folder isn't in a Perforce workspace."
+        done, why = vcs.p4_submit(self._root, description, change or "default")
+        if not why:
+            self.said.emit(f"Submitted change {done}", False)
+        self._vcs_refresh(network=True, wait=True)
+        for d in self._docs:
+            self._guard(d)
+        self.changed.emit()
+        return why
+
+    @Slot(bool, result="QVariantList")
+    def p4Reconcile(self, apply: bool) -> list:
+        """What changed without Perforce being told (preview), or open them all (apply)."""
+        if not self._root or not self._vcs.get("p4"):
+            return []
+        rows, why = vcs.p4_reconcile(self._root, apply)
+        if why:
+            self.said.emit(why, True)
+        if apply:
+            self._vcs_refresh(network=True, wait=True)
+            self.said.emit(f"Opened {len(rows)} file{'s' if len(rows) != 1 else ''} in Perforce" if rows else "Nothing to reconcile", False)
+        return rows
+
+    @Slot(str, result="QVariantList")
+    def p4Diff(self, rel: str) -> list:
+        if not self._root or not self._vcs.get("p4"):
+            return []
+        return diff_rows(vcs.p4_diff(self._root, str((self._root / rel).resolve())))
 
     # ---- branches: what's there, switch, start a new one, delete one that's merged
     @Slot(result="QVariantList")
