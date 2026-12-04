@@ -450,6 +450,7 @@ GlassWindow {
         function onChanged() { win.syncDocs() }
         function onSaid(msg, wrong) { toast.say(msg, wrong) }
         function onTextLoaded(i) { var v = docs.itemAt(i); if (v) v.reload() }
+        function onFarDone(i) { var v = docs.itemAt(i); if (v) v.farReady(); if (i === Backend.current && win.panel === "outline") win.refreshOutline() }   // (a long file's outline and folds, ready)
         function onJump(i, line, col) { Backend.select(i); Qt.callLater(function () { var v = docs.itemAt(i); if (v) v.goTo(line, col) }) }
         function onCompletions(i, items) { var v = docs.itemAt(i); if (i === Backend.current && v) v.offer(items) }
         function onHoverText(i, text) { if (i === Backend.current) win.tip = text }
@@ -1063,7 +1064,7 @@ GlassWindow {
                 visible: side >= 0; y: 0; height: parent.height
                 x: win.split && side === 1 ? parent.width / 2 + 1 : 0; width: win.split ? parent.width / 2 - 1 : parent.width
                 property var bps: []
-                property string known: ""
+                property int rev: 0                          // goes up each time the text is changed in the editor (what's placed on it is placed again)
                 property var blameRows: []
                 readonly property var blameNow: blameRows.length ? blameRows[Math.max(0, Math.min(blameRows.length - 1, win.curLine - 1))] || null : null
                 function loadBlame() { blameRows = win.blameOn ? Backend.blame(index) : [] }
@@ -1077,19 +1078,22 @@ GlassWindow {
                 property string ghostBuf: ""
                 property int ghostAt: -1
                 property int ghostJob: -1
-                property string ghostText: ""
+                property int ghostRev: -1
+                property string ghostLine: ""
                 function dropGhost() { if (ghostJob >= 0) AI.stop(ghostJob); ghostJob = -1; ghost = ""; ghostBuf = "" }
                 function askGhost() {
                     if (!win.aiInline || !v.visible || !edit.activeFocus || edit.selectedText !== "" || win.comp.length || v.extra.length || v.info.readOnly) return
-                    var at = edit.cursorPosition, t = edit.text
-                    if (t.trim() === "" || /\S/.test(t.substring(at, t.indexOf("\n", at) < 0 ? t.length : t.indexOf("\n", at)).replace(/[)\]}"';,]+$/, ""))) return   // (mid-line: only at its end)
+                    var at = edit.cursorPosition, span = Backend.lineSpan(index, at)
+                    if (/\S/.test(edit.getText(at, span[1]).replace(/[)\]}"';,]+$/, ""))) return   // (mid-line: only at its end)
+                    var before = edit.getText(Math.max(0, at - 4000), at), after = edit.getText(at, Math.min(edit.length, at + 800))
+                    if ((before + after).trim() === "") return
                     dropGhost()
-                    ghostAt = at; ghostText = t
-                    ghostJob = AI.ask("complete-code", t.substring(Math.max(0, at - 4000), at) + "<CURSOR>" + t.substring(at, at + 800), { lang: v.info.lang || "", limit: 160 })
+                    ghostAt = at; ghostRev = v.rev; ghostLine = edit.getText(span[0], at)
+                    ghostJob = AI.ask("complete-code", before + "<CURSOR>" + after, { lang: v.info.lang || "", limit: 160 })
                 }
                 function ghostReady() {
-                    if (edit.cursorPosition !== ghostAt || edit.text !== ghostText) { ghost = ""; return }
-                    var g = AI.clean(ghostBuf).replace(/\s+$/, ""), lineStart = ghostText.lastIndexOf("\n", ghostAt - 1) + 1, typed = ghostText.substring(lineStart, ghostAt)
+                    if (edit.cursorPosition !== ghostAt || v.rev !== ghostRev) { ghost = ""; return }
+                    var g = AI.clean(ghostBuf).replace(/\s+$/, ""), typed = ghostLine
                     if (typed.trim() !== "" && g.indexOf(typed.trim()) === 0) g = g.substring(typed.trim().length)       // (it said the line again)
                     else if (typed !== "" && g.indexOf(typed) === 0) g = g.substring(typed.length)
                     ghost = g.replace(/^\n+/, typed.trim() === "" ? "" : "\n")
@@ -1101,7 +1105,6 @@ GlassWindow {
                     function onDone(id, why) { if (id !== v.ghostJob) return; v.ghostJob = -1; if (!why) v.ghostReady() } }
                 property var marks: ({})
                 property var probs: []
-                property var starts: [0]
                 // ---- folding: lines folded away take no room, so a line's row on screen is no longer its number
                 property var hid: []                         // [[first, last]…] the runs of hidden lines, in order
                 property var foldable: []                    // [[start, end]…] what could be folded
@@ -1113,10 +1116,32 @@ GlassWindow {
                 function refold() {
                     hid = Backend.hiddenOf(index); relayout()
                     var lc = lineCol()
-                    if (isHidden(lc[0])) { var k = lc[0]; while (k > 0 && isHidden(k)) k--; lineStarts(); edit.cursorPosition = posOf(k + 1, 0) - 1 }     // the cursor never stays in what's folded
+                    if (isHidden(lc[0])) { var k = lc[0]; while (k > 0 && isHidden(k)) k--; edit.cursorPosition = posOf(k + 1, 0) - 1 }     // the cursor never stays in what's folded
                 }
                 function foldHere(way) { var lc = lineCol(); if (way > 0) Backend.foldAt(index, lc[0]); else if (way < 0) Backend.unfoldAt(index, lc[0]); else Backend.toggleFold(index, lc[0]) }
                 Timer { id: foldTick; interval: 350; onTriggered: { v.foldable = Backend.options.folding ? Backend.foldRanges(v.index) : []; if (v.hid.length) Backend.checkFolds(v.index) } }
+                // the text was changed here (Code follows the document itself: nothing whole is copied for a key; colouring isn't a change)
+                Connections { target: Backend; function onTyped(i) { if (i === v.index && !v.loading && !v.nbOn) v.typed() } }
+                function farReady() { foldTick.restart(); stickyTick.restart(); if (visible) pairTick.restart() }
+                function typed() {
+                    if (snip && !multiBusy) snipShift(edit.length - snip.len)
+                    if (!multiBusy && extra.length) extra = []
+                    conflictTick.restart(); stickyTick.restart(); decoTick.restart(); foldTick.restart(); hintTick.restart()
+                    if (peekAt) peekAt = null
+                    rev++
+                    mmTick.restart(); if (mdShown) mdTick.restart()
+                    if (win.finding) findTick.restart()
+                    if (win.comp.length) filterOffer()
+                    dropGhost(); if (win.aiInline) ghostTick.restart()
+                    var c = edit.getText(Math.max(0, edit.cursorPosition - 1), edit.cursorPosition)
+                    if (/[A-Za-z_.]/.test(c)) suggestTimer.restart(); else if (!win.comp.length) suggestTimer.stop()
+                }
+                Timer { id: findTick; interval: 120; onTriggered: if (win.finding && v.index === Backend.current) win.refind() }
+                // Markdown as it reads: its text is taken a moment after typing stops, and only while it's shown
+                readonly property bool mdShown: win.mdPreview && info.lang === "Markdown" && visible
+                property string mdCopy: ""                // (its own copy, taken while shown)
+                onMdShownChanged: if (mdShown) mdCopy = edit.text
+                Timer { id: mdTick; interval: 250; onTriggered: if (v.mdShown) v.mdCopy = edit.text }
                 Connections { target: Backend
                     function onFolded(i) { if (i === v.index) v.refold() }
                     function onHinted(i, rows) { if (i === v.index) v.hints = rows }
@@ -1124,7 +1149,7 @@ GlassWindow {
                 // ---- inlay hints (from the language's helper), gathered at the end of their lines
                 property var hints: []
                 property var peekAt: null                    // {path, name, line, first, text}: a definition shown here
-                Timer { id: hintTick; interval: 500; onTriggered: if (Backend.options.inlay && v.visible) Backend.inlayHints(v.index, v.topLine, v.lineAt(v.row(v.topLine) + Math.ceil(scroll.height / Math.max(1, edit.cursorRectangle.height)) + 2)) }
+                Timer { id: hintTick; interval: 500; onTriggered: if (Backend.options.inlay && v.visible) Backend.inlayHints(v.index, v.topLine, v.lineAt(v.row(v.topLine) + Math.ceil(scroll.height / v.lh) + 2)) }
                 readonly property var info: (index >= 0 && index < Backend.tabs.length && Backend.tabs[index]) || ({})
                 // ---- a notebook (.ipynb) is shown as cells over its text; "As JSON" shows the text itself
                 property bool rawNb: false
@@ -1133,13 +1158,17 @@ GlassWindow {
                 Loader { id: nbLoader; active: v.nbOn; anchors.fill: parent; z: 30
                     sourceComponent: NotebookView { tab: v.index; host: win; readOnly: !!v.info.readOnly; onWantsRaw: v.rawNb = true } }
                 Seg { visible: !!v.info.notebook && v.rawNb; z: 31; anchors { right: parent.right; rightMargin: 120; top: parent.top; topMargin: 8 } text: "As a Notebook"; on: true; onClicked: v.rawNb = false }
-                function reload() { loading = true; var at = edit.cursorPosition; known = Backend.textOf(index); edit.text = known; edit.cursorPosition = Math.min(at, edit.length); loading = false; hid = []; foldTick.restart(); hintTick.restart(); restyle(); refresh() }
+                // (coloured as it arrives: the colouring is put on first, so the text is laid out once, not again after)
+                function reload() { loading = true; var at = edit.cursorPosition; restyle(); if (!Backend.inStep(index)) edit.text = Backend.textOf(index); edit.cursorPosition = Math.min(at, edit.length); loading = false; hid = []; rev++; foldTick.restart(); hintTick.restart(); mmTick.restart(); refresh(); if (mdShown) mdCopy = edit.text }
                 function restyle() { Backend.style(index, { doc: edit.textDocument, colours: win.colours() }) }
                 readonly property string look: (win.themed ? win.vsTheme.name : "") + (win.codeDark ? "/dark" : "/light")       // another theme, or light to dark: colour the text again
                 onLookChanged: if (!loading) restyle()
-                function refresh() { marks = Backend.marksOf(index); probs = Backend.problemsOf(index); bps = Backend.breakpointsOf(index); lineStarts() }
-                function lineStarts() { var s = [0], t = edit.text; for (var k = t.indexOf("\n"); k >= 0; k = t.indexOf("\n", k + 1)) s.push(k + 1); starts = s }
-                function posOf(line, col) { return Math.min(edit.length, (starts[Math.min(line, starts.length - 1)] || 0) + col) }
+                function refresh() { marks = Backend.marksOf(index); probs = Backend.problemsOf(index); bps = Backend.breakpointsOf(index) }
+                // where things are: asked of the document (a long file's lines aren't listed again for each key)
+                function posOf(line, col) { return Backend.posOf(index, line, col) }
+                function charAt(p) { return p < 0 || p >= edit.length ? "" : edit.getText(p, p + 1) }
+                function lineStartOf(p) { return Backend.lineSpan(index, p)[0] }
+                function lineBefore(p) { return edit.getText(lineStartOf(p), p) }
                 function focusEditor() { edit.forceActiveFocus() }
                 function allText() { return edit.text }
                 function cursor() { return edit.cursorPosition }
@@ -1148,13 +1177,13 @@ GlassWindow {
                 function selRange() { return [edit.selectionStart, edit.selectionEnd] }
                 function selectRange(a, b) { edit.select(a, b); scroll.follow(edit.positionToRectangle(a)) }
                 function replaceRange(a, b, text) { edit.remove(a, b); edit.insert(a, text) }
-                function lineCol() { var before = edit.getText(0, edit.cursorPosition); var nl = before.lastIndexOf("\n"); return [before.split("\n").length - 1, edit.cursorPosition - nl - 1] }
+                function lineCol() { return Backend.lineColOf(index, edit.cursorPosition) }
                 function cursorTo(p) { edit.cursorPosition = p; edit.forceActiveFocus(); scroll.follow(edit.positionToRectangle(p)) }
-                function goTo(line, col) { if (hid.length && isHidden(line)) Backend.unfoldAt(index, line); lineStarts(); var p = posOf(line, col); edit.cursorPosition = p; edit.forceActiveFocus(); scroll.centreOn(edit.positionToRectangle(p)) }
+                function goTo(line, col) { if (hid.length && isHidden(line)) Backend.unfoldAt(index, line); var p = posOf(line, col); edit.cursorPosition = p; edit.forceActiveFocus(); scroll.centreOn(edit.positionToRectangle(p)) }
                 function suggest() { var lc = lineCol(); Backend.complete(index, lc[0], lc[1]) }
                 function definition() { var lc = lineCol(); Backend.definition(index, lc[0], lc[1]) }
                 function peek() { var lc = lineCol(); Backend.peek(index, lc[0], lc[1]) }
-                function emmet() { var t = edit.text, at = edit.cursorPosition, em = Backend.emmetAt(index, t.substring(t.lastIndexOf("\n", at - 1) + 1, at))
+                function emmet() { var at = edit.cursorPosition, em = Backend.emmetAt(index, lineBefore(at))
                     if (em.body) startSnippet(at - em.back, at, em.body); else toast.say("There's no Emmet abbreviation before the cursor (it works in HTML and CSS).", true) }
                 function hover() { var lc = lineCol(); Backend.hover(index, lc[0], lc[1]) }
                 function wordBefore() { var t = edit.getText(Math.max(0, edit.cursorPosition - 80), edit.cursorPosition); var m = /[A-Za-z_][A-Za-z0-9_]*$/.exec(t); return m ? m[0] : "" }
@@ -1199,7 +1228,7 @@ GlassWindow {
                 // ---- snippets: places to type, Tab to the next
                 property var snip: null                    // {stops: [[a, b]…], same: [[[a, b]…]…], k, len}
                 function startSnippet(from, to, body) {
-                    var t = edit.text, ls = t.lastIndexOf("\n", from - 1) + 1, ind = /^[ \t]*/.exec(t.substring(ls, from))[0]
+                    var ind = /^[ \t]*/.exec(lineBefore(from))[0]
                     var x = Backend.expandSnippet(index, body, ind)
                     v.multiBusy = true
                     edit.remove(from, to); edit.insert(from, x.text)
@@ -1242,7 +1271,8 @@ GlassWindow {
                 property bool multiBusy: false
                 function anchorOf() { return edit.cursorPosition === edit.selectionStart ? edit.selectionEnd : edit.selectionStart }
                 function allCursors() { return [{ a: anchorOf(), p: edit.cursorPosition, main: true }].concat(extra.map(function (c) { return { a: c.a, p: c.p, main: false } })) }
-                function wordBounds(at) { var t = edit.text, s = at, e = at; while (s > 0 && /\w/.test(t.charAt(s - 1))) s--; while (e < t.length && /\w/.test(t.charAt(e))) e++; return [s, e] }
+                function wordBounds(at) { var lo = Math.max(0, at - 256), t = edit.getText(lo, Math.min(edit.length, at + 256)), s = at - lo, e = at - lo
+                    while (s > 0 && /\w/.test(t.charAt(s - 1))) s--; while (e < t.length && /\w/.test(t.charAt(e))) e++; return [s + lo, e + lo] }
                 function taken(a, b) { return allCursors().some(function (c) { return Math.min(c.a, c.p) === a && Math.max(c.a, c.p) === b }) }
                 function addNext() {
                     if (edit.selectionStart === edit.selectionEnd && !extra.length) { var w = wordBounds(edit.cursorPosition); if (w[1] > w[0]) edit.select(w[0], w[1]); return }
@@ -1262,12 +1292,10 @@ GlassWindow {
                     toast.say((out.length + 1) + " cursors", false)
                 }
                 function addVertical(dir) {
-                    lineStarts()
                     var cs = allCursors(), ref = cs.reduce(function (b, c) { return dir > 0 ? (c.p > b.p ? c : b) : (c.p < b.p ? c : b) })
-                    var line = 0; while (line + 1 < starts.length && starts[line + 1] <= ref.p) line++
-                    var col = ref.p - starts[line], to = line + dir
-                    if (to < 0 || to >= starts.length) return
-                    var end = to + 1 < starts.length ? starts[to + 1] - 1 : edit.length, p = Math.min(starts[to] + col, end)
+                    var lc = Backend.lineColOf(index, ref.p), to = lc[0] + dir
+                    if (to < 0 || to > Backend.lineColOf(index, edit.length)[0]) return
+                    var s = posOf(to, 0), p = Math.min(s + lc[1], Backend.lineSpan(index, s)[1])
                     extra = extra.concat([{ a: p, p: p }])
                 }
                 property bool typing: false                // the last multi-cursor change was letters: the next joins its undo step
@@ -1300,17 +1328,17 @@ GlassWindow {
                     extra = others
                 }
                 function multiKey(e) {   // a key with more than one cursor: true when dealt with
-                    var t = edit.text, shift = (e.modifiers & Qt.ShiftModifier)
+                    var shift = (e.modifiers & Qt.ShiftModifier), len = edit.length
                     function sel(c) { return [Math.min(c.a, c.p), Math.max(c.a, c.p)] }
-                    function lineOf(p) { return [t.lastIndexOf("\n", p - 1) + 1, (t.indexOf("\n", p) < 0 ? t.length : t.indexOf("\n", p))] }
+                    function lineOf(p) { return Backend.lineSpan(index, p) }
                     if (e.key === Qt.Key_Escape) { extra = []; return true }
                     if (e.key === Qt.Key_Backspace) { typeAll(function (c) { var r = sel(c); if (r[1] > r[0]) return [r[0], r[1], "", 0]; return c.p > 0 ? [c.p - 1, c.p, "", 0] : null }); return true }
-                    if (e.key === Qt.Key_Delete) { typeAll(function (c) { var r = sel(c); if (r[1] > r[0]) return [r[0], r[1], "", 0]; return c.p < t.length ? [c.p, c.p + 1, "", 0] : null }); return true }
-                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { typeAll(function (c) { var r = sel(c), ind = /^[ \t]*/.exec(t.substring(lineOf(r[0])[0], r[0]))[0]; return [r[0], r[1], "\n" + ind, 1 + ind.length] }); return true }
+                    if (e.key === Qt.Key_Delete) { typeAll(function (c) { var r = sel(c); if (r[1] > r[0]) return [r[0], r[1], "", 0]; return c.p < len ? [c.p, c.p + 1, "", 0] : null }); return true }
+                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { typeAll(function (c) { var r = sel(c), ind = /^[ \t]*/.exec(edit.getText(lineOf(r[0])[0], r[0]))[0]; return [r[0], r[1], "\n" + ind, 1 + ind.length] }); return true }
                     if (e.key === Qt.Key_Tab) { typeAll(function (c) { var r = sel(c); return [r[0], r[1], win.unit, win.unit.length] }); return true }
                     if (e.key === Qt.Key_Left) { moveAll(function (p, c) { var r = sel(c); return !shift && r[1] > r[0] ? r[0] : Math.max(0, p - 1) }, shift); return true }
-                    if (e.key === Qt.Key_Right) { moveAll(function (p, c) { var r = sel(c); return !shift && r[1] > r[0] ? r[1] : Math.min(t.length, p + 1) }, shift); return true }
-                    if (e.key === Qt.Key_Home) { moveAll(function (p) { var l = lineOf(p), ind = /^[ \t]*/.exec(t.substring(l[0], l[1]))[0].length; return p === l[0] + ind ? l[0] : l[0] + ind }, shift); return true }
+                    if (e.key === Qt.Key_Right) { moveAll(function (p, c) { var r = sel(c); return !shift && r[1] > r[0] ? r[1] : Math.min(len, p + 1) }, shift); return true }
+                    if (e.key === Qt.Key_Home) { moveAll(function (p) { var l = lineOf(p), ind = /^[ \t]*/.exec(edit.getText(l[0], l[1]))[0].length; return p === l[0] + ind ? l[0] : l[0] + ind }, shift); return true }
                     if (e.key === Qt.Key_End) { moveAll(function (p) { return lineOf(p)[1] }, shift); return true }
                     if (e.key === Qt.Key_Up || e.key === Qt.Key_Down || e.key === Qt.Key_PageUp || e.key === Qt.Key_PageDown) { extra = []; return false }
                     if (e.text.length === 1 && !(e.modifiers & Qt.ControlModifier) && e.text >= " ") {
@@ -1323,22 +1351,24 @@ GlassWindow {
                 // the bracket by the cursor and the one that closes (or opens) it
                 property var pair: []
                 function findPair() {
-                    var t = edit.text, at = edit.cursorPosition, opens = "([{", shuts = ")]}", k = -1
+                    var at = edit.cursorPosition, lo = Math.max(0, at - 20002), t = edit.getText(lo, Math.min(edit.length, at + 20002)), opens = "([{", shuts = ")]}", k = -1
+                    at -= lo                                         // (only as far as is looked: 20,000 characters either way)
                     if (at > 0 && (opens + shuts).indexOf(t[at - 1]) >= 0) k = at - 1
                     else if (at < t.length && (opens + shuts).indexOf(t[at]) >= 0) k = at
                     if (k < 0 || edit.selectedText !== "") { if (pair.length) pair = []; return }
                     var c = t[k], o = opens.indexOf(c), fwd = o >= 0, mine = fwd ? c : opens[shuts.indexOf(c)], other = fwd ? shuts[o] : shuts[opens.indexOf(mine)], depth = 0
                     for (var j = k + (fwd ? 1 : -1), n = 0; j >= 0 && j < t.length && n < 20000; j += fwd ? 1 : -1, n++) {
                         if (t[j] === c) depth++
-                        else if (t[j] === (fwd ? other : mine)) { if (depth === 0) { pair = [k, j]; return } depth-- }
+                        else if (t[j] === (fwd ? other : mine)) { if (depth === 0) { pair = [k + lo, j + lo]; return } depth-- }
                     }
+                    k += lo
                     pair = [k]                                       // (nothing closes it: just the one, in red)
                 }
                 Timer { id: pairTick; interval: 40; onTriggered: { v.findPair(); if (v.visible) win.crumbs = Backend.crumbsAt(v.index, win.curLine - 1) } }
                 // is the cursor inside a call's brackets? (a rough look back, enough to know when the signature tip should go)
                 function inCall() {
-                    var t = edit.text, depth = 0
-                    for (var k = edit.cursorPosition - 1, stop = Math.max(0, k - 3000); k >= stop; k--) {
+                    var lo = Math.max(0, edit.cursorPosition - 3001), t = edit.getText(lo, edit.cursorPosition), depth = 0
+                    for (var k = t.length - 1, stop = Math.max(0, k - 3000); k >= stop; k--) {
                         var c = t[k]
                         if (c === ")" || c === "]" || c === "}") depth++
                         else if (c === "(" || c === "[" || c === "{") { if (depth === 0) return c === "("; depth-- }
@@ -1350,7 +1380,27 @@ GlassWindow {
                 Timer { id: conflictTick; interval: 300; onTriggered: v.conflicts = Backend.conflictsOf(v.index) }
                 // ---- sticky scroll: the lines that open the scopes at the top of the view
                 property var sticky: []
-                readonly property int topLine: lineAt(Math.max(0, Math.floor((scroll.contentY - edit.y + 2) / Math.max(1, edit.cursorRectangle.height))))
+                readonly property real lh: Math.max(1, edit.cursorRectangle.height)          // (a line's height: bindings use this, so moving the cursor doesn't stir them)
+                readonly property int firstRow: Math.max(0, Math.floor((scroll.contentY - edit.y) / lh) - 2)
+                readonly property int rowsShown: Math.ceil(scroll.height / lh) + 5
+                readonly property var shownLines: {          // the lines on the rows in view (folded ones left out), first to last
+                    var out = [], h = hid, at = 0, line = lineAt(firstRow), last = Math.min(edit.lineCount, firstRow + rowsShown)
+                    while (at < h.length && h[at][1] < line) at++
+                    for (var r = firstRow; r < last; r++) { while (at < h.length && line >= h[at][0]) { line = h[at][1] + 1; at++ } out.push(line); line++ }
+                    return out }
+                readonly property var foldsShown: {          // the folds that start on a line in view (the list is in order: found by halving)
+                    var f = foldable, a = lineAt(firstRow), b = lineAt(firstRow + rowsShown), lo = 0, hi = f.length
+                    while (lo < hi) { var mid = (lo + hi) >> 1; if (f[mid][0] < a) lo = mid + 1; else hi = mid }
+                    var out = []
+                    for (var k = lo; k < f.length && f[k][0] <= b; k++) if (!isHidden(f[k][0])) out.push(f[k])
+                    return out }
+                readonly property var markKeys: Object.keys(marks)
+                readonly property var marksShown: {          // Git's marks: all of a few, or those in view of many
+                    if (markKeys.length < 400) return markKeys
+                    var out = [], m = marks, a = lineAt(firstRow), b = lineAt(firstRow + rowsShown) + 1
+                    for (var n = a; n <= b; n++) if (m[n] !== undefined) out.push(String(n))
+                    return out }
+                readonly property int topLine: lineAt(Math.max(0, Math.floor((scroll.contentY - edit.y + 2) / v.lh)))
                 onContentYChanged: { stickyTick.restart(); decoTick.restart(); hintTick.restart() }
                 readonly property real contentY: scroll.contentY
                 onTopLineChanged: stickyTick.restart()
@@ -1358,10 +1408,8 @@ GlassWindow {
                     onTriggered: {
                         v.sticky = v.topLine > 0 && !Backend.wrap && Backend.options.sticky ? Backend.stickyAt(v.index, v.topLine) : [] } }
                 function lineRange() {   // the first and last line of the selection (or the cursor's line)
-                    var a = edit.selectionStart, b = edit.selectionEnd, t = edit.text
-                    var s = t.lastIndexOf("\n", a - 1) + 1
-                    var e = t.indexOf("\n", b > a && t.charAt(b - 1) === "\n" ? b - 1 : b); if (e < 0) e = t.length
-                    return [s, e]
+                    var a = edit.selectionStart, b = edit.selectionEnd
+                    return [lineStartOf(a), Backend.lineSpan(index, b > a && charAt(b - 1) === "\n" ? b - 1 : b)[1]]
                 }
                 function rewriteLines(fn) {
                     var r = lineRange(), old = edit.getText(r[0], r[1]), parts = old.split("\n"), now = fn(parts).join("\n")
@@ -1419,7 +1467,7 @@ GlassWindow {
                 Connections { target: Backend; function onChanged() { if (v.visible && (!Backend.options.guides && v.guides.length || !Backend.options.occurrences && v.occ.at.length || Backend.options.guides && !v.guides.length)) decoTick.restart() } }
                 function decorate() {
                     if (!visible || info.binary) return
-                    var lh = Math.max(1, edit.cursorRectangle.height), top = Math.max(0, scroll.contentY - edit.y)
+                    var lh = v.lh, top = Math.max(0, scroll.contentY - edit.y)
                     var a = edit.positionAt(0, top), b = edit.positionAt(100000, top + scroll.height + lh)
                     if (b - a > 60000) b = a + 60000                   // (a screenful of very long lines: enough is enough)
                     var t = edit.getText(a, b), found = [], word = ""
@@ -1461,14 +1509,14 @@ GlassWindow {
                     readonly property real full: edit.lineCount * 2
                     readonly property real k: Math.min(1, height / Math.max(1, full))
                     Image { id: mmImg; width: parent.width; height: mm.full * mm.k; fillMode: Image.Stretch; smooth: true; cache: false; asynchronous: true
-                        source: mm.visible ? "image://minimap/" + v.index + "/" + mm.ver + "_" + edit.lineCount : "" }
+                        source: mm.visible ? "image://minimap/" + v.index + "/" + mm.ver : "" }
                     Rectangle { width: parent.width; radius: 3; color: Qt.alpha(Theme.t.accent, 0.14); border.width: 1; border.color: Qt.alpha(Theme.t.accent, 0.4)
                         y: scroll.contentHeight > 0 ? scroll.contentY / scroll.contentHeight * mmImg.height : 0
                         height: Math.max(12, scroll.contentHeight > 0 ? Math.min(1, scroll.height / scroll.contentHeight) * mmImg.height : 0) }
                     MouseArea { width: parent.width; height: mmImg.height; cursorShape: Qt.PointingHandCursor
                         function go(y) { scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height, y / Math.max(1, mmImg.height) * scroll.contentHeight - scroll.height / 2)) }
                         onPressed: function (m) { go(m.y) } onPositionChanged: function (m) { go(m.y) } } }
-                Flickable { id: scroll; visible: !v.info.binary; anchors { fill: parent; margins: 2; bottomMargin: findBar.visible && v.visible ? 0 : 2; rightMargin: win.mdPreview && v.info.lang === "Markdown" ? v.width / 2 + 4 : mm.visible ? 104 : 2 } clip: true; boundsBehavior: Flickable.StopAtBounds
+                Flickable { id: scroll; objectName: "codeScroll"; visible: !v.info.binary; anchors { fill: parent; margins: 2; bottomMargin: findBar.visible && v.visible ? 0 : 2; rightMargin: win.mdPreview && v.info.lang === "Markdown" ? v.width / 2 + 4 : mm.visible ? 104 : 2 } clip: true; boundsBehavior: Flickable.StopAtBounds
                     contentWidth: Backend.wrap ? width : Math.max(width, edit.x + edit.contentWidth + 60); contentHeight: edit.height + height * 0.5
                     function follow(r) {
                         if (r.y + edit.y - 10 < contentY) contentY = Math.max(0, r.y + edit.y - 10); else if (r.y + edit.y + r.height + 40 > contentY + height) contentY = r.y + edit.y + r.height + 40 - height
@@ -1478,20 +1526,20 @@ GlassWindow {
                     // blame: who changed each line (Ctrl+Alt+B); click one to see that commit
                     Rectangle { id: blameCol; objectName: "blameCol"; visible: win.blameOn && v.blameRows.length > 0 && !Backend.wrap; z: 4; x: scroll.contentX + scroll.width - width - 6; y: edit.y; width: 230
                         height: edit.height; color: Theme.t.dark ? "#E6111317" : "#EEF6F7F9"; radius: 6
-                        Text { anchors.fill: parent; anchors.leftMargin: 8; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); color: Theme.t.text_secondary; elide: Text.ElideRight
-                            lineHeight: edit.cursorRectangle.height > 0 ? edit.cursorRectangle.height : 1.0; lineHeightMode: Text.FixedHeight; textFormat: Text.PlainText
-                            text: v.blameRows.filter(function (b, k) { return !v.hid.length || !v.isHidden(k) }).map(function (b) { return b.first ? (b.author.split(" ")[0] + ", " + b.when).substring(0, 30) : "" }).join("\n") }
+                        Text { x: 8; y: v.firstRow * v.lh; width: parent.width - 8; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); color: Theme.t.text_secondary; elide: Text.ElideRight
+                            lineHeight: v.lh; lineHeightMode: Text.FixedHeight; textFormat: Text.PlainText
+                            text: v.shownLines.map(function (k) { var b = v.blameRows[k]; return b && b.first ? (b.author.split(" ")[0] + ", " + b.when).substring(0, 30) : "" }).join("\n") }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: function (m) { var k = v.lineAt(Math.floor(m.y / Math.max(1, edit.cursorRectangle.height))), b = v.blameRows[k]; if (b && b.sha) win.showCommit(b.sha, b.summary) } } }
+                            onClicked: function (m) { var k = v.lineAt(Math.floor(m.y / v.lh)), b = v.blameRows[k]; if (b && b.sha) win.showCommit(b.sha, b.summary) } } }
                     Text { visible: win.blameOn && !Backend.wrap && v.blameRows.length > 0 && v.blameNow !== null; z: 3; x: edit.x + edit.contentWidth + 40; y: edit.y + edit.cursorRectangle.y
-                        height: edit.cursorRectangle.height; verticalAlignment: Text.AlignVCenter; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); color: win.gutterInk; opacity: 0.8
+                        height: v.lh; verticalAlignment: Text.AlignVCenter; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); color: win.gutterInk; opacity: 0.8
                         text: v.blameNow ? v.blameNow.author + ", " + v.blameNow.when + (v.blameNow.summary ? " · " + v.blameNow.summary : "") : "" }
                     // the line the cursor is on
-                    Rectangle { x: 0; y: edit.y + edit.cursorRectangle.y - 1; width: scroll.contentWidth; height: edit.cursorRectangle.height + 2; color: win.lineGlow; visible: edit.activeFocus || true }
+                    Rectangle { x: 0; y: edit.y + edit.cursorRectangle.y - 1; width: scroll.contentWidth; height: v.lh + 2; color: win.lineGlow; visible: edit.activeFocus || true }
                     // merge conflicts: ours green, theirs blue, with what to keep above each
                     Repeater { model: Backend.wrap ? [] : v.conflicts
                         Item { required property var modelData; required property int index
-                            readonly property real lh: edit.cursorRectangle.height
+                            readonly property real lh: v.lh
                             Rectangle { x: 0; y: edit.y + v.row(modelData.start) * parent.lh; width: scroll.contentWidth; height: parent.lh; color: Qt.rgba(0.25, 0.73, 0.31, 0.32) }
                             Rectangle { x: 0; y: edit.y + (v.row(modelData.start) + 1) * parent.lh; width: scroll.contentWidth; height: (v.row(modelData.base > 0 ? modelData.base : modelData.mid) - v.row(modelData.start) - 1) * parent.lh; color: Qt.rgba(0.25, 0.73, 0.31, 0.13) }
                             Rectangle { x: 0; y: edit.y + v.row(modelData.mid) * parent.lh; width: scroll.contentWidth; height: parent.lh; color: Qt.rgba(0.5, 0.5, 0.5, 0.2) }
@@ -1500,7 +1548,7 @@ GlassWindow {
                     Repeater { model: Backend.wrap ? [] : v.conflicts      // …and what to keep, over the text so it can be clicked
                         Row { required property var modelData; required property int index; objectName: "conflictBar"; z: 8
                             readonly property int which: index
-                            x: scroll.contentX + edit.x + 260; y: edit.y + v.row(modelData.start) * edit.cursorRectangle.height; height: edit.cursorRectangle.height; spacing: 10
+                            x: scroll.contentX + edit.x + 260; y: edit.y + v.row(modelData.start) * v.lh; height: v.lh; spacing: 10
                             Repeater { model: [["ours", "Keep ours (" + parent.modelData.oursName + ")"], ["theirs", "Keep theirs (" + parent.modelData.theirsName + ")"], ["both", "Keep both"]]
                                 Text { required property var modelData; anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; font.pixelSize: Math.max(10, Backend.size - 3); color: Theme.t.accent; font.underline: ma.containsMouse
                                     MouseArea { id: ma; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -1508,8 +1556,8 @@ GlassWindow {
 
                     // a faint line down each level of indentation
                     Repeater { model: v.guides
-                        Rectangle { required property var modelData; visible: !v.hid.length || !v.isHidden(modelData.from); x: edit.x + modelData.col * widest.advanceWidth; y: edit.y + v.row(modelData.from) * edit.cursorRectangle.height
-                            width: 1; height: (v.row(modelData.to) - v.row(modelData.from) + 1) * edit.cursorRectangle.height; color: Qt.alpha(win.codeInk, 0.09) } }
+                        Rectangle { required property var modelData; visible: !v.hid.length || !v.isHidden(modelData.from); x: edit.x + modelData.col * widest.advanceWidth; y: edit.y + v.row(modelData.from) * v.lh
+                            width: 1; height: (v.row(modelData.to) - v.row(modelData.from) + 1) * v.lh; color: Qt.alpha(win.codeInk, 0.09) } }
                     // the word under the cursor, wherever else it is in view
                     Repeater { model: v.occ.at
                         Rectangle { required property var modelData; readonly property rect r: edit.positionToRectangle(modelData)
@@ -1536,21 +1584,19 @@ GlassWindow {
                             border.color: Qt.alpha(Theme.t.accent, 0.6) } }
                     // a light when the cursor's line has a problem: click it (or Ctrl+.) for fixes
                     Text { objectName: "fixBulb"; visible: !Backend.wrap && v.probs.some(function (p) { return p.line <= win.curLine - 1 && win.curLine - 1 <= p.endLine }) && v.index === Backend.current
-                        z: 6; x: 1; y: edit.y + edit.cursorRectangle.y; height: edit.cursorRectangle.height; verticalAlignment: Text.AlignVCenter; text: "💡"; font.pixelSize: Math.max(10, Backend.size - 3)
+                        z: 6; x: 1; y: edit.y + edit.cursorRectangle.y; height: v.lh; verticalAlignment: Text.AlignVCenter; text: "💡"; font.pixelSize: Math.max(10, Backend.size - 3)
                         MouseArea { anchors.fill: parent; anchors.margins: -3; cursorShape: Qt.PointingHandCursor; onClicked: v.fixHere() } }
                     // line numbers
-                    Text { id: gutter; x: 0; y: edit.y; width: gutterW; horizontalAlignment: Text.AlignRight; rightPadding: 14; color: win.gutterInk; renderType: Text.NativeRendering
+                    Text { id: gutter; objectName: "gutter"; x: 0; width: gutterW; horizontalAlignment: Text.AlignRight; rightPadding: 14; color: win.gutterInk; renderType: Text.NativeRendering
                         readonly property int gutterW: (win.zen && Backend.options.zenNoNumbers ? 0 : 34 + String(edit.lineCount).length * Math.ceil(Backend.size * 0.62))
-                        visible: !Backend.wrap; font.family: win.mono; font.pixelSize: Backend.size; lineHeight: edit.cursorRectangle.height > 0 ? edit.cursorRectangle.height : 1.0; lineHeightMode: Text.FixedHeight
-                        text: { if (win.zen && Backend.options.zenNoNumbers) return ""
-                                var n = edit.lineCount + v.hidCount, h = v.hid, all = [], at = 0       // (lineCount is the lines laid out: folded ones aren't)
-                                for (var k = 0; k < n; k++) { if (at < h.length && k >= h[at][0]) { k = h[at][1]; at++; continue } all.push(k + 1) }
-                                return all.join("\n") } }
+                        visible: !Backend.wrap; font.family: win.mono; font.pixelSize: Backend.size; lineHeight: v.lh; lineHeightMode: Text.FixedHeight
+                        y: edit.y + v.firstRow * v.lh                   // (only the numbers in view: a long file's 100,000 aren't laid out)
+                        text: win.zen && Backend.options.zenNoNumbers ? "" : v.shownLines.map(function (n) { return n + 1 }).join("\n") }
                     // folding: an arrow beside each line that has something under it (shown near the pointer, and wherever something is folded)
-                    Repeater { model: Backend.wrap || !Backend.options.folding ? [] : v.foldable.filter(function (r) { var y = v.row(r[0]); return !v.isHidden(r[0]) && y >= v.row(v.topLine) - 2 && y <= v.row(v.topLine) + scroll.height / Math.max(1, edit.cursorRectangle.height) + 2 })
+                    Repeater { model: Backend.wrap || !Backend.options.folding ? [] : v.foldsShown
                         Text { id: foldArrow; required property var modelData; z: 7
                             readonly property bool shut: { for (var k = 0; k < v.hid.length; k++) if (v.hid[k][0] === modelData[0] + 1) return true; return false }
-                            x: gutter.width - 13; y: edit.y + v.row(modelData[0]) * edit.cursorRectangle.height; width: 12; height: edit.cursorRectangle.height
+                            x: gutter.width - 13; y: edit.y + v.row(modelData[0]) * v.lh; width: 12; height: v.lh
                             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: shut ? "▸" : "▾"; font.pixelSize: Math.max(9, Backend.size - 3)
                             color: shut ? Theme.t.accent : win.gutterInk; opacity: shut || gutterHover.hovered || foldMouse.containsMouse ? 1 : 0
                             MouseArea { id: foldMouse; anchors.fill: parent; anchors.margins: -2; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.toggleFold(v.index, foldArrow.modelData[0]) } } }
@@ -1558,34 +1604,34 @@ GlassWindow {
                     // …and at the end of a folded line, what stands for the lines under it (click to see them again)
                     Repeater { model: Backend.wrap ? [] : v.hid
                         Rectangle { id: foldMark; required property var modelData; z: 7
-                            readonly property rect at: { v.starts; return edit.positionToRectangle(Math.max(0, v.posOf(modelData[0], 0) - 1)) }
-                            x: edit.x + at.x + 8; y: edit.y + at.y + 2; width: foldText.width + 12; height: edit.cursorRectangle.height - 4; radius: 5; color: Qt.alpha(Theme.t.accent, 0.18)
+                            readonly property rect at: { v.rev; return edit.positionToRectangle(Math.max(0, v.posOf(modelData[0], 0) - 1)) }
+                            x: edit.x + at.x + 8; y: edit.y + at.y + 2; width: foldText.width + 12; height: v.lh - 4; radius: 5; color: Qt.alpha(Theme.t.accent, 0.18)
                             Text { id: foldText; anchors.centerIn: parent; text: "⋯ " + (foldMark.modelData[1] - foldMark.modelData[0] + 1) + (foldMark.modelData[1] === foldMark.modelData[0] ? " line" : " lines"); color: Theme.t.accent; font.pixelSize: Math.max(9, Backend.size - 3) }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.unfoldAt(v.index, foldMark.modelData[0]) } } }
                     // inlay hints, after the end of their lines
                     Repeater { model: Backend.wrap || !Backend.options.inlay ? [] : v.hints
                         Text { required property var modelData; z: 3; visible: !v.hid.length || !v.isHidden(modelData.line)
-                            readonly property rect at: { v.starts; return edit.positionToRectangle(Math.max(0, v.posOf(modelData.line + 1, 0) - 1)) }
-                            x: edit.x + at.x + 28; y: edit.y + at.y; height: edit.cursorRectangle.height; verticalAlignment: Text.AlignVCenter
+                            readonly property rect at: { v.rev; return edit.positionToRectangle(Math.max(0, v.posOf(modelData.line + 1, 0) - 1)) }
+                            x: edit.x + at.x + 28; y: edit.y + at.y; height: v.lh; verticalAlignment: Text.AlignVCenter
                             text: modelData.text; textFormat: Text.PlainText; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); font.italic: true; color: win.gutterInk } }
                     // rulers (editor.rulers): a faint line down each column named
                     Repeater { model: Backend.wrap ? [] : Backend.options.rulers
                         Rectangle { required property int modelData; z: 1; x: edit.x + modelData * widest.advanceWidth; y: 0; width: 1; height: Math.max(scroll.contentHeight, scroll.height); color: Qt.alpha(win.codeInk, 0.1) } }
                     // breakpoints: click a line number to set or clear one
                     MouseArea { visible: !Backend.wrap; x: 0; y: edit.y; width: gutter.width - 8; height: edit.height; cursorShape: Qt.PointingHandCursor
-                        onClicked: function (m) { Backend.toggleBreakpoint(v.index, v.lineAt(Math.floor(m.y / Math.max(1, edit.cursorRectangle.height)))) } }
+                        onClicked: function (m) { Backend.toggleBreakpoint(v.index, v.lineAt(Math.floor(m.y / v.lh))) } }
                     Repeater { model: Backend.wrap ? [] : v.bps
-                        Rectangle { required property int modelData; x: 3; visible: !v.hid.length || !v.isHidden(modelData); y: edit.y + v.row(modelData) * edit.cursorRectangle.height + (edit.cursorRectangle.height - 11) / 2
+                        Rectangle { required property int modelData; x: 3; visible: !v.hid.length || !v.isHidden(modelData); y: edit.y + v.row(modelData) * v.lh + (v.lh - 11) / 2
                             width: 11; height: 11; radius: 5.5; color: "#E5484D"; border.width: 1; border.color: "#33000000" } }
                     // where the debugger stopped
-                    Rectangle { visible: win.dbg.whereFile === v.path && win.dbg.whereLine >= 0; x: 0; y: edit.y + v.row(win.dbg.whereLine) * edit.cursorRectangle.height - 1
-                        width: scroll.contentWidth; height: edit.cursorRectangle.height + 2; color: Qt.rgba(1, 0.78, 0.2, 0.22)
+                    Rectangle { visible: win.dbg.whereFile === v.path && win.dbg.whereLine >= 0; x: 0; y: edit.y + v.row(win.dbg.whereLine) * v.lh - 1
+                        width: scroll.contentWidth; height: v.lh + 2; color: Qt.rgba(1, 0.78, 0.2, 0.22)
                         Text { x: 1; anchors.verticalCenter: parent.verticalCenter; text: "➜"; color: "#F5B83D"; font.pixelSize: Backend.size; visible: !Backend.wrap } }
                     // Git's marks beside the numbers
-                    Repeater { model: Backend.wrap ? [] : Object.keys(v.marks)
+                    Repeater { model: Backend.wrap ? [] : v.marksShown
                         Rectangle { required property string modelData; readonly property string kind: v.marks[modelData]
-                            x: gutter.width - 6; y: edit.y + (v.row(parseInt(modelData)) * edit.cursorRectangle.height) + (kind === "del" ? edit.cursorRectangle.height - 3 : 0)
-                            width: 3; height: kind === "del" ? 5 : edit.cursorRectangle.height; radius: 1.5; color: kind === "add" ? win.addInk : kind === "mod" ? win.modInk : win.delInk } }
+                            x: gutter.width - 6; y: edit.y + (v.row(parseInt(modelData)) * v.lh) + (kind === "del" ? v.lh - 3 : 0)
+                            width: 3; height: kind === "del" ? 5 : v.lh; radius: 1.5; color: kind === "add" ? win.addInk : kind === "mod" ? win.modInk : win.delInk } }
                     // problems: a dot by the number and a wavy line under the words
                     Repeater { model: v.probs.slice(0, 300)
                         Item { required property var modelData
@@ -1606,21 +1652,6 @@ GlassWindow {
                             Rectangle { readonly property int more: v.ghost.split("\n").length - 1; visible: more > 0; anchors.verticalCenter: parent.verticalCenter
                                 width: moreL.width + 12; height: 18; radius: 6; color: Qt.alpha(Theme.t.accent, 0.18)
                                 Label { id: moreL; anchors.centerIn: parent; text: "+" + parent.more + (parent.more === 1 ? " line" : " lines") + " · Tab"; font.pixelSize: 10; color: Theme.t.accent } } }
-                        onTextChanged: {
-                            if (v.loading || text === v.known || v.nbOn) return      // colouring touches the text too: only real typing counts (and a notebook's cells own its text)
-                            if (v.snip && !v.multiBusy) v.snipShift(length - v.snip.len)
-                            if (!v.multiBusy && v.extra.length) v.extra = []
-                            conflictTick.restart(); stickyTick.restart(); decoTick.restart(); foldTick.restart(); hintTick.restart()
-                            if (v.peekAt) v.peekAt = null
-                            v.known = text
-                            mmTick.restart()
-                            Backend.edit(v.index, text); v.lineStarts()
-                            if (win.finding) win.refind()
-                            if (win.comp.length) v.filterOffer()
-                            v.dropGhost(); if (win.aiInline) ghostTick.restart()
-                            var c = getText(Math.max(0, cursorPosition - 1), cursorPosition)
-                            if (/[A-Za-z_.]/.test(c)) suggestTimer.restart(); else if (!win.comp.length) suggestTimer.stop()
-                        }
                         onCursorPositionChanged: { if (v.visible) { var lc = v.lineCol(); win.curLine = lc[0] + 1; win.curCol = lc[1] + 1 } if (win.tip) win.tip = ""
                             if ((v.ghost !== "" || v.ghostJob >= 0) && cursorPosition !== v.ghostAt) v.dropGhost()
                             if (win.sig && v.visible && !v.inCall()) win.sig = null
@@ -1633,7 +1664,7 @@ GlassWindow {
                         onCursorRectangleChanged: if (v.visible) scroll.follow(cursorRectangle)
                         TapHandler { acceptedModifiers: Qt.ControlModifier; onTapped: function (p) { edit.cursorPosition = edit.positionAt(p.position.x, p.position.y); v.definition() } }
                         Keys.onPressed: function (e) {
-                            var ctrl = (e.modifiers & Qt.ControlModifier), shift = (e.modifiers & Qt.ShiftModifier), t = edit.text, at = edit.cursorPosition
+                            var ctrl = (e.modifiers & Qt.ControlModifier), shift = (e.modifiers & Qt.ShiftModifier), at = edit.cursorPosition
                             if (v.ghost !== "" && at === v.ghostAt && !win.comp.length) {
                                 if (e.key === Qt.Key_Tab && !ctrl && !shift) { v.acceptGhost(); e.accepted = true; return }
                                 if (e.key === Qt.Key_Escape) { v.dropGhost(); e.accepted = true; return }
@@ -1677,27 +1708,27 @@ GlassWindow {
                             if (e.key === Qt.Key_F12) { v.definition(); e.accepted = true; return }
                             if (e.key === Qt.Key_Escape && v.peekAt) { v.peekAt = null; e.accepted = true; return }
                             if (e.key === Qt.Key_Tab && !ctrl) {
-                                var em = edit.selectedText === "" ? Backend.emmetAt(v.index, t.substring(t.lastIndexOf("\n", at - 1) + 1, at)) : ({})
+                                var em = edit.selectedText === "" ? Backend.emmetAt(v.index, v.lineBefore(at)) : ({})
                                 if (em.body) { v.startSnippet(at - em.back, at, em.body); e.accepted = true; return }
                                 if (edit.selectedText.indexOf("\n") >= 0) v.indent(false); else { edit.remove(edit.selectionStart, edit.selectionEnd); edit.insert(edit.cursorPosition, win.unit) }
                                 e.accepted = true; return }
                             if (e.key === Qt.Key_Backtab) { v.indent(true); e.accepted = true; return }
                             if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !ctrl && !shift) {
-                                var ls = t.lastIndexOf("\n", at - 1) + 1, line = t.substring(ls, at), ind = /^[ \t]*/.exec(line)[0], trimmed = line.replace(/\s+$/, "")
-                                var opens = /[:{(\[]$/.test(trimmed), next = t.charAt(at), pair = { "{": "}", "(": ")", "[": "]" }[trimmed.slice(-1)]
+                                var line = v.lineBefore(at), ind = /^[ \t]*/.exec(line)[0], trimmed = line.replace(/\s+$/, "")
+                                var opens = /[:{(\[]$/.test(trimmed), next = v.charAt(at), pair = { "{": "}", "(": ")", "[": "]" }[trimmed.slice(-1)]
                                 edit.remove(edit.selectionStart, edit.selectionEnd)
                                 if (pair && next === pair) { edit.insert(edit.cursorPosition, "\n" + ind + win.unit + "\n" + ind); edit.cursorPosition = edit.cursorPosition - 1 - ind.length }
                                 else edit.insert(edit.cursorPosition, "\n" + ind + (opens ? win.unit : ""))
                                 e.accepted = true; return }
                             if (e.key === Qt.Key_Backspace && !ctrl && edit.selectionStart === edit.selectionEnd && at > 0) {
-                                var prev = t.charAt(at - 1), nx = t.charAt(at)
+                                var prev = v.charAt(at - 1), nx = v.charAt(at)
                                 if (({ "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'" })[prev] === nx && nx) { edit.remove(at - 1, at + 1); e.accepted = true; return }
-                                var before = t.substring(t.lastIndexOf("\n", at - 1) + 1, at)
+                                var before = v.lineBefore(at)
                                 if (before.length && /^ +$/.test(before) && win.unit !== "\t" && before.length % win.unit.length === 0) { edit.remove(at - win.unit.length, at); e.accepted = true; return }
                                 return }
                             var ch = e.text
                             if (!ctrl && ch.length === 1) {
-                                var closer = ({ "(": ")", "[": "]", "{": "}" })[ch], after = t.charAt(at), prevc = t.charAt(at - 1)
+                                var closer = ({ "(": ")", "[": "]", "{": "}" })[ch], after = v.charAt(at), prevc = v.charAt(at - 1)
                                 if (closer) {
                                     if (edit.selectedText) { var a1 = edit.selectionStart, s1 = edit.selectedText; edit.remove(a1, edit.selectionEnd); edit.insert(a1, ch + s1 + closer); edit.select(a1 + 1, a1 + 1 + s1.length); e.accepted = true; return }
                                     if (!after || /[\s)\]},;:]/.test(after)) { edit.insert(at, ch + closer); edit.cursorPosition = at + 1; e.accepted = true; return }
@@ -1708,8 +1739,8 @@ GlassWindow {
                                     if (edit.selectedText) { var a2 = edit.selectionStart, s2 = edit.selectedText; edit.remove(a2, edit.selectionEnd); edit.insert(a2, ch + s2 + ch); e.accepted = true; return }
                                     if (!/[A-Za-z0-9_]/.test(prevc) && (!after || /[\s)\]},;:]/.test(after))) { edit.insert(at, ch + ch); edit.cursorPosition = at + 1; e.accepted = true; return }
                                 }
-                                if (closer === undefined && ch === "}" && /^[ \t]+$/.test(t.substring(t.lastIndexOf("\n", at - 1) + 1, at))) {   // a closing brace on its own line steps back
-                                    var ls2 = t.lastIndexOf("\n", at - 1) + 1, sp = t.substring(ls2, at)
+                                if (closer === undefined && ch === "}" && /^[ \t]+$/.test(v.lineBefore(at))) {   // a closing brace on its own line steps back
+                                    var ls2 = v.lineStartOf(at), sp = edit.getText(ls2, at)
                                     var shorter = sp.indexOf(win.unit) === 0 ? sp.substring(win.unit.length) : sp.replace(/^(\t| {1,4})/, "")
                                     edit.remove(ls2, at); edit.insert(ls2, shorter + "}"); e.accepted = true; return }
                             }
@@ -1773,7 +1804,7 @@ GlassWindow {
                     width: parent.width / 2 - 10; radius: 12; color: Theme.t.dark ? "#16181D" : "#FFFFFF"; border.width: 1; border.color: Theme.t.islandLine; clip: true
                     Flickable { id: mdFlick; anchors.fill: parent; anchors.margins: 18; contentHeight: mdText.height + 40; boundsBehavior: Flickable.StopAtBounds; clip: true
                         contentY: scroll.contentHeight > scroll.height ? Math.max(0, Math.min(contentHeight - height, scroll.contentY / (scroll.contentHeight - scroll.height) * (contentHeight - height))) : 0
-                        Text { id: mdText; width: mdFlick.width; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: edit.text; color: Theme.t.text; font.pixelSize: 14
+                        Text { id: mdText; width: mdFlick.width; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: v.mdShown ? v.mdCopy : ""; color: Theme.t.text; font.pixelSize: 14
                             baseUrl: "file://" + v.path; onLinkActivated: function (link) { Qt.openUrlExternally(link) } } } }
                 // what the language server says about the word under the cursor
                 Rectangle { id: peekBox; objectName: "peekBox"; visible: v.visible && v.peekAt !== null; z: 6; width: Math.min(760, v.width - 60); height: peekCode.contentHeight + 52; radius: 12; clip: true

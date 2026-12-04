@@ -1309,6 +1309,56 @@ Also fixed, found by the fuzz: completion asked for a line below zero raised an 
 - **Run** is the island's one filled button (`Seg.primary`), so it's found at a glance.
 - Under Huginn's own top bar, maximised, the top islands keep the bar's colour, beside the shell's.
 
+**Code, round eleven: long files** (`apps/huginn_code.py`, `apps/qml/Code.qml`; `scripts/tests/code_round11_test.py`,
+43 checks in the real window; `scripts/tests/code_big_check.py` for timings at any length). Before, much of what Code
+did at each key went over the whole file, some of it more than once, and colouring a file did that once per line. On
+the two-core test machine (before → after):
+- 2,000 lines: open 0.9 → 0.25 s; a key 79 → 2 ms; Enter 128 → 4 ms; Undo 109 → 3 ms.
+- 20,000 lines: open 59 → 0.9 s (all coloured at 1.6 s); a key 579 → 15 ms; the cursor down a line 91 → 2 ms;
+  Enter 645 → 23 ms; Undo 666 → 17 ms.
+- 100,000 lines (3.3 MB): before, the window was still frozen 16 minutes after opening it; now it shows in 5 s and is
+  all coloured by 11 s; a key 53 ms, Enter 54 ms, Undo 55 ms.
+
+What changed:
+- *Code follows the editor's own document.* Each key used to send the whole text from the window to Code, which
+  compared it, counted its lines and kept it; the colouring of every line did the same. Now Code hears what changed
+  (where, and how much) and changes its copy by that much. Colouring isn't a change, so it no longer counts as one. A
+  whole-text comparison is made only for a big paste or when the text is taken again. Checked with 400 random edits,
+  Undo and Redo (emoji and no-break spaces among them): never out of step. Fixed on the way: a no-break space became an
+  ordinary space at the first key typed in a file.
+- *Places are asked of the document.* The window rebuilt a list of every line's start after each key and counted
+  lines from the top whenever the cursor moved. Now a line and column, a line's start and end, and a line's place come
+  from the document. The key handler, bracket pairs, snippets, Emmet, several cursors and Huginn AI's suggestions read
+  the line they're on (or a few thousand characters round it), not the file.
+- *Colouring.* Colouring a line makes Qt's layout go over every line after it, so a file was coloured in time that
+  grew with the square of its length. Now the layout waits while a file is coloured, then lays the file out once. A
+  file over 8,000 lines (or 400 KB) shows at once and is coloured a slice at a time from the top, pausing while you
+  type. Its colours are the same as all at once (checked on all 12,000 lines of a test file, with edits made while it
+  ran). Colouring itself is about a third faster: runs of plain characters are passed over in one step, and strings
+  and JSON keys are found by pattern. A line over 10,000 characters is coloured only that far, as in VS Code.
+- *Only what's in view*: the line numbers, Git's marks (when there are many), the fold arrows and blame are made for
+  the rows in view, not for every line. Moving the cursor no longer stirs everything placed by line height (that's
+  what made the cursor slow).
+- *Worked out once*: each file's rules (its .editorconfig, settings and indentation) were worked out again,
+  .editorconfig files read from disk included, several times per key. Now they're kept until a setting or a file on
+  disk changes.
+- *Beside the window, for a long file*: the outline (breadcrumbs, sticky lines) and the folds are worked out in
+  another thread when typing pauses. Python's syntax check of a big file (when no language helper runs) happens in
+  another process. Word suggestions come from the 3,000 lines either side of the cursor. Markdown's preview copies the
+  text only while it's shown (every file's text was copied into a hidden preview at each key). Find in the file
+  catches up when typing pauses.
+- *Fixed on the way*: the minimap of a file over 6,000 lines showed its first 6,000 stretched over the whole. It now
+  shows all of it, a line in every so many. Breadcrumbs and sticky lines stopped at a file's 500th function; they now
+  go to its end.
+
+What a long file still costs, and why. The editor is still Qt's text editor (the TextEdit the window is built on). It
+lays out the whole file when the file opens: most of the 5 s at 100,000 lines, and 1 s at 20,000 without any
+colouring. After each key it also moves every line below the cursor, at about 0.6 µs a line. That's 15 ms in the
+middle of 20,000 lines and 50 to 60 ms near the top of 100,000. In the first seconds after a 100,000-line file opens,
+the window can pause for up to a quarter of a second while a slice is coloured. Going further needs an editor that
+lays out only the lines on screen, which would replace the TextEdit; that wasn't part of this round. Files over 8 MB
+still open read-only, as before.
+
 **Clips and Tempo in glass panels** (`apps/qml/Clips.qml`, `apps/qml/Tempo.qml`; the glass itself is now
 `GlassWindow`'s, shared by Code, Clips and Tempo: `glass`, `glassLine`, `deepGlass`, `topGlass`;
 `scripts/tests/glass_islands_ui.py`, 31 checks). A lighter pass than Code's, keeping the dense parts dense:

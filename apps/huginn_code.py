@@ -16,8 +16,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import (Property, QFileSystemWatcher, QKeyCombination, QObject, QProcess, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot)
-from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QSyntaxHighlighter, QTextCharFormat, QTextCursor
+from PySide6.QtCore import (Property, QFileSystemWatcher, QKeyCombination, QObject, QProcess, QSizeF, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot)
+from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextLayout
 from PySide6.QtQuick import QQuickImageProvider
 
 import huginn_build as hb
@@ -231,13 +231,21 @@ class CodeStyler(QSyntaxHighlighter):
     names, decorators and preprocessor lines, carried across lines with the block state."""
     WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     NUMBER = re.compile(r"0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(\.\d+)?([eE][+-]?\d+)?")
+    COLON = re.compile(r"\s*:")
+    QUOTED = {q: re.compile(r"(?:[^%s\\]|\\.)*" % re.escape(q)) for q in "\"'`"}     # a string's inside, its escapes stepped over
+    LONG = 10000              # a line longer than this is coloured only so far (a minified file's one line of megabytes)
 
-    def __init__(self, document, language: str, colours: dict):
-        super().__init__(document)
+    def __init__(self, document, language: str, colours: dict, lazy: bool = False):
+        super().__init__(None)
+        self.frontier = None                                  # where the long pass has got to (None: every line coloured when asked)
         _, self.line, self.block, words, *_ = LANGS.get(language, LANGS["Text"])
         self.words = set(words.split())
         self.types = TYPES.get(language, frozenset())
         self.lang = language
+        # a run of characters that can't start anything coloured is passed over in one step (the same colours as
+        # looking at each, many times faster): not a word's or a number's, a quote, @ $ %, nor a comment's first
+        starts = "".join(sorted({c[0] for c in (self.line, *(self.block or ())) if c}))
+        self.plain = re.compile(r"[^\w\"'`@$%%%s]+" % re.escape(starts))
         self.fmt = {}
         for name in ("key", "comment", "string", "number", "type", "func", "deco", "head"):
             f = QTextCharFormat()
@@ -246,91 +254,107 @@ class CodeStyler(QSyntaxHighlighter):
         self.fmt["key"].setFontWeight(QFont.Weight.DemiBold)
         self.fmt["head"].setFontWeight(QFont.Weight.Bold)
         self.fmt["comment"].setFontItalic(True)
+        if document is not None and lazy and language not in ("Text", "Markdown", "Diff"):
+            self.frontier = 0
+            document.contentsChange.connect(self._moved)      # (before the highlighter's own reading of it: it asks where the pass is)
+            QTimer.singleShot(0, self._slice)
+        if document is not None:
+            self.setDocument(document)
 
-    def highlightBlock(self, text: str) -> None:
+    def scan(self, text: str, state: int) -> tuple:
+        """A line's colours as ([(start, length, kind)…], the state it leaves for the next line), from the state the
+        line before left (-1 for none). What colouring a line means, apart from where it goes."""
+        out, st = [], -1
         lang = self.lang
         if lang == "Text":
-            return
+            return out, st
         if lang == "Markdown":
             if text.startswith("#"):
-                self.setFormat(0, len(text), self.fmt["head"])
+                out.append((0, len(text), "head"))
             elif text.startswith("```"):
-                self.setFormat(0, len(text), self.fmt["comment"])
+                out.append((0, len(text), "comment"))
             elif text.lstrip().startswith(("- ", "* ", "> ", "1. ")):
-                self.setFormat(0, len(text) - len(text.lstrip()) + 1, self.fmt["key"])
-            return
+                out.append((0, len(text) - len(text.lstrip()) + 1, "key"))
+            return out, st
         if lang == "Diff":
             if text.startswith("+"):
-                self.setFormat(0, len(text), self.fmt["string"])
+                out.append((0, len(text), "string"))
             elif text.startswith("-"):
-                self.setFormat(0, len(text), self.fmt["deco"])
+                out.append((0, len(text), "deco"))
             elif text.startswith("@@"):
-                self.setFormat(0, len(text), self.fmt["type"])
-            return
+                out.append((0, len(text), "type"))
+            return out, st
+        if len(text) > self.LONG:
+            text = text[:self.LONG]
         i, n = 0, len(text)
-        self.setCurrentBlockState(0)
-        state = self.previousBlockState()
+        st = (0)
         if state == 1 and self.block:                        # inside a block comment
             end = text.find(self.block[1])
             if end < 0:
-                self.setFormat(0, n, self.fmt["comment"])
-                self.setCurrentBlockState(1)
-                return
-            self.setFormat(0, end + len(self.block[1]), self.fmt["comment"])
+                out.append((0, n, "comment"))
+                st = (1)
+                return out, st
+            out.append((0, end + len(self.block[1]), "comment"))
             i = end + len(self.block[1])
         elif state in (2, 3):                                # inside a Python triple-quoted string
             quote = '"""' if state == 2 else "'''"
             end = text.find(quote)
             if end < 0:
-                self.setFormat(0, n, self.fmt["string"])
-                self.setCurrentBlockState(state)
-                return
-            self.setFormat(0, end + 3, self.fmt["string"])
+                out.append((0, n, "string"))
+                st = (state)
+                return out, st
+            out.append((0, end + 3, "string"))
             i = end + 3
         if lang in HASH_LINES and text.lstrip().startswith("#"):
-            self.setFormat(0, n, self.fmt["deco"])
-            return
+            out.append((0, n, "deco"))
+            return out, st
         if lang in ("Settings", "Godot Resource"):
             lead = text.lstrip()
             if lang == "Settings" and lead.startswith(";"):            # (Windows-style .ini files, Unreal's among them)
-                self.setFormat(0, n, self.fmt["comment"])
-                return
+                out.append((0, n, "comment"))
+                return out, st
             if lead.startswith("[") and (lang == "Settings" or state != 1):
                 end = text.find(" ") if lang == "Godot Resource" and " " in text else n
-                self.setFormat(0, end, self.fmt["head"])               # [Section], or [node …] with its attributes after
+                out.append((0, end, "head"))               # [Section], or [node …] with its attributes after
                 i = end
+        plain = self.plain
         while i < n:
+            m = plain.match(text, i)
+            if m:
+                i = m.end()
+                if i >= n:
+                    break
             ch = text[i]
             if self.block and text.startswith(self.block[0], i):
                 end = text.find(self.block[1], i + len(self.block[0]))
                 if end < 0:
-                    self.setFormat(i, n - i, self.fmt["comment"])
-                    self.setCurrentBlockState(1)
-                    return
-                self.setFormat(i, end + len(self.block[1]) - i, self.fmt["comment"])
+                    out.append((i, n - i, "comment"))
+                    st = (1)
+                    return out, st
+                out.append((i, end + len(self.block[1]) - i, "comment"))
                 i = end + len(self.block[1])
                 continue
             if self.line and text.startswith(self.line, i) and (self.line != "#" or lang not in ("C", "C++")):
                 if self.line == "#" and lang == "Shell" and i > 0 and text[i - 1] not in " \t;":
                     i += 1
                     continue
-                self.setFormat(i, n - i, self.fmt["comment"])
-                return
+                out.append((i, n - i, "comment"))
+                return out, st
             if lang in ("Python", "GDScript") and text.startswith(('"""', "'''"), i):
                 quote = text[i:i + 3]
                 end = text.find(quote, i + 3)
                 if end < 0:
-                    self.setFormat(i, n - i, self.fmt["string"])
-                    self.setCurrentBlockState(2 if quote == '"""' else 3)
-                    return
-                self.setFormat(i, end + 3 - i, self.fmt["string"])
+                    out.append((i, n - i, "string"))
+                    st = (2 if quote == '"""' else 3)
+                    return out, st
+                out.append((i, end + 3 - i, "string"))
                 i = end + 3
                 continue
             if ch in "\"'`":
-                j = i + 1
-                while j < n and text[j] != ch:
-                    j += 2 if text[j] == "\\" else 1
-                self.setFormat(i, min(j + 1, n) - i, self.fmt["string"])
+                j = self.QUOTED[ch].match(text, i + 1).end()
+                if j < n and text[j] == "\\":                          # a lone \ at the very end: the string runs out with the line
+                    j = n + 1
+                out.append((i, min(j + 1, n) - i, "string"))
                 i = j + 1
                 continue
             if ch in "$%" and lang == "GDScript" and i + 1 < n and (text[i + 1].isalpha() or text[i + 1] in '_"'):
@@ -341,38 +365,89 @@ class CodeStyler(QSyntaxHighlighter):
                 else:
                     while j < n and (text[j].isalnum() or text[j] in "_/"):
                         j += 1
-                self.setFormat(i, j - i, self.fmt["deco"])
+                out.append((i, j - i, "deco"))
                 i = j
                 continue
             if ch == "@" and lang in ("Python", "Java", "TypeScript", "C#", "GDScript"):
                 m = self.WORD.match(text, i + 1)
                 if m:
-                    self.setFormat(i, m.end() - i, self.fmt["deco"])
+                    out.append((i, m.end() - i, "deco"))
                     i = m.end()
                     continue
             if ch.isdigit() and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
                 m = self.NUMBER.match(text, i)
                 if m:
-                    self.setFormat(i, m.end() - i, self.fmt["number"])
+                    out.append((i, m.end() - i, "number"))
                     i = m.end()
                     continue
             m = self.WORD.match(text, i)
             if m:
                 word = m.group()
                 if word in self.words:
-                    self.setFormat(i, len(word), self.fmt["key"])
+                    out.append((i, len(word), "key"))
                 elif word in self.types:
-                    self.setFormat(i, len(word), self.fmt["type"])
+                    out.append((i, len(word), "type"))
                 elif m.end() < n and text[m.end()] == "(":
-                    self.setFormat(i, len(word), self.fmt["func"])
+                    out.append((i, len(word), "func"))
                 elif word[0].isupper() and len(word) > 1 and lang not in ("Shell", "SQL", "Docker"):
-                    self.setFormat(i, len(word), self.fmt["type"])
-                elif lang == "JSON" and m.end() < n and text[m.end():].lstrip().startswith(":"):
-                    self.setFormat(i, len(word), self.fmt["type"])
+                    out.append((i, len(word), "type"))
+                elif lang == "JSON" and m.end() < n and self.COLON.match(text, m.end()):
+                    out.append((i, len(word), "type"))
                 i = m.end()
                 continue
             i += 1
+        return out, st
 
+    def highlightBlock(self, text: str) -> None:
+        if self.frontier is not None and self.currentBlock().position() >= self.frontier:
+            self.setCurrentBlockState(-1)                     # (its turn in the long pass hasn't come)
+            return
+        spans, st = self.scan(text, self.previousBlockState())
+        fmt = self.fmt
+        for start, length, kind in spans:
+            self.setFormat(start, length, fmt[kind])
+        if st != -1 or self.currentBlockState() != -1:
+            self.setCurrentBlockState(st)
+
+    # A long text is coloured a slice at a time after it's shown, from the top: each slice's lines get their colours
+    # and the document lays out that stretch once (line by line, a long file would be laid out thousands of times).
+    def _moved(self, at: int, gone: int, came: int) -> None:
+        f = self.frontier                                     # (lines from `frontier` on haven't had their turn yet)
+        self.typed_at = time.monotonic()
+        if f is not None and at < f:
+            self.frontier = f + came - gone if at + gone <= f else at
+
+    def _slice(self) -> None:
+        doc = self.document()
+        if doc is None or self.frontier is None:
+            return
+        if self.frontier >= doc.characterCount() - 1:
+            self.frontier = None
+            return
+        if time.monotonic() - getattr(self, "typed_at", 0) < 0.4:     # someone is typing: the pass waits for a pause
+            QTimer.singleShot(250, self._slice)
+            return
+        block = doc.findBlock(self.frontier)
+        start, prev = block.position(), block.previous()
+        state = prev.userState() if prev.isValid() else -1
+        fmt, t0, last = self.fmt, time.perf_counter(), None
+        while block.isValid() and (last is None or time.perf_counter() - t0 < 0.02):
+            spans, st = self.scan(block.text(), state)
+            ranges = []
+            for a, n, kind in spans:
+                if n <= 0:
+                    continue
+                r = QTextLayout.FormatRange()
+                r.start, r.length, r.format = a, n, fmt[kind]
+                ranges.append(r)
+            block.layout().setFormats(ranges)
+            block.setUserState(st)
+            state, last, block = st, block, block.next()
+        end = last.position() + last.length()
+        self.frontier = end if block.isValid() else None
+        doc.markContentsDirty(start, min(end, doc.characterCount()) - start)
+        if self.frontier is not None:
+            QTimer.singleShot(0, self._slice)
 
 # ============================================================================================ language servers
 class LspClient(QObject):
@@ -516,6 +591,8 @@ class Doc:
         self.head = None                                      # its text at the last commit (None: not committed, or not asked yet)
         self.stashed = None                                   # the unsaved text last put by in UNSAVED
         self.found = (None, [])                               # what differs from `head`, for the text it was worked out from
+        self.qdoc = None                                      # the editor's own document, once it has one: `text` follows it
+        self.astral = False                                   # characters past U+FFFF in it (Qt counts those as two)
 
     @property
     def dirty(self) -> bool:
@@ -593,7 +670,7 @@ class Doc:
 def indent_of(text: str) -> str:
     """The file's own indentation: a tab, or 2 or 4 (or 8) spaces."""
     counts = {}
-    for line in text.split("\n")[:2000]:
+    for line in text.split("\n", 2000)[:2000]:
         if line.startswith("\t"):
             counts["\t"] = counts.get("\t", 0) + 1
         else:
@@ -1037,6 +1114,8 @@ class Code(QObject):
         self._watch.fileChanged.connect(lambda _p: self._soon.start())         # an open file changed on disk
         self._soon = QTimer(self, singleShot=True, interval=400)
         self._soon.timeout.connect(self._refresh)
+        self._far_done.connect(self._far_back)
+        self.textLoaded.connect(self._out_of_step)                # (before the window hears it and takes the text)
         self._lint = QTimer(self, singleShot=True, interval=500)
         self._lint.timeout.connect(self._push_changes)
         self._live = QTimer(self, singleShot=True, interval=600)      # the gutter's change marks follow your typing
@@ -1089,6 +1168,7 @@ class Code(QObject):
 
     def _apply_settings(self) -> None:
         """What a few settings are also kept as, for the window's own properties."""
+        self._cfg_gen = getattr(self, "_cfg_gen", 0) + 1         # (each file's rules are worked out again when next asked)
         self._size = self.setting("editor.fontSize")
         self._wrap = self.setting("editor.wordWrap") == "on"
         self._minimap = bool(self.setting("editor.minimap.enabled"))
@@ -1606,6 +1686,8 @@ def advice(sky: Sky) -> str:
 
     def _refresh(self) -> None:
         self._files_cache = None
+        self._cfg_gen = getattr(self, "_cfg_gen", 0) + 1         # (an .editorconfig may have changed on disk)
+        self._stamps.clear()
         if self._root:
             self._build_tree()
         else:
@@ -1867,31 +1949,181 @@ def advice(sky: Sky) -> str:
             self._at = to
             self.changed.emit()
 
+    # ---------------------------------------------------------------- the editor's document, followed as it changes
+    typed = Signal(int)                                       # tab: its text was changed in the editor (not merely coloured)
+    ASTRAL = re.compile("[\U00010000-\U0010FFFF]")
+
+    def _track(self, d: Doc, qdoc) -> None:
+        """From now on `d.text` follows the editor's own document by what changed in it: a letter typed costs a letter,
+        not a copy of the whole file passed from the window (and compared, and counted) for every key."""
+        if d.qdoc is qdoc:
+            return
+        if d.qdoc is not None:
+            try:
+                d.qdoc.contentsChange.disconnect(d.on_change)
+            except (RuntimeError, TypeError):
+                pass
+        d.qdoc = qdoc
+        d.on_change = lambda at, gone, came, d=d: self._doc_changed(d, at, gone, came)
+        qdoc.contentsChange.connect(d.on_change)
+        d.astral = bool(self.ASTRAL.search(d.text))
+        d.unsynced = True                                     # (the editor takes its text after this: until it has, nothing it says is typing)
+
+    @staticmethod
+    def _doc_text(qdoc) -> str:
+        return qdoc.toRawText().replace("\u2029", "\n")       # (the document's own characters: a no-break space stays one)
+
+    @staticmethod
+    def _span(old: str, new: str) -> tuple:
+        """Where two texts differ: (start, what was there, what is there now), the same start and end left out."""
+        n = min(len(old), len(new))
+        lo, hi = 0, n
+        while lo < hi:                                        # (halving: a few big comparisons, not one per character)
+            mid = (lo + hi + 1) // 2
+            if old[:mid] == new[:mid]:
+                lo = mid
+            else:
+                hi = mid - 1
+        at = lo
+        lo, hi = 0, n - at
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if old[len(old) - mid:] == new[len(new) - mid:]:
+                lo = mid
+            else:
+                hi = mid - 1
+        return at, old[at:len(old) - lo], new[at:len(new) - lo]
+
+    def _doc_changed(self, d: Doc, at: int, gone: int, came: int) -> None:
+        """The editor's document changed (typing, pasting, Undo, an edit Code made in it). Colouring doesn't come here:
+        only the text does."""
+        q = d.qdoc
+        if q is None or d not in self._docs:
+            return
+        old = d.text
+        try:
+            if getattr(d, "unsynced", False):                 # the editor hasn't taken the text yet (or again): wait till it has
+                if self._doc_text(q) == old:
+                    d.unsynced = False
+                return
+            whole = d.astral or gone < 0 or gone + came > 20000 or (at == 0 and gone >= len(old))
+            if not whole:
+                cur = QTextCursor(q)
+                cur.setPosition(at)
+                cur.setPosition(min(at + came, q.characterCount() - 1), QTextCursor.MoveMode.KeepAnchor)
+                seg = cur.selectedText().replace("\u2029", "\n")
+                was = old[at:at + gone]
+                if seg == was:
+                    return
+                new = old[:at] + seg + old[at + gone:]
+                if len(new) != q.characterCount() - 1 or self.ASTRAL.search(seg):
+                    whole = True
+            if whole:
+                new = self._doc_text(q)
+                if new == old:
+                    return
+                d.astral = bool(self.ASTRAL.search(new))
+                at, was, seg = self._span(old, new)
+        except RuntimeError:                                  # (the editor has gone)
+            d.qdoc = None
+            return
+        self._took(d, new, at, was, seg)
+
+    def _took(self, d: Doc, new: str, at: int, was: str, seg: str) -> None:
+        """d's text is now `new`: `was` at `at` became `seg`."""
+        i = self._docs.index(d)
+        if self.setting("files.autoSave") == "afterDelay":
+            self._auto_save.start()
+        delta = seg.count("\n") - was.count("\n")
+        if delta and self._dbg.lines_for(d.path):            # breakpoints below an added or removed line move with their code
+            start = new.rfind("\n", 0, at) + 1                 # (the change's own line: if it reads the same, it stays put)
+            old_end, new_end = d.text.find("\n", at), new.find("\n", at)
+            same = d.text[start:old_end if old_end >= 0 else len(d.text)] == new[start:new_end if new_end >= 0 else len(new)]
+            self._dbg.shift(d.path, new.count("\n", 0, at) + (1 if same else 0), delta)
+        was_dirty = d.dirty
+        d.text = new
+        d.version += 1
+        d.changed_at = time.monotonic()
+        self._pending = getattr(self, "_pending", set()) | {i}
+        self._lint.start()
+        self._live.start()
+        self._stash.start()
+        if d.dirty != was_dirty:
+            self.changed.emit()
+        self.typed.emit(i)
+
     @Slot(int, str)
     def edit(self, i: int, text: str) -> None:
+        """Tab i's whole text, from somewhere that has only that (the editor itself says what changed instead)."""
         if not 0 <= i < len(self._docs):
             return
         d = self._docs[i]
         if "\r" in text:                                      # (the editor never holds one; text from elsewhere might)
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-        if text == d.text:                                    # colouring touches the document too: nothing was typed
+        if text == d.text:
             return
-        if self.setting("files.autoSave") == "afterDelay":
-            self._auto_save.start()
-        delta = text.count("\n") - d.text.count("\n")
-        if delta and self._dbg.lines_for(d.path):            # breakpoints below an added or removed line move with their code
-            old, new = d.text.split("\n"), text.split("\n")
-            first = next((k for k, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
-            self._dbg.shift(d.path, first, delta)
-        was = d.dirty
-        d.text = text
-        d.version += 1
-        self._pending = getattr(self, "_pending", set()) | {i}
-        self._lint.start()
-        self._live.start()
-        self._stash.start()
-        if d.dirty != was:
-            self.changed.emit()
+        at, was, seg = self._span(d.text, text)
+        if d.qdoc is not None:
+            d.unsynced = True                                  # (the editor's document hasn't this yet: it takes the whole again, soon)
+        self._took(d, text, at, was, seg)
+
+    # where things are, asked of the editor's document (no line list rebuilt from the whole text)
+    def _qdoc(self, i: int):
+        d = self._docs[i] if 0 <= i < len(self._docs) else None
+        if d is None or d.qdoc is None:
+            return None, d
+        try:
+            d.qdoc.characterCount()
+        except RuntimeError:
+            d.qdoc = None
+        return d.qdoc, d
+
+    @Slot(int, int, result="QVariantList")
+    def lineColOf(self, i: int, at: int) -> list:
+        """[line, column] of a place in tab i (as the editor counts)."""
+        q, d = self._qdoc(i)
+        if q is not None:
+            b = q.findBlock(max(0, min(at, q.characterCount() - 1)))
+            return [b.blockNumber(), at - b.position()]
+        t = d.text if d else ""
+        at = max(0, min(at, len(t)))
+        return [t.count("\n", 0, at), at - t.rfind("\n", 0, at) - 1]
+
+    @Slot(int, int, int, result=int)
+    def posOf(self, i: int, line: int, col: int) -> int:
+        """The place of a line and column in tab i (a column past the line's end runs on, as before)."""
+        q, d = self._qdoc(i)
+        if q is not None:
+            b = q.findBlockByNumber(max(0, min(line, q.blockCount() - 1)))
+            return max(0, min(q.characterCount() - 1, b.position() + col))
+        t = d.text if d else ""
+        starts = [0] + [m.end() for m in re.finditer("\n", t)]
+        return max(0, min(len(t), starts[max(0, min(line, len(starts) - 1))] + col))
+
+    @Slot(int, int, result="QVariantList")
+    def lineSpan(self, i: int, at: int) -> list:
+        """[start, end] of the line a place is on (the end before its line break)."""
+        q, d = self._qdoc(i)
+        if q is not None:
+            b = q.findBlock(max(0, min(at, q.characterCount() - 1)))
+            return [b.position(), b.position() + b.length() - 1]
+        t = d.text if d else ""
+        at = max(0, min(at, len(t)))
+        end = t.find("\n", at)
+        return [t.rfind("\n", 0, at) + 1, end if end >= 0 else len(t)]
+
+    @Slot(int, result=bool)
+    def inStep(self, i: int) -> bool:
+        """Whether tab i's editor already holds its text (so taking it again would only lay it out again)."""
+        q, d = self._qdoc(i)                                  # (compared, not assumed: the text may have just been replaced here)
+        return q is not None and not getattr(d, "unsynced", True) and self._doc_text(q) == d.text
+
+    def _out_of_step(self, i: int) -> None:
+        """Tab i's text was replaced here (read again from disk, a replacement made in it, …): until its editor has
+        taken it, nothing the editor says is typing."""
+        q, d = self._qdoc(i)
+        if q is not None and self._doc_text(q) != d.text:
+            d.unsynced = True
 
     @Slot(int, result=str)
     def textOf(self, i: int) -> str:
@@ -1903,6 +2135,7 @@ def advice(sky: Sky) -> str:
         if not 0 <= i < len(self._docs):
             return "failed"
         d = self._docs[i]
+        self._stamps.clear()                                  # (saving follows the .editorconfig as it is this moment)
         self._nb_flush(d)
         if d.read_only:
             self.said.emit(d.why or "This file is read only.", True)
@@ -2236,10 +2469,36 @@ def advice(sky: Sky) -> str:
         if not 0 <= i < len(self._docs) or doc_obj is None:
             return
         d = self._docs[i]
+        qdoc = doc_obj.textDocument()
         old = getattr(d, "styler", None)
+        look = (d.lang, tuple(sorted((str(k), str(v)) for k, v in colours.items())))
+        if old is not None and getattr(d, "styled", None) == look and d.qdoc is qdoc:
+            try:
+                if old.document() is not None:                # coloured so already: doing it again would lay a long file out again
+                    return
+            except RuntimeError:
+                pass
         if old is not None:
             old.setDocument(None)
-        d.styler = CodeStyler(doc_obj.textDocument(), d.lang, colours)
+        d.styled = look
+        d.qdoc_owner = doc_obj                                # (kept: Python's handle on the document lasts only as long as this one)
+        # Colouring a line tells the document's layout, which then goes over every line after it: line by line through
+        # a long file that's many seconds (20,000 lines: a minute). So the layout waits while all of it is coloured,
+        # then lays the whole text out once. (Text set after this is coloured as it arrives, in one go.)
+        # A long file is shown at once and coloured a slice at a time after, from the top (colouring 100,000 lines first
+        # would hold the window for seconds more).
+        lazy = len(d.text) > self.LAZY or d.text.count("\n") > 8000
+        paused = qdoc.blockCount() > 200
+        if paused:
+            size = qdoc.pageSize()
+            qdoc.setPageSize(QSizeF(0, 0))
+        d.styler = CodeStyler(qdoc, d.lang, colours, lazy=lazy)
+        if paused:
+            d.styler.rehighlight()
+            qdoc.setPageSize(size)
+        self._track(d, qdoc)
+
+    LAZY = 400_000                                            # characters (or 8,000 lines): coloured after it's shown, a slice at a time
 
     @Slot("QVariantMap")
     def styleCell(self, payload) -> None:
@@ -3123,25 +3382,88 @@ def advice(sky: Sky) -> str:
         self.search(query, case, regex, word)
         return count
 
+    SYMBOL_SHAPES = {"Python": r"^\s*(?:async\s+)?(def|class)\s+(\w+)", "JavaScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class)\s+(\w+)",
+                     "TypeScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class|interface|type|enum)\s+(\w+)", "Go": r"^(func|type)\s+(?:\([^)]*\)\s*)?(\w+)",
+                     "Rust": r"^\s*(?:pub\s+)?(fn|struct|enum|trait|impl|mod)\s+(\w+)", "C": r"^(\w[\w\s\*]*?)\s+\**(\w+)\s*\([^;]*$", "C++": r"^(\w[\w\s\*:<>]*?)\s+\**([\w:~]+)\s*\([^;]*$",
+                     "Shell": r"^\s*(function\s+)?(\w+)\s*\(\)", "Markdown": r"^(#{1,6})\s+(.+)", "QML": r"^\s*(function|property\s+\w+|signal)\s+(\w+)", "Java": r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(class|interface|enum|void|\w+)\s+(\w+)\s*[({]"}
+
     @Slot(int, result="QVariantList")
     def symbols(self, i: int) -> list:
         """Functions, classes and headings in tab i, found by their shape (the language server's list when it has one)."""
         if not 0 <= i < len(self._docs):
             return []
-        d, out = self._docs[i], []
-        patterns = {"Python": r"^\s*(?:async\s+)?(def|class)\s+(\w+)", "JavaScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class)\s+(\w+)",
-                    "TypeScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class|interface|type|enum)\s+(\w+)", "Go": r"^(func|type)\s+(?:\([^)]*\)\s*)?(\w+)",
-                    "Rust": r"^\s*(?:pub\s+)?(fn|struct|enum|trait|impl|mod)\s+(\w+)", "C": r"^(\w[\w\s\*]*?)\s+\**(\w+)\s*\([^;]*$", "C++": r"^(\w[\w\s\*:<>]*?)\s+\**([\w:~]+)\s*\([^;]*$",
-                    "Shell": r"^\s*(function\s+)?(\w+)\s*\(\)", "Markdown": r"^(#{1,6})\s+(.+)", "QML": r"^\s*(function|property\s+\w+|signal)\s+(\w+)", "Java": r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(class|interface|enum|void|\w+)\s+(\w+)\s*[({]"}
-        pat = patterns.get(d.lang)
+        return self._symbols_of(self._docs[i].text, self._docs[i].lang)[:500]
+
+    @classmethod
+    def _symbols_of(cls, text: str, lang: str) -> list:
+        pat = cls.SYMBOL_SHAPES.get(lang)
         if not pat:
             return []
-        for n, line in enumerate(d.text.split("\n")):
-            m = re.match(pat, line)
+        rx, out = re.compile(pat), []
+        for n, line in enumerate(text.split("\n")):
+            m = rx.match(line)
             if m:
                 kind = m.group(1).strip()
-                out.append({"name": m.group(2).strip(), "kind": "heading" if d.lang == "Markdown" else kind.split()[0], "line": n, "depth": (len(line) - len(line.lstrip())) // 4 if d.lang != "Markdown" else len(kind) - 1})
-        return out[:500]
+                out.append({"name": m.group(2).strip(), "kind": "heading" if lang == "Markdown" else kind.split()[0], "line": n, "depth": (len(line) - len(line.lstrip())) // 4 if lang != "Markdown" else len(kind) - 1})
+        return out                                            # (all of them: breadcrumbs and sticky lines need the 501st too)
+
+    # ---------------------------------------------------------------- a big file's outline and folds, worked out beside the window
+    FAR = 300_000                                             # characters: past this, they're worked out in another thread
+    _far_done = Signal(object)                                # (doc, what, version, result), from that thread to this one
+    farDone = Signal(int)                                     # tab: something worked out beside it is ready (the window asks again)
+
+    def _far(self, d: Doc, what: str, fn, now: bool = False):
+        """What fn(text) gives for d's text now: at once for an ordinary file (or when something you did needs it
+        now); for a big one the last answer serves (none, at first) while the new one is worked out in another thread,
+        and the window is told when it's ready, so it never waits on a long file."""
+        got = getattr(d, "far_" + what, None)
+        if got is not None and got[0] == d.version:
+            return got[1]
+        if len(d.text) < self.FAR or now:
+            res = fn(d.text)
+            setattr(d, "far_" + what, (d.version, res))
+            return res
+        if time.monotonic() - getattr(d, "changed_at", 0) < 0.6:  # typing: worked out in the next pause, not while keys come
+            if not getattr(d, "far_poke", False):
+                d.far_poke = True
+                QTimer.singleShot(700, lambda d=d: self._far_poke(d))
+            return got[1] if got else []
+        busy = d.__dict__.setdefault("far_busy", {})
+        if what in busy:
+            busy[what] = fn                                   # (asked again meanwhile: once more after this one)
+            return got[1] if got else []
+        busy[what] = None
+        version, text = d.version, d.text
+
+        def work():
+            try:
+                res = fn(text)
+            except Exception:                                  # (whatever goes wrong there, the window carries on)
+                res = None
+            self._far_done.emit((d, what, version, res))
+        threading.Thread(target=work, daemon=True).start()
+        return got[1] if got else []
+
+    def _far_poke(self, d: Doc) -> None:
+        d.far_poke = False
+        if d in self._docs:
+            self.farDone.emit(self._docs.index(d))               # (the window asks again: now, or after the next pause)
+
+    def _far_back(self, pack) -> None:
+        d, what, version, res = pack
+        again = getattr(d, "far_busy", {}).pop(what, None)
+        if res is not None:
+            setattr(d, "far_" + what, (version, res))
+        if d in self._docs:
+            if again is not None and version != d.version:
+                self._far(d, what, again)
+            elif res is not None:
+                self.farDone.emit(self._docs.index(d))
+
+    def _scoped_for(self, i: int) -> list:
+        d = self._docs[i]
+        lang = d.lang
+        return self._far(d, "scoped", lambda text: more.scopes(text, self._symbols_of(text, lang)))
 
     # ---------------------------------------------------------------- Git
     @Slot()
@@ -3278,7 +3600,9 @@ def advice(sky: Sky) -> str:
                     f = self._stash_file(d.path)
                     tmp = f.with_suffix(".saving")
                     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", errors="surrogatepass") as out:
-                        json.dump({"path": d.path, "text": d.text, "base": hashlib.sha1(d.saved.encode("utf-8", "surrogatepass")).hexdigest(), "at": time.time()}, out)
+                        if getattr(d, "saved_sha", (None,))[0] is not d.saved:
+                            d.saved_sha = (d.saved, hashlib.sha1(d.saved.encode("utf-8", "surrogatepass")).hexdigest())
+                        json.dump({"path": d.path, "text": d.text, "base": d.saved_sha[1], "at": time.time()}, out)
                     os.replace(tmp, f)
                     d.stashed = d.text
                 except (OSError, ValueError):
@@ -3675,6 +3999,9 @@ def advice(sky: Sky) -> str:
         if self._servers.get(d.lang):
             return
         before = d.problems
+        if d.lang == "Python" and len(d.text) > 200_000:      # a big file: checked by another Python, so this window never waits
+            self._lint_far(d)
+            return
         if d.lang == "Python":
             try:
                 compile(d.text, d.path, "exec", dont_inherit=True)
@@ -3691,6 +4018,42 @@ def advice(sky: Sky) -> str:
             except ValueError as e:
                 d.problems = [{"line": getattr(e, "lineno", 1) - 1, "col": getattr(e, "colno", 1) - 1, "endLine": getattr(e, "lineno", 1) - 1, "endCol": getattr(e, "colno", 1),
                                "severity": 1, "message": getattr(e, "msg", str(e)), "source": "json"}]
+        if d.problems != before:
+            self.changed.emit()
+
+    LINT_FAR = ("import sys, json\ntext = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\ntry:\n"
+                "    compile(text, sys.argv[1], 'exec', dont_inherit=True)\n    print('[]')\nexcept SyntaxError as e:\n"
+                "    print(json.dumps([e.lineno or 1, e.offset or 1, e.msg]))\nexcept (ValueError, RecursionError, MemoryError):\n    print('null')\n")
+
+    def _lint_far(self, d: Doc) -> None:
+        """Python's syntax check of a big file (a second, at 100,000 lines), in its own process: the answer comes back
+        when it's ready, and is kept only if nothing was typed meanwhile."""
+        old = getattr(d, "lint_proc", None)
+        if old is not None and old.state() != QProcess.ProcessState.NotRunning:
+            old.kill()
+        p, version = QProcess(self), d.version
+        d.lint_proc = p
+        p.finished.connect(lambda *_: self._lint_far_done(d, p, version))
+        p.start(sys.executable, ["-I", "-c", self.LINT_FAR, d.path])
+        p.write(d.text.encode("utf-8", "surrogatepass"))
+        p.closeWriteChannel()
+
+    def _lint_far_done(self, d: Doc, p, version: int) -> None:
+        p.deleteLater()
+        if getattr(d, "lint_proc", None) is not p:
+            return
+        d.lint_proc = None
+        if d.version != version or d not in self._docs or self._servers.get(d.lang):
+            return
+        try:
+            got = json.loads(bytes(p.readAllStandardOutput()).decode() or "null")
+        except ValueError:
+            return
+        if got is None:
+            return
+        before = d.problems
+        d.problems = [{"line": max(0, got[0] - 1), "col": max(0, got[1] - 1), "endLine": max(0, got[0] - 1), "endCol": max(0, got[1]),
+                       "severity": 1, "message": got[2], "source": "python"}] if got else []
         if d.problems != before:
             self.changed.emit()
 
@@ -3734,10 +4097,15 @@ def advice(sky: Sky) -> str:
     # how often the word is already in the file (freq), how near its nearest use is to the cursor in lines (near),
     # and how lately you picked it (recent: 1 for the last pick, falling away over the last 200). The editor adds
     # how well it matches what's typed (the same case at the start, any case, then the capitals or parts of the name).
-    def _ranked(self, d: Doc, line: int, items: list) -> list:
+    NEAR = 3000                                               # lines either side of the cursor a long file's words are taken from
+
+    def _ranked(self, d: Doc, line: int, items: list, lines: list = None) -> list:
         uses = {}
-        for n, text in enumerate(d.text.split("\n")):
-            for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text):
+        lines = d.text.split("\n") if lines is None else lines
+        lo = max(0, line - self.NEAR) if len(lines) > 2 * self.NEAR else 0     # (a long file: counted near here)
+        word = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+        for n, text in enumerate(lines[lo:line + self.NEAR] if len(lines) > 2 * self.NEAR else lines, lo):
+            for w in word.findall(text):
                 count, near = uses.get(w, (0, 10 ** 6))
                 uses[w] = (count + 1, min(near, abs(n - line)))
         picked = self._picks()
@@ -3778,10 +4146,12 @@ def advice(sky: Sky) -> str:
         if len(prefix) < 2:
             return []
         low = prefix.lower()
-        words = {w for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", d.text) if w.lower().startswith(low[:1]) and w != prefix} | \
+        lo = max(0, line - self.NEAR) if len(lines) > 2 * self.NEAR else 0      # (a long file: the words near here, not all of it each time)
+        near = d.text if lo == 0 and len(lines) <= 2 * self.NEAR else "\n".join(lines[lo:line + self.NEAR])
+        words = {w for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", near) if w.lower().startswith(low[:1]) and w != prefix} | \
                 {w for w in LANGS.get(d.lang, LANGS["Text"])[3].split() if w.lower().startswith(low[:1]) and w != prefix}
         items = [{"label": w, "insert": w, "detail": "", "kind": 14 if w in LANGS.get(d.lang, LANGS["Text"])[3].split() else 1, "sort": w, "rank": 0} for w in sorted(words)]
-        return self._ranked(d, line, items)[:400]
+        return self._ranked(d, line, items, lines)[:400]
 
     @Slot(int, int, int)
     def definition(self, i: int, line: int, col: int) -> None:
@@ -3891,11 +4261,9 @@ def advice(sky: Sky) -> str:
     def _text_doc(self, d: Doc):
         return d.styler.document() if getattr(d, "styler", None) is not None else None
 
-    def _fold_ranges(self, d: Doc) -> list:
-        key = (len(d.text), hash(d.text))
-        if getattr(d, "_folds", (None,))[0] != key:
-            d._folds = (key, more.fold_ranges(d.text, self._tab_width(d)))
-        return d._folds[1]
+    def _fold_ranges(self, d: Doc, now: bool = False) -> list:
+        tab = self._tab_width(d)
+        return self._far(d, "folds", lambda text: more.fold_ranges(text, tab), now)
 
     @Slot(int, result="QVariantList")
     def foldRanges(self, i: int) -> list:
@@ -3949,7 +4317,7 @@ def advice(sky: Sky) -> str:
         if run:
             self._set_hidden(i, set(), set(range(run[0], run[1] + 1)))
             return
-        r = more.fold_range_at(self._fold_ranges(self._docs[i]), line)
+        r = more.fold_range_at(self._fold_ranges(self._docs[i], now=True), line)
         if r and self.setting("editor.folding"):
             self._set_hidden(i, set(range(r[0] + 1, r[1] + 1)), set())
 
@@ -3971,7 +4339,7 @@ def advice(sky: Sky) -> str:
     def foldAll(self, i: int) -> None:
         if 0 <= i < len(self._docs) and self.setting("editor.folding"):
             hide = set()
-            for start, end in self._fold_ranges(self._docs[i]):
+            for start, end in self._fold_ranges(self._docs[i], now=True):
                 hide.update(range(start + 1, end + 1))
             self._set_hidden(i, hide, set())
 
@@ -4524,8 +4892,8 @@ def advice(sky: Sky) -> str:
             cur.setPosition(max(0, b), QTextCursor.KeepAnchor)
             cur.insertText(t)
         cur.endEditBlock()
-        if d in self._docs:                                   # the editor says so too, but don't depend on it
-            self.edit(self._docs.index(d), doc.toPlainText())
+        if d in self._docs and d.qdoc is not doc:             # (the editor's document is followed: it has said so already)
+            self.edit(self._docs.index(d), self._doc_text(doc))
         return True
 
     def _edit_text(self, i: int, edits: list) -> None:
@@ -4757,18 +5125,14 @@ def advice(sky: Sky) -> str:
     def outline(self, i: int) -> list:
         if not 0 <= i < len(self._docs):
             return []
-        return more.scopes(self._docs[i].text, self.symbols(i))
+        return self._scoped_for(i)
 
     @Slot(int, int, result="QVariantList")
     def crumbsAt(self, i: int, line: int) -> list:
         """Where the cursor is, as the scopes around it (outermost first): Shop › add."""
         if not 0 <= i < len(self._docs) or self._docs[i].binary:
             return []
-        d = self._docs[i]
-        key = (d.version, i)
-        if getattr(self, "_scoped_key", None) != key:
-            self._scoped_key, self._scoped = key, self.outline(i)
-        inside = [sc for sc in self._scoped if sc["line"] <= line <= sc["end"]]
+        inside = [sc for sc in self._scoped_for(i) if sc["line"] <= line <= sc["end"]]
         inside.sort(key=lambda sc: (sc["indent"], sc["line"]))
         return [{"name": sc["name"], "kind": sc.get("kind", ""), "line": sc["line"]} for sc in inside][-4:]
 
@@ -4779,20 +5143,56 @@ def advice(sky: Sky) -> str:
         if not 0 <= i < len(self._docs):
             return []
         d = self._docs[i]
-        key = (d.version, i)
-        if getattr(self, "_scoped_key", None) != key:
-            self._scoped_key, self._scoped = key, self.outline(i)
-        lines = d.text.split("\n")
         keep = []
-        for sc in more.enclosing(self._scoped, line):        # a scope that ends before the line that would show under it goes
+        for sc in more.enclosing(self._scoped_for(i), line):  # a scope that ends before the line that would show under it goes
             if sc["end"] >= line + len(keep) + 1:
                 keep.append(sc)
-        return [{"line": sc["line"], "text": lines[sc["line"]].rstrip()} for sc in keep][-4:]
+        q, _ = self._qdoc(i)
+        lines = None if q is not None else d.text.split("\n")
+
+        def text_of(n):                                       # (one line, from the document: not the whole text split)
+            if lines is not None:
+                return lines[n] if n < len(lines) else ""
+            return q.findBlockByNumber(n).text()
+        return [{"line": sc["line"], "text": text_of(sc["line"]).rstrip()} for sc in keep][-4:]
 
     # ---------------------------------------------------------------- the project's own rules (.editorconfig)
     def _config(self, d: Doc) -> dict:
         """The rules for this file, in .editorconfig's words: Code's settings (the project's .vscode/settings.json
-        over the user's, the language's block first), then the project's .editorconfig over those."""
+        over the user's, the language's block first), then the project's .editorconfig over those. Worked out once
+        until a setting or a file on disk changes (the window asks after every change it hears of)."""
+        key = (getattr(self, "_cfg_gen", 0), d.path, d.lang, self._ec_stamp(d.path))
+        if getattr(d, "cfg_cache", (None,))[0] != key:
+            d.cfg_cache = (key, self._config_now(d))
+        return dict(d.cfg_cache[1])
+
+    _stamps: dict = {}
+
+    @classmethod
+    def _ec_stamp(cls, path: str) -> tuple:
+        """When each .editorconfig above a file was last changed (a few looks at the folders, not reading them; looked
+        at again after half a second)."""
+        if path.startswith("untitled:"):
+            return ()
+        got = cls._stamps.get(path)
+        if got is not None and time.monotonic() - got[0] < 0.5:
+            return got[1]
+        out, here = [], Path(path).parent
+        for _ in range(24):
+            try:
+                st = os.stat(here / ".editorconfig")
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+            if here.parent == here:
+                break
+            here = here.parent
+        if len(cls._stamps) > 500:
+            cls._stamps.clear()
+        cls._stamps[path] = (time.monotonic(), tuple(out))
+        return tuple(out)
+
+    def _config_now(self, d: Doc) -> dict:
         ids = vsc.vs_ids_for(d.lang, LANGS) if d.lang else ()
         get = lambda key: vsc.value(key, self._user, self._proj, ids)                     # noqa: E731
         cfg = {"trim_trailing_whitespace": "true" if get("files.trimTrailingWhitespace") else "false", "insert_final_newline": "true" if get("files.insertFinalNewline") else "false",
@@ -4814,7 +5214,13 @@ def advice(sky: Sky) -> str:
             unit = more.editorconfig_unit(cfg)
             if unit:
                 return unit
-        found = indent_of(d.text) if self.setting("editor.detectIndentation", d) else ""
+        found = ""
+        if self.setting("editor.detectIndentation", d):        # (looked at again a while after the text changes, not at each key)
+            got, now = getattr(d, "indent_cache", None), time.monotonic()
+            if got is None or got[0] != getattr(self, "_cfg_gen", 0) or (got[1] != d.version and (len(d.text) < 50_000 or now - got[2] > 2.0)):
+                got = (getattr(self, "_cfg_gen", 0), d.version, now, indent_of(d.text))
+                d.indent_cache = got
+            found = got[3]
         return found or (" " * int(self.setting("editor.tabSize", d)) if self.setting("editor.insertSpaces", d) else "\t")
 
     def _tab_width(self, d: Doc) -> int:
@@ -5067,7 +5473,8 @@ class MinimapProvider(QQuickImageProvider):
             d = self.code._docs[i]
         except (ValueError, IndexError):
             return QImage(1, 1, QImage.Format.Format_ARGB32_Premultiplied)
-        lines = d.text.split("\n")[:6000]
+        lines = d.text.split("\n")
+        lines = lines[::max(1, -(-len(lines) // 3000))]          # (a long file: every so many lines, so the whole of it is there)
         w, step = 120, 2
         img = QImage(w, max(2, len(lines) * step), QImage.Format.Format_ARGB32_Premultiplied)
         img.fill(0)
