@@ -201,4 +201,4 @@ try:
 except SystemExit:
     pass
 print(f"{ok} passed, {bad} failed")
-sys.exit(1 if bad else 0)
+sys.exit(1 if bad or ok == 0 else 0)                              # (none at all: the window never loaded)

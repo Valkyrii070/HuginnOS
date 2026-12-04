@@ -964,14 +964,29 @@ GlassWindow {
 
         // ---- changes (Git)
         Item { id: gitPanel; objectName: "gitPanel"; visible: win.panel === "git"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
-            Column { visible: !Backend.isGit; width: parent.width; spacing: 10; y: 20
+            // a workspace: every folder's Git at once (a click works in that folder: the rest of the panel is its)
+            Column { id: repoList; objectName: "repoList"; visible: Backend.repos.length > 1; width: parent.width; spacing: 2
+                Repeater { model: Backend.repos
+                    Pressable { id: rp; objectName: "repoRow"; required property var modelData; width: repoList.width; height: 30; radius: 8
+                        color: modelData.active ? Qt.alpha(Theme.t.accent, 0.16) : hovered ? Theme.t.hover : "transparent"
+                        onClicked: if (!modelData.active) Backend.openFolder(modelData.path)
+                        Glyph { x: 6; anchors.verticalCenter: parent.verticalCenter; name: rp.modelData.isGit ? "route" : "folder"; size: 13; ink: rp.modelData.active ? Theme.t.accent : Theme.t.icon }
+                        Label { x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 26 - badge.width - 12; elide: Text.ElideRight; font.pixelSize: 12
+                            font.weight: rp.modelData.active ? Font.DemiBold : Font.Normal
+                            text: rp.modelData.name + (rp.modelData.isGit ? "  ·  " + (rp.modelData.branch || "no branch") : "  ·  not a repository") }
+                        Rectangle { id: badge; visible: rp.modelData.count > 0; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
+                            width: Math.max(18, cnt.implicitWidth + 10); height: 18; radius: 9; color: Qt.alpha(win.modInk, 0.25)
+                            Label { id: cnt; anchors.centerIn: parent; text: rp.modelData.count; font.pixelSize: 10 } } } }
+                Rectangle { width: parent.width; height: 1; color: Theme.t.islandLine } }
+            readonly property real repoTop: repoList.visible ? repoList.height + 8 : 0
+            Column { visible: !Backend.isGit; width: parent.width; spacing: 10; y: gitPanel.repoTop + 20
                 Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: Backend.root ? "This folder isn't a Git repository yet." : "Open a folder first." }
                 Btn { visible: !!Backend.root; text: "Make It a Repository"; onClicked: Backend.initRepo() } }
-            Row { id: gSwitch; visible: Backend.isGit; spacing: 2; height: 30
+            Row { id: gSwitch; visible: Backend.isGit; spacing: 2; height: 30; y: gitPanel.repoTop
                 Seg { text: "Changes"; on: win.gitView === "changes"; onClicked: win.gitView = "changes" }
                 Seg { objectName: "historyTab"; text: "History"; on: win.gitView === "history"; onClicked: { win.gitView = "history"; win.historyRows = Backend.history("") } } }
             // the history: commits with their graph; click one to see what it changed
-            ListView { id: histList; objectName: "histList"; visible: Backend.isGit && win.gitView === "history"; y: 38; width: parent.width; height: parent.height - 38; clip: true
+            ListView { id: histList; objectName: "histList"; visible: Backend.isGit && win.gitView === "history"; y: gitPanel.repoTop + 38; width: parent.width; height: parent.height - y; clip: true
                 model: win.historyRows; boundsBehavior: Flickable.StopAtBounds
                 delegate: Pressable { id: hc; required property var modelData; required property int index; width: histList.width; height: 44; radius: 8; color: hovered ? Theme.t.hover : "transparent"
                     onClicked: win.showCommit(modelData.sha, modelData.subject)
@@ -991,7 +1006,7 @@ GlassWindow {
                             Label { width: parent.width - (hc.modelData.refs ? refL.width + 16 : 0); elide: Text.ElideRight; text: hc.modelData.subject; font.pixelSize: 12 } }
                         Label { text: hc.modelData.short + "  ·  " + hc.modelData.author + "  ·  " + hc.modelData.when; font.pixelSize: 10; secondary: true; font.family: win.mono } } }
                 Label { visible: histList.count === 0; anchors.centerIn: parent; secondary: true; text: "No commits yet" } }
-            Column { id: gCol; visible: Backend.isGit && win.gitView === "changes"; y: 38; width: parent.width; spacing: 8
+            Column { id: gCol; visible: Backend.isGit && win.gitView === "changes"; y: gitPanel.repoTop + 38; width: parent.width; spacing: 8
                 Row { spacing: 6; height: 30
                     Glyph { name: "route"; size: 14; anchors.verticalCenter: parent.verticalCenter; ink: Theme.t.accent }
                     Label { anchors.verticalCenter: parent.verticalCenter; text: Backend.branch || "no branch"; font.weight: Font.DemiBold; width: gCol.width - 154; elide: Text.ElideRight

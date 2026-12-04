@@ -16,3 +16,5 @@ git-lfs
 # Code on another computer over SSH: its folder is mounted with sshfs (apps/huginn_remote.py).
 sshfs
 openssh-client
+# Code reads a dev container's Docker Compose files, to say what they do before they're started
+python3-yaml

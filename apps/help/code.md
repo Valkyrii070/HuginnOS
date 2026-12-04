@@ -65,3 +65,12 @@ a last newline added when saving, and the line endings of new files. The status 
 
 ## Ask about the project (Huginn AI)
 With Huginn AI on, the sparkle in the rail (or Ctrl+Alt+I) opens a conversation about the whole project. Ask how something works, or for a change that touches several files. It looks at the files it needs first. Changes are listed one file at a time: look at each in the diff view, then Put In or Leave It. They go in as unsaved changes, and Undo takes each one back. Help › Huginn AI says more.
+
+## Several folders in one window
+"Workspace: Add a Folder…" in the command list (Ctrl+Shift+P), or right-click a folder in Files, puts another folder beside this one. The Changes panel then lists them all, with each repository's branch and how many changes it has: click one to work in it. Files shows what's changed in every one of them.
+
+## Containers (dev containers)
+If the project has a .devcontainer/devcontainer.json, "Container: Open This Project in Its Container…" starts it with Docker or Podman. Build, Run, the debugger and the terminal then work inside it, while you edit the files here as always. Before the first start, Code lists everything the file will do on this computer: read it first, since it's the project's instructions, not yours.
+- Projects that use Docker Compose start their services together; Code works in the one the file names.
+- Dev Container Features (the "features" list) are downloaded and added to the image. If one asks for more power over the container, the terminal asks you first.
+- Neither Docker nor Podman comes with Huginn: Code says which to install.

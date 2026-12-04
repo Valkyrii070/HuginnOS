@@ -1640,19 +1640,25 @@ def advice(sky: Sky) -> str:
     def _build_tree(self) -> None:
         rows = []
         if self._root:
-            status = {}
-            for c in self._changes:
-                status[c["path"]] = c["kind"]
-                parts = c["path"].split("/")
-                for k in range(1, len(parts)):
-                    status.setdefault("/".join(parts[:k]) + "/", "inside")
+            def marks(changes: list) -> dict:
+                status = {}
+                for c in changes:
+                    status[c["path"]] = c["kind"]
+                    parts = c["path"].split("/")
+                    for k in range(1, len(parts)):
+                        status.setdefault("/".join(parts[:k]) + "/", "inside")
+                return status
+            by_top = {str(self._root): marks(self._changes)}          # (every folder of a workspace has its Git's marks)
+            for r in getattr(self, "_repos", []):
+                if r["path"] != str(self._root) and r.get("changes"):
+                    by_top[r["path"]] = marks(r["changes"])
 
             def walk(folder: Path, depth: int, top: Path) -> None:
                 try:
                     entries = sorted(os.scandir(folder), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))
                 except OSError:
                     return
-                mine = top == self._root                      # (Git's marks are the working folder's)
+                status = by_top.get(str(top), {})
                 for e in entries:
                     if e.name == ".git" or (self._hide and vsc.is_excluded(os.path.relpath(e.path, top), self._hide)):
                         continue
@@ -1663,7 +1669,7 @@ def advice(sky: Sky) -> str:
                     rel = os.path.relpath(e.path, top)
                     open_ = is_dir and e.path in self._open_dirs
                     rows.append({"path": e.path, "name": e.name, "depth": depth, "dir": is_dir, "open": open_, "rel": rel,
-                                 "git": status.get(rel + "/" if is_dir else rel, "") if mine else "", "dim": e.name.startswith(".") or e.name in HEAVY,
+                                 "git": status.get(rel + "/" if is_dir else rel, ""), "dim": e.name.startswith(".") or e.name in HEAVY,
                                  "lang": "" if is_dir else language_of(e.name)})
                     if open_:
                         walk(Path(e.path), depth + 1, top)
@@ -3024,7 +3030,10 @@ def advice(sky: Sky) -> str:
             seen = {"has": True, "file": str(path), "engine": hc.engine(), "title": "", "asks": [], "problem": ""}
             try:
                 cfg = hc.read(root)
-                seen.update(title=cfg["title"], asks=hc.asks(cfg), workspace=cfg["workspace"])
+                seen.update(title=cfg["title"], asks=hc.asks(cfg), workspace=cfg["workspace"], compose=cfg["kind"] == "compose", features=len(cfg["features"]))
+                if cfg["kind"] == "compose" and seen["engine"] and not hc.compose_argv(seen["engine"]):
+                    seen["problem"] = ("This project's container is started with Docker Compose, which isn't installed for " + seen["engine"].title()
+                                       + (": the docker-compose-v2 package (in App Store) adds it." if seen["engine"] == "docker" else ": the podman-compose package (in App Store) adds it."))
             except ValueError as err:
                 seen["problem"] = str(err)
             if not seen["engine"] and not seen["problem"]:
@@ -3474,7 +3483,7 @@ def advice(sky: Sky) -> str:
         if self._demo:
             return
         if not self._root or not shutil.which("git"):
-            self._git, self._branch, self._changes = False, "", []
+            self._git, self._branch, self._changes, self._repos = False, "", [], []
             return
         try:
             out = git(self._root, "status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", timeout=15)
@@ -3482,6 +3491,8 @@ def advice(sky: Sky) -> str:
             return
         if out.returncode != 0:
             self._git, self._branch, self._changes = False, "", []
+            self._repos = self._other_repos()
+            self._build_tree()
             self.changed.emit()
             return
         branch, changes = parse_status(out.stdout)
@@ -3491,14 +3502,46 @@ def advice(sky: Sky) -> str:
             changes = [dict(c, path=c["path"][len(prefix) + 1:]) for c in changes if c["path"].startswith(prefix + "/")]
         self._git, self._branch, self._changes = True, branch.split("...")[0].replace("No commits yet on ", ""), changes
         self._ahead = branch
+        self._repos = self._other_repos()
         self._build_tree()
         self.changed.emit()
+
+    def _status_of(self, folder: Path):
+        """(branch, changes) of the repository a folder is in, its paths from the folder; None when it isn't in one."""
+        try:
+            out = git(folder, "status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if out.returncode != 0:
+            return None
+        branch, changes = parse_status(out.stdout)
+        top = git(folder, "rev-parse", "--show-toplevel", timeout=5).stdout.strip()
+        prefix = os.path.relpath(folder, top) if top else "."
+        if prefix != ".":
+            changes = [dict(c, path=c["path"][len(prefix) + 1:]) for c in changes if c["path"].startswith(prefix + "/")]
+        return branch.split("...")[0].replace("No commits yet on ", ""), changes
+
+    def _other_repos(self) -> list:
+        """A workspace's folders and their Git, all at once: the working folder's from what was just read, the
+        others' asked of Git here. ([] for a single folder.)"""
+        if len(self._roots) < 2 or self._demo:
+            return []
+        out = []
+        for name, r in self._root_names().items():
+            if r == self._root:
+                got = (self._branch, self._changes) if self._git else None
+            else:
+                got = self._status_of(r)
+            out.append({"path": str(r), "name": name, "active": r == self._root, "isGit": got is not None, "branch": got[0] if got else "",
+                        "count": len(got[1]) if got else 0, "staged": sum(1 for c in got[1] if c["staged"]) if got else 0, "changes": got[1] if got else []})
+        return out
+    repos = Property("QVariantList", lambda self: [{k: v for k, v in r.items() if k != "changes"} for r in getattr(self, "_repos", [])], notify=changed)
 
     def _marks(self, d: Doc) -> None:
         """The gutter's marks for d: what differs from the last commit. From the committed text when Git has it (so they
         follow your typing), from `git diff` for a very long file, all "add" for a file Git doesn't know yet."""
         d.marks, d.head, d.found = {}, None, (None, [])
-        if self._demo or not self._root or not shutil.which("git") or not d.path.startswith(str(self._root)) or d.binary:
+        if self._demo or not self._root or not shutil.which("git") or d.binary or not any(d.path.startswith(str(r) + os.sep) for r in (self._roots or [self._root])):
             return
         folder, name = Path(d.path).parent, Path(d.path).name
         try:

@@ -1223,7 +1223,8 @@ attaching a debugger (round nine, next), and inlay hints between words.
   folder is shared in, so files are edited here as always; Run, Build, the debugger and "Open a Shell Inside" happen
   in the container. Before the first start a sheet lists, in words, everything the file will do on this computer
   (a privileged container is said loudly), because a project's devcontainer.json is someone else's instructions.
-  Not done, and said so: Dev Container Features, Docker Compose projects. Neither engine is preinstalled.
+  Not done then, and said so: Dev Container Features, Docker Compose projects (both done in round thirteen, below).
+  Neither engine is preinstalled.
 - **Extensions** (`apps/huginn_extensions.py`; "Extensions…"). A VS Code extension is data (colour themes,
   snippets, file types, key bindings) and usually also a program for VS Code's own extension host. That program
   cannot run outside VS Code, so Code takes the data and says plainly what it left out; a package that is only a
@@ -1393,6 +1394,62 @@ you were in. Now it can be asked about the whole project, and change several fil
   a new conversation and Huginn AI turned off all work as described. Not tried: a real model. How well it answers is
   the model's; the protocol and the placing are made to forgive the usual slips (code fences, a file name in bold,
   a blank line more or less, indentation off).
+
+**Code, round thirteen: dev containers finished, and Git for every folder** (new `apps/huginn_features.py`;
+`apps/huginn_container.py`, `apps/huginn_code.py`, `apps/qml/Code.qml`; python3-yaml added to
+`48-huginn-code.list`; `scripts/tests/code_round13_test.py`, 51 checks, against a stand-in registry and a stand-in
+engine, the window included). The two dev container things round nine left out, and a workspace's other folders.
+- *Dev Container Features.* The `features` in devcontainer.json are fetched and installed into the image. A name like
+  `ghcr.io/devcontainers/features/node:1` is fetched from its registry the way the official tools do it: an
+  anonymous token when the registry asks for one, then the manifest, then the layer. The layer must match its
+  sha256 digest, or nothing is unpacked. It is unpacked only if it's plain files and folders, all inside its own
+  folder. Kept in ~/.cache/huginn/features by digest, so a second start asks only for the manifest. Also: a folder
+  beside devcontainer.json (`./tool`, never outside .devcontainer) and a .tgz at an https address. Plain http only
+  to this computer.
+  - *Order:* what a Feature depends on (`dependsOn`, fetched even if not named), then `installsAfter`, with
+    `overrideFeatureInstallOrder` first. The override outranks installsAfter, never dependsOn.
+  - *Options* become variables as the spec says (`install-tools` → INSTALL_TOOLS), with defaults; a string alone is
+    the version.
+  - *The image:* Code writes a Dockerfile: FROM the project's image (or the one its Dockerfile builds), each
+    Feature's install.sh run as root in order with its options and _REMOTE_USER and friends, its containerEnv set
+    after it, then the image's own user again. A Feature's own create and start commands run before the project's.
+  - *Asked first:* before the first start, the sheet names the Features and says their install scripts run inside
+    the image. A Feature asking for more of the container (privileged, extra capabilities, a mount, its own start
+    program) is asked about in the terminal, "Allow this? [y/N]": No starts nothing.
+- *Docker Compose projects.* `dockerComposeFile` (one or several, relative to devcontainer.json), `service` (the one
+  Code works in), `runServices`. Code adds an override file of its own (JSON, which Compose reads as YAML) giving the
+  service Code's container name and labels, its environment, mounts, user, the keep-alive when overrideCommand asks.
+  So exec, the debugger and "Open a Shell Inside" work as before. Stop stops every service; Stop and Remove is
+  `compose down`.
+  - The sheet reads the Compose files first and says, per service that will run: built from what or which image,
+    ports (TO THE NETWORK said loudly, this computer only said plainly), files shared from outside the project
+    (Docker's socket said loudly), privileged, the host's network.
+  - With Features, the service is built by Compose under a name Code gives it, the Features go on that, and Compose
+    runs the result.
+  - Compose comes from the engine (`docker compose`, else docker-compose, `podman compose`, podman-compose). When
+    there is none, Code says which package adds it (docker-compose-v2, podman-compose).
+- *Started in the terminal.* A project with Features or Compose is started by `huginn_container.py up`, typed into
+  Code's terminal like the plain start. So fetching, building and the question can all be seen and answered there.
+  How it ended is written where Code waits for it, as before.
+- *Git for every folder of a workspace.* The Changes panel lists the workspace's folders when there's more than one:
+  each repository's branch and how many changes, or "not a repository". Click one to work in it (its branch,
+  changes and history fill the panel). The Files list marks changed files in every folder's repository, and a file
+  from another folder has its gutter marks.
+- Checked:
+  - A stand-in OCI registry on localhost: token challenge, manifests, blobs. Refused: a tampered blob, a tar with
+    `../`. A cached second fetch, a local Feature, order with dependsOn, installsAfter and the override, options,
+    the Dockerfile and its context.
+  - `up` against a stand-in docker with compose: No and Yes to a privileged Feature; the build, run, and the
+    Feature's command before the project's. Compose up with the override's contents, the asks, stop and start
+    again, and Compose with Features (two builds).
+  - A missing Compose file, and no Compose for the engine. Three folders, two of them repositories with different
+    branches, in the backend and the real window.
+  - Round nine's checks updated (its Features line, its Compose refusal).
+  - Found on the way: Code.qml had a property named `top`, which every Item already has, so the window wouldn't load.
+    Round twelve's window checks then reported "0 passed" as fine. Rounds twelve and thirteen (and the glass
+    check) now count a window that never loads as a failure.
+- Not tried: a real Docker or Podman, a real registry (ghcr.io), a real Compose project. Neither engine nor Compose
+  is preinstalled. Not done: Features' `customizations` (VS Code's extensions), lockfiles, Compose profiles.
 
 **Clips and Tempo in glass panels** (`apps/qml/Clips.qml`, `apps/qml/Tempo.qml`; the glass itself is now
 `GlassWindow`'s, shared by Code, Clips and Tempo: `glass`, `glassLine`, `deepGlass`, `topGlass`;

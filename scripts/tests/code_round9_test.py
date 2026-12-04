@@ -207,7 +207,7 @@ ok("its variables are filled in; names that aren't names are dropped; ports are 
 ok("its commands: a line stays a line, a list becomes one quoted line", cfg["created"] == ["make deps"] and cfg["started"] == ["echo 'it'\"'\"'s up'"], (cfg["created"], cfg["started"]))
 asks = hc.asks(cfg)
 ok("before anything starts, what it will do is said in words", asks[0] == "Build an image from Dockerfile" and any("port" in a and "8080, 5432" in a for a in asks) and any(a == "Run inside it, once: make deps" for a in asks)
-   and any("--cap-add=SYS_PTRACE" in a for a in asks) and any(a.startswith("NOT done by Code") and "node:1" in a for a in asks), asks)
+   and any("--cap-add=SYS_PTRACE" in a for a in asks) and any(a.startswith("Add Dev Container Features to the image: node.") for a in asks), asks)
 name = hc.name_for(game)
 ok("the container is named for the folder, and two folders of one name differ", name.startswith("huginn-sky-game-") and hc.name_for("/a/Sky Game") != hc.name_for("/b/Sky Game") and len(name) < 60, name)
 B = hc.build_command("docker", cfg); R_ = hc.run_command("docker", cfg)
@@ -223,6 +223,8 @@ ok("with a terminal it is interactive", hc.wrap(box, "make", tty=True, mount=gam
 ok("paths go in and come back; one outside the shared folder has no place here", hc.to_remote(box, game, str(game / "src" / "a.py")) == WS + "/src/a.py" and hc.to_local(box, game, WS + "/src/a.py") == str(game / "src" / "a.py")
    and hc.to_local(box, game, WS) == str(game) and hc.to_local(box, game, "/usr/include/stdio.h") == "" and hc.to_local(box, game, WS + "x/a") == "")
 ok("the debugger's adapter is run inside, its talk carried by exec", hc.adapter_argv(box, ["gdb", "-q", "-i", "dap"], WS + "/build") == ["docker", "exec", "-i", "-u", "dev", "-w", WS + "/build", name, "gdb", "-q", "-i", "dap"])
+ok("with Features, the start is huginn_container.py's own, in the terminal", " up " in hc.start_lines("docker", cfg, exists=False)[0] and "huginn_container.py" in hc.start_lines("docker", cfg, exists=False)[0])
+cfg = dict(cfg, features=[])                                    # (the plain start, without them)
 lines = hc.start_lines("docker", cfg, exists=False)[0]
 ok("a first start: build, run, the once-only commands, the every-start ones", lines.index("docker build") < lines.index("docker run") < lines.index("make deps") < lines.index("s up'") and lines.endswith("echo 'The container is ready.'"), lines)
 again = hc.start_lines("docker", cfg, exists=True)[0]
@@ -233,7 +235,8 @@ def refuses(text):
         hc.read(d); return ""
     except ValueError as err:
         return str(err)
-ok("Docker Compose projects are declined in words", "Compose" in refuses('{"dockerComposeFile": "compose.yml", "service": "app"}'))
+ok("a Compose project whose file isn't there, or that names none, says so", "Compose file" in refuses('{"dockerComposeFile": "compose.yml", "service": "app"}')
+   and "names no file" in refuses('{"dockerComposeFile": []}'))
 ok("no image and no Dockerfile; an image name with a space or an option in it; a relative workspace; a strange user: all refused",
    "neither" in refuses("{}") and "image name" in refuses('{"image": "ubuntu --privileged"}') and "image name" in refuses('{"image": "-v/:/host"}')
    and "full path" in refuses('{"image": "ubuntu", "workspaceFolder": "rel"}') and "user" in refuses('{"image": "ubuntu", "remoteUser": "a b"}') and "couldn't be read" in refuses("[1]"))
@@ -278,6 +281,8 @@ log = lambda: [json.loads(l) for l in (fake / "log").read_text().splitlines()] i
 (game / "src" / "calc.py").write_text("import os\ndef twice(n):\n    m = n * 2\n    return m\n\nprint(twice(21), os.environ.get('IN_BOX'))\n")
 (game / "Makefile").write_text("all:\n\tcc -o prog src/main.c\n\ndeps:\n\t@echo deps done\n")
 (game / "src" / "main.c").write_text('#include <stdio.h>\nint main(void)\n{\n    printf("hi\\n")\n    return 0;\n}\n')
+dcj = game / ".devcontainer" / "devcontainer.json"                 # (Features are fetched from the internet: round thirteen starts those against a registry of its own)
+dcj.write_text(dcj.read_text().replace('"features": { "ghcr.io/devcontainers/features/node:1": {} },', "")); asks = hc.asks(hc.read(game))
 close_all(); c.openFolder(str(game)); spin(200)
 box_now = c.container
 ok("opening the project: it has a container, not running, and says what starting it would do", box_now["has"] and not box_now["running"] and box_now["title"] == "Sky build box" and box_now["engine"] == "docker"

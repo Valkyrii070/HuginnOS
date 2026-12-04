@@ -317,6 +317,9 @@ if UI:
         ha.main()
     except SystemExit:
         pass
+    if passed + failed == 0:                                       # (the window never came up: a QML error, say)
+        print("FAIL the window didn't load")
+        failed += 1
     print(f"{passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
 backend_checks()
