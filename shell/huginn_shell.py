@@ -808,7 +808,7 @@ class Apps(QObject):
         if demo:
             self._apps = [{"name": n, "exec": "", "icon": "", "web": w, "glyph": DEMO_GLYPHS.get(n, ""), "image": "", "group": DEMO_GROUPS.get(n, "utilities"),
                            "keywords": "", "about": "",
-                           "own": "" if w else own_icon("browser" if n == "Huginn" else next((k for k in APP_GLYPHS if k == n.lower() or n.lower().startswith(k)), ""))} for n, w in DEMO_APPS]
+                           "own": "" if w else own_icon({"Huginn": "browser", "App Store": "store"}.get(n) or next((k for k in APP_GLYPHS if k == n.lower() or n.lower().startswith(k)), ""))} for n, w in DEMO_APPS]
             colours = app_colours()
             for a in self._apps:
                 a.update({"execRaw": "", "mimes": [], "actions": [{"name": "New Window", "exec": ""}] if a["name"] in ("Huginn", "Files", "Writer") else [],

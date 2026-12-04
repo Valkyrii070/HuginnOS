@@ -74,8 +74,8 @@ GlassWindow {
                     Label { text: row.modelData.name.toUpperCase(); font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; color: row.on ? Theme.t.accent : Theme.t.text_secondary }
                     Label { text: row.modelData.styles + (row.modelData.styles === 1 ? " style" : " styles") + (row.modelData.mine ? " · yours" : "") + (row.modelData.mono ? " · monospace" : ""); font.pixelSize: 10; secondary: true }
                     Label { visible: row.modelData.star; text: "★"; font.pixelSize: 10; color: Theme.t.accent } }
-                Text { x: 16; y: 26; width: parent.width - 32; height: parent.height - 30; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
-                    color: win.ink; font.family: row.modelData.name; font.pixelSize: Backend.size; text: win.words }
+                Text { x: 16; y: 26; width: parent.width - 32; height: parent.height - 30; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter; clip: true   // (a math font's tall pieces stay in their row)
+                    color: win.ink; font.family: row.modelData.name; font.pixelSize: Backend.size; text: row.modelData.glyphs || win.words }
                 Rectangle { x: 16; width: parent.width - 32; height: 1; anchors.bottom: parent.bottom; color: win.rule } }
             Label { visible: list.count === 0; anchors.centerIn: parent; secondary: true
                 text: Backend.view === "mine" ? "Fonts you add show up here" : Backend.view === "starred" ? "Star the fonts you like" : "No font is called that" } } }
@@ -100,12 +100,12 @@ GlassWindow {
                 Repeater { model: win.fam.styles || []
                     Column { required property var modelData; width: spec.width; spacing: 0
                         Label { text: modelData.name; font.pixelSize: 10; secondary: true }
-                        Text { width: parent.width; elide: Text.ElideRight; color: Theme.t.text; font.family: win.fam.name; font.styleName: modelData.name; font.pixelSize: 22; text: win.words } } }
+                        Text { width: parent.width; elide: Text.ElideRight; color: Theme.t.text; font.family: win.fam.name; font.styleName: modelData.name; font.pixelSize: 22; text: win.fam.glyphs || win.words } } }
                 Label { text: "SIZES"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 6 }
                 Repeater { model: [12, 16, 24, 36, 54, 72]
                     Row { required property int modelData; spacing: 10; width: spec.width
                         Label { width: 26; text: modelData; font.pixelSize: 10; secondary: true; anchors.baseline: line.baseline }
-                        Text { id: line; width: parent.width - 36; elide: Text.ElideRight; color: Theme.t.text; font.family: win.fam.name || ""; font.pixelSize: modelData; text: win.words } } }
+                        Text { id: line; width: parent.width - 36; elide: Text.ElideRight; color: Theme.t.text; font.family: win.fam.name || ""; font.pixelSize: modelData; text: win.fam.glyphs || win.words } } }
                 Label { text: "LETTERS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 6 }
                 Text { width: parent.width; wrapMode: Text.WrapAnywhere; color: Theme.t.text; font.family: win.fam.name || ""; font.pixelSize: 26; lineHeight: 1.25
                     text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 ÅÄÖÆØÉÑßæøåéñç !?&@#%*()[]{}“”‘’ € £ $ ¥ — –" } } } }

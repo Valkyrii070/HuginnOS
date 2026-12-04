@@ -143,7 +143,8 @@ Window {
             Item { id: body; anchors { top: subheading.bottom; topMargin: 20; left: parent.left; right: parent.right; bottom: parent.bottom }
 
                 // ---------------------------------------------------- welcome: the language, try or install, help from the first second
-                Item { visible: win.stepId === "welcome"; anchors.fill: parent
+                Item { id: welcomePage; visible: win.stepId === "welcome"; anchors.fill: parent
+                    readonly property bool tight: height < 390              // (a short screen: the two choices and the help panel draw tighter, to fit)
                     Item { id: langBox; width: parent.width * 0.48; height: parent.height
                         TextBox { id: langSearch; width: parent.width; placeholder: "Search languages"; onEdited: win.langFilter = text.toLowerCase() }
                         Rectangle { anchors { top: langSearch.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: parent.bottom }
@@ -157,12 +158,12 @@ Window {
                                     border.width: modelData.id === Backend.language ? 1 : 0; border.color: win.teal
                                     Label { x: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; font.weight: modelData.id === Backend.language ? Font.DemiBold : Font.Normal }
                                     MouseArea { id: lh; anchors.fill: parent; hoverEnabled: true; onClicked: Backend.setLanguage(modelData.id) } } } } }
-                    Column { x: langBox.width + 22; width: parent.width - x; spacing: 12
+                    Column { x: langBox.width + 22; width: parent.width - x; spacing: welcomePage.tight ? 8 : 12
                         Repeater { model: [{ id: "try", glyph: "eye", title: "Try it first", line: "Use Huginn from this drive. Nothing on the computer changes. Install whenever you like, from the dock." },
                                            { id: "install", glyph: "download", title: "Install Huginn OS", line: "About nine short questions, then it puts itself in place while you wait or keep trying it." }]
                             Rectangle { required property var modelData
                                 objectName: "choose-" + modelData.id
-                                width: parent.width; height: 92; radius: 18
+                                width: parent.width; height: welcomePage.tight ? 74 : 92; radius: 18
                                 color: modelData.id === "install" ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, wc.containsMouse ? 0.24 : 0.15) : (wc.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.04))
                                 border.width: modelData.id === "install" ? 1.5 : 1; border.color: modelData.id === "install" ? win.teal : win.edge
                                 Row { x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 14
@@ -177,7 +178,7 @@ Window {
                         Rectangle { width: parent.width; height: helpCol.height + 24; radius: 16; color: Qt.rgba(0, 0, 0, 0.2); border.width: 1; border.color: win.edge
                             Column { id: helpCol; x: 14; y: 12; width: parent.width - 28; spacing: 6
                                 Label { text: "Help seeing, hearing and typing, before anything else"; font.weight: Font.DemiBold }
-                                Label { text: "Stays on in Huginn once it's installed"; color: win.ink2; font.pixelSize: 12 }
+                                Label { visible: !welcomePage.tight; text: "Stays on in Huginn once it's installed"; color: win.ink2; font.pixelSize: 12 }
                                 Flow { objectName: "helpChips"; width: parent.width; spacing: 6; topPadding: 4
                                     Repeater { model: [["reader", "Read the screen aloud"], ["bigger", "Everything bigger"], ["contrast", "Stronger contrast"], ["motion", "Less motion"], ["osk", "On-screen keyboard"]]
                                         Rectangle { required property var modelData

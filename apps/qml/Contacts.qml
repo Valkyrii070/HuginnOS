@@ -48,7 +48,7 @@ GlassWindow {
             Seg { text: "Import"; onClicked: win.sheet = { kind: "import", files: Backend.importChoices() } }
             Seg { text: "Export All"; opacity: Backend.count ? 1 : 0.4; onClicked: if (Backend.count) Backend.exportFile(Backend.exportPath(""), "") } },
         Rectangle {   // the index
-            x: 14; y: 62; width: 34; height: parent.height - 76; radius: 16; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
+            visible: Backend.count > 0; x: 14; y: 62; width: 34; height: parent.height - 76; radius: 16; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
             Column { anchors.centerIn: parent
                 Repeater { model: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("")
                     Item { required property string modelData; width: 34; height: Math.min(20, (win.height - 100) / 27)
@@ -77,6 +77,16 @@ GlassWindow {
                     Btn { visible: card.kind === "delete"; danger: true; text: "Delete"; onClicked: { var id = win.at; win.sheet = null; win.open(""); Backend.remove(id) } } } } }
     ]
 
+    // ---------------- nobody yet
+    Column { objectName: "contactsEmpty"; visible: Backend.count === 0 && win.query === "" && !win.editing; anchors.centerIn: parent; width: 420; spacing: 12
+        Glyph { name: "user"; size: 56; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
+        Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.Bold; text: "No contacts yet" }
+        Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
+            text: "Add people one at a time, or bring in a .vcf file exported from your phone, Google or Outlook. They stay on this computer, and Messages shows their names instead of numbers." }
+        Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
+            Btn { primary: true; text: "New Contact"; onClicked: win.startEdit(true) }
+            Btn { text: "Import…"; onClicked: win.sheet = { kind: "import", files: Backend.importChoices() } } } }
+
     // ---------------- faces: everyone as a round portrait under their letter; choosing one opens their card beside them
     readonly property bool showPane: at !== "" || editing
     Flickable { id: list; x: 58; y: 62; width: win.showPane ? 286 : parent.width - 72; height: parent.height - 76; contentHeight: faces.height + 8; clip: true; boundsBehavior: Flickable.StopAtBounds
@@ -94,7 +104,7 @@ GlassWindow {
                             Label { anchors.centerIn: parent; text: face.modelData.initials || ""; font.pixelSize: 21; font.weight: Font.DemiBold; color: "#FFFFFF" } }
                         Label { y: 78; width: parent.width - 8; x: 4; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: (face.modelData.name || "").split(" ")[0]; font.pixelSize: 12; font.weight: face.on ? Font.Bold : Font.Medium; color: face.on ? Theme.t.accent : Theme.t.text }
                         Label { y: 95; width: parent.width - 8; x: 4; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: (face.modelData.name || "").split(" ").slice(1).join(" "); secondary: true; font.pixelSize: 10 } } } } }
-        Label { visible: win.flat.length === 0; anchors.horizontalCenter: parent.horizontalCenter; y: 60; secondary: true; text: win.query ? "Nobody matches" : "No contacts yet" }
+        Label { visible: win.flat.length === 0 && win.query !== ""; anchors.horizontalCenter: parent.horizontalCenter; y: 60; secondary: true; text: "Nobody matches" }
     }
 
     component Fact: Item { property string name; property string value; property string kind: ""; property string icon: ""

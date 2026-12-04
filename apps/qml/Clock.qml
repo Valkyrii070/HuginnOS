@@ -3,7 +3,7 @@ import QtQuick
 // Clock, "dial": a real dial; the modes switch in the island the light comes from.
 GlassWindow {
     id: win
-    title: "Clock"; width: 820; height: 600; glow: "bottom"; padTop: 60; padBottom: 66
+    title: "Clock"; width: 820; height: 650; glow: "bottom"; padTop: 60; padBottom: 66
     property string page: startPage || "World Clock"
     function setPage(p) { page = p }
     property real hAngle: 0

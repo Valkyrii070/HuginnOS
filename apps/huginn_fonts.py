@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -45,8 +46,37 @@ def style_order(style: str) -> tuple:
     return (weight_of(style), "italic" in s or "oblique" in s, s)
 
 
+def own_glyphs(lang: str, charset: str, most: int = 16) -> str:
+    """For a font that can't set English (no "en" among fontconfig's languages for it: symbol, emoji and math
+    fonts, other scripts), some of its own characters to show instead of the sample words, which it would draw as
+    boxes or as the symbols it keeps where letters usually are. "" for a font that sets English."""
+    if not charset or "en" in lang.split("|"):
+        return ""
+    ranges = []
+    for part in charset.split():
+        a, _, b = part.partition("-")
+        try:
+            ranges.append((int(a, 16), int(b or a, 16)))
+        except ValueError:
+            continue
+    def take(lo_min, cap):
+        got = []
+        for a, b in ranges:
+            for c in range(max(a, lo_min), min(b, 0x10ffff) + 1):
+                ch = chr(c)
+                if c >= 0x21 and not (0x7f <= c <= 0xa0) and unicodedata.category(ch)[0] not in "CZM":   # (seen, not a mark or a space)
+                    got.append(ch)
+                    if len(got) >= cap:
+                        return got
+        return got
+    beyond = take(0xa1, 600)                                # its own script or symbols, past plain ASCII
+    letters = [ch for ch in beyond if unicodedata.category(ch)[0] == "L"]
+    pick = letters if len(letters) >= 6 else beyond if len(beyond) >= 6 else take(0x21, most)
+    return " ".join(pick[:most])
+
+
 def read_fc(text: str) -> list:
-    """`fc-list --format '%{family[0]}\\t%{style[0]}\\t%{file}\\t%{spacing}\\t%{fontformat}\\n'` -> families."""
+    """`fc-list --format '%{family[0]}\\t%{style[0]}\\t%{file}\\t%{spacing}\\t%{fontformat}\\t%{lang}\\t%{charset}\\n'` -> families."""
     fams = {}
     for line in text.splitlines():
         parts = line.split("\t")
@@ -54,7 +84,8 @@ def read_fc(text: str) -> list:
             continue
         family, style, path = parts[0].strip(), (parts[1] or "Regular").strip(), parts[2]
         spacing, fmt = (parts[3] if len(parts) > 3 else ""), (parts[4] if len(parts) > 4 else "")
-        f = fams.setdefault(family, {"name": family, "styles": [], "files": [], "mine": False, "mono": False, "format": FORMATS.get(fmt, fmt or "Font")})
+        f = fams.setdefault(family, {"name": family, "styles": [], "files": [], "mine": False, "mono": False, "format": FORMATS.get(fmt, fmt or "Font"),
+                                     "glyphs": own_glyphs(parts[5], parts[6]) if len(parts) > 6 else ""})
         if style not in f["styles"]:
             f["styles"].append(style)
         if path not in f["files"]:
@@ -69,7 +100,7 @@ def read_fc(text: str) -> list:
 
 def list_fonts() -> list:
     try:
-        text = subprocess.run(["fc-list", "--format", "%{family[0]}\t%{style[0]}\t%{file}\t%{spacing}\t%{fontformat}\n"],
+        text = subprocess.run(["fc-list", "--format", "%{family[0]}\t%{style[0]}\t%{file}\t%{spacing}\t%{fontformat}\t%{lang}\t%{charset}\n"],
                               capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -189,7 +220,7 @@ class Fonts(QObject):
             rows = [f for f in rows if f["mono"]]
         if words:
             rows = [f for f in rows if all(w in f["name"].lower() for w in words)]
-        return [{"name": f["name"], "styles": len(f["styles"]), "mine": f["mine"], "star": f["name"] in self._starred, "mono": f["mono"]} for f in rows]
+        return [{"name": f["name"], "styles": len(f["styles"]), "mine": f["mine"], "star": f["name"] in self._starred, "mono": f["mono"], "glyphs": f.get("glyphs", "")} for f in rows]
 
     def _get_family(self) -> dict:
         f = next((x for x in self._fams if x["name"] == self._open), None)
@@ -197,7 +228,7 @@ class Fonts(QObject):
             return {}
         styles = [{"name": s, "weight": weight_of(s), "italic": "italic" in s.lower() or "oblique" in s.lower()} for s in f["styles"]]
         return {"name": f["name"], "styles": styles, "files": len(f["files"]), "where": "Installed by you" if f["mine"] else "Came with the system",
-                "mine": f["mine"], "star": f["name"] in self._starred, "format": f["format"], "mono": f["mono"]}
+                "mine": f["mine"], "star": f["name"] in self._starred, "format": f["format"], "mono": f["mono"], "glyphs": f.get("glyphs", "")}
 
     def _get_counts(self) -> dict:
         return {"all": len(self._fams), "mine": sum(1 for f in self._fams if f["mine"]), "starred": sum(1 for f in self._fams if f["name"] in self._starred),

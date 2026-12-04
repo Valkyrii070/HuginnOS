@@ -27,10 +27,11 @@ GlassWindow {
     ]
     Column { visible: !Backend.isOpen; anchors.verticalCenter: parent.verticalCenter; x: win.middleX(width, parent.y + y, height) - parent.x; spacing: 8; width: 380
         Item { width: 190; height: 160; anchors.horizontalCenter: parent.horizontalCenter      // a box, zipped shut down the middle
-            Rectangle { x: 15; y: 40; width: 160; height: 112; radius: 12; color: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.16); border.width: 1.5; border.color: Theme.t.accent }
-            Rectangle { x: 5; y: 18; width: 180; height: 34; radius: 9; color: Theme.t.island; border.width: 1.5; border.color: Theme.t.accent }
-            Repeater { model: 9; Rectangle { required property int index; x: index % 2 ? 96 : 86; y: 22 + index * 14; width: 8; height: 6; radius: 2; color: Theme.t.accent } }
-            Rectangle { x: 85; y: 146; width: 20; height: 14; radius: 5; color: Theme.t.accent; Rectangle { anchors.centerIn: parent; width: 8; height: 4; radius: 2; color: Theme.t.onAccent } } }
+            Rectangle { x: 20; y: 44; width: 150; height: 108; radius: 12; color: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.16); border.width: 1.5; border.color: Theme.t.accent }
+            Rectangle { x: 10; y: 22; width: 170; height: 30; radius: 9; color: Theme.t.island; border.width: 1.5; border.color: Theme.t.accent }
+            Repeater { model: 7; Rectangle { required property int index; x: index % 2 ? 96 : 86; y: 70 + index * 11; width: 8; height: 5; radius: 2; color: Theme.t.accent; opacity: 0.85 } }
+            Rectangle { x: 85; y: 48; width: 20; height: 18; radius: 5; color: Theme.t.accent
+                Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 10; width: 8; height: 4; radius: 2; color: Theme.t.onAccent } } }
         Label { text: "No archive open"; font.pixelSize: 17; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
         Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: win.notice ? Theme.t.danger : Theme.t.text_secondary; text: win.notice || "Double-click a zip or tar file in Files, or choose one on the left." } }
     Item { visible: Backend.isOpen; anchors.fill: parent

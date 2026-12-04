@@ -5126,6 +5126,7 @@ SAMPLE_APPS = [
     ("com.vscodium.codium", "VSCodium", "A code editor without the tracking", "Develop", "VSCodium", False, False, "390 MB"),
     ("net.ankiweb.Anki", "Anki", "Remember anything with flashcards", "Learn", "Ankitects", True, False, "310 MB"),
     ("org.godotengine.Godot", "Godot Engine", "Make 2D and 3D games", "Develop", "Godot Engine", True, False, "160 MB"),
+    ("org.mapeditor.Tiled", "Tiled", "Draw 2D maps and levels from tiles", "Develop", "Tiled developers", False, False, "60 MB"),
     ("org.musescore.MuseScore", "MuseScore", "Write and play sheet music", "Media", "MuseScore", True, False, "250 MB"),
     ("com.obsproject.Studio", "OBS Studio", "Record your screen and stream live", "Media", "OBS Project", True, False, "330 MB"),
     ("net.scribus.Scribus", "Scribus", "Lay out pages for print", "Work", "Scribus team", False, False, "140 MB"),
@@ -5463,12 +5464,14 @@ class Store(QObject):
         return dict(self._apps[p["id"]], line=str(p.get("line", ""))) if p else {}
 
     def _kit(self, k: dict) -> dict:
-        own = [{"key": o, "name": APPS.get(o, (o.title(),))[0], "icon": self._front.own_icon(o)} for o in k["own"]]
+        short = {"godot": "Godot", "gamemode": "Game Mode", "privacy": "Privacy"}     # (under a small icon: the name people say)
+        own = [{"key": o, "name": short.get(o) or APPS.get(o, (o.title(),))[0], "icon": self._front.own_icon(o)} for o in k["own"]]
         apps = [dict(self._apps[i], optional=False, why="", available=True) for i in k["add"] if i in self._apps]
         apps += [dict(self._apps[o["id"]], optional=True, why=o["why"], available=True) for o in k["optional"] if o["id"] in self._apps]
-        here = len(own) + sum(1 for a in apps if a["installed"])
+        counted = [a for a in apps if not a["optional"] or a["installed"]]          # (an extra left out doesn't make the kit unfinished)
+        here = len(own) + sum(1 for a in counted if a["installed"])
         missing = [a["id"] for a in apps if not a["installed"] and not a["optional"]]
-        whole = len(own) + len(apps)
+        whole = len(own) + len(counted)
         return {**{key: k[key] for key in ("id", "tag", "name", "line", "ink", "tint")}, "own": own, "apps": apps, "missing": missing,
                 "status": "All here" if here == whole else f"{own[0]['name']} is already here" if here == 1 and own else f"{here} of {whole} already here"}
 
@@ -6123,6 +6126,14 @@ def main() -> int:
             pass
     apply_ui_scale()
     app = QGuiApplication(sys.argv[:1])
+    if args.app == "installer" and not args.demo and not os.environ.get("QT_SCALE_FACTOR") and app.primaryScreen():
+        # The installer is laid out for 1000 × 680 at least. A smaller screen (a virtual machine before its drivers:
+        # 800 × 600) gets it drawn smaller, whole, rather than cut off: started again, scaled to fit.
+        geo = app.primaryScreen().geometry()
+        fit = min(1.0, geo.width() / 1000, geo.height() / 680)
+        if 0.4 < fit < 0.98:
+            os.environ["QT_SCALE_FACTOR"] = f"{fit:.3f}"
+            os.execv(sys.executable, [sys.executable] + sys.argv)
     app.setApplicationName(title)
     app.setDesktopFileName(f"huginn-{args.app}")
     if args.app == "installer":                              # the installer is always glass over the night sky: light

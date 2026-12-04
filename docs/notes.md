@@ -4691,3 +4691,37 @@ Music stays the player for sound files (mimeapps.list now names it for wav, m4a,
   `scripts/tests/tempo_editor_ui.py` (43, in the window).
 - Screenshots in an offscreen run: the launcher's own `--shot` timer quits the app, which closes the editor; set
   `HUGINN_SHOT_DELAY` high when driving it.
+
+## A polish pass, as a game studio would meet it (2026-12-04)
+Every app opened for real in an empty home (`apps_real_check.py`, all 57: all open, none says anything but the
+missing sound server of the test root). Each first screen was looked at, along with the desktop (start menu, search,
+control centre), the installer at small screen sizes, every installer step at 1280 × 720, the Store's kits, Godot
+Manager, Games, Settings › Graphics, Controllers and Displays, a Godot project in Code, and the main apps in light.
+What was found and fixed:
+- **Godot Manager's first screen** was a line of grey text. It now has a proper empty state: "Get Godot to start"
+  with Download Godot and Add a Project… (once a Godot is here: "No projects yet", Open Godot and Add a Project…).
+  The Installed page's empty state matches it.
+- **The Store's game kit** now starts from Huginn's own Godot Manager ("Godot · Built in", any version, .NET too)
+  instead of adding Flathub's Godot beside it. It adds Blender, and offers Tiled for 2D maps and levels (unticked).
+  A kit's unticked extras no longer keep it from saying "All here".
+- **Contacts, empty**, said "No contacts yet" in small text at the top beside an empty A–Z index. It now has the
+  same empty state as the other apps (New Contact, Import…) and hides the index until there's someone to index.
+- **Fonts** drew the sample sentence in every font, so math and symbol fonts (the TeX fonts matplotlib brings in,
+  Noto Symbols, emoji) showed nonsense. A font that can't set English now shows some of its own characters: its
+  letters when it has a script of its own (Arabic shows Arabic), its symbols otherwise. Tall math pieces stay in
+  their row.
+- **The installer on small screens.** It's laid out for 1000 × 680 and was cut off below that, which is what a
+  virtual machine shows before its drivers (800 × 600). It now starts again scaled to fit. On short screens such as
+  1280 × 720, the welcome page's two choices and the help panel draw tighter, so they end level with the language
+  list instead of running into the card's edge.
+- **Clock** opened just too short for its six cities, so "Add a City" was cut in half; it opens 50 pixels taller.
+- **Archives' empty-state box** had its zip running through the lid; it now runs down the box, with the pull below
+  the lid.
+- **The desktop preview** (the showcase screenshots) drew the App Store in the dock and start menu as a plain line
+  icon; it uses its own icon now.
+Looked at and fine as they are: the other first screens, Settings' gaming pages, Code with a Godot project, Games,
+the start menu, search and the control centre, light mode. Not changed: Disks lists this test machine's virtio drives
+as several "Internal Drive" cards (a real PC's drives carry their make and size).
+Tests: `store_ui.py` (the kit's new contents, 20 checks), `storefront_test.py`, `godot_manager_test.py`,
+`installer_dock_test.py`, `installer_gaps_test.py`, `desk_test.py`, `desk_icons_ui.py`; Fonts, Contacts and Godot
+Manager fuzzed (300 calls each, nothing raised).

@@ -33,9 +33,20 @@ GlassWindow {
     // ---------------------------------------------------------------- projects
     Flickable { id: projPage; objectName: "projects"; visible: win.page === "projects"; anchors.fill: parent; anchors.rightMargin: 14; contentHeight: projCol.height + 20; clip: true
         Column { id: projCol; width: parent.width; spacing: 8
-            Label { visible: Backend.projects.length === 0; width: parent.width; topPadding: 40; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true
-                text: Backend.installedList.length === 0 ? "Start with Download: pick a Godot version. Projects you make or open in Godot show up here."
-                                                         : "Projects you make or open in Godot show up here. Add a Project… or drop a project's folder here for one made elsewhere." }
+            Item { visible: Backend.projects.length === 0; width: parent.width; height: projPage.height - 20
+                Column { objectName: "projectsEmpty"; anchors.centerIn: parent; width: Math.min(parent.width - 40, 460); spacing: 12
+                    Glyph { name: "gamepad"; size: 56; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
+                    Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.Bold
+                        text: Backend.installedList.length === 0 ? "Get Godot to start" : "No projects yet" }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
+                        text: Backend.installedList.length === 0 ? "Pick a version of Godot to download, standard or .NET for C#. Projects you make or open in it show up here, each opening in the version it was made with."
+                                                                 : "Projects you make or open in Godot show up here, each opening in the version it was made with. Made one elsewhere? Add it, or drop its folder here." }
+                    Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
+                        Btn { visible: Backend.installedList.length === 0; primary: true; text: "Download Godot"; onClicked: win.page = "download" }
+                        Btn { visible: Backend.installedList.length > 0; primary: true; text: "Open Godot"
+                            onClicked: { var d = Backend.installedList.filter(function (v) { return v.isDefault }); Backend.launch((d.length ? d[0] : Backend.installedList[0]).id) } }
+                        Btn { text: "Add a Project…"
+                            onClicked: Picker.openFolder("A Godot project's folder", function (paths) { if (paths.length) Backend.addProject(paths[0]) }) } } } }
             Repeater { model: Backend.projects
                 Rectangle { id: card; required property var modelData; objectName: "project-" + modelData.name
                     width: projCol.width; height: 72; radius: 16; color: hit.containsMouse ? Theme.t.hover : Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
@@ -58,8 +69,13 @@ GlassWindow {
     // ---------------------------------------------------------------- installed
     Flickable { objectName: "installed"; visible: win.page === "installed"; anchors.fill: parent; anchors.rightMargin: 14; contentHeight: instCol.height + 20; clip: true
         Column { id: instCol; width: parent.width; spacing: 8
-            Label { visible: Backend.installedList.length === 0; width: parent.width; topPadding: 40; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true
-                text: "No Godot here yet. Download has every version Godot has released." }
+            Item { visible: Backend.installedList.length === 0; width: parent.width; height: Math.max(260, win.height - 120)
+                Column { anchors.centerIn: parent; width: Math.min(parent.width - 40, 420); spacing: 12
+                    Glyph { name: "download"; size: 48; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
+                    Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 20; font.weight: Font.Bold; text: "No Godot here yet" }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
+                        text: "Download has every version Godot has released. Keep as many as you like side by side." }
+                    Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "Download Godot"; onClicked: win.page = "download" } } }
             Repeater { model: Backend.installedList
                 Rectangle { id: ver; required property var modelData; objectName: "installed-" + modelData.id
                     width: instCol.width; height: 64; radius: 16; color: Theme.t.group; border.width: modelData.isDefault ? 1.5 : 1; border.color: modelData.isDefault ? Theme.t.accent : Theme.t.islandLine
