@@ -249,14 +249,51 @@ for _ in range(40):                                    # (a slow computer takes 
 newest = max(ring.glob("part*.webm"), key=lambda p: p.stat().st_mtime, default=None)
 ok("kept in a few short pieces, written over in turn", seen == {"part00000.webm", "part00001.webm", "part00002.webm"} and newest is not None
    and newest.stat().st_mtime > time.time() - 8, (sorted(seen), newest, time.time() - newest.stat().st_mtime if newest else None))
-clip = Path(home) / "clip.webm"
-joined = bc.join_clip(ring, 5, clip)
-probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height", "-of", "json", str(clip)], capture_output=True, text=True)
-info = json.loads(probe.stdout or "{}")
-dur = float(info.get("format", {}).get("duration", 0))
-ok("joined into a clip of the last seconds, at 720p", joined and 4.5 <= dur <= 11 and info["streams"][0]["height"] == 720, (joined, dur, info))
+clipdir = Path(home) / "clips"
+clipdir.mkdir()
+
+
+def probe(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_name,codec_type,height", "-of", "json", str(path)], capture_output=True, text=True)
+    info = json.loads(r.stdout or "{}")
+    return float(info.get("format", {}).get("duration", 0)), {st["codec_type"]: st for st in info.get("streams", [])}
+
+
+name = bc.join_clip(ring, 5, clipdir)
+dur, streams = probe(clipdir / name) if name else (0, {})
+ok("VP8 pieces joined, the last seconds made an H.264 MP4 at 720p", name == "clip.mp4" and 4.5 <= dur <= 11 and streams.get("video", {}).get("codec_name") == "h264"
+   and streams["video"]["height"] == 720, (name, dur, streams))
+ok("…and nothing of the work left beside it", sorted(p.name for p in clipdir.iterdir()) == ["clip.mp4"], list(clipdir.iterdir()))
 gst.send_signal(signal.SIGINT)
 gst.wait(timeout=15)
+
+# H.264 pieces, as the graphics card's encoder or x264 write them (made here with FFmpeg: the image has neither for GStreamer)
+ring264 = Path(home) / "ring264"
+ring264.mkdir()
+for i in range(3):
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size=1280x720:rate=30:duration=5", "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "150", "-c:a", "libopus", "-shortest", str(ring264 / f"part0000{i}.mkv")], check=True)
+    os.utime(ring264 / f"part0000{i}.mkv", (time.time() - 30 + i * 5, time.time() - 30 + i * 5))
+os.utime(ring264 / "part00000.mkv", None)                 # the one written over most lately is the newest, whatever its name
+clip264 = Path(home) / "clips264"
+clip264.mkdir()
+name = bc.join_clip(ring264, 10, clip264)
+dur, streams = probe(clip264 / name) if name else (0, {})
+ok("H.264 pieces: copied into the MP4, the sound made AAC", name == "clip.mp4" and 9 <= dur <= 15.5 and streams.get("video", {}).get("codec_name") == "h264"
+   and streams.get("audio", {}).get("codec_name") == "aac", (name, dur, streams))
+
+ok("the ring's encoders: the graphics card's, then x264, then VP8", sc.ring_encoders(lambda e: True) == ["vah264enc", "vah264lpenc", "x264enc", "vp8enc"]
+   and sc.ring_encoders(lambda e: e in ("x264enc",)) == ["x264enc", "vp8enc"] and sc.ring_encoders(lambda e: e == "vah264enc") == ["vp8enc"])
+va = sc.ring_pipeline(["videotestsrc"], "/r", 30, True, "vah264enc")
+ok("…the graphics card's: NV12 in, Matroska pieces, eight of them", "vah264enc" in va and "h264parse" in va and "muxer-factory=matroskamux" in va
+   and "location=/r/part%05d.mkv" in va and "max-files=8" in va and any("format=NV12" in w for w in va) and "mux.audio_0" in va, va)
+(Path(home) / "ring-try").mkdir()
+started, enc = sc.ring_start(["videotestsrc", "is-live=true", "!", "video/x-raw,width=640,height=360,framerate=30/1"], str(Path(home) / "ring-try"), 10, False,
+                             ["vah264enc", "vp8enc"], settle=2.0, say=lambda x: None)
+ok("an encoder that won't start: the next one is used", started is not None and enc == "vp8enc" and started.poll() is None, enc)
+if started:
+    started.send_signal(signal.SIGINT)
+    started.wait(timeout=15)
 
 # =============================================================================== a bug report
 pfx = Path(home) / "prefixes/fjord/pfx"
@@ -297,17 +334,17 @@ frames = {"ms": [16.7] * 1700 + [45.0], "gpu": {"load": 91, "temp": 77, "memUsed
 got = bc.capture("Hollow Fjord", gamep.pid, "DP-1", frames, str(ring), 5, base=Path(home) / "Documents/Bug Reports", grab=grab, scrub=hr.Scrubber(["Fjordheim-Wifi"]))
 folder = Path(got["folder"])
 names = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
-ok("a bug report: picture, clip, frame times, logs, system, report", {"screen.png", "clip.webm", "frame-times.csv", "system.txt", "report.json"} <= set(names)
+ok("a bug report: picture, clip, frame times, logs, system, report", {"screen.png", "clip.mp4", "frame-times.csv", "system.txt", "report.json"} <= set(names)
    and got["logs"] == 2 and got["clip"] and got["picture"], names)
 system = (folder / "system.txt").read_text()
 ok("system.txt: the game, how it ran, the frames", "Hollow Fjord" in system and "GE-Proton10-25" in system and "Steam app: 1234567" in system
    and "1% low" in system and "91% busy" in system, system[:800])
 ok("your login name kept out of the logs", "astrid" not in (folder / "logs/HollowFjord.log").read_text() and "user's save loaded" in (folder / "logs/HollowFjord.log").read_text())
 rep = json.loads((folder / "report.json").read_text())
-ok("report.json for Valhalla", rep["app"] == "Hollow Fjord" and rep["clip"] == "clip.webm" and rep["frames"]["hitches"] == 1 and rep["proton"] == "GE-Proton10-25", rep)
+ok("report.json for Valhalla", rep["app"] == "Hollow Fjord" and rep["clip"] == "clip.mp4" and rep["frames"]["hitches"] == 1 and rep["proton"] == "GE-Proton10-25", rep)
 zf = zipfile.ZipFile(got["zip"])
 ok("…and a .zip of it all beside the folder", Path(got["zip"]).parent == folder.parent and f"{folder.name}/logs/HollowFjord.log" in zf.namelist()
-   and f"{folder.name}/clip.webm" in zf.namelist(), zf.namelist()[:10])
+   and f"{folder.name}/clip.mp4" in zf.namelist(), zf.namelist()[:10])
 again = bc.capture("Hollow Fjord", 0, "", {}, "", 30, base=Path(home) / "Documents/Bug Reports", grab=lambda p, s: "no compositor", now=float(rep["when"]),
                    scrub=lambda x: x)
 ok("a second one the same second gets its own folder; no clip, no picture said so", again["folder"] != got["folder"] and not again["clip"] and not again["picture"], again)
@@ -328,7 +365,7 @@ for _ in range(120):
         break
 made = sorted((Path(home) / "Documents/Bug Reports").glob("Hollow Fjord */report.json"))
 ok("…a third report, with the frames the shell kept and the clip", not t2.capturing and len(made) == 3
-   and json.loads(made[-1].read_text()).get("clip") == "clip.webm" and (made[-1].parent / "frame-times.csv").is_file(), [str(m) for m in made])
+   and json.loads(made[-1].read_text()).get("clip") == "clip.mp4" and (made[-1].parent / "frame-times.csv").is_file(), [str(m) for m in made])
 fake2.kill()
 fake2.wait()
 

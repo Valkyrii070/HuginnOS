@@ -1,7 +1,8 @@
 """A bug report, from one key (Super+Alt+B, or Capture a Bug in the game bar): a folder in Documents › Bug Reports
 with what a developer needs to see the bug, and a .zip of it beside it to attach to the report.
 
-    clip.webm          the screen's last 30 seconds, when Keep the Last 30 Seconds was on (huginn_screencast --ring)
+    clip.mp4           the screen's last 30 seconds, when Keep the Last 30 Seconds was on (huginn_screencast --ring):
+                       H.264, so it plays in any bug tracker (clip.webm on a computer that can't make one)
     screen.png         the game's screen as it was
     frame-times.csv    the game's frames over the last half minute (MangoHud's columns, huginn_frametimes)
     logs/              the game's own logs that it wrote to since it started: Godot's, Unreal's, Unity's, Proton's
@@ -181,44 +182,67 @@ def tail(path: Path, size: int = LOG_TAIL) -> str:
 
 
 # ------------------------------------------------------------------------------------------- the clip
-def join_clip(ring: Path, seconds: int, out: Path, run=subprocess.run) -> bool:
-    """The newest pieces of the kept screen, joined, the last `seconds` of them in `out` (.webm). The newest piece is
-    still being written: it's copied first, and what's there so far is used."""
+def ffmpeg_has(encoder: str, run=subprocess.run) -> bool:
+    try:
+        return f" {encoder} " in run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def join_clip(ring: Path, seconds: int, folder: Path, run=subprocess.run) -> str:
+    """The newest pieces of the kept screen, joined, their last `seconds` in `folder` as clip.mp4 (H.264 and AAC,
+    which plays anywhere a bug tracker shows video): copied when the pieces are H.264 already, else made from the
+    VP8 ones with x264 (FFmpeg has it, Ubuntu's or the one built at installation), at a low priority on two threads
+    so the game hardly notices. When it can't be an MP4, clip.webm as recorded. The newest piece is still being
+    written: it's copied first, and what's there so far is used. Returns the clip's name, or ""."""
     if not shutil.which("ffmpeg"):
-        return False
+        return ""
     try:                                                 # (splitmuxsink reuses its few names in turn: newest by time, not name)
-        parts = [p for _t, p in sorted((p.stat().st_mtime, p) for p in Path(ring).glob("part*.webm") if p.stat().st_size > 0)]
+        parts = [p for _t, p in sorted((p.stat().st_mtime, p) for p in Path(ring).glob("part*") if p.suffix in (".mkv", ".webm") and p.stat().st_size > 0)]
     except OSError:
-        return False
+        return ""
     if not parts:
-        return False
-    parts = parts[-(-(-seconds // 5) + 1):]
-    with tempfile.TemporaryDirectory(dir=str(out.parent)) as t:
+        return ""
+    ext = parts[-1].suffix
+    parts = [p for p in parts if p.suffix == ext][-(-(-seconds // 5) + 1):]
+    ff = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+    with tempfile.TemporaryDirectory(dir=str(folder)) as t:
         copies = []
         for i, p in enumerate(parts):
-            c = Path(t) / f"{i:03d}.webm"
+            c = Path(t) / f"{i:03d}{ext}"
             try:
                 shutil.copyfile(p, c)
             except OSError:
                 continue
             copies.append(c)
         if not copies:
-            return False
+            return ""
         (Path(t) / "list.txt").write_text("".join(f"file '{c.name}'\n" for c in copies), encoding="utf-8")
-        joined = Path(t) / "joined.webm"
-        r = run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(Path(t) / "list.txt"),
-                 "-c", "copy", str(joined)], capture_output=True, timeout=120)
+        joined = Path(t) / f"joined{ext}"
+        r = run(ff + ["-f", "concat", "-safe", "0", "-i", str(Path(t) / "list.txt"), "-c", "copy", str(joined)], capture_output=True, timeout=120)
         if r.returncode != 0 or not joined.is_file():
-            return False
+            return ""
         took = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(joined)], capture_output=True, text=True, timeout=30)
         try:
             length = float((took.stdout or "0").strip() or 0)
         except ValueError:
             length = 0.0
-        start = max(0.0, length - seconds)
-        r = run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}", "-i", str(joined), "-c", "copy", str(out)],
-                capture_output=True, timeout=120)
-        return r.returncode == 0 and out.is_file() and out.stat().st_size > 0
+        start = ["-ss", f"{max(0.0, length - seconds):.2f}"]
+        mp4 = folder / "clip.mp4"
+        audio = ["-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(mp4)]
+        if ext == ".mkv":                                 # H.264 already: only the sound becomes AAC
+            r = run(ff + start + ["-i", str(joined), "-c:v", "copy"] + audio, capture_output=True, timeout=120)
+        elif ffmpeg_has("libx264", run):
+            r = run(["nice", "-n", "9"] + ff + start + ["-i", str(joined), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                                                        "-threads", "2"] + audio, capture_output=True, timeout=600)
+        else:
+            r = None
+        if r is not None and r.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
+            return mp4.name
+        mp4.unlink(missing_ok=True)
+        webm = folder / f"clip{ext}"
+        r = run(ff + start + ["-i", str(joined), "-c", "copy", str(webm)], capture_output=True, timeout=120)
+        return webm.name if r.returncode == 0 and webm.is_file() and webm.stat().st_size > 0 else ""
 
 
 # ------------------------------------------------------------------------------------------- this computer
@@ -326,7 +350,7 @@ def zip_folder(folder: Path) -> Path:
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(folder.rglob("*")):
             if f.is_file():
-                z.write(f, f"{folder.name}/{f.relative_to(folder)}", compress_type=zipfile.ZIP_STORED if f.suffix in (".webm", ".png") else zipfile.ZIP_DEFLATED)
+                z.write(f, f"{folder.name}/{f.relative_to(folder)}", compress_type=zipfile.ZIP_STORED if f.suffix in (".mp4", ".webm", ".mkv", ".png") else zipfile.ZIP_DEFLATED)
     os.replace(part, out)
     return out
 
@@ -353,8 +377,8 @@ def capture(app: str, pid: int = 0, screen: str = "", frames: dict = None, ring:
         got["picture"] = grab(str(folder / "screen.png"), screen) == "" and (folder / "screen.png").is_file()
     except Exception:                                    # noqa: BLE001  (a report without its picture is still a report)
         got["picture"] = False
-    if ring:
-        got["clip"] = join_clip(Path(ring), seconds, folder / "clip.webm")
+    clip = join_clip(Path(ring), seconds, folder) if ring else ""
+    got["clip"] = bool(clip)
     ms = frames.get("ms") or []
     if ms:
         w = ft.RunWriter(folder / "frame-times.csv", ft.system_line())
@@ -372,7 +396,7 @@ def capture(app: str, pid: int = 0, screen: str = "", frames: dict = None, ring:
             (folder / "logs" / name).write_text(scrub(tail(f)), encoding="utf-8")
         got["logs"] = len(logs)
     (folder / "system.txt").write_text(scrub(system_text(info, app, frames, now)), encoding="utf-8")
-    report = {"app": app, "when": int(now), "clip": "clip.webm" if got["clip"] else "", "seconds": seconds if got["clip"] else 0,
+    report = {"app": app, "when": int(now), "clip": clip, "seconds": seconds if clip else 0,
               "picture": "screen.png" if got["picture"] else "", "logs": sorted(p.name for p in (folder / "logs").glob("*")) if logs else [],
               "frames": ft.summary(ms) if len(ms) >= 30 else {}, "proton": proton_of(info), "note": ""}
     (folder / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")

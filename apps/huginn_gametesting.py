@@ -435,7 +435,7 @@ class Testing(QObject):
             r["whenWords"] = when_words(r["when"], now)
         still = next((f for f in (Path("/usr/share/huginn-os/live/stills/niflheim-day.jpg"), HERE.parent / "config/overlay/usr/share/huginn-os/live/stills/niflheim-day.jpg") if f.is_file()), None)
         self._bugs = [
-            {"path": "/demo/bugs/Hollow Fjord 2026-12-04 14.31.07", "app": "Hollow Fjord", "when": int(now - 1500), "clip": "/demo/clip.webm", "seconds": 30,
+            {"path": "/demo/bugs/Hollow Fjord 2026-12-04 14.31.07", "app": "Hollow Fjord", "when": int(now - 1500), "clip": "/demo/clip.mp4", "seconds": 30,
              "picture": QUrl.fromLocalFile(str(still)).toString() if still else "",
              "logs": [{"path": "/demo/godot.log", "name": "godot.log"}, {"path": "/demo/steam-default.log", "name": "steam-default.log"}],
              "frames": {"fps": 58.7, "low1": 21.4, "hitches": 3}, "proton": "", "note": "The bridge on the north shore drops out from under the player after the second checkpoint.",

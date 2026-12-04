@@ -13,8 +13,10 @@ Records what the computer is playing too, unless --no-sound is given (and carrie
 captured).
 
 With --ring it keeps only the last stretch: short WebM pieces (PIECE seconds each, at most 1280×720 and 30 frames a
-second, so the game in front loses as little as can be) in FOLDER: a few files (part00000.webm and on) written over in
-turn, the oldest first. huginn_bugcapture.py joins the newest into one clip when a bug is captured.
+second, so the game in front loses as little as can be) in FOLDER: a few files (part00000.mkv or .webm and on) written
+over in turn, the oldest first. H.264 when the computer has it (the graphics card's own encoder first, then x264:
+both come with Ubuntu's media formats, chosen at installation), else VP8. huginn_bugcapture.py joins the newest
+into one clip when a bug is captured, and makes it an MP4.
 
 Needs: python3-gi, xdg-desktop-portal with a backend for the desktop, PipeWire, and
 gstreamer1.0-pipewire with gstreamer1.0-plugins-good (VP8, WebM, PulseAudio) and -base (Opus); H.264 in MP4 is used
@@ -25,6 +27,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import uuid
 
 
@@ -42,22 +45,75 @@ def pipeline(fd: int, node: int, target: str, sound: bool = False) -> list:
 
 
 PIECE = 5
+# The ring's encoders, the lightest on the game first: the graphics card's own (VA-API: GStreamer's bad plugins,
+# which "Media formats from Ubuntu" adds at installation), x264 (the ugly plugins, from the same), then VP8, which is
+# always there. The H.264 ones write Matroska pieces, VP8 WebM; huginn_bugcapture makes the clip an MP4 either way
+# when it can.
+RING_ENCODERS = ("vah264enc", "vah264lpenc", "x264enc", "vp8enc")
 
 
-def ring_pipeline(source: list, folder: str, seconds: int, sound: bool = False) -> list:
+def gst_has(element: str) -> bool:
+    try:
+        return subprocess.run(["gst-inspect-1.0", "--exists", element], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def ring_encoders(exists=gst_has) -> list:
+    """The ring's encoders this computer has, in the order to try them (VA-API's need h264parse, which comes with them)."""
+    parse = exists("h264parse")
+    return [e for e in RING_ENCODERS[:-1] if exists(e) and (parse or e == "x264enc")] + ["vp8enc"]
+
+
+def ring_pipeline(source: list, folder: str, seconds: int, sound: bool = False, encoder: str = "vp8enc", parse: bool = True) -> list:
     """The GStreamer command that keeps the last `seconds` of `source` (its elements, up to the first "!") as
-    pieces in `folder`, with what the computer plays when `sound`."""
+    pieces in `folder`, with what the computer plays when `sound`, encoded by `encoder` (RING_ENCODERS)."""
     keep = max(3, -(-int(seconds) // PIECE) + 2)                 # a piece more each side: the one being written, and its partner
-    out = ["gst-launch-1.0", "-e", "splitmuxsink", "name=mux", f"location={folder}/part%05d.webm", "muxer-factory=webmmux",
-           f"max-size-time={PIECE * 1_000_000_000}", f"max-files={keep}", "send-keyframe-requests=true"]
+    h264 = encoder != "vp8enc"
+    out = ["gst-launch-1.0", "-e", "splitmuxsink", "name=mux", f"location={folder}/part%05d.{'mkv' if h264 else 'webm'}",
+           f"muxer-factory={'matroskamux' if h264 else 'webmmux'}", f"max-size-time={PIECE * 1_000_000_000}", f"max-files={keep}", "send-keyframe-requests=true"]
+    fmt = "NV12" if encoder.startswith("va") else "I420"
     out += source + ["!", "videorate", "max-rate=30", "!", "videoscale", "!", "videoconvert", "!",
-                     "video/x-raw,format=I420,width=[16,1280],height=[16,720],pixel-aspect-ratio=1/1", "!", "queue", "!",
-                     "vp8enc", "deadline=1", "cpu-used=16", "target-bitrate=4000000", "keyframe-max-dist=150", "threads=4", "!",
-                     "queue", "!", "mux.video"]
+                     f"video/x-raw,format={fmt},width=[16,1280],height=[16,720],pixel-aspect-ratio=1/1", "!", "queue", "!"]
+    if encoder.startswith("va"):
+        out += [encoder, "bitrate=5000", "key-int-max=150", "!", "h264parse"]
+    elif encoder == "x264enc":
+        out += ["x264enc", "speed-preset=ultrafast", "tune=zerolatency", "bitrate=5000", "key-int-max=150"] + (["!", "h264parse"] if parse else [])
+    else:
+        out += ["vp8enc", "deadline=1", "cpu-used=16", "target-bitrate=4000000", "keyframe-max-dist=150", "threads=4"]
+    out += ["!", "queue", "!", "mux.video"]
     if sound:
         out += ["pulsesrc", "device=@DEFAULT_MONITOR@", "do-timestamp=true", "!", "audioconvert", "!", "audioresample", "!",
                 "opusenc", "bitrate=96000", "!", "queue", "!", "mux.audio_0"]
     return out
+
+
+def clear_ring(folder: str) -> None:
+    try:
+        for f in os.listdir(folder):
+            if f.startswith("part") and f.endswith((".webm", ".mkv")):
+                os.unlink(os.path.join(folder, f))
+    except OSError:
+        pass
+
+
+def ring_start(source: list, folder: str, seconds: int, sound: bool, encoders: list, popen=subprocess.Popen, settle: float = 3.0, say=print):
+    """Start the ring with the first encoder that keeps going (a graphics card's encoder can be listed and still
+    refuse), with sound, else without: (the process, the encoder), or (None, "") when none would."""
+    parse = gst_has("h264parse")
+    for with_sound in ([True, False] if sound else [False]):
+        for enc in encoders:
+            clear_ring(folder)
+            proc = popen(ring_pipeline(source, folder, seconds, with_sound, enc, parse), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.PIPE, text=True)
+            until = time.monotonic() + settle
+            while time.monotonic() < until and proc.poll() is None:
+                time.sleep(0.1)
+            if proc.poll() is None:
+                if sound and not with_sound:
+                    say("NOTE: the computer's sound couldn't be recorded, so the clips are silent.")
+                return proc, enc
+    return None, ""
 
 
 def main() -> int:
@@ -143,33 +199,32 @@ def main() -> int:
         os.makedirs(target if ring else (os.path.dirname(target) or "."), exist_ok=True)
         state.update(fd=fd, node=node)
         launch(want_sound)
-        print("STARTED", flush=True)
+        if state["gst"] is None:
+            return
+        print("STARTED" + (f" {state['encoder']}" if ring else ""), flush=True)
         GLib.timeout_add(500, watch)
 
     def launch(sound: bool) -> None:
-        import time
         state.update(sound=sound, since=time.monotonic())
-        if ring:
+        if ring:                                                   # (it waits a moment on each encoder it tries)
             source = ["pipewiresrc", f"fd={state['fd']}", f"path={state['node']}", "do-timestamp=true", "keepalive-time=1000"]
-            argv = ring_pipeline(source, target, seconds, sound)
-        else:
-            argv = pipeline(state["fd"], state["node"], target, sound)
+            proc, enc = ring_start(source, target, seconds, sound, ring_encoders(),
+                                   popen=lambda argv, **kw: subprocess.Popen(argv, pass_fds=[state["fd"]], **kw), say=lambda line: print(line, flush=True))
+            if proc is None:
+                fail("the screen couldn't be recorded: none of this computer's video encoders would start.")
+            state.update(gst=proc, sound=False, encoder=enc)              # (any sound fallback is done already)
+            return
+        argv = pipeline(state["fd"], state["node"], target, sound)
         state["gst"] = subprocess.Popen(argv, pass_fds=[state["fd"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     def watch() -> bool:
         gst = state["gst"]
         if gst is not None and gst.poll() is not None:              # the recorder ended by itself: the window closed, or it broke
-            import time
             err = (gst.stderr.read() or "").strip().splitlines()
             if gst.returncode != 0 and state.get("sound") and not state.get("stopping") and time.monotonic() - state["since"] < 4:
                 print("NOTE: the computer's sound couldn't be recorded, so this video is silent.", flush=True)
                 try:
-                    if ring:
-                        for f in os.listdir(target):
-                            if f.startswith("part") and f.endswith(".webm"):
-                                os.unlink(os.path.join(target, f))
-                    else:
-                        os.unlink(target)
+                    os.unlink(target)
                 except OSError:
                     pass
                 launch(False)                                      # the picture is what matters: carry on without sound

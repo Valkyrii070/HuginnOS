@@ -4850,11 +4850,19 @@ page keeps all three.
   program, how long it had run, Proton and prefix, Steam app), the readings, Huginn OS, kernel, processor, memory,
   graphics card and driver, Vulkan, the screens. Text goes through the problem report's Scrubber.
 - *The last 30 seconds* (`huginn_screencast.py --ring`): the desktop's screen sharing (so on more than one screen it
-  asks which), at most 1280×720 and 30 a second in VP8, into a few 5-second WebM pieces in the runtime folder,
-  which splitmuxsink writes over in turn. A capture joins the newest by time (copying the one still being written)
-  and keeps the last 30 seconds with ffmpeg, without re-encoding. Off until turned on, never kept past signing out.
-  - The image has no gst-plugins-bad or -ugly (no H.264, no MPEG-TS), hence WebM; tried with GStreamer's test
-    picture in the image, not with a real screen through the portal.
+  asks which), at most 1280×720 and 30 a second, into a few 5-second pieces in the runtime folder, which
+  splitmuxsink writes over in turn. Off until turned on, never kept past signing out.
+  - Encoded with H.264 when the computer has it, the lightest on the game first: the graphics card's own (VA-API's
+    vah264enc, then vah264lpenc) and x264, both from GStreamer's bad and ugly plugins, which "Media formats from
+    Ubuntu" adds at installation; else VP8, which the image always has. An encoder that's listed but won't start
+    (a card without H.264 encoding) gives way to the next, and without sound when sound won't record.
+  - A capture joins the newest pieces by time (copying the one still being written) and keeps the last 30 seconds
+    as clip.mp4 (H.264 and AAC, for any bug tracker): copied when the pieces are H.264, else made from VP8 with
+    FFmpeg's x264 at a low priority on two threads. FFmpeg has x264 on every Huginn OS: Ubuntu's build in the
+    image, or the one built at installation ("Build them on this computer"). clip.webm only if that fails.
+  - Tried: VP8 pieces from GStreamer's test picture and H.264 pieces made with FFmpeg (the image has neither
+    GStreamer H.264 encoder to make them), an encoder that won't start giving way. Not tried: a real screen
+    through the portal, or a graphics card's encoder.
 - *Windows builds through Proton* (`huginn_protontest.py`). Builds are found in a project (Godot's Windows export
   presets, exported or not; Unreal's staged and packaged builds; .exe files in build folders, not crash reporters,
   installers or helpers). A run uses Valhalla's own launch (umu-run when it's there, else `proton run`), with a
@@ -4870,7 +4878,7 @@ page keeps all three.
   run, Compare With… another run with the changes coloured), Bug Reports (picture, clip, logs, a note that goes in
   the .zip as note.txt), Windows Builds. Long runs are summed up on a thread and remembered by size and time.
 - Shortcuts: Super+Alt+R and Super+Alt+B, in Settings › Keyboard Shortcuts with the others.
-- Tested: `game_testing_test.py` (73: the figures, MangoHud's logs, the keeper, recording and its ends, the ring
+- Tested: `game_testing_test.py` (78: the figures, MangoHud's logs, the keeper, recording and its ends, the ring
   with the real pipeline and the clip joined, a bug report's logs and scrubbing, the shell's capture through its
   own process, Proton runs that pass, crash, close, stop and fail, Forge's tasks, Valhalla's page with real files,
   the game bar drawn in the shell's preview); and code rounds 7, 8, 10, 13 and 14, Godot Manager, Game Mode, sound,

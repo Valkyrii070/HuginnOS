@@ -323,8 +323,9 @@ class GameTest(QObject):
     def _clear_ring(self) -> None:
         d = self.ring_dir()
         if d.is_dir():
-            for f in d.glob("part*.webm"):                # only the pieces it writes
-                f.unlink(missing_ok=True)
+            for f in d.glob("part*"):                       # only the pieces it writes
+                if f.suffix in (".webm", ".mkv"):
+                    f.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------ a bug report
     capturing = Property(bool, lambda self: self._capture is not None, notify=changed)
