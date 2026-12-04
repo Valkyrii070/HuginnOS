@@ -110,18 +110,18 @@ PICS = {
                  f'<path fill="{{c}}" d="M128 96l-38 54h26l-8 42 40-56h-26z"/>',
     "money": f'<rect {W} opacity=".72" x="66" y="54" width="118" height="44" rx="12"/><rect {W} x="42" y="80" width="172" height="122" rx="24"/>'
              f'<rect fill="{{c}}" x="146" y="118" width="68" height="46" rx="16"/><circle {W} cx="170" cy="141" r="9"/>',
-    "animate": f'<circle {W} opacity=".3" cx="72" cy="96" r="18"/><circle {W} opacity=".55" cx="114" cy="72" r="20"/><circle {W} cx="164" cy="88" r="26"/>'
-               f'<path fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12" opacity=".7" d="M60 140q40-60 80-40t60 10"/>'
-               f'<rect {W} x="44" y="150" width="168" height="52" rx="12"/>'
-               + "".join(f'<rect fill="{{c}}" x="{60 + i * 30}" y="160" width="16" height="10" rx="3"/><rect fill="{{c}}" x="{60 + i * 30}" y="182" width="16" height="10" rx="3"/>' for i in range(5)),
+    "animate": (f'<circle {W} opacity=".42" cx="70" cy="70" r="20"/><circle {W} opacity=".7" cx="100" cy="98" r="28"/>'
+                f'<ellipse {W} opacity=".45" cx="150" cy="208" rx="40" ry="8"/><circle {W} cx="150" cy="148" r="50"/>'
+                f'<path fill="{{c}}" d="M122 122a34 34 0 0 1 30-18a6 6 0 0 1 0 12a22 22 0 0 0-19 12a6 6 0 0 1-11-6z"/>'),
     "gamemode": f'<rect {W} x="40" y="62" width="176" height="114" rx="18"/><rect {W} opacity=".7" x="104" y="182" width="48" height="10" rx="5"/>'
                 f'<rect {W} opacity=".7" x="88" y="194" width="80" height="10" rx="5"/>'
                 f'<rect fill="{{c}}" x="72" y="113" width="40" height="12" rx="6"/><rect fill="{{c}}" x="86" y="99" width="12" height="40" rx="6"/>'
                 f'<circle fill="{{c}}" cx="162" cy="108" r="9"/><circle fill="{{c}}" cx="182" cy="128" r="9"/><circle fill="{{c}}" opacity=".5" cx="162" cy="148" r="9"/><circle fill="{{c}}" opacity=".5" cx="142" cy="128" r="9"/>',
-    "godot": f'<rect {W} opacity=".55" x="58" y="160" width="140" height="34" rx="12"/><rect {W} opacity=".8" x="58" y="118" width="140" height="34" rx="12"/>'
-             f'<rect {W} x="58" y="62" width="140" height="48" rx="14"/><circle fill="{{c}}" cx="84" cy="86" r="8"/><rect fill="{{c}}" opacity=".5" x="100" y="82" width="56" height="8" rx="4"/>'
-             f'<circle fill="{{c}}" opacity=".6" cx="78" cy="135" r="5"/><circle fill="{{c}}" opacity=".45" cx="78" cy="177" r="5"/>'
-             f'<path fill="none" stroke="{{c}}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M172 72v26m-11-11l11 11 11-11"/>',
+    "godot": (f'<rect {W} opacity=".45" x="70" y="46" width="132" height="98" rx="18" transform="rotate(9 136 95)"/>'
+              f'<rect {W} opacity=".7" x="62" y="62" width="132" height="98" rx="18" transform="rotate(-6 128 111)"/>'
+              f'<rect {W} x="52" y="88" width="152" height="116" rx="20"/>'
+              f'<path fill="none" stroke="{{c}}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" d="M128 112v46M106 138l22 22 22-22"/>'
+              f'<rect fill="{{c}}" x="94" y="174" width="68" height="11" rx="5.5"/>'),
     "characters": f'<circle {W} cx="128" cy="128" r="80"/><circle fill="{{c}}" cx="100" cy="110" r="11"/><circle fill="{{c}}" cx="156" cy="110" r="11"/>'
                   f'<path fill="none" stroke="{{c}}" stroke-width="12" stroke-linecap="round" d="M90 148c22 30 54 30 76 0"/>',
     "fonts": f'<path {W} d="M114 48h28l64 156h-34l-14-36h-60l-14 36H50z"/><path fill="{{c}}" d="M128 96l-20 50h40z"/>'
@@ -129,20 +129,23 @@ PICS = {
     "sharing": f'<rect {W} x="44" y="62" width="168" height="114" rx="18"/><rect {W} x="116" y="174" width="24" height="18"/><rect {W} x="88" y="190" width="80" height="14" rx="7"/>'
                f'<path fill="none" stroke="{{c}}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" d="M128 152v-58M104 116l24-24 24 24"/>',
     "help": f'<circle {W} cx="128" cy="128" r="80"/><path fill="none" stroke="{{c}}" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" d="M102 106a26 26 0 1 1 38 24c-9 5-12 11-12 22"/><circle fill="{{c}}" cx="128" cy="182" r="11"/>',
-    "easel": f'<path {W} d="M124 54c-48 0-84 31-84 72 0 39 31 68 68 68 15 0 19-10 15-21-4-11 2-21 15-21h24c31 0 52-21 52-46 0-31-40-52-90-52z"/>'
-             f'<circle fill="{{c}}" cx="126" cy="168" r="0"/><circle fill="{{c}}" opacity=".95" cx="90" cy="112" r="13"/><circle fill="{{c}}" opacity=".7" cx="124" cy="88" r="12"/>'
-             f'<circle fill="{{c}}" opacity=".45" cx="162" cy="96" r="11"/><circle fill="{{c}}" opacity=".85" cx="84" cy="150" r="11"/>'
-             f'<rect {W} x="168" y="92" width="16" height="96" rx="8" transform="rotate(38 176 140)"/><path fill="{{c}}" d="M136 186c4-14 14-22 24-20l8 7c-2 12-14 20-32 13z"/>',
+    "easel": (f'<path {W} d="M124 54c-48 0-84 31-84 72 0 39 31 68 68 68 15 0 19-10 15-21-4-11 2-21 15-21h24c31 0 52-21 52-46 0-31-40-52-90-52z"/>'
+              f'<circle fill="{{c}}" cx="90" cy="112" r="13"/><circle fill="{{c}}" cx="124" cy="88" r="12"/>'
+              f'<circle fill="{{c}}" cx="162" cy="96" r="11"/><circle fill="{{c}}" cx="82" cy="150" r="11"/>'
+              f'<rect fill="{{c}}" x="168" y="96" width="16" height="92" rx="8" transform="rotate(38 176 142)"/><path fill="{{c}}" d="M134 190c4-15 15-24 26-21l8 7c-2 13-15 21-34 14z"/>'),
     "scan": f'<path {W} d="M80 40h70l42 42v130a14 14 0 0 1-14 14H80a14 14 0 0 1-14-14V54a14 14 0 0 1 14-14z"/><path fill="{{c}}" opacity=".35" d="M150 40v30a12 12 0 0 0 12 12h30z"/>'
             + "".join(f'<rect fill="{{c}}" opacity=".3" x="86" y="{y}" width="{w}" height="9" rx="4.5"/>' for y, w in ((96, 56), (150, 84), (170, 70), (190, 80)))
             + f'<rect fill="{{c}}" x="40" y="118" width="176" height="14" rx="7"/><rect {W} opacity=".9" x="52" y="122" width="152" height="6" rx="3"/>',
-    "machines": f'<rect {W} opacity=".55" x="76" y="46" width="146" height="100" rx="18"/><rect {W} x="40" y="78" width="158" height="108" rx="18"/>'
-                f'<rect fill="{{c}}" x="54" y="92" width="130" height="80" rx="9"/><path fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M74 116l18 16-18 16M104 150h30"/>'
-                f'<rect {W} x="104" y="186" width="30" height="16" rx="3"/><rect {W} x="80" y="198" width="78" height="12" rx="6"/>',
-    "tempo": f'<path fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" d="M42 84h24l12-28 18 52 16-40 14 28 10-12h78"/>'
-              f'<rect {W} x="42" y="118" width="172" height="94" rx="16"/>'
-              + "".join(f'<rect fill="{{c}}" opacity=".35" x="{42 + 172 * i / 7 - 1.5:.1f}" y="118" width="3" height="94"/>' for i in range(1, 7))
-              + "".join(f'<rect fill="{{c}}" x="{42 + 172 * i / 7 - 9:.1f}" y="118" width="18" height="54" rx="4"/>' for i in (1, 2, 4, 5, 6)),
+    "machines": (f'<path {W} opacity=".6" stroke="#fff" stroke-width="14" stroke-linejoin="round" d="M128 50l70 40v80l-70 40-70-40V90z"/>'
+                 f'<path {W} opacity=".82" d="M58 90l70 40v80l-70-40z" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>'
+                 f'<path {W} d="M128 50l70 40-70 40-70-40z" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>'
+                 f'<g transform="translate(76 128) skewY(29.7)"><path fill="none" stroke="{{c}}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" d="M2 0l15 13-15 13"/>'
+                 f'<rect fill="{{c}}" x="24" y="22" width="18" height="8" rx="4"/></g>'),
+    "tempo": (f'<path {W} d="M114 56h28a12 12 0 0 1 11.6 9l30 120a12 12 0 0 1-11.6 15H84a12 12 0 0 1-11.6-15l30-120A12 12 0 0 1 114 56z"/>'
+              f'<rect {W} x="62" y="186" width="132" height="22" rx="10"/>'
+              f'<path fill="none" stroke="{{c}}" stroke-width="5" stroke-linecap="round" opacity=".55" d="M101 150h54M104 136h48M107 122h42"/>'
+              f'<path fill="none" stroke="{{c}}" stroke-width="10" stroke-linecap="round" d="M128 174L170 70"/>'
+              f'<rect fill="{{c}}" x="140" y="96" width="30" height="20" rx="6" transform="rotate(-68 155 106)"/><circle fill="{{c}}" cx="128" cy="174" r="10"/>'),
     "devices": f'<rect {W} x="84" y="50" width="84" height="148" rx="42"/><path fill="none" stroke="{{c}}" stroke-width="5" stroke-linecap="round" d="M126 56v50"/>'
                f'<rect fill="{{c}}" x="120" y="74" width="12" height="26" rx="6"/><circle fill="{{c}}" opacity=".28" cx="126" cy="152" r="24"/><circle fill="{{c}}" cx="126" cy="152" r="13"/>'
                f'<path fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".85" d="M184 78a26 26 0 0 1 0 38"/>'

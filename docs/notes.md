@@ -4725,3 +4725,18 @@ as several "Internal Drive" cards (a real PC's drives carry their make and size)
 Tests: `store_ui.py` (the kit's new contents, 20 checks), `storefront_test.py`, `godot_manager_test.py`,
 `installer_dock_test.py`, `installer_gaps_test.py`, `desk_test.py`, `desk_icons_ui.py`; Fonts, Contacts and Godot
 Manager fuzzed (300 calls each, nothing raised).
+
+**Icons: the pro apps and Machines brought in line** (`scripts/make-icons.py`, `tokens/tokens.json`). The everyday
+icons are each one bold object in the app's colour with white details. Some of the pro apps' weren't, and stood apart:
+- Tempo was a waveform over a keyboard whose black keys came out white: now a metronome, pendulum swinging.
+- Animate was three balls over what read as a computer keyboard: now one ball bouncing, its earlier frames trailing
+  behind it as an animator's onion skin, its shadow under it.
+- Machines was two pale monitors: now a cube (a machine in a box) with a prompt on its face. Its colour is a fuller
+  blue (#5C8DF6 / #2B58C4, from a washed-out #7DA2D6), which its window's glow follows.
+- Easel's paint dabs were faded; now solid. Godot Manager, a dull stack of bars, is now a stack of cards with a
+  download on the front one. Code and Clips already matched.
+
+The Huginn theme's graphics-category icon follows the new Easel. The theme's balanced power profile icon was out of
+date with its source and is redrawn from it. `icon_coverage_test.py` passes (16).
+Not right: a full run of make-icons.py fits the shared pictures twice for the theme's device and status icons (the app
+pass changes PICS in place), so only `--only <app>` was used for the apps, and the theme was left as committed.
