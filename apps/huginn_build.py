@@ -431,6 +431,7 @@ def deck_tasks(root: Path, godot_cmd: str, windows: list) -> list:
             rel = os.path.relpath(exe.parent, root) if str(exe).startswith(str(root)) else str(exe.parent)
             out.append(_task(f"deckrun:{rel}/{exe.name}", f"Run on the Steam Deck: {b['name']}", f"{remote} --folder {q(rel)} --proton -- {q(exe.name)}", "run",
                              f"{exe.name} through Proton on {who}"))
+    out.append(_task("setup:studio", "Studio Setup…", "", "setup", "engine, Git, the project, a Steam Deck and a frame budget, as a checklist"))
     out.append(_task("setup:deck", "Steam Deck…" if deck else "Run on a Steam Deck: Pair One…", "", "setup",
                      "Decks on your network that games are sent to" if deck else "a Steam Deck on your network, to send the game to"))
     return out

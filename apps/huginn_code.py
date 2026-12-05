@@ -26,6 +26,7 @@ import huginn_code_ai as hca
 import huginn_code_game as hgame
 import huginn_shader_preview as hsp
 import huginn_code_deck as hdeck
+import huginn_code_studio as hstudio
 import huginn_budgets as hbud
 import huginn_crash as hcrash
 import huginn_code_more as more
@@ -1199,6 +1200,12 @@ class Code(QObject):
         self._scenes = hgame.SceneSide(self, self)            # Godot's scenes: changes in words, merges, paths
         self._decks = hdeck.DeckSide(self, self)              # Steam Decks on the network that games are sent to
         self._decks.said.connect(self.said)
+        self._studio = hstudio.StudioSetup(self, self)        # a studio's first day: engine, Git, project, Deck, frame budget
+        self._studio.said.connect(self.said)
+        self._decks.changed.connect(self._studio.changed)
+        self.testsChanged.connect(self._studio.changed)
+        if not self._demo:
+            self._studio.refresh()
         self._look_tick = QTimer(self, interval=1500, singleShot=True)
         self._look_tick.timeout.connect(self._scenes.look)
         self._build = hb.Builder(self, save_all=lambda: self.saveAll(), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
@@ -1647,6 +1654,7 @@ def advice(sky: Sky) -> str:
         except (OSError, RuntimeError):
             saved = {}
         self._open_folder(path, restore)
+        self._studio.changed.emit()
         self._vcs = dict(VCS_EMPTY)
         self._vcs_refresh(network=True)                            # Git LFS and its locks, or Perforce
         if self._root:                                             # the project's breakpoints come back with it
@@ -2573,6 +2581,7 @@ def advice(sky: Sky) -> str:
     build = Property(QObject, lambda self: self._build, constant=True)
     game = Property(QObject, lambda self: self._game, constant=True)
     decks = Property(QObject, lambda self: self._decks, constant=True)
+    studio = Property(QObject, lambda self: self._studio, constant=True)
     bugs = Property(QObject, lambda self: self._bugs, constant=True)
     shader = Property(QObject, lambda self: self._shader, constant=True)
     scenes = Property(QObject, lambda self: self._scenes, constant=True)
@@ -2591,6 +2600,7 @@ def advice(sky: Sky) -> str:
     askUnreal = Signal()                     # a task needs to know where Unreal Engine is: the window asks for its folder
     askShip = Signal()                       # "Ship to Steam or itch.io…": the window opens its Ship sheet (ShipSheet.qml)
     askDeck = Signal()                       # "Steam Deck…": the window opens its Steam Deck sheet
+    askStudio = Signal()                     # "Studio Setup…": the window shows the studio's checklist
     _tools_done = Signal(str, str)
 
     def _built(self, tid: str, code: int) -> None:
@@ -2630,6 +2640,9 @@ def advice(sky: Sky) -> str:
         elif what == "deck":
             self._decks.checkAll()
             self.askDeck.emit()
+        elif what == "studio":
+            self._studio.reopen()
+            self.askStudio.emit()
         else:
             self.addTools(what)
 

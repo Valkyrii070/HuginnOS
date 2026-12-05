@@ -123,8 +123,8 @@ cmd = task(found, "ue:editor")["command"]
 ok("the build command names the target and the project, quoted where there are spaces", "Build.sh ShooterEditor Linux Development" in cmd and "'-project=" not in cmd and f"-project='{game}/Shooter.uproject'" in cmd, cmd)
 ok("the suggestions task leaves compile_commands.json in the project", task(found, "ue:clangd")["command"].endswith("compile_commands.json .") and "-mode=GenerateClangDatabase" in task(found, "ue:clangd")["command"])
 bp = Path(home) / "BlueprintOnly"; bp.mkdir(); (bp / "Bp.uproject").write_text("{}")
-ok("a project with no C++ gets no build tasks, only open, play (also as a Steam Deck) and package (and pairing a Deck to run it on)",
-   [i for i in ids(hb.tasks(bp, {"unreal": str(ue)}))] == ["ue:open", "ue:play", "ue:package", "deck:unreal", "setup:deck", "setup:ship"], ids(hb.tasks(bp, {"unreal": str(ue)})))
+ok("a project with no C++ gets no build tasks, only open, play (also as a Steam Deck) and package (and the studio setup, and pairing a Deck to run it on)",
+   [i for i in ids(hb.tasks(bp, {"unreal": str(ue)}))] == ["ue:open", "ue:play", "ue:package", "deck:unreal", "setup:studio", "setup:deck", "setup:ship"], ids(hb.tasks(bp, {"unreal": str(ue)})))
 ok("the engine is found from UE_ROOT too, and a folder that isn't one is refused", (os.environ.__setitem__("UE_ROOT", str(ue)) or hb.unreal_root(None, {}) == str(ue)) and not hb.unreal_valid(home) and not hb.unreal_valid(""))
 os.environ.pop("UE_ROOT")
 ini = Path(home) / ".config/Epic/UnrealEngine"; ini.mkdir(parents=True); (ini / "Install.ini").write_text(f"[Installations]\n5.6={ue}\n")

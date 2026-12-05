@@ -5189,3 +5189,31 @@ file read by the real gdb. Not tried on a real Steam Deck: that's the first thin
   use them); pairing through Valve's devkit service (its request isn't documented); breakpoints in a game on the
   Deck (the Running Game panel works there, Godot's debugger stays local); Unreal frame budgets (Unreal Insights);
   a crash's core when the system keeps none (core dumps off).
+
+## Forge: the studio setup (2026-12-05)
+
+The mockup direction chosen was "A · Checklist" (canvas "Forge: studio setup"): the start page as five steps, the
+current one open in place.
+
+- `apps/huginn_code_studio.py` (new): StudioSetup (Backend.studio). What's here is looked for on a worker: Godot
+  (huginn_build.godot_command; its version from Godot Manager's record, else `godot --version`), Unreal (unreal_root
+  and Engine/Build/Build.version), `git config --global user.name/email`, git-lfs. Steps: engine, git, project,
+  deck (huginn_remote_deck.find), budget (budgets.toml; the main scene from run/main_scene, a uid:// found in the
+  scenes' headers, cached by project.godot's mtime). Shown while not skipped or closed (Forge's state "studio"), with
+  no project or a game project open (Godot or Unreal); not for other folders.
+  - Git: saveGit() → `git config --global`, and `git lfs install --skip-repo` when LFS is here.
+  - Clone: `git clone --progress` with GIT_TERMINAL_PROMPT=0 and ssh in BatchMode, progress read from git's own
+    lines; a failure that's a sign-in (AUTH) offers Clone in the Terminal (the same command typed in Forge's
+    terminal); a folder that's there already offers Open It. Opened in Forge, and a Godot project with no .godot
+    yet gets Build › Import Assets run, so it runs straight away.
+  - New Godot project: project.godot (config_version 5, this Godot's features, 1280×800), main.tscn + main.gd,
+    .gitignore, .gitattributes (eol=lf; LFS for art, sound and models when git-lfs is here), `git init -b main`.
+  - Frame budget: huginn_budgets.add(main scene, 60 fps).
+- Code: Backend.studio; askStudio (Build › Studio Setup…, "setup:studio" in deck_tasks for game projects) and a
+  command; the start page's checklist (studioView) over the usual start page, or over open files when asked for
+  (win.studioOpen); all done: TRY IT (Run the Game, Run on <Deck>, Run the Tests) and Close, and Open <main scene>.
+- Tested: `code_round19_test.py` (38): detection with the real Godot and a stand-in Unreal folder, Git saved in
+  git's own settings, a real clone (file://) opened and imported by the real Godot, a failing clone and one wanting a
+  sign-in, a budget added and found by the Tests panel, a Deck paired, close/skip/reopen kept, a non-game folder,
+  a new project loaded by Godot (its name, 1280×800, its main scene); the window: the checklist, a step open in
+  place (project, Git), all done, Skip.

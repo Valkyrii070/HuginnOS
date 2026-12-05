@@ -43,6 +43,8 @@ GlassWindow {
         function selectFrame(f) {} function expand(r) {} function evaluate(x) {} function clearConsole() {} }
     property var sheet: null
     property var bug: null                                 // the bug report open beside the code (Backend.bugs.read)
+    property bool studioOpen: false                        // the studio setup asked for (Ctrl+Shift+P, Build), over open files
+    property string studioTab: "clone"
     function openBug(folder) { var r = Backend.bugs.read(folder); if (r && r.crash && r.crash.at && r.crash.at.rel) openCrash(r); else if (r && r.folder) bug = r; else toast.say("That bug report couldn't be read.", true) }
     // a crash: Forge at the line that crashed, the crash and its stack beside it (the Bug Reports panel)
     property var crash: null
@@ -194,6 +196,7 @@ GlassWindow {
         { name: "Run All Tests", key: "", run: function () { win.showPanel("tests"); Backend.runTests([]) } },
         { name: "Frame Budget: Add One for This Scene", key: "", run: function () { var why = Backend.addBudget(Backend.current); if (why) toast.say(why, true); else win.showPanel("tests") } },
         { name: "Steam Deck: Pair or Choose One…", key: "", run: function () { Backend.decks.checkAll(); win.ask("deck", {}) } },
+        { name: "Studio Setup…", key: "", run: function () { Backend.studio.reopen(); win.studioOpen = true } },
         { name: "Git: Blame (Who Changed Each Line)", key: "Ctrl+Alt+B", run: function () { win.blameOn = !win.blameOn } },
         { name: "Git: History", key: "", run: function () { win.showPanel("git"); win.gitView = "history"; win.historyRows = Backend.history("") } },
         { name: "Git: This File's History", key: "", run: function () { var v = win.view(); if (v) { win.showPanel("git"); win.gitView = "history"; win.historyRows = Backend.history(Backend.relOf ? Backend.relOf(Backend.current) : "") } } },
@@ -392,6 +395,7 @@ GlassWindow {
         function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) }
         function onAskShip() { win.shipping = true }
         function onAskDeck() { win.ask("deck", {}) }
+        function onAskStudio() { win.studioOpen = true }
         function onCrashed(r) { win.openCrash(r) } }
     Connections { target: Backend.decks
         function onWantsTerminal(command) { win.bottom = "terminal"; win.term = true; Backend.run(command); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
@@ -2617,7 +2621,7 @@ GlassWindow {
                 Btn { text: "All"; onClicked: win.replaceEvery() } } }
 
         // nothing open
-        Column { visible: Backend.tabs.length === 0; anchors.centerIn: parent; spacing: 14; width: 420
+        Column { visible: Backend.tabs.length === 0 && !studioView.visible; anchors.centerIn: parent; spacing: 14; width: 420
             Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 76; height: 76; radius: 22; color: Theme.t.accent
                 Text { anchors.centerIn: parent; text: "{ }"; color: Theme.t.onAccent; font.family: win.mono; font.pixelSize: 28; font.bold: true } }
             Label { anchors.horizontalCenter: parent.horizontalCenter; text: Backend.root ? Backend.rootName : "Forge"; font.pixelSize: 26; font.weight: Font.Bold }
@@ -2637,6 +2641,117 @@ GlassWindow {
                 Repeater { model: ["Ctrl+P", "Go to a file", "Ctrl+Shift+P", "Every command", "Ctrl+Shift+F", "Search the project", "Ctrl+`", "The terminal", "F5", "Run"]
                     Label { required property string modelData; required property int index; text: modelData; font.pixelSize: 12; font.family: index % 2 === 0 ? win.mono : Theme.t.font
                         color: index % 2 === 0 ? Theme.t.accent : Theme.t.text_secondary } } } }
+
+        // ---- the studio's first day: a checklist on the start page (Backend.studio, huginn_code_studio.py)
+        Rectangle { id: studioView; objectName: "studioView"; anchors.fill: parent; z: 6; radius: 12; color: Theme.t.dark ? "#0B0D12" : "#F6F7F9"
+            visible: (Backend.tabs.length === 0 && studioView.st.showing) || win.studioOpen
+            readonly property var st: Backend.studio.state
+            readonly property var steps: st.steps || []
+            readonly property string projTab: win.studioTab
+            Flickable { anchors.fill: parent; contentHeight: studioCol.height + 80; clip: true; boundsBehavior: Flickable.StopAtBounds
+                Column { id: studioCol; y: 40; x: Math.max(24, (parent.width - width) / 2); width: Math.min(640, parent.width - 48); spacing: 14
+                    Row { spacing: 12
+                        Rectangle { width: 44; height: 44; radius: 13; color: studioView.st.allDone ? Qt.rgba(0.24, 0.86, 0.52, 0.18) : Theme.t.accent
+                            Text { visible: !studioView.st.allDone; anchors.centerIn: parent; text: "{ }"; color: Theme.t.onAccent; font.family: win.mono; font.pixelSize: 16; font.bold: true }
+                            Glyph { visible: studioView.st.allDone; anchors.centerIn: parent; name: "check"; size: 20; ink: "#3DDC84" } }
+                        Column { anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                            Label { text: studioView.st.allDone ? "STUDIO SETUP  ·  DONE" : "STUDIO SETUP  ·  " + (studioView.st.doneCount || 0) + " OF 5 DONE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                            Label { objectName: "studioTitle"; text: studioView.st.allDone ? (studioView.st.project || "The project") + " is ready" : "Set up Forge for making games"; font.pixelSize: 22; font.weight: Font.Bold } } }
+                    Label { visible: !studioView.st.allDone; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                        text: "What a studio needs on day one. Each step is optional; Ctrl+Shift+P › Studio Setup brings this back." }
+                    // the steps
+                    Repeater { model: studioView.steps
+                        Rectangle { id: srow; required property var modelData; required property int index
+                            readonly property bool cur: studioView.st.current === modelData.id && !studioView.st.allDone
+                            width: studioCol.width; height: srCol.height + 28; radius: 12
+                            color: cur ? Qt.alpha(Theme.t.accent, 0.10) : Theme.t.hover; border.width: 1; border.color: cur ? Qt.alpha(Theme.t.accent, 0.6) : win.glassLine
+                            opacity: modelData.enabled || modelData.done ? 1 : 0.6
+                            Column { id: srCol; x: 16; y: 14; width: parent.width - 32; spacing: 12
+                                Item { width: parent.width; height: Math.max(36, srText.y + srText.height)
+                                    Rectangle { y: 4; width: 26; height: 26; radius: 13; color: srow.modelData.done ? Qt.rgba(0.24, 0.86, 0.52, 0.18) : srow.cur ? Theme.t.accent : "transparent"
+                                        border.width: srow.modelData.done || srow.cur ? 0 : 1.5; border.color: win.glassLine
+                                        Glyph { visible: srow.modelData.done; anchors.centerIn: parent; name: "check"; size: 13; ink: "#3DDC84" }
+                                        Label { visible: !srow.modelData.done; anchors.centerIn: parent; text: srow.index + 1; font.pixelSize: 11; font.weight: Font.Bold; secondary: !srow.cur } }
+                                    Label { x: 40; width: parent.width - 40 - srBtns.width - 10; text: srow.modelData.title; font.weight: Font.DemiBold; font.pixelSize: 14 }
+                                    Label { id: srText; x: 40; y: 21; width: parent.width - 40 - srBtns.width - 10; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: !srow.cur
+                                        text: srow.modelData.text }
+                                    Row { id: srBtns; anchors.right: parent.right; y: 2; spacing: 6
+                                        Btn { visible: srow.modelData.id === "engine" && !srow.modelData.done && !srow.cur; text: "Get Godot"; onClicked: Backend.studio.getGodot() }
+                                        Btn { visible: srow.modelData.id === "deck" && !studioView.st.allDone; text: srow.modelData.done ? "Change" : "Pair a Deck…"; onClicked: { Backend.decks.checkAll(); win.ask("deck", {}) } }
+                                        Btn { objectName: "studioBudget"; visible: srow.modelData.id === "budget" && !srow.modelData.done; text: "Add"; enabled: srow.modelData.enabled
+                                            onClicked: { var why = Backend.studio.addBudget(); if (why) toast.say(why, true) } }
+                                        Btn { visible: srow.modelData.id === "budget" && srow.modelData.done; text: "Show"; onClicked: Backend.openRel("budgets.toml", 0, 0) }
+                                        Btn { visible: srow.modelData.id !== "deck" && srow.modelData.id !== "budget" && (srow.modelData.done || !srow.cur) && !(srow.modelData.id === "engine" && !srow.modelData.done) && !studioView.st.allDone
+                                            text: srow.cur ? "Done" : srow.modelData.done ? "Change" : "Set Up"; onClicked: Backend.studio.pick(srow.modelData.id) }
+                                        Btn { visible: srow.modelData.id === "engine" && !srow.modelData.done && !srow.cur; text: "Unreal…"; onClicked: Backend.studio.pick("engine") } } }
+                                // 1: the engine
+                                Column { visible: srow.cur && srow.modelData.id === "engine"; width: parent.width; spacing: 8
+                                    Row { spacing: 10; width: parent.width
+                                        Label { width: 70; anchors.verticalCenter: parent.verticalCenter; text: "Godot"; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                                        Label { width: parent.width - 80 - gBtn.width - 10; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                                            text: srow.modelData.godot ? "Godot " + srow.modelData.godot + " is here. Godot Manager keeps the versions each project needs." : "Not here yet: Godot Manager gets the official builds." }
+                                        Btn { id: gBtn; text: srow.modelData.godot ? "Godot Versions…" : "Get Godot"; primary: !srow.modelData.godot; onClicked: Backend.studio.getGodot() } }
+                                    Row { spacing: 10; width: parent.width
+                                        Label { width: 70; anchors.verticalCenter: parent.verticalCenter; text: "Unreal"; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                                        Label { width: parent.width - 80 - uBtn.width - 10; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                                            text: srow.modelData.unreal ? "Unreal Engine " + srow.modelData.unreal + " is here." : "Built from Epic's source, or the Linux build: choose its folder (the one holding Engine/)." }
+                                        Btn { id: uBtn; text: "Choose Folder…"; onClicked: win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) } } }
+                                // 2: Git
+                                Column { visible: srow.cur && srow.modelData.id === "git"; width: parent.width; spacing: 8
+                                    Row { spacing: 8; width: parent.width
+                                        Field { id: gitName; objectName: "gitName"; width: (parent.width - 8) / 2; icon: "user"; placeholder: "Your name, as on commits"; text: srow.modelData.name || "" }
+                                        Field { id: gitMail; objectName: "gitMail"; width: (parent.width - 8) / 2; icon: "mail"; placeholder: "Your e-mail"; text: srow.modelData.email || ""; onAccepted: gitSave.clicked() } }
+                                    Row { spacing: 10; width: parent.width
+                                        Label { width: parent.width - gitSave.width - lfsBtn.width - 20; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                                            text: srow.modelData.lfs ? "Git LFS is here: big art, sound and models stay out of the history, and can be locked." : "Git LFS keeps big art and sound out of the history, and lets people lock them." }
+                                        Btn { id: lfsBtn; visible: !srow.modelData.lfs; text: "Add Git LFS"; onClicked: Backend.addTools("Git LFS") }
+                                        Btn { id: gitSave; objectName: "gitSave"; primary: true; text: "Save"; onClicked: { var why = Backend.studio.saveGit(gitName.text, gitMail.text); if (why) toast.say(why, true) } } } }
+                                // 3: the project
+                                Column { objectName: "studioProject"; visible: srow.cur && srow.modelData.id === "project"; width: parent.width; spacing: 10
+                                    Row { spacing: 2
+                                        Seg { text: "Clone from Git"; on: studioView.projTab === "clone"; onClicked: win.studioTab = "clone" }
+                                        Seg { text: "New Godot Project"; on: studioView.projTab === "new"; onClicked: win.studioTab = "new" }
+                                        Seg { text: "Open a Folder"; on: studioView.projTab === "open"; onClicked: win.studioTab = "open" } }
+                                    Row { visible: studioView.projTab === "clone"; spacing: 8; width: parent.width
+                                        Field { id: cloneUrl; objectName: "cloneUrl"; width: parent.width - 168; icon: "link"; placeholder: "https://git.your-studio…/game.git, or git@host:team/game.git"; onAccepted: cloneBtn.clicked() }
+                                        Field { id: cloneInto; width: 160; icon: "folder"; placeholder: "~/Games"; text: "~/Games" } }
+                                    Row { visible: studioView.projTab === "clone"; spacing: 8; width: parent.width
+                                        Column { width: parent.width - cloneBtn.width - termBtn.width - 16; spacing: 6; anchors.verticalCenter: parent.verticalCenter
+                                            Rectangle { visible: !!studioView.st.clone.url && !studioView.st.clone.failed && studioView.st.clone.progress < 100; width: parent.width; height: 4; radius: 2; color: win.glassLine
+                                                Rectangle { width: parent.width * (studioView.st.clone.progress || 0) / 100; height: 4; radius: 2; color: Theme.t.accent } }
+                                            Label { objectName: "cloneSays"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: studioView.st.clone.failed ? win.delInk : Theme.t.text_secondary
+                                                text: studioView.st.clone.text || "It signs in the way your Git server does: an SSH key, or a token in the terminal if it asks." } }
+                                        Btn { id: termBtn; visible: !!studioView.st.clone.auth || !!studioView.st.clone.there; text: studioView.st.clone.there ? "Open It" : "Clone in the Terminal"
+                                            onClicked: studioView.st.clone.there ? Backend.studio.openCloned() : Backend.studio.cloneInTerminal() }
+                                        Btn { id: cloneBtn; objectName: "cloneBtn"; primary: true; text: !!studioView.st.clone.url && !studioView.st.clone.failed && studioView.st.clone.progress < 100 && !studioView.st.clone.there ? "Cancel" : "Clone"
+                                            onClicked: { if (text === "Cancel") { Backend.studio.cancelClone(); return } var why = Backend.studio.clone(cloneUrl.text, cloneInto.text); if (why) toast.say(why, true) } } }
+                                    Row { visible: studioView.projTab === "new"; spacing: 8; width: parent.width
+                                        Field { id: newName; objectName: "newName"; width: parent.width - 168; icon: "gamepad"; placeholder: "The game's name"; onAccepted: newBtn.clicked() }
+                                        Field { id: newInto; width: 160; icon: "folder"; placeholder: "~/Games"; text: "~/Games" } }
+                                    Row { visible: studioView.projTab === "new"; spacing: 8; width: parent.width
+                                        Label { width: parent.width - newBtn.width - 8; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                                            text: "A Godot " + (studioView.steps.length && studioView.steps[0].godot ? studioView.steps[0].godot + " " : "") + "project with a 1280×800 window (the Steam Deck's), a main scene, and Git with LFS for art and sound." }
+                                        Btn { id: newBtn; objectName: "newBtn"; primary: true; text: "Make It"; onClicked: { var why = Backend.studio.newProject(newName.text, newInto.text); if (why) toast.say(why, true) } } }
+                                    Column { visible: studioView.projTab === "open"; spacing: 6; width: parent.width
+                                        Btn { primary: true; text: "Open Folder…"; onClicked: { win.browseAt = Backend.home; win.ask("open") } }
+                                        Repeater { model: Backend.recent.slice(0, 4)
+                                            Pressable { required property var modelData; width: parent.width; height: 30; radius: 8; color: hovered ? Theme.t.hover : "transparent"; name: "Open " + modelData.name
+                                                onClicked: Backend.openFolder(modelData.path)
+                                                Label { x: 8; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                                                Label { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: modelData.where; secondary: true; font.pixelSize: 11 } } } } } } } }
+                    // all done: try it
+                    Column { visible: !!studioView.st.allDone; width: parent.width; spacing: 10; topPadding: 6
+                        Label { text: "TRY IT"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                        Row { spacing: 8
+                            Btn { objectName: "studioRun"; primary: true; text: "Run the Game"; onClicked: win.runTask("godot:run") }
+                            Btn { visible: !!studioView.st.deck; text: "Run on " + studioView.st.deck; onClicked: win.runTask("deckrun:godot") }
+                            Btn { text: "Run the Tests"; onClicked: { win.showPanel("tests"); Backend.runTests([]) } } } }
+                    Row { spacing: 12; topPadding: 6
+                        Btn { objectName: "studioSkip"; visible: !studioView.st.allDone && !win.studioOpen; text: "Skip Setup"; onClicked: Backend.studio.skip() }
+                        Btn { objectName: "studioClose"; visible: !!studioView.st.allDone || win.studioOpen; text: studioView.st.allDone && studioView.st.scene ? "Close, and Open " + studioView.st.scene.split("/").pop() : "Close"
+                            onClicked: { var sc = studioView.st.scene; win.studioOpen = false; if (studioView.st.allDone) Backend.studio.close(); if (studioView.st.allDone && sc) Backend.openRel(sc.substring(6), 0, 0) } }
+                        Label { visible: !studioView.st.allDone && !win.studioOpen; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; secondary: true
+                            text: "Forge's usual start page instead: Open Folder, recent projects" } } } } }
     }
 
     // ================================================================ the terminal

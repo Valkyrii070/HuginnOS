@@ -4,6 +4,16 @@ Huginn's code editor: your project's files, tabs, Git, a terminal and the langua
 ## Open a project
 Press Open Folder… (Ctrl+O) and pick the folder. Code remembers which files you had open and opens them again next time. Recent projects are on the start page.
 
+## Studio setup (for making games)
+The first time Forge opens without a project, its start page is a checklist for a game studio's first day:
+1. **Engine:** Godot (from Godot Manager) or Unreal Engine (choose its folder).
+2. **Git:** your name and e-mail on commits, and Git LFS for art and sound.
+3. **The project:** clone the studio's game from its Git server, make a new Godot project, or open a folder you have.
+4. **Steam Deck:** pair one, optional.
+5. **A frame budget:** for the main scene, optional.
+
+Each step opens in place, and every one is optional. A clone that needs you to sign in can run in the terminal instead, where you type your token or password. A new Godot project gets a 1280×800 window (the Steam Deck's), a main scene, and Git with LFS. When all five are done, the page offers Run the Game, Run on the Deck and Run the Tests. Skip Setup brings back the usual start page. Ctrl+Shift+P › Studio Setup, or Build › Studio Setup in a game project, opens the checklist again.
+
 ## Get anywhere fast
 Ctrl+P finds a file as you type part of its name. Start with > for every command, : for a line number, @ for a function or class in this file, or # for one anywhere in the project. Ctrl+Shift+P goes straight to the commands, Ctrl+T to the project's functions, classes and signals (GDScript, C#, C++, shaders and the rest; add-ons' come after your own). Letters in order are enough: pp finds _physics_process.
 
