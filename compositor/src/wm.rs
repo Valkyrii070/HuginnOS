@@ -1232,6 +1232,11 @@ impl<B: Backend + 'static> HuginnState<B> {
     /// Dragging the line: the two windows share the screen where it is now (each at least a fifth of it).
     pub fn divider_move(&mut self, at: Point<f64, Logical>) {
         let Some((left, right)) = self.huginn.wm.divider.clone() else { return };
+        // (either window gone mid-drag, or the screen locked: the drag is over, not resizing what's left)
+        if !left.alive() || !right.alive() || self.is_locked() {
+            self.huginn.wm.divider = None;
+            return;
+        }
         let Some(output) = self.output_of(&left) else { return };
         let a = self.snap_rect(&output, Snap::Max);
         let g = if self.huginn.wm.gaps { GAP } else { 0 };

@@ -71,21 +71,21 @@ impl Cursor {
 }
 
 fn nearest_images(size: u32, images: &[Image]) -> impl Iterator<Item = &Image> {
-    // Follow the nominal size of the cursor to choose the nearest
-    let nearest_image = images
+    // Follow the nominal size of the cursor to choose the nearest (none at all: nothing, never a panic)
+    let nearest = images
         .iter()
         .min_by_key(|image| (size as i32 - image.size as i32).abs())
-        .unwrap();
+        .map(|image| (image.width, image.height));
 
     images
         .iter()
-        .filter(move |image| image.width == nearest_image.width && image.height == nearest_image.height)
+        .filter(move |image| nearest == Some((image.width, image.height)))
 }
 
 fn frame(mut millis: u32, size: u32, images: &[Image]) -> Image {
-    let total = nearest_images(size, images).fold(0, |acc, image| acc + image.delay);
+    let total = nearest_images(size, images).fold(0u32, |acc, image| acc.saturating_add(image.delay));
     if total == 0 {
-        return nearest_images(size, images).next().unwrap().clone();
+        return nearest_images(size, images).next().cloned().unwrap_or_else(fallback);
     }
     millis %= total;
 
@@ -96,7 +96,21 @@ fn frame(mut millis: u32, size: u32, images: &[Image]) -> Image {
         millis -= img.delay;
     }
 
-    unreachable!()
+    nearest_images(size, images).last().cloned().unwrap_or_else(fallback)
+}
+
+/// The arrow built in, for when a theme gives nothing to draw.
+fn fallback() -> Image {
+    Image {
+        size: 32,
+        width: 64,
+        height: 64,
+        xhot: 1,
+        yhot: 1,
+        delay: 1,
+        pixels_rgba: Vec::from(FALLBACK_CURSOR_DATA),
+        pixels_argb: vec![],
+    }
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -118,5 +132,18 @@ fn load_named(theme: &CursorTheme, name: &str) -> Result<Vec<Image>, Error> {
     let mut cursor_file = std::fs::File::open(icon_path)?;
     let mut cursor_data = Vec::new();
     cursor_file.read_to_end(&mut cursor_data)?;
-    parse_xcursor(&cursor_data).ok_or(Error::Parse)
+    parse_xcursor(&cursor_data).filter(|images| !images.is_empty()).ok_or(Error::Parse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_theme_with_no_pictures_draws_the_arrow() {
+        // (an empty theme file used to panic the compositor the first time a client asked for that shape)
+        let img = frame(1234, 24, &[]);
+        assert_eq!((img.width, img.height), (64, 64));
+        assert!(nearest_images(24, &[]).next().is_none());
+    }
 }

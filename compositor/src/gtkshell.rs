@@ -97,17 +97,27 @@ impl<B: Backend + 'static> Dispatch2<GtkSurface1, HuginnState<B>> for SurfaceDat
         } = request
         {
             let Ok(surface) = self.0.upgrade() else { return };
-            let clean = |s: Option<String>, cap: usize| s.unwrap_or_default().chars().take(cap).collect::<String>();
-            let now = GtkMenus {
-                bus: clean(unique_bus_name, 255),
-                menubar: clean(menubar_path, 255),
-                app: clean(application_object_path, 255),
-                window: clean(window_object_path, 255),
-                app_id: clean(application_id, 255),
-            };
+            // (checked as the appmenu's address is: a sound unique bus name and object paths, else none of it. They
+            // were only cut to length before, so a window could name another app's menus as its own; and cutting a
+            // path short can turn it into a different, valid one.)
+            let (bus, menubar, app, window, app_id) = (
+                unique_bus_name.unwrap_or_default(),
+                menubar_path.unwrap_or_default(),
+                application_object_path.unwrap_or_default(),
+                window_object_path.unwrap_or_default(),
+                application_id.unwrap_or_default(),
+            );
+            let path = |p: &str| p.is_empty() || crate::appmenu::object_path(p);
+            let sound = (bus.is_empty() || (bus.starts_with(':') && crate::appmenu::bus_name(&bus)))
+                && path(&menubar)
+                && path(&app)
+                && path(&window)
+                && app_id.len() <= 255
+                && app_id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+            let now = if sound { GtkMenus { bus, menubar, app, window, app_id } } else { GtkMenus::default() };
             let changed = with_states(&surface, |s| {
                 s.data_map.insert_if_missing_threadsafe(|| Mutex::new(GtkMenus::default()));
-                let mut held = s.data_map.get::<Mutex<GtkMenus>>().unwrap().lock().unwrap();
+                let mut held = s.data_map.get::<Mutex<GtkMenus>>().unwrap().lock().unwrap_or_else(|e| e.into_inner());
                 let changed = *held != now;
                 *held = now;
                 changed

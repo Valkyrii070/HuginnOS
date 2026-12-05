@@ -259,8 +259,10 @@ pub fn run_winit() {
     while state.running.load(Ordering::SeqCst) {
         let status = winit.dispatch_new_events(|event| match event {
             WinitEvent::Resized { size, .. } => {
-                // We only have one output
-                let output = state.space.outputs().next().unwrap().clone();
+                // the window's own screen (a dev second screen may be in the space too)
+                let Some(output) = state.space.outputs().find(|o| o.name() == OUTPUT_NAME).cloned() else {
+                    return;
+                };
                 state.space.map_output(&output, (0, 0));
                 let mode = Mode {
                     size,
@@ -540,7 +542,9 @@ pub fn run_winit() {
         } else {
             state.space.refresh();
             state.popups.cleanup();
-            display_handle.flush_clients().unwrap();
+            if let Err(err) = display_handle.flush_clients() {
+                warn!(?err, "Flushing to clients failed");
+            }
         }
 
         #[cfg(feature = "debug")]

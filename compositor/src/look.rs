@@ -874,6 +874,12 @@ unsafe fn link(gl: &ffi::Gles2, frag: &str) -> Option<(u32, i32, i32, i32, i32)>
         let v = shader(gl, ffi::VERTEX_SHADER, KAWASE_VERT);
         let f = shader(gl, ffi::FRAGMENT_SHADER, frag);
         if v == 0 || f == 0 {
+            // (the one that did compile isn't left behind)
+            for sh in [v, f] {
+                if sh != 0 {
+                    gl.DeleteShader(sh);
+                }
+            }
             return None;
         }
         let p = gl.CreateProgram();

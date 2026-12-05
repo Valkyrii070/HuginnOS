@@ -112,11 +112,44 @@ def find_viewer() -> str:
     return ""
 
 
+def fingerprint(cert: Path) -> str:
+    """The start of the certificate's SHA-256 fingerprint, grouped to read out over the phone ("4F2A 91C0 7B3E
+    D815"): what the other side's Remote Desktop app shows when it first connects, so a stranger's machine standing
+    in between (whose certificate is different) can be told apart."""
+    import base64
+    import hashlib
+    try:
+        text = cert.read_text(encoding="ascii")
+        der = base64.b64decode("".join(l for l in text.splitlines() if l and not l.startswith("-----")))
+    except (OSError, ValueError):
+        return ""
+    digest = hashlib.sha256(der).hexdigest().upper()[:16]
+    return " ".join(digest[i:i + 4] for i in range(0, 16, 4))
+
+
+def _still_good(cert: Path, host: str) -> bool:
+    """An earlier certificate goes on being used while it has a month left and names this computer."""
+    import datetime as dt
+    try:
+        from cryptography import x509
+        c = x509.load_pem_x509_certificate(cert.read_bytes())
+        ends = c.not_valid_after_utc if hasattr(c, "not_valid_after_utc") else c.not_valid_after.replace(tzinfo=dt.timezone.utc)
+        if ends < dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30):
+            return False
+        names = c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+        return host in names
+    except Exception:                                       # noqa: BLE001  (unreadable, or made before names were in it)
+        return False
+
+
 def certificate(folder: Path = TLS) -> tuple:
     """This computer's certificate for sharing (made the first time: RSA, which every Remote Desktop app takes),
-    and its key, private to you."""
+    and its key, private to you. It lasts two years (it used to be ten: a key taken would have stood for this computer
+    that long), names the computer (a subject alternative name, as clients check), and is made again a month before
+    it ends or when the computer's name changes."""
     cert, key = folder / "cert.pem", folder / "key.pem"
-    if cert.is_file() and key.is_file():
+    host = socket.gethostname() or "huginn"
+    if cert.is_file() and key.is_file() and _still_good(cert, host):
         return cert, key
     import datetime as dt
     from cryptography import x509
@@ -126,10 +159,12 @@ def certificate(folder: Path = TLS) -> tuple:
     folder.mkdir(parents=True, exist_ok=True)
     os.chmod(folder, 0o700)
     k = rsa.generate_private_key(65537, 2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, socket.gethostname() or "huginn"), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Huginn OS")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Huginn OS")])
     now = dt.datetime.now(dt.timezone.utc)
+    names = [x509.DNSName(host)] + ([x509.DNSName(host + ".local")] if "." not in host else [])
     c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key()).serial_number(x509.random_serial_number())
-         .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=3650))
+         .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=730))
+         .add_extension(x509.SubjectAlternativeName(names), critical=False)
          .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False).sign(k, hashes.SHA256()))
     fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
@@ -148,6 +183,7 @@ class Sharing(QObject):
         self._viewer = find_viewer()
         self._on = False
         self._password, self._port, self._monitor = "", PORT, -1
+        self._print = ""
         self._watching, self._why = [], ""
         self._recent = []
         self._kids = []
@@ -155,6 +191,7 @@ class Sharing(QObject):
         if demo:
             self._viewer = "/usr/bin/sdl-freerdp"
             self._on, self._password, self._watching = True, "k7mp-2xq9-w4rt", ["192.168.1.37"]
+            self._print = "4F2A 91C0 7B3E D815"
             self._recent = [{"host": "studio-pc.local", "port": PORT, "user": "astrid", "name": "Studio PC"},
                             {"host": "192.168.1.52", "port": PORT, "user": "huginn", "name": "Mum's laptop"}]
         else:
@@ -206,6 +243,12 @@ class Sharing(QObject):
             self._on, self._password = False, ""
             self._why = "Sharing stopped."
             self._timer.stop()
+        elif self._on and status.get("closed"):
+            # (the compositor takes no more connections after ten that failed: wrong passwords, most likely)
+            self._stop_server()
+            self._password = ""
+            self._why = ("Sharing stopped: someone tried to connect and failed ten times. If that wasn't the person "
+                         "you're helping, someone else on this network may be trying to get in. Share again for a new password.")
         now = [str(v) for v in status.get("viewers", [])] if self._on else []
         if now != self._watching:
             new = [w for w in now if w not in self._watching]
@@ -236,6 +279,7 @@ class Sharing(QObject):
     # ---------------- what QML sees
     sharing = Property(bool, lambda self: self._on, notify=changed)
     password = Property(str, lambda self: self._password, notify=changed)
+    certPrint = Property(str, lambda self: self._print, notify=changed)
     login = Property(str, lambda self: LOGIN, constant=True)
     port = Property(int, lambda self: self._port, notify=changed)
     watching = Property("QStringList", lambda self: self._watching, notify=changed)
@@ -304,6 +348,7 @@ class Sharing(QObject):
             self._why, self._password = "Sharing didn't start: " + why, ""
         else:
             self._why, self._password, self._on = "", password, True
+            self._print = fingerprint(cert)
             self._timer.start()
         self.changed.emit()
 

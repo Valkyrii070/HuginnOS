@@ -24,7 +24,7 @@ use smithay::{
         xwm::{Reorder, ResizeEdge as X11ResizeEdge, XwmId},
     },
 };
-use tracing::{error, trace};
+use tracing::{error, trace, warn};
 
 use crate::{HuginnState, focus::KeyboardFocusTarget, state::Backend};
 
@@ -60,17 +60,22 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, xwm: XwmId, window: X11Surface) {
-        window.set_mapped(true).unwrap();
+        // (XWayland is another process: a window already gone answers Err to each of these. Logged, never a panic.)
+        if let Err(err) = window.set_mapped(true) {
+            warn!(?err, "An X window went before it could be shown");
+            return;
+        }
         // Games ask to start fullscreen before their window shows (Wine and Proton, SDL and others put
         // _NET_WM_STATE_FULLSCREEN on it before mapping it, and send no request after): honour it as it maps.
         let wants_full = window.is_fullscreen();
         let window = WindowElement(Window::new_x11_window(window));
         place_new_window(&mut self.space, self.pointer.current_location(), &window, true);
-        let bbox = self.space.element_bbox(&window).unwrap();
-        let Some(xsurface) = window.0.x11_surface() else {
-            unreachable!()
+        let (Some(bbox), Some(xsurface)) = (self.space.element_bbox(&window), window.0.x11_surface()) else {
+            return;
         };
-        xsurface.configure(Some(bbox)).unwrap();
+        if let Err(err) = xsurface.configure(Some(bbox)) {
+            warn!(?err, "An X window went as it was placed");
+        }
         window.set_ssd(!xsurface.is_decorated());
         if wants_full {
             let xsurface = xsurface.clone();
@@ -94,7 +99,7 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
             self.space.unmap_elem(&elem)
         }
         if !window.is_override_redirect() {
-            window.set_mapped(false).unwrap();
+            let _ = window.set_mapped(false);
             self.focus_after_close();
         }
     }
@@ -113,11 +118,12 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
     ) {
         // we just set the new size, but don't let windows move themselves around freely
         let mut geo = window.last_configure();
+        // (a u32 past i32::MAX would turn negative: kept to what a screen could show)
         if let Some(w) = w {
-            geo.size.w = w as i32;
+            geo.size.w = w.clamp(1, 32767) as i32;
         }
         if let Some(h) = h {
-            geo.size.h = h as i32;
+            geo.size.h = h.clamp(1, 32767) as i32;
         }
         let _ = window.configure(geo);
     }
@@ -156,13 +162,13 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
             return;
         };
 
-        window.set_maximized(false).unwrap();
+        let _ = window.set_maximized(false);
         if let Some(old_geo) = window
             .user_data()
             .get::<OldGeometry>()
             .and_then(|data| data.restore())
         {
-            window.configure(old_geo).unwrap();
+            let _ = window.configure(old_geo);
             self.space.map_element(elem, old_geo.loc, false);
         }
     }
@@ -174,17 +180,19 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
             .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window))
         {
             let outputs_for_window = self.space.outputs_for_element(elem);
-            let output = outputs_for_window
-                .first()
-                // The window hasn't been mapped yet, use the primary output instead
-                .or_else(|| self.space.outputs().next())
-                // Assumes that at least one output exists
-                .expect("No outputs found");
-            let geometry = self.space.output_geometry(output).unwrap();
+            // (not mapped yet: the first screen; no screen at all, for a moment: nothing to fill)
+            let Some(output) = outputs_for_window.first().or_else(|| self.space.outputs().next()) else {
+                return;
+            };
+            let Some(geometry) = self.space.output_geometry(output) else {
+                return;
+            };
 
-            window.set_fullscreen(true).unwrap();
+            if window.set_fullscreen(true).is_err() {
+                return;
+            }
             elem.set_ssd(false);
-            window.configure(geometry).unwrap();
+            let _ = window.configure(geometry);
             output.user_data().insert_if_missing(FullscreenSurface::default);
             output
                 .user_data()
@@ -201,7 +209,7 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
             .elements()
             .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window))
         {
-            window.set_fullscreen(false).unwrap();
+            let _ = window.set_fullscreen(false);
             elem.set_ssd(!window.is_decorated());
             if let Some(output) = self.space.outputs().find(|o| {
                 o.user_data()
@@ -211,16 +219,20 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
                     .unwrap_or(false)
             }) {
                 trace!("Unfullscreening: {:?}", elem);
-                output.user_data().get::<FullscreenSurface>().unwrap().clear();
-                window.configure(self.space.element_bbox(elem)).unwrap();
+                if let Some(full) = output.user_data().get::<FullscreenSurface>() {
+                    full.clear();
+                }
+                let _ = window.configure(self.space.element_bbox(elem));
                 self.backend_data.reset_buffers(output);
             }
         }
     }
 
     fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, edges: X11ResizeEdge) {
-        // luckily anvil only supports one seat anyway...
-        let start_data = self.pointer.grab_start_data().unwrap();
+        // luckily anvil only supports one seat anyway... (an X client can ask with no button held: no grab, no resize)
+        let Some(start_data) = self.pointer.grab_start_data() else {
+            return;
+        };
 
         let Some(element) = self
             .space
@@ -231,10 +243,13 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
         };
 
         let geometry = element.geometry();
-        let loc = self.space.element_location(element).unwrap();
+        let (Some(loc), Some(wl)) = (self.space.element_location(element), element.wl_surface()) else {
+            return;
+        };
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
 
-        with_states(&element.wl_surface().unwrap(), move |states| {
+        with_states(&wl, move |states| {
+            states.data_map.insert_if_missing(|| RefCell::new(SurfaceData::default()));
             states
                 .data_map
                 .get::<RefCell<SurfaceData>>()
@@ -269,7 +284,7 @@ impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
             // check that an X11 window is focused
             if let Some(KeyboardFocusTarget::Window(w)) = keyboard.current_focus()
                 && let Some(surface) = w.x11_surface()
-                && surface.xwm_id().unwrap() == xwm
+                && surface.xwm_id() == Some(xwm)
             {
                 return true;
             }
@@ -339,14 +354,20 @@ impl<BackendData: Backend> HuginnState<BackendData> {
             return;
         };
 
-        let old_geo = self.space.element_bbox(&elem).unwrap();
+        let Some(old_geo) = self.space.element_bbox(&elem) else {
+            return;
+        };
         let Some(output) = self.output_of(&elem).or_else(|| self.space.outputs().next().cloned()) else {
             return;
         };
-        let geometry = self.space.output_geometry(&output).unwrap();
+        let Some(geometry) = self.space.output_geometry(&output) else {
+            return;
+        };
 
-        window.set_maximized(true).unwrap();
-        window.configure(geometry).unwrap();
+        if window.set_maximized(true).is_err() {
+            return;
+        }
+        let _ = window.configure(geometry);
         window.user_data().insert_if_missing(OldGeometry::default);
         window.user_data().get::<OldGeometry>().unwrap().save(old_geo);
         self.space.map_element(elem, geometry.loc, false);
@@ -362,11 +383,13 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                 .find(|e| matches!(e.0.x11_surface(), Some(w) if w == window));
 
             if let Some(element) = element {
-                let mut initial_window_location = self.space.element_location(&element).unwrap();
+                let Some(mut initial_window_location) = self.space.element_location(element) else {
+                    return;
+                };
 
                 // If surface is maximized then unmaximize it
                 if window.is_maximized() {
-                    window.set_maximized(false).unwrap();
+                    let _ = window.set_maximized(false);
                     let pos = start_data.location;
                     initial_window_location = (pos.x as i32, pos.y as i32).into();
                     if let Some(old_geo) = window
@@ -374,15 +397,15 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                         .get::<OldGeometry>()
                         .and_then(|data| data.restore())
                     {
-                        window
-                            .configure(Rectangle::new(initial_window_location, old_geo.size))
-                            .unwrap();
+                        let _ = window.configure(Rectangle::new(initial_window_location, old_geo.size));
                     }
                 }
 
+                let element = element.clone();
+                self.unsnap_for_drag(&element);
                 let grab = TouchMoveSurfaceGrab {
                     start_data,
-                    window: element.clone(),
+                    window: element,
                     initial_window_location,
                 };
 
@@ -405,11 +428,13 @@ impl<BackendData: Backend> HuginnState<BackendData> {
             return;
         };
 
-        let mut initial_window_location = self.space.element_location(&element).unwrap();
+        let Some(mut initial_window_location) = self.space.element_location(&element) else {
+            return;
+        };
 
         // If surface is maximized then unmaximize it
         if window.is_maximized() {
-            window.set_maximized(false).unwrap();
+            let _ = window.set_maximized(false);
             let pos = self.pointer.current_location();
             initial_window_location = (pos.x as i32, pos.y as i32).into();
             if let Some(old_geo) = window
@@ -417,9 +442,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                 .get::<OldGeometry>()
                 .and_then(|data| data.restore())
             {
-                window
-                    .configure(Rectangle::new(initial_window_location, old_geo.size))
-                    .unwrap();
+                let _ = window.configure(Rectangle::new(initial_window_location, old_geo.size));
             }
         }
 

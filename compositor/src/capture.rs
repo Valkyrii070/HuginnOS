@@ -55,9 +55,21 @@ fn pending(output: &Output) -> &RefCell<Pending> {
     output.user_data().get::<RefCell<Pending>>().unwrap()
 }
 
+/// At most this many frames wait for one screen (or for windows, all told): a client asking again and again for a
+/// screen that isn't being drawn (off, asleep) used to grow the queue, and the buffers it holds, without end.
+const MOST_WAITING: usize = 16;
+/// The largest picture of a window made, each way (a client's huge window would otherwise be a multi-GB allocation,
+/// and a failed allocation ends the compositor).
+const MOST_SIDE: i32 = 8192;
+
 /// An app's frame, filled the next time `output` is drawn (with the cursor if `cursor`).
 pub fn ask_frame(output: &Output, frame: Frame, cursor: bool) {
-    pending(output).borrow_mut().frames.push((frame, cursor));
+    let mut p = pending(output).borrow_mut();
+    if p.frames.len() >= MOST_WAITING {
+        frame.fail(CaptureFailureReason::Unknown);
+        return;
+    }
+    p.frames.push((frame, cursor));
 }
 
 /// Huginn's own picture of `output`, described as JSON by `name` (its place on the desktop) once taken.
@@ -169,7 +181,8 @@ where
     let flipped = mapping.flipped();
     let bytes = renderer.map_texture(&mapping).map_err(|e| e.to_string())?;
     let stride = size.w as usize * 4;
-    let mut out = Vec::with_capacity(stride * size.h as usize);
+    let mut out = Vec::new();
+    out.try_reserve_exact(stride * size.h as usize).map_err(|e| e.to_string())?;
     for row in 0..size.h as usize {
         let row = if flipped { size.h as usize - 1 - row } else { row };
         out.extend_from_slice(bytes.get(row * stride..(row + 1) * stride).ok_or("short picture")?);
@@ -221,6 +234,16 @@ thread_local! {
 }
 
 pub fn ask_window(id: u64, ask: WindowAsk) {
+    if WINDOWS.with(|w| w.borrow().len()) >= MOST_WAITING * 4 {
+        match ask {
+            WindowAsk::Card(tx) => {
+                let _ = tx.send(String::new());
+            }
+            WindowAsk::Frame(frame, ..) => frame.fail(CaptureFailureReason::Unknown),
+            WindowAsk::Ghost => {}
+        }
+        return;
+    }
     WINDOWS.with(|w| w.borrow_mut().push((id, ask)));
 }
 
@@ -262,6 +285,11 @@ where
         };
         let mut size: Size<i32, smithay::utils::Buffer> =
             ((bbox.size.w as f64 * scale).ceil() as i32, (bbox.size.h as f64 * scale).ceil() as i32).into();
+        if size.w > MOST_SIDE || size.h > MOST_SIDE {
+            let fit = (MOST_SIDE as f64 / size.w as f64).min(MOST_SIDE as f64 / size.h as f64);
+            scale *= fit;
+            size = Size::from(((bbox.size.w as f64 * scale).floor() as i32, (bbox.size.h as f64 * scale).floor() as i32));
+        }
         if size.w < 2 || size.h < 2 {
             if let WindowAsk::Frame(frame, ..) = ask {
                 frame.fail(CaptureFailureReason::Unknown);
@@ -332,12 +360,18 @@ fn fill(frame: &Frame, shot: &Shot) -> bool {
     let buffer = frame.buffer();
     shm::with_buffer_contents_mut(&buffer, |ptr, len, data| {
         // the picture, top left; a smaller one (a shared window that just grew) on black
+        // (the client's buffer's own numbers, checked here rather than trusted to have been: none negative, and the
+        // sums done so they can't wrap)
+        if data.width <= 0 || data.height <= 0 || data.stride <= 0 || data.offset < 0 {
+            return false;
+        }
         if shot.w > data.width || shot.h > data.height {
             return false;
         }
         let row = shot.w as usize * 4;
         let (offset, stride) = (data.offset as usize, data.stride as usize);
-        if stride < data.width as usize * 4 || offset + stride * data.height as usize > len {
+        let end = stride.checked_mul(data.height as usize).and_then(|n| n.checked_add(offset));
+        if stride < data.width as usize * 4 || end.is_none_or(|end| end > len) {
             return false;
         }
         // SAFETY: inside the pool, checked above
@@ -362,6 +396,20 @@ fn save(shot: &Shot) -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = dir.join(format!("huginn-shot-{}-{n}.raw", std::process::id()));
+    // (pictures are read within moments by whoever asked; one nobody took, or asked for again and again, is in
+    // memory: the runtime folder is RAM. The oldest go past 32 of them, and any older than two minutes.)
+    thread_local! {
+        static MADE: RefCell<std::collections::VecDeque<(PathBuf, std::time::Instant)>> = const { RefCell::new(std::collections::VecDeque::new()) };
+    }
+    MADE.with(|m| {
+        let mut m = m.borrow_mut();
+        while m.front().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(120)) || m.len() >= 32 {
+            if let Some((old, _)) = m.pop_front() {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        m.push_back((path.clone(), std::time::Instant::now()));
+    });
     let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).ok()?;
     file.write_all(format!("HUGINNRAW {} {} {} 4\n", shot.w, shot.h, shot.stride).as_bytes()).ok()?;
     file.write_all(&shot.bytes).ok()?;

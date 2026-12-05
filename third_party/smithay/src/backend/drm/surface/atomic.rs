@@ -14,7 +14,7 @@ use std::fmt;
 use std::os::unix::io::AsRawFd;
 use std::sync::{
     Arc, Mutex, RwLock,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use crate::backend::drm::error::AccessError;
@@ -175,13 +175,19 @@ pub struct AtomicDrmSurface {
     pub(super) span: tracing::Span,
     /// Huginn OS: page flips without waiting for the screen's refresh (a game asked for it), where the driver can
     tearing: AtomicBool,
+    /// Huginn OS: async flips refused in a row. Past a few, one is only tried now and then (a driver that never takes
+    /// them, or never while adaptive sync is on, used to cost a failed ioctl on every frame of a game).
+    async_refused: AtomicU32,
 }
 
 impl AtomicDrmSurface {
     /// Huginn OS: flip without waiting for vblank (tearing) when possible; a refused async flip is tried again
     /// normally.
     pub fn set_tearing(&self, on: bool) {
-        self.tearing.store(on, Ordering::Relaxed);
+        let was = self.tearing.swap(on, Ordering::Relaxed);
+        if on && !was {
+            self.async_refused.store(0, Ordering::Relaxed); // (asked again: the driver gets a fresh chance)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -229,6 +235,7 @@ impl AtomicDrmSurface {
             pending: RwLock::new(pending),
             span,
             tearing: AtomicBool::new(false),
+            async_refused: AtomicU32::new(0),
         };
 
         Ok(surface)
@@ -908,13 +915,18 @@ impl AtomicDrmSurface {
             AtomicCommitFlags::NONBLOCK
         };
         let built = req.build()?;
-        // Huginn OS: a tearing flip first, when asked for; drivers refuse it when more than the picture changes
-        if self.tearing.load(Ordering::Relaxed)
-            && self
-                .fd
-                .atomic_commit(flags | AtomicCommitFlags::PAGE_FLIP_ASYNC, built.clone())
-                .is_ok()
-        {
+        // Huginn OS: a tearing flip first, when asked for; drivers refuse it when more than the picture changes (and
+        // some always): past 8 refusals in a row, only every 64th flip tries again
+        let refused = self.async_refused.load(Ordering::Relaxed);
+        let try_async = self.tearing.load(Ordering::Relaxed) && (refused < 8 || refused % 64 == 0);
+        if self.tearing.load(Ordering::Relaxed) && !try_async {
+            self.async_refused.store(refused.saturating_add(1), Ordering::Relaxed);
+        }
+        let went = try_async && self.fd.atomic_commit(flags | AtomicCommitFlags::PAGE_FLIP_ASYNC, built.clone()).is_ok();
+        if try_async {
+            self.async_refused.store(if went { 0 } else { refused.saturating_add(1) }, Ordering::Relaxed);
+        }
+        if went {
             for plane in planes.iter() {
                 if plane.config.is_some() {
                     used_planes.insert(plane.handle);

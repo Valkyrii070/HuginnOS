@@ -65,6 +65,10 @@ pub struct Huginn {
     /// whether holding it has brought up the shortcut sheet (shown until Super is let go or another key goes down).
     pub super_press: u64,
     pub sheet: bool,
+    /// A virtual keyboard's keymap is the seat's now (input_handler.rs): the seat's own, kept here, comes back with
+    /// the next key from a real keyboard. (A program's keymap used to stay on the real keyboard for good.)
+    pub virtual_keymap: bool,
+    pub own_keymap: Option<String>,
     /// Screens turned off in Settings › Displays (displays.rs): kept, dark, out of the desktop
     pub off_outputs: Vec<smithay::output::Output>,
     /// Where each app's window last was (places.rs), and how often that's been looked at
@@ -360,7 +364,8 @@ impl<B: Backend + 'static> HuginnState<B> {
                         d.keyboard_interactivity == smithay::wayland::shell::wlr_layer::KeyboardInteractivity::None
                     })
             }
-            Some(_) => false, // a popup keeps it
+            // a popup keeps it, while it's there (one whose window has gone is lost with it)
+            Some(KeyboardFocusTarget::Popup(p)) => !p.alive(),
         };
         if lost {
             let top = self.space.elements().last().cloned();
@@ -521,9 +526,21 @@ impl<B: Backend + 'static> HuginnState<B> {
         self.put_away_fullscreen(window);
         self.space.unmap_elem(window);
         self.huginn.minimised.push((window.clone(), loc));
-        // the keyboard goes to the window that's now in front, if any
-        let next = self.space.elements().last().cloned();
-        if let Some(keyboard) = self.seat.get_keyboard() {
+        // the keyboard goes to the window that's now in front, if any: only if this one (or a menu of its) had it. A
+        // program minimising itself while the person types in another window or a panel leaves their keyboard there.
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let had = match keyboard.current_focus() {
+            None => true,
+            Some(KeyboardFocusTarget::Window(w)) => w == window.0 || !w.alive(),
+            Some(KeyboardFocusTarget::Popup(p)) => {
+                !p.alive() || smithay::desktop::find_popup_root_surface(&p).ok().as_ref() == window.wl_surface().as_deref()
+            }
+            Some(KeyboardFocusTarget::LayerSurface(_)) => false,
+        };
+        if had {
+            let next = self.space.elements().last().cloned();
             keyboard.set_focus(self, next.map(KeyboardFocusTarget::from), SERIAL_COUNTER.next_serial());
         }
     }
@@ -767,24 +784,47 @@ impl<B: Backend + 'static> HuginnState<B> {
         };
         let n = order.len();
         *at = if forward { (*at + 1) % n } else { (*at + n - 1) % n };
-        let window = order[*at].clone();
-        if window.0.alive() {
-            self.activate_window(&window);
-        }
+        // (only the choice moves, shown by the shell's switcher: each window passed used to come forward, and a
+        // minimised one passed on the way stayed out after Alt was let go on another)
         self.switcher_report();
     }
 
+    /// Alt let go: the window chosen comes forward (un-minimised if it was).
     pub fn switch_end(&mut self) {
-        self.huginn.switching = None;
+        if let Some((order, at)) = self.huginn.switching.take()
+            && let Some(window) = order.get(at)
+            && window.0.alive()
+        {
+            self.activate_window(window);
+        }
         self.switcher_report();
     }
 
     /// Super + the left button on a window: move it.
     pub fn super_drag(&mut self, button: u32, serial: Serial) -> bool {
         let location = self.pointer.current_location();
-        let Some((window, loc)) = self.space.element_under(location).map(|(w, l)| (w.clone(), l)) else {
+        let Some((window, mut loc)) = self.space.element_under(location).map(|(w, l)| (w.clone(), l)) else {
             return false;
         };
+        // (a full-screen window isn't dragged out from under its screen; a maximised one is un-maximised first,
+        // as a drag by its title does: it used to be dragged still full-screen or maximised, at an offset)
+        if self.space.outputs().any(|o| o.user_data().get::<FullscreenSurface>().and_then(|f| f.get()).as_ref() == Some(&window)) {
+            return false;
+        }
+        if let Some(toplevel) = window.0.toplevel() {
+            let changed = toplevel.with_pending_state(|state| {
+                if state.states.unset(xdg_toplevel::State::Maximized) {
+                    state.size = None;
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                toplevel.send_configure();
+                loc = (location.x as i32, location.y as i32).into();
+            }
+        }
         let start_data = PointerGrabStartData { focus: None, button, location };
         self.unsnap_for_drag(&window);
         let grab = PointerMoveSurfaceGrab { start_data, window: window.clone(), initial_window_location: loc };
@@ -924,7 +964,13 @@ impl<B: Backend + 'static> HuginnState<B> {
         info!("Locking");
         self.huginn.lock = Some(Lock { client: None, child: None, restart_at: None });
         self.huginn.shared.locked.store(true, Ordering::Relaxed);
+        // (Alt+Tab, a divider drag, a three-finger gesture: none carries on behind the lock, and the shell is told the
+        // switcher is gone)
         self.huginn.switching = None;
+        self.switcher_report();
+        self.huginn.wm.divider = None;
+        self.huginn.swipe = None;
+        self.huginn.pinch = None;
         self.say(Outgoing::LockedHint(true));
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), smithay::backend::input::InputTime::now());

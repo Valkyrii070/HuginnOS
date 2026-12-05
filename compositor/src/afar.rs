@@ -52,12 +52,15 @@ pub enum Afar {
 impl<B: Backend + 'static> HuginnState<B> {
     pub fn afar(&mut self, ev: Afar) {
         self.touched();
-        // (as the input method from the start, the text field the person goes to already takes text when they type)
-        let ti = self.seat.text_input().clone();
-        if !ti.compositor_input_method() {
-            ti.set_compositor_input_method(true);
+        // (as the input method once they type, the text field the person goes to takes text when they type: only for
+        // keys and text, so a remote that only moves the pointer doesn't push the person's own input method aside)
+        if matches!(ev, Afar::Key(..) | Afar::Text(_)) {
+            let ti = self.seat.text_input().clone();
+            if !ti.compositor_input_method() {
+                ti.set_compositor_input_method(true);
+            }
+            self.huginn.afar_im = Some(Instant::now());
         }
-        self.huginn.afar_im = Some(Instant::now());
         match ev {
             Afar::To(pos) => self.pointer_to(pos, InputTime::now()),
             Afar::By(dx, dy) => {

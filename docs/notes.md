@@ -504,7 +504,7 @@ Eleven more, each with a layout of its own and its own colour (`tokens/tokens.js
 | Clips | "The cutting room" (see "Code and Clips Pro" below) | A multi-track video editor on MLT | MLT (`melt`, `python3-mlt`), ffmpeg |
 | Characters | "The type case": drawers on the left, a tray of characters, a big lens above | Every emoji, with skin tones and their names, and arrows, maths, money, punctuation, accented letters, Greek, shapes and signs; search by name; click to copy; recent and starred | Unicode's emoji list from `unicode-data`, or the copy bundled in `apps/data/emoji.json` (from [unicode-emoji-json](https://github.com/muan/unicode-emoji-json) 0.9.0, MIT, licence beside it); Python's Unicode database for the rest |
 | Fonts | "The proof sheet": a sheet of warm paper with every family setting your words on a ruled line | Your own words and size on every font; a specimen page with every style, a size waterfall and the letters; try a .ttf, .otf or a font site's .zip before installing it; install for yourself (no password) into `~/.local/share/fonts`; remove what you installed; stars; monospace view | `fontconfig` (`fc-list`, `fc-query`, `fc-cache`) |
-| Screen Sharing | "Two doors": this computer on the left, someone else's on the right | One button shares this screen with a fresh one-time password (12 letters, none that look alike), its address written large to read out over the phone, who is connected, which screen to show, a new password, and Stop. Sharing never outlives the window. Any Remote Desktop app can connect (Windows' own, Microsoft's Windows App on a Mac or phone, FreeRDP). The other door opens another computer's screen, remembering addresses and names but never passwords | Huginn's compositor's own RDP server (`compositor/src/rdp.rs`, IronRDP), FreeRDP's viewer `sdl-freerdp` (`freerdp-sdl`) |
+| Screen Sharing | "Two doors": this computer on the left, someone else's on the right | One button shares this screen with a fresh password for the share (12 letters and digits, none that look alike; it lasts until sharing stops), its address and its certificate's fingerprint written large to read out over the phone, who is connected, which screen to show, a new password, and Stop. Sharing never outlives the window. Any Remote Desktop app can connect (Windows' own, Microsoft's Windows App on a Mac or phone, FreeRDP). The other door opens another computer's screen, remembering addresses and names but never passwords | Huginn's compositor's own RDP server (`compositor/src/rdp.rs`, IronRDP), FreeRDP's viewer `sdl-freerdp` (`freerdp-sdl`) |
 | Help | "The field guide": one big question in the middle, guides on shelves with each app's icon, and the window turns the colour of the app you're reading about | 48 short guides (`apps/help/*.md`), one per app plus "Getting started" and "What goes online", searchable in your own words, each with a button that opens its app. `huginn_app.py help mail` opens straight at Mail's | Nothing |
 
 New glyphs (`chat`, `bolt`, `wallet`, `smile`, `type`, `help`) are drawn in both `Glyph.qml` files, the eleven icons in
@@ -5395,3 +5395,62 @@ with a check per finding, named by its number: `tempo_round6_test.py` (64), `cli
   H-22…H-24, M-16, M-17, part of M-21, M-23, M-24 (overwrite confirm), M-30…M-33. Flipbook: the remaining mediums.
 - Tests: every Tempo, Clips, Easel and Flipbook suite, the fuzzers (apps_fuzz on Tempo, Easel and Flipbook; Clips'
   own), Code rounds 5–20, the glass UI, a11y, daily driver, lint and the smoke test (58 of 58) pass.
+
+## The compositor: the bug hunt's findings (2026-12-05)
+
+A read-only hunt of `compositor/` at 075f660 (four audits: protocol crashes, focus and input, DRM and outputs, RDP and
+the bus) found 73 things: 9 critical, 12 high, 24 medium, 22 low, 6 polish. Each was checked against the code and
+fixed where it was real. It builds with no warnings; clippy has 30 style notes and no correctness lints; the unit
+tests (now 9) pass; a nested run with the shell is clean, and a run as installed refuses the bus calls below from
+anything but Huginn's own programs.
+
+- **Panics a client or a screen could cause** (each one ended the whole session). A minimised or other-space window
+  asking to maximise, go full screen or resize; an X client asking to resize with no button held; an X window gone
+  before XWayland's answers arrived (~15 sites now log); a layer surface with every screen gone (closed instead; it
+  goes to the main screen before "the first"); a resize grab ending any way but a release (the shared
+  `finish_resize` now runs from the grab's unset, so a lock cutting one short no longer leaves the window "resizing");
+  a screen plugged in with no modes yet (its EDID late or broken: set up when they arrive, as `DrmScanEvent::Changed`
+  now sets a screen up again); a lost GPU context (the session ends cleanly instead); coming back to the computer when
+  the card won't activate as it was (tried with the screens reset); no renderer for a frame, a new screen or a
+  disconnect (logged, tried again); cursor and drag icons of clients gone, a cursor theme with no pictures, the main
+  loop's dispatch and flush, an SSD header narrower than its buttons, poisoned locks on the render path.
+- **The bus.** `org.huginn.Compositor`'s typing, clicking, pasting, Screen Sharing, screen and window pictures, screen
+  changes and sign-out answer only Huginn's own programs: one of Huginn's binaries, or Python running a script from
+  /usr/share/huginn-apps, -shell or -os with nothing slipped in (`-c`, `-m`, LD_PRELOAD, PYTHONPATH…). The rest get
+  AccessDenied (or the empty answer their callers already handle), logged with the caller's process. It is a lock on
+  an open door, not a wall against a program running as the person and set on getting in. HUGINN_DEV=1 lets anyone.
+  The empty `Screenshot` method is gone.
+- **Screen Sharing.** The server itself insists on 12 letters and digits and a port of 1024 or above (only the app
+  did); each failed connection makes the next wait longer (2, 4… 30 s) and after ten it takes no more, which the app
+  shows ("someone tried and failed ten times… share again for a new password"); pointer moves from a viewer are
+  coalesced; clipboard work runs on at most four threads. The certificate now names the computer (a SAN), lasts two
+  years (was ten), is made again a month before it ends, and its fingerprint is shown beside the address to read out.
+- **Input and windows.** Shortcut inhibition follows the window with the keyboard, not the one under the pointer, and
+  never holds back locking the screen, the text consoles or the hardware keys. A virtual keyboard's keymap is the
+  seat's only while it types: the next key from a real keyboard puts the seat's own back. Alt+Tab moves only the
+  choice and brings the chosen window forward when Alt is let go (each window passed used to come forward). A lock
+  ends Alt+Tab (and tells the shell), a divider drag and half-done gestures; a divider drag ends when either window
+  goes. Super+drag un-maximises first and leaves full-screen windows alone; a drag whose window dies ends; a finger
+  drag snaps and unsnaps as the pointer does. A program minimising itself no longer moves the keyboard elsewhere; a
+  dead menu's focus is noticed. The keyboard's model (XKBMODEL) is used. The remote input method is claimed only for
+  typing, not pointer moves. GameMode no longer takes a title ending in .exe for a game, and retries after a bus
+  error.
+- **Screens.** A screen that fails to be set up is taken away and tried again (three times) instead of being left
+  for the desktop to lay out on with nothing drawn; a new screen gets night light and colour filters; colour-matrix
+  and HDR blobs are freed when replaced, and HDR's metadata is set before the colour space (rolled back if it won't
+  take); same-model screens without serials are told apart (`@connector`, the old key read once); a gone screen's
+  timers and frame stats go too; a driver that keeps refusing tearing flips is only asked now and then (the vendored
+  Smithay patch).
+- **Limits.** At most 16 frames wait per screen and 64 for windows; window pictures at most 8192 px a side (the copy
+  `try_reserve`d); a client buffer's numbers checked before the one unsafe copy; screen pictures in the runtime folder
+  kept to the newest 32 and two minutes; X windows' sizes clamped; gtk-shell's menu addresses checked like the
+  appmenu's (a sound unique name and paths, else none); colour luminances checked as the protocol requires.
+- **What the report got wrong.** C-19: posting `unsupported_feature` on the manager for an ICC creator is what the
+  protocol says to do when ICC isn't advertised. D-6: IronRDP serves one connection at a time (it accepts the next
+  only when one ends), so "one person at a time" holds.
+- **Left.** D-5 (a viewer always has control: no view-only), D-7 (the clipboard is shared both ways while sharing),
+  D-8 (the password lasts the share, not one connection), D-9 (IronRDP's audio queue can't be seen or bounded from
+  here: needs an upstream change), C-7's start-up `expect`s, C-11 (HDR and zoom copy textures per frame), C-12 (blur
+  cost), C-17, the rest of C-18, C-20's dev second screen, C-21 (the sign-in screen goes when the first screen draws),
+  B-L2's ageing out of gestures, B-P1, A-C6's `xwm_state`.
+- The prebuilt compositor in `prebuilt/` is rebuilt for these sources.

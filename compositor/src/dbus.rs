@@ -159,6 +159,92 @@ impl Default for Shared {
     }
 }
 
+// ------------------------------------------------------------------------------------------- who may ask
+/// Who may drive the session from the bus (type and click, paste, start Screen Sharing, take pictures of the screen
+/// or a window, change a screen, sign out): Huginn's own programs, run from where the system put them. Any program
+/// the person ran could before, with no password and no prompt: the bus only keeps out other users.
+///
+/// A caller is Huginn's own when its program is one of Huginn's (/usr/bin/huginn*, /usr/libexec/huginn*,
+/// /usr/lib/huginn*), or Python running a script from Huginn's own folders (/usr/share/huginn-apps, -shell, -os:
+/// root's, not the person's), with nothing of its own slipped in (-c or -m, LD_PRELOAD, PYTHONPATH and the like).
+/// That is not a wall against a program already running as the person and set on getting in (none exists on a
+/// desktop without sandboxes), but it closes the open door, and every refusal is logged with the caller's process.
+/// HUGINN_DEV=1 (running from a checkout) lets anyone.
+fn huginn_program(pid: u32) -> bool {
+    let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { return false };
+    let exe = exe.to_string_lossy().into_owned();
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    const SLIPPED: [&str; 7] = ["LD_PRELOAD=", "LD_AUDIT=", "PYTHONPATH=", "PYTHONHOME=", "PYTHONSTARTUP=", "PYTHONINSPECT=", "PYTHONEXECUTABLE="];
+    if env.split(|b| *b == 0).any(|v| SLIPPED.iter().any(|k| v.starts_with(k.as_bytes()) && v.len() > k.len())) {
+        return false;
+    }
+    if ["/usr/bin/huginn", "/usr/libexec/huginn", "/usr/lib/huginn"].iter().any(|d| exe.starts_with(d)) {
+        return true;
+    }
+    if !exe.starts_with("/usr/bin/python3") {
+        return false;
+    }
+    let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
+    let mut args = cmd.split(|b| *b == 0).skip(1);
+    while let Some(arg) = args.next() {
+        match arg {
+            b"-c" | b"-m" | b"-" => return false,
+            b"-W" | b"-X" => {
+                args.next();
+            }
+            a if a.starts_with(b"-") => {}
+            script => {
+                let script = String::from_utf8_lossy(script);
+                return ["/usr/share/huginn-apps/", "/usr/share/huginn-shell/", "/usr/share/huginn-os/"].iter().any(|d| script.starts_with(d))
+                    && !script.contains("/../");
+            }
+        }
+    }
+    false
+}
+
+/// Whether the caller of `what` is one of Huginn's own programs (huginn_program); refusals logged. A connection's
+/// unique name is never used again on a bus, so the answer is kept for it.
+async fn allowed(conn: &zbus::Connection, hdr: &zbus::message::Header<'_>, what: &str) -> zbus::fdo::Result<()> {
+    static DEV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *DEV.get_or_init(|| std::env::var("HUGINN_DEV").as_deref() == Ok("1")) {
+        return Ok(());
+    }
+    static KNOWN: std::sync::Mutex<Option<std::collections::HashMap<String, bool>>> = std::sync::Mutex::new(None);
+    let Some(sender) = hdr.sender().map(|s| s.to_string()) else {
+        return Err(zbus::fdo::Error::AccessDenied("No caller to check.".into()));
+    };
+    let known = KNOWN.lock().ok().and_then(|k| k.as_ref().and_then(|k| k.get(&sender).copied()));
+    let (ok, pid) = match known {
+        Some(ok) => (ok, None),
+        None => {
+            let pid = conn
+                .call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetConnectionUnixProcessID", &(sender.as_str(),))
+                .await
+                .ok()
+                .and_then(|reply| reply.body().deserialize::<u32>().ok());
+            let ok = pid.is_some_and(huginn_program);
+            if let Ok(mut k) = KNOWN.lock() {
+                let k = k.get_or_insert_with(Default::default);
+                if k.len() > 512 {
+                    k.clear();
+                }
+                k.insert(sender.clone(), ok);
+            }
+            (ok, pid)
+        }
+    };
+    if ok {
+        if matches!(what, "ShareStart" | "Capture" | "SignOut") {
+            info!(what, sender, ?pid, "Asked by one of Huginn's programs");
+        }
+        Ok(())
+    } else {
+        warn!(what, sender, ?pid, "A program that isn't one of Huginn's asked: refused");
+        Err(zbus::fdo::Error::AccessDenied(format!("Only Huginn's own programs may use {what}.")))
+    }
+}
+
 struct Compositor {
     to_loop: LoopSender<Request>,
     shared: Shared,
@@ -186,8 +272,10 @@ impl Compositor {
     }
 
     /// Clipboard history picked something: Ctrl+V into the window in front, once the history's panel has gone.
-    fn paste(&self) {
+    async fn paste(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "Paste").await?;
         let _ = self.to_loop.send(Request::Paste);
+        Ok(())
     }
 
     /// The shell started an app: the pointer shows it's busy (the realm's turning drop) until a new window
@@ -211,7 +299,20 @@ impl Compositor {
     /// "" when listening, else why not, in words for the person. It stops with `share_stop`, or when
     /// `share_status` hasn't been asked for 20 seconds.
     #[cfg(feature = "rdp")]
-    fn share_start(&self, output: &str, port: u16, user: &str, password: &str, cert: &str, key: &str) -> String {
+    #[allow(clippy::too_many_arguments)]
+    async fn share_start(
+        &self,
+        #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection,
+        output: &str,
+        port: u16,
+        user: &str,
+        password: &str,
+        cert: &str,
+        key: &str,
+    ) -> String {
+        if allowed(conn, &hdr, "ShareStart").await.is_err() {
+            return "Only Huginn's Screen Sharing can start sharing.".into();
+        }
         let (tx, rx) = mpsc::channel();
         let ask = Request::ShareStart(output.into(), port, user.into(), password.into(), cert.into(), key.into(), tx);
         if self.to_loop.send(ask).is_err() {
@@ -227,7 +328,11 @@ impl Compositor {
 
     /// {"on": false} or {"on": true, "output", "port", "viewers": [their addresses]}
     #[cfg(feature = "rdp")]
-    fn share_status(&self) -> String {
+    async fn share_status(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> String {
+        // (asking keeps sharing on: only Huginn's own may)
+        if allowed(conn, &hdr, "ShareStatus").await.is_err() {
+            return "{\"on\":false}".into();
+        }
         let (tx, rx) = mpsc::channel();
         if self.to_loop.send(Request::ShareStatus(tx)).is_err() {
             return "{\"on\":false}".into();
@@ -237,40 +342,48 @@ impl Compositor {
 
     /// Keys and the mouse from afar (Phone's remote control; afar.rs), through the same paths as a real keyboard
     /// and mouse. The pointer moved by `dx`, `dy` (desktop pixels).
-    fn pointer_by(&self, dx: f64, dy: f64) {
+    async fn pointer_by(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, dx: f64, dy: f64) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "PointerBy").await?;
         let _ = self.to_loop.send(Request::Afar(crate::afar::Afar::By(dx, dy)));
+        Ok(())
     }
 
     /// A mouse button (evdev code: 272 left, 273 right, 274 middle) pressed or let go.
-    fn pointer_button(&self, button: u32, pressed: bool) {
+    async fn pointer_button(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, button: u32, pressed: bool) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "PointerButton").await?;
         let _ = self.to_loop.send(Request::Afar(crate::afar::Afar::Button(button, pressed)));
+        Ok(())
     }
 
     /// Smooth scrolling, in pixels: right and down are positive.
-    fn scroll(&self, dx: f64, dy: f64) {
+    async fn scroll(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, dx: f64, dy: f64) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "Scroll").await?;
         let _ = self.to_loop.send(Request::Afar(crate::afar::Afar::Scroll(dx, dy)));
+        Ok(())
     }
 
     /// A key (evdev code) pressed or let go.
-    fn key(&self, code: u32, pressed: bool) {
+    async fn key(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, code: u32, pressed: bool) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "Key").await?;
         let _ = self.to_loop.send(Request::Afar(crate::afar::Afar::Key(code, pressed)));
+        Ok(())
     }
 
     /// Characters, typed with the keys the layout in use has for them (one it hasn't is skipped).
-    fn type_text(&self, text: &str) {
+    async fn type_text(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, text: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "TypeText").await?;
         let text: String = text.chars().take(2000).collect();
         let _ = self.to_loop.send(Request::Afar(crate::afar::Afar::Text(text)));
-    }
-
-    /// A picture of the screen, saved: its path ("" when it can't be done yet).
-    fn screenshot(&self) -> String {
-        String::new()
+        Ok(())
     }
 
     /// Pictures of the screens, for Print, the Screenshot app and the desktop portal: JSON, one entry per screen,
     /// [{"path": a raw picture in $XDG_RUNTIME_DIR (huginn_capture.py reads it), "w", "h" in pixels, "x", "y", "lw",
     /// "lh": where the screen is on the desktop}], or "" when it can't be done.
-    fn capture(&self) -> String {
+    async fn capture(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> String {
+        if allowed(conn, &hdr, "Capture").await.is_err() {
+            return String::new();
+        }
         let (tx, rx) = mpsc::channel();
         if self.to_loop.send(Request::Capture(tx)).is_err() {
             return String::new();
@@ -300,7 +413,10 @@ impl Compositor {
 
     /// One change to one screen, as kscreen-doctor's "output.NAME.CHANGE" without "output.NAME.": "" when done,
     /// else why not, in words for the person.
-    fn configure_display(&self, name: &str, change: &str) -> String {
+    async fn configure_display(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, name: &str, change: &str) -> String {
+        if allowed(conn, &hdr, "ConfigureDisplay").await.is_err() {
+            return "Only Huginn's Settings can change a screen.".into();
+        }
         let (tx, rx) = mpsc::channel();
         if self.to_loop.send(Request::ConfigureDisplay(name.into(), change.into(), tx)).is_err() {
             return "The compositor didn't answer.".into();
@@ -335,8 +451,10 @@ impl Compositor {
     }
 
     /// Sign out (the start menu, the session daemon).
-    fn sign_out(&self) {
+    async fn sign_out(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "SignOut").await?;
         let _ = self.to_loop.send(Request::SignOut);
+        Ok(())
     }
 
     /// Settings changed accessibility (kaccessrc, kwinrc, kdeglobals): read it again.
@@ -366,7 +484,10 @@ impl Compositor {
 
     /// A small picture of one window (by the id the window list gives it), for the dock's window cards: JSON
     /// {"path": a raw picture in $XDG_RUNTIME_DIR, "w", "h"}, or "" (no such window, or it couldn't be drawn).
-    fn window_picture(&self, id: &str) -> String {
+    async fn window_picture(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, id: &str) -> String {
+        if allowed(conn, &hdr, "WindowPicture").await.is_err() {
+            return String::new();
+        }
         let Ok(id) = id.parse::<u64>() else { return String::new() };
         let (tx, rx) = mpsc::channel();
         if self.to_loop.send(Request::WindowPicture(id, tx)).is_err() {
@@ -598,5 +719,18 @@ mod erased {
         fn send_to(&self, conn: &zbus::blocking::Connection, dest: &str, path: &str, iface: &str, member: &str) -> zbus::Result<()> {
             conn.call_method(Some(dest), path, Some(iface), member, self).map(|_| ())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_huginns_programs_are_huginns() {
+        // this test program isn't one of Huginn's (it runs from the build's target folder)
+        assert!(!huginn_program(std::process::id()));
+        // nor is a process that isn't there
+        assert!(!huginn_program(u32::MAX));
     }
 }

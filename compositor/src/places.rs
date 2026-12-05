@@ -147,7 +147,14 @@ impl<B: Backend + 'static> HuginnState<B> {
         if inside {
             return at;
         }
-        self.space.outputs().next().and_then(|o| self.space.output_geometry(o)).map_or(at, |g| g.loc + Point::from((60, 60)))
+        // (its screen gone: the main screen, the dock's, rather than whichever happens to be first)
+        let main = crate::displays::main_name();
+        self.space
+            .outputs()
+            .find(|o| main.as_deref() == Some(o.name().as_str()))
+            .or_else(|| self.space.outputs().next())
+            .and_then(|o| self.space.output_geometry(o))
+            .map_or(at, |g| g.loc + Point::from((60, 60)))
     }
 
     fn load_places(&mut self) {

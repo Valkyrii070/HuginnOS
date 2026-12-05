@@ -91,7 +91,7 @@ const FLASH_MS: f32 = 300.0;
 
 /// How white the screens are now from the flash (0: not flashing).
 pub fn flash_alpha() -> f32 {
-    let at = *FLASH_AT.lock().unwrap();
+    let at = *FLASH_AT.lock().unwrap_or_else(|e| e.into_inner());
     match at {
         Some(t) if (t.elapsed().as_millis() as f32) < FLASH_MS => 0.6 * (1.0 - t.elapsed().as_millis() as f32 / FLASH_MS),
         _ => 0.0,

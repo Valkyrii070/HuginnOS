@@ -55,6 +55,9 @@ GlassWindow {
                         Seg { anchors { right: parent.right; verticalCenter: undefined } y: 18; text: "Copy"; onClicked: Backend.copy(modelData[1]) } } }
                 Label { visible: Backend.addresses.length > 1; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                     text: "Also reachable at " + Backend.addresses.slice(1).map(function (a) { return a.ip + " (" + a.kind + ")" }).join(", ") }
+                // the certificate's fingerprint, to read out with the address: what their app shows when it first connects
+                Label { visible: Backend.certPrint !== ""; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                    text: "When they first connect, their app may ask about this computer's certificate: its fingerprint (SHA-256) begins " + Backend.certPrint + ". If it doesn't, don't go on." }
                 Flow { visible: Backend.screens.length > 0; width: parent.width; spacing: 6
                     Label { text: "Show "; font.pixelSize: 12; secondary: true; height: 30; verticalAlignment: Text.AlignVCenter }
                     Repeater { model: Backend.screens

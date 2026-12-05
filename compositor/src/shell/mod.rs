@@ -281,13 +281,24 @@ impl<BackendData: Backend> WlrLayerShellHandler for HuginnState<BackendData> {
         // no screen asked for (the shell's panels): the one the pointer is on, so a panel opened from a second
         // screen's top bar opens there
         let pointer = self.seat.get_pointer().map(|p| p.current_location());
+        // (then the main screen, then any; with every screen gone, for a moment, it's told to close: a panic here
+        // would take the session with it just as a screen is plugged back in)
+        let main = crate::displays::main_name();
         let output = wl_output
             .as_ref()
             .and_then(Output::from_resource)
             .or_else(|| pointer.and_then(|at| self.space.output_under(at).find(|o| crate::displays::mirror_of(o).is_none()).cloned()))
-            .unwrap_or_else(|| self.space.outputs().next().unwrap().clone());
+            .or_else(|| main.and_then(|name| self.space.outputs().find(|o| o.name() == name).cloned()))
+            .or_else(|| self.space.outputs().next().cloned());
+        let Some(output) = output else {
+            tracing::warn!(namespace, "A layer surface with no screen to go on: closed");
+            surface.send_close();
+            return;
+        };
         let mut map = layer_map_for_output(&output);
-        map.map_layer(&LayerSurface::new(surface, namespace)).unwrap();
+        if let Err(err) = map.map_layer(&LayerSurface::new(surface, namespace)) {
+            tracing::warn!(?err, "A layer surface couldn't be placed");
+        }
     }
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {

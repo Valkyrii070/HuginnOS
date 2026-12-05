@@ -162,8 +162,12 @@ impl<B: Backend + 'static> HuginnState<B> {
     /// Settings changed the keyboard (kxkbrc, kcminputrc): use it now.
     pub fn reload_input(&mut self) {
         let Some(keyboard) = self.seat.get_keyboard() else { return };
+        // (the layouts set now are the seat's own: a virtual keyboard's keymap in use is replaced by them)
+        self.huginn.virtual_keymap = false;
+        self.huginn.own_keymap = None;
         if let Some((layout, variant, options)) = layouts() {
-            let xkb = XkbConfig { layout: &layout, variant: &variant, options, ..XkbConfig::default() };
+            let model = crate::state::system_model();
+            let xkb = XkbConfig { model: &model, layout: &layout, variant: &variant, options, ..XkbConfig::default() };
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 warn!("The keyboard layouts couldn't be used: {err:?}");
             }

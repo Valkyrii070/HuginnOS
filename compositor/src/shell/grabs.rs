@@ -12,7 +12,7 @@ use smithay::{
         touch::{GrabStartData as TouchGrabStartData, TouchGrab},
     },
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    utils::{IsAlive, Logical, Point, Serial, Size},
+    utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Serial, Size},
     wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
 };
 #[cfg(feature = "xwayland")]
@@ -40,6 +40,12 @@ impl<BackendData: Backend> PointerGrab<HuginnState<BackendData>> for PointerMove
     ) {
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
+
+        // (its program gone mid-drag: the drag ends, rather than moving what's left about)
+        if !self.window.alive() {
+            handle.unset_grab(self, data, event.serial, event.time, true);
+            return;
+        }
 
         let delta = event.location - self.start_data.location;
         let new_location = self.initial_window_location.to_f64() + delta;
@@ -167,7 +173,9 @@ impl<BackendData: Backend> PointerGrab<HuginnState<BackendData>> for PointerMove
     }
 
     fn unset(&mut self, data: &mut HuginnState<BackendData>) {
-        data.snap_drop(&self.window);
+        if self.window.alive() {
+            data.snap_drop(&self.window);
+        }
     }
 }
 
@@ -207,7 +215,7 @@ impl<BackendData: Backend> TouchGrab<HuginnState<BackendData>> for TouchMoveSurf
     fn motion(
         &mut self,
         data: &mut HuginnState<BackendData>,
-        _handle: &mut smithay::input::touch::TouchInnerHandle<'_, HuginnState<BackendData>>,
+        handle: &mut smithay::input::touch::TouchInnerHandle<'_, HuginnState<BackendData>>,
         _focus: Option<(
             <HuginnState<BackendData> as smithay::input::SeatHandler>::TouchFocus,
             Point<f64, Logical>,
@@ -217,11 +225,17 @@ impl<BackendData: Backend> TouchGrab<HuginnState<BackendData>> for TouchMoveSurf
         if event.slot != self.start_data.slot {
             return;
         }
+        if !self.window.alive() {
+            handle.unset_grab(self, data);
+            return;
+        }
 
         let delta = event.location - self.start_data.location;
         let new_location = self.initial_window_location.to_f64() + delta;
         data.space
             .map_element(self.window.clone(), new_location.to_i32_round(), true);
+        // (as with the pointer: at an edge or a corner, the shell shows where it'll snap)
+        data.snap_hover(event.location);
     }
 
     fn frame(
@@ -262,7 +276,11 @@ impl<BackendData: Backend> TouchGrab<HuginnState<BackendData>> for TouchMoveSurf
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut HuginnState<BackendData>) {}
+    fn unset(&mut self, data: &mut HuginnState<BackendData>) {
+        if self.window.alive() {
+            data.snap_drop(&self.window);
+        }
+    }
 }
 
 bitflags::bitflags! {
@@ -334,6 +352,80 @@ pub enum ResizeState {
     WaitingForFinalAck(ResizeData, Serial),
     /// The resize has finished, and the surface needs to commit its final state.
     WaitingForCommit(ResizeData),
+}
+
+/// A resize over: the window told its last size, moved by its top or left edge, and its state moved on. Shared by
+/// the pointer and touch grabs and run however the grab ends: a release, a cancel, a lock taking the pointer. (Only
+/// a release used to finish it, so a resize the lock cut short left the window "resizing" for good; and a state
+/// other than Resizing here was a panic, which ends the session.)
+fn finish_resize<BackendData: Backend>(
+    data: &mut HuginnState<BackendData>,
+    window: &WindowElement,
+    edges: ResizeEdge,
+    initial_window_location: Point<i32, Logical>,
+    initial_window_size: Size<i32, Logical>,
+    last_window_size: Size<i32, Logical>,
+) {
+    if !window.alive() {
+        return;
+    }
+    // (taken before the configure below, whose serial is then always after it: what ack_configure compares)
+    let serial = SERIAL_COUNTER.next_serial();
+    let moved = |location: &mut Point<i32, Logical>| {
+        let geometry = window.geometry();
+        if edges.intersects(ResizeEdge::LEFT) {
+            location.x = initial_window_location.x.saturating_add(initial_window_size.w.saturating_sub(geometry.size.w));
+        }
+        if edges.intersects(ResizeEdge::TOP) {
+            location.y = initial_window_location.y.saturating_add(initial_window_size.h.saturating_sub(geometry.size.h));
+        }
+    };
+    match window.0.underlying_surface() {
+        WindowSurface::Wayland(xdg) => {
+            xdg.with_pending_state(|state| {
+                state.states.unset(xdg_toplevel::State::Resizing);
+                state.size = Some(last_window_size);
+            });
+            xdg.send_pending_configure();
+            if edges.intersects(ResizeEdge::TOP_LEFT)
+                && let Some(mut location) = data.space.element_location(window)
+            {
+                moved(&mut location);
+                data.space.map_element(window.clone(), location, true);
+            }
+            if let Some(surface) = window.wl_surface() {
+                with_states(&surface, |states| {
+                    if let Some(d) = states.data_map.get::<RefCell<SurfaceData>>() {
+                        let mut d = d.borrow_mut();
+                        if let ResizeState::Resizing(resize_data) = d.resize_state {
+                            d.resize_state = ResizeState::WaitingForFinalAck(resize_data, serial);
+                        }
+                    }
+                });
+            }
+        }
+        #[cfg(feature = "xwayland")]
+        WindowSurface::X11(x11) => {
+            let Some(mut location) = data.space.element_location(window) else {
+                return;
+            };
+            if edges.intersects(ResizeEdge::TOP_LEFT) {
+                moved(&mut location);
+                data.space.map_element(window.clone(), location, true);
+            }
+            let _ = x11.configure_with_sync(Rectangle::new(location, last_window_size), None);
+            if let Some(surface) = window.wl_surface() {
+                with_states(&surface, |states| {
+                    if let Some(d) = states.data_map.get::<RefCell<SurfaceData>>() {
+                        let mut d = d.borrow_mut();
+                        if let ResizeState::Resizing(resize_data) = d.resize_state {
+                            d.resize_state = ResizeState::WaitingForCommit(resize_data);
+                        }
+                    }
+                });
+            }
+        }
+    }
 }
 
 pub struct PointerResizeSurfaceGrab<BackendData: Backend + 'static> {
@@ -416,9 +508,9 @@ impl<BackendData: Backend> PointerGrab<HuginnState<BackendData>> for PointerResi
             }
             #[cfg(feature = "xwayland")]
             WindowSurface::X11(x11) => {
-                let location = data.space.element_location(&self.window).unwrap();
-                x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
-                    .unwrap();
+                if let Some(location) = data.space.element_location(&self.window) {
+                    let _ = x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None);
+                }
             }
         }
     }
@@ -441,88 +533,8 @@ impl<BackendData: Backend> PointerGrab<HuginnState<BackendData>> for PointerResi
     ) {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
-            // No more buttons are pressed, release the grab.
+            // No more buttons are pressed, release the grab (its unset finishes the resize).
             handle.unset_grab(self, data, event.serial, event.time, true);
-
-            // If toplevel is dead, we can't resize it, so we return early.
-            if !self.window.alive() {
-                return;
-            }
-
-            match &self.window.0.underlying_surface() {
-                WindowSurface::Wayland(xdg) => {
-                    xdg.with_pending_state(|state| {
-                        state.states.unset(xdg_toplevel::State::Resizing);
-                        state.size = Some(self.last_window_size);
-                    });
-                    xdg.send_pending_configure();
-                    if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                        let geometry = self.window.geometry();
-                        let mut location = data.space.element_location(&self.window).unwrap();
-
-                        if self.edges.intersects(ResizeEdge::LEFT) {
-                            location.x = self.initial_window_location.x
-                                + (self.initial_window_size.w - geometry.size.w);
-                        }
-                        if self.edges.intersects(ResizeEdge::TOP) {
-                            location.y = self.initial_window_location.y
-                                + (self.initial_window_size.h - geometry.size.h);
-                        }
-
-                        data.space.map_element(self.window.clone(), location, true);
-                    }
-
-                    with_states(&self.window.wl_surface().unwrap(), |states| {
-                        let mut data = states
-                            .data_map
-                            .get::<RefCell<SurfaceData>>()
-                            .unwrap()
-                            .borrow_mut();
-                        if let ResizeState::Resizing(resize_data) = data.resize_state {
-                            data.resize_state = ResizeState::WaitingForFinalAck(resize_data, event.serial);
-                        } else {
-                            panic!("invalid resize state: {:?}", data.resize_state);
-                        }
-                    });
-                }
-                #[cfg(feature = "xwayland")]
-                WindowSurface::X11(x11) => {
-                    let mut location = data.space.element_location(&self.window).unwrap();
-                    if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                        let geometry = self.window.geometry();
-
-                        if self.edges.intersects(ResizeEdge::LEFT) {
-                            location.x = self.initial_window_location.x
-                                + (self.initial_window_size.w - geometry.size.w);
-                        }
-                        if self.edges.intersects(ResizeEdge::TOP) {
-                            location.y = self.initial_window_location.y
-                                + (self.initial_window_size.h - geometry.size.h);
-                        }
-
-                        data.space.map_element(self.window.clone(), location, true);
-                    }
-                    x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
-                        .unwrap();
-
-                    let Some(surface) = self.window.wl_surface() else {
-                        // X11 Window got unmapped, abort
-                        return;
-                    };
-                    with_states(&surface, |states| {
-                        let mut data = states
-                            .data_map
-                            .get::<RefCell<SurfaceData>>()
-                            .unwrap()
-                            .borrow_mut();
-                        if let ResizeState::Resizing(resize_data) = data.resize_state {
-                            data.resize_state = ResizeState::WaitingForCommit(resize_data);
-                        } else {
-                            panic!("invalid resize state: {:?}", data.resize_state);
-                        }
-                    });
-                }
-            }
         }
     }
 
@@ -619,7 +631,9 @@ impl<BackendData: Backend> PointerGrab<HuginnState<BackendData>> for PointerResi
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut HuginnState<BackendData>) {}
+    fn unset(&mut self, data: &mut HuginnState<BackendData>) {
+        finish_resize(data, &self.window, self.edges, self.initial_window_location, self.initial_window_size, self.last_window_size);
+    }
 }
 
 pub struct TouchResizeSurfaceGrab<BackendData: Backend + 'static> {
@@ -653,87 +667,8 @@ impl<BackendData: Backend> TouchGrab<HuginnState<BackendData>> for TouchResizeSu
         if event.slot != self.start_data.slot {
             return;
         }
+        // (its unset finishes the resize)
         handle.unset_grab(self, data);
-
-        // If toplevel is dead, we can't resize it, so we return early.
-        if !self.window.alive() {
-            return;
-        }
-
-        match self.window.0.underlying_surface() {
-            WindowSurface::Wayland(xdg) => {
-                xdg.with_pending_state(|state| {
-                    state.states.unset(xdg_toplevel::State::Resizing);
-                    state.size = Some(self.last_window_size);
-                });
-                xdg.send_pending_configure();
-                if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                    let geometry = self.window.geometry();
-                    let mut location = data.space.element_location(&self.window).unwrap();
-
-                    if self.edges.intersects(ResizeEdge::LEFT) {
-                        location.x =
-                            self.initial_window_location.x + (self.initial_window_size.w - geometry.size.w);
-                    }
-                    if self.edges.intersects(ResizeEdge::TOP) {
-                        location.y =
-                            self.initial_window_location.y + (self.initial_window_size.h - geometry.size.h);
-                    }
-
-                    data.space.map_element(self.window.clone(), location, true);
-                }
-
-                with_states(&self.window.wl_surface().unwrap(), |states| {
-                    let mut data = states
-                        .data_map
-                        .get::<RefCell<SurfaceData>>()
-                        .unwrap()
-                        .borrow_mut();
-                    if let ResizeState::Resizing(resize_data) = data.resize_state {
-                        data.resize_state = ResizeState::WaitingForFinalAck(resize_data, event.serial);
-                    } else {
-                        panic!("invalid resize state: {:?}", data.resize_state);
-                    }
-                });
-            }
-            #[cfg(feature = "xwayland")]
-            WindowSurface::X11(x11) => {
-                let mut location = data.space.element_location(&self.window).unwrap();
-                if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                    let geometry = self.window.geometry();
-
-                    if self.edges.intersects(ResizeEdge::LEFT) {
-                        location.x =
-                            self.initial_window_location.x + (self.initial_window_size.w - geometry.size.w);
-                    }
-                    if self.edges.intersects(ResizeEdge::TOP) {
-                        location.y =
-                            self.initial_window_location.y + (self.initial_window_size.h - geometry.size.h);
-                    }
-
-                    data.space.map_element(self.window.clone(), location, true);
-                }
-                x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
-                    .unwrap();
-
-                let Some(surface) = self.window.wl_surface() else {
-                    // X11 Window got unmapped, abort
-                    return;
-                };
-                with_states(&surface, |states| {
-                    let mut data = states
-                        .data_map
-                        .get::<RefCell<SurfaceData>>()
-                        .unwrap()
-                        .borrow_mut();
-                    if let ResizeState::Resizing(resize_data) = data.resize_state {
-                        data.resize_state = ResizeState::WaitingForCommit(resize_data);
-                    } else {
-                        panic!("invalid resize state: {:?}", data.resize_state);
-                    }
-                });
-            }
-        }
     }
 
     fn motion(
@@ -810,9 +745,9 @@ impl<BackendData: Backend> TouchGrab<HuginnState<BackendData>> for TouchResizeSu
             }
             #[cfg(feature = "xwayland")]
             WindowSurface::X11(x11) => {
-                let location = data.space.element_location(&self.window).unwrap();
-                x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
-                    .unwrap();
+                if let Some(location) = data.space.element_location(&self.window) {
+                    let _ = x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None);
+                }
             }
         }
     }
@@ -855,5 +790,7 @@ impl<BackendData: Backend> TouchGrab<HuginnState<BackendData>> for TouchResizeSu
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut HuginnState<BackendData>) {}
+    fn unset(&mut self, data: &mut HuginnState<BackendData>) {
+        finish_resize(data, &self.window, self.edges, self.initial_window_location, self.initial_window_size, self.last_window_size);
+    }
 }

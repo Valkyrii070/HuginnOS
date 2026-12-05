@@ -327,12 +327,35 @@ impl Backend for UdevData {
         } else {
             0
         };
+        // (the metadata before the colour space: a screen that won't take it is left as it was, not in BT.2020
+        // without HDR while Settings says HDR is off)
+        if let Some(meta) = find("HDR_OUTPUT_METADATA")
+            && let Err(e) = drm.set_property(conn, meta, blob)
+        {
+            if blob != 0 {
+                let _ = drm.destroy_property_blob(blob);
+            }
+            return Err(format!("The screen didn't take HDR ({e})."));
+        }
+        if let Err(e) = drm.set_property(conn, colorspace, value) {
+            if let Some(meta) = find("HDR_OUTPUT_METADATA") {
+                let _ = drm.set_property(conn, meta, 0);
+            }
+            if blob != 0 {
+                let _ = drm.destroy_property_blob(blob);
+            }
+            return Err(format!("The screen didn't take the colour space ({e})."));
+        }
         if let Some(bpc) = find("max bpc") {
             let _ = drm.set_property(conn, bpc, if on { 10 } else { 8 });
         }
-        drm.set_property(conn, colorspace, value).map_err(|e| format!("The screen didn't take the colour space ({e})."))?;
-        if let Some(meta) = find("HDR_OUTPUT_METADATA") {
-            drm.set_property(conn, meta, blob).map_err(|e| format!("The screen didn't take HDR ({e})."))?;
+        // (each change made a kernel blob that was never freed: the one it replaces is freed now)
+        let key: u32 = conn.into();
+        if let Some(old) = BLOBS.with(|b| b.borrow_mut().insert(("hdr", key), blob))
+            && old != 0
+            && old != blob
+        {
+            let _ = drm.destroy_property_blob(old);
         }
         Ok(())
     }
@@ -418,6 +441,18 @@ impl UdevData {
                 };
                 if let Err(err) = drm.set_property(*crtc, ctm, value) {
                     warn!("The screen's colour matrix couldn't be set: {err}");
+                    if value != 0 {
+                        let _ = drm.destroy_property_blob(value);
+                    }
+                    continue;
+                }
+                // (every warmth or filter change made a blob that was never freed: the one replaced is freed now)
+                let key: u32 = (*crtc).into();
+                if let Some(old) = BLOBS.with(|b| b.borrow_mut().insert(("ctm", key), value))
+                    && old != 0
+                    && old != value
+                {
+                    let _ = drm.destroy_property_blob(old);
                 }
             }
         }
@@ -581,11 +616,16 @@ pub fn run_udev() {
                     // but for demonstration we choose a more optimistic path by leaving the
                     // state as is and assume it will just work. If this assumption fails
                     // we will try to reset the state when trying to queue a frame.
-                    backend
-                        .drm_output_manager
-                        .lock()
-                        .activate(false)
-                        .expect("failed to activate drm backend");
+                    // (coming back to the computer is the worst moment for a panic: a card that won't take it as it
+                    // was is tried again with every screen off first, and failing that, logged; the frames to come
+                    // reset what they can)
+                    let activated = backend.drm_output_manager.lock().activate(false);
+                    if let Err(err) = activated {
+                        warn!(?err, "The graphics card wouldn't come back as it was: trying with the screens reset");
+                        if let Err(err) = backend.drm_output_manager.lock().activate(true) {
+                            error!(?err, "The graphics card wouldn't come back");
+                        }
+                    }
                     // In front for the first time (started behind the sign-in screen): the card is ours now. Its
                     // state isn't reset: the sign-in screen's last picture stays on the screen until our first frame
                     // replaces it (a state that won't take is reset then, in render_surface).
@@ -792,7 +832,10 @@ pub fn run_udev() {
             }
             state.space.refresh();
             state.popups.cleanup();
-            display_handle.flush_clients().unwrap();
+            // (a client gone as it was written to: logged, not the session's end)
+            if let Err(err) = display_handle.flush_clients() {
+                warn!(?err, "Flushing to clients failed");
+            }
         }
     }
 }
@@ -907,6 +950,13 @@ pub type GbmDrmCompositor = DrmCompositor<
     DrmDeviceFd,
 >;
 
+thread_local! {
+    /// The property blobs in use now (HDR metadata by connector, colour matrices by CRTC), freed when replaced.
+    static BLOBS: std::cell::RefCell<HashMap<(&'static str, u32), u64>> = std::cell::RefCell::new(HashMap::new());
+    /// How many times in a row each screen (by its CRTC) has failed to be set up (build_output).
+    static BUILD_TRIES: std::cell::RefCell<HashMap<crtc::Handle, u32>> = std::cell::RefCell::new(HashMap::new());
+}
+
 struct SurfaceData {
     dh: DisplayHandle,
     device_id: DrmNode,
@@ -989,6 +1039,8 @@ enum DeviceAddError {
     AddNode(egl::Error),
     #[error("Primary GPU is missing")]
     PrimaryGpuMissing,
+    #[error("No renderer for the device: {0}")]
+    Renderer(String),
 }
 
 fn get_surface_dmabuf_feedback(
@@ -1157,7 +1209,7 @@ impl HuginnState<UdevData> {
             .backend_data
             .gpus
             .single_renderer(&render_node.unwrap_or(self.backend_data.primary_gpu))
-            .unwrap();
+            .map_err(|e| DeviceAddError::Renderer(e.to_string()))?;
         let render_formats = renderer
             .as_mut()
             .egl_context()
@@ -1263,7 +1315,13 @@ impl HuginnState<UdevData> {
                 .position(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
                 .unwrap_or(0);
 
-            let mut drm_mode = connector.modes()[mode_id];
+            // (a screen whose EDID hasn't come, or is broken, offers no modes at first: indexing an empty list ended
+            // the session as the screen was plugged in. It's set up when its modes arrive: Changed, in device_changed.)
+            let Some(&first) = connector.modes().get(mode_id) else {
+                warn!(output_name, "A screen with no modes yet: waiting for them");
+                return;
+            };
+            let mut drm_mode = first;
             // the screen's own resolution at the fastest refresh it offers: many 144 Hz screens name a 60 Hz mode as
             // the one they prefer (a saved choice from Settings › Displays still wins, below)
             if let Some(fast) = connector
@@ -1304,7 +1362,7 @@ impl HuginnState<UdevData> {
             let x = self
                 .space
                 .outputs()
-                .fold(0, |acc, o| acc + self.space.output_geometry(o).unwrap().size.w);
+                .fold(0, |acc, o| acc + self.space.output_geometry(o).map(|g| g.size.w).unwrap_or(0));
             let position = (x, 0).into();
 
             output.set_preferred(wl_mode);
@@ -1353,13 +1411,20 @@ impl HuginnState<UdevData> {
         output: Output,
         global: GlobalId,
     ) {
-        {
+        // (what couldn't be built comes back here, to be taken away and tried again: below)
+        let failed: Option<(Output, GlobalId)> = 'build: {
             let Some(device) = self.backend_data.backends.get_mut(&node) else {
                 self.display_handle.remove_global::<HuginnState<UdevData>>(global);
                 return;
             };
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
+            let mut renderer = match self.backend_data.gpus.single_renderer(&render_node) {
+                Ok(renderer) => renderer,
+                Err(err) => {
+                    warn!(?err, "No renderer for a new screen");
+                    break 'build Some((output, global));
+                }
+            };
             let drm_device = device.drm_output_manager.device();
 
             #[cfg(feature = "debug")]
@@ -1369,7 +1434,7 @@ impl HuginnState<UdevData> {
                 Ok(driver) => driver,
                 Err(err) => {
                     warn!("Failed to query drm driver: {}", err);
-                    return;
+                    break 'build Some((output, global));
                 }
             };
 
@@ -1377,7 +1442,7 @@ impl HuginnState<UdevData> {
                 Ok(planes) => planes,
                 Err(err) => {
                     warn!("Failed to query crtc planes: {}", err);
-                    return;
+                    break 'build Some((output, global));
                 }
             };
 
@@ -1407,7 +1472,7 @@ impl HuginnState<UdevData> {
                 Ok(drm_output) => drm_output,
                 Err(err) => {
                     warn!("Failed to initialize drm output: {}", err);
-                    return;
+                    break 'build Some((output, global));
                 }
             };
 
@@ -1455,6 +1520,46 @@ impl HuginnState<UdevData> {
             self.handle.insert_idle(move |state| {
                 state.render_surface(node, crtc, state.clock.now());
             });
+            None
+        };
+        // A screen that couldn't be set up (a modeset or plane that wouldn't take, mid hand-over or hot-plug) was left
+        // as a screen the desktop laid out on but nothing drew to, never tried again. Now it's taken away and tried
+        // again, a few times, a little later (the connector itself stays "connected", so no scan would bring it back).
+        if let Some((output, global)) = failed {
+            output.leave_all();
+            self.display_handle.remove_global::<HuginnState<UdevData>>(global);
+            self.space.unmap_output(&output);
+            self.space.refresh();
+            let tries = BUILD_TRIES.with(|t| {
+                let mut t = t.borrow_mut();
+                let n = t.entry(crtc).or_insert(0);
+                *n += 1;
+                *n
+            });
+            if tries <= 3 {
+                let connector = connector.clone();
+                let _ = self.handle.insert_source(Timer::from_duration(Duration::from_secs(2 * tries as u64)), move |_, _, data| {
+                    // (still plugged in, and not set up some other way meanwhile)
+                    let still = data.backend_data.backends.get(&node).is_some_and(|d| {
+                        !d.surfaces.contains_key(&crtc)
+                            && d.drm_output_manager
+                                .device()
+                                .get_connector(connector.handle(), false)
+                                .is_ok_and(|c| c.state() == connector::State::Connected)
+                    });
+                    if still {
+                        data.connector_connected(node, connector.clone(), crtc);
+                    }
+                    TimeoutAction::Drop
+                });
+            } else {
+                error!(name = output.name(), "A screen couldn't be set up");
+            }
+        } else {
+            BUILD_TRIES.with(|t| t.borrow_mut().remove(&crtc));
+            // (night light and colour filters were only set when they changed: a screen plugged in meanwhile went
+            // without until the next change)
+            self.backend_data.colour();
         }
     }
 
@@ -1475,7 +1580,11 @@ impl HuginnState<UdevData> {
             if let Some(leasing_state) = device.leasing_global.as_mut() {
                 leasing_state.withdraw_connector(connector.handle());
             }
-        } else if let Some(surface) = device.surfaces.remove(&crtc) {
+        } else if let Some(mut surface) = device.surfaces.remove(&crtc) {
+            // (its timers go with it, rather than firing once for a screen that isn't there)
+            for token in [surface.vblank_throttle_timer.take(), surface.parked.take()].into_iter().flatten() {
+                self.handle.remove(token);
+            }
             self.space.unmap_output(&surface.output);
             self.space.refresh();
         } else if let Some(pos) = device.waiting.iter().position(|w| w.crtc == crtc) {
@@ -1488,7 +1597,13 @@ impl HuginnState<UdevData> {
         }
 
         let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-        let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
+        let mut renderer = match self.backend_data.gpus.single_renderer(&render_node) {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                warn!(?err, "No renderer to restore the card's modifiers with");
+                return;
+            }
+        };
         let _ = device.drm_output_manager.lock().try_to_restore_modifiers::<_, OutputRenderElements<
             UdevRenderer<'_>,
             WindowRenderElement<UdevRenderer<'_>>,
@@ -1536,10 +1651,16 @@ impl HuginnState<UdevData> {
                 } => {
                     self.connector_disconnected(node, connector, crtc);
                 }
-                // The connector's mode list changed while it stayed connected (e.g. EDID
-                // arrived after the initial probe returned empty/fallback modes). Compositors
-                // should re-evaluate the output's mode selection and recreate the surface here.
-                DrmScanEvent::Changed { .. } => {}
+                // The connector's mode list changed while it stayed connected (an EDID that came late, a screen
+                // whose own menu changed what it offers): set up again from what it offers now, as if plugged in
+                // (and one that offered nothing at first, and so wasn't set up at all, is set up now).
+                DrmScanEvent::Changed {
+                    connector,
+                    crtc: Some(crtc),
+                } => {
+                    self.connector_disconnected(node, connector.clone(), crtc);
+                    self.connector_connected(node, connector, crtc);
+                }
                 _ => {}
             }
         }
@@ -1713,7 +1834,13 @@ impl HuginnState<UdevData> {
                             ..
                         })) if source.kind() == io::ErrorKind::PermissionDenied
                     ),
-                    SwapBuffersError::ContextLost(err) => panic!("Rendering loop lost: {err}"),
+                    // (the GPU reset or its driver restarted: the session ends cleanly, its programs told, and the
+                    // sign-in service brings it back, rather than a panic tearing everything down mid-frame)
+                    SwapBuffersError::ContextLost(err) => {
+                        error!("Rendering loop lost: {err}");
+                        self.running.store(false, Ordering::SeqCst);
+                        false
+                    }
                 }
             }
         };
@@ -1877,15 +2004,26 @@ impl HuginnState<UdevData> {
 
         let primary_gpu = self.backend_data.primary_gpu;
         let render_node = surface.render_node.unwrap_or(primary_gpu);
-        let mut renderer = if primary_gpu == render_node {
+        let renderer = if primary_gpu == render_node {
             self.backend_data.gpus.single_renderer(&render_node)
         } else {
             let format = surface.drm_output.format();
             self.backend_data
                 .gpus
                 .renderer(&primary_gpu, &render_node, format)
-        }
-        .unwrap();
+        };
+        // (no renderer for this frame, as after a GPU reset: tried again in a moment, rather than a panic per frame)
+        let mut renderer = match renderer {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                warn!(?err, "No renderer for this frame: trying again in a moment");
+                let _ = self.handle.insert_source(Timer::from_duration(Duration::from_millis(500)), move |_, _, data| {
+                    data.render_surface(node, crtc, data.clock.now());
+                    TimeoutAction::Drop
+                });
+                return;
+            }
+        };
 
         let pointer_images = &mut self.backend_data.pointer_images;
         let pointer_image = pointer_images
@@ -1951,14 +2089,18 @@ impl HuginnState<UdevData> {
                             // reset the complete state, disabling all connectors and planes in case we hit a test failed
                             // most likely we hit this after a tty switch when a foreign master changed CRTC <-> connector bindings
                             // and we run in a mismatch
-                            device
-                                .drm_output_manager
-                                .device_mut()
-                                .reset_state()
-                                .expect("failed to reset drm device");
-                            true
+                            if let Err(err) = device.drm_output_manager.device_mut().reset_state() {
+                                error!(?err, "The graphics card couldn't be reset: this screen stops being drawn");
+                                false
+                            } else {
+                                true
+                            }
                         }
-                        _ => panic!("Rendering loop lost: {err}"),
+                        _ => {
+                            error!("Rendering loop lost: {err}");
+                            self.running.store(false, Ordering::SeqCst);
+                            false
+                        }
                     },
                 }
             }
@@ -2204,7 +2346,9 @@ fn render_surface<'a>(
         .map(|render_frame_result| {
             #[cfg(feature = "renderer_sync")]
             if let PrimaryPlaneElement::Swapchain(element) = render_frame_result.primary_element {
-                element.sync.wait();
+                if let Err(err) = element.sync.wait() {
+                    warn!(?err, "Waiting for the frame to finish failed");
+                }
             }
             (!render_frame_result.is_empty, render_frame_result.states)
         })

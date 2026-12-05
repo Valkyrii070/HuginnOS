@@ -58,9 +58,20 @@ pub fn key(output: &Output) -> String {
     let p = output.physical_properties();
     if p.serial_number == "Unknown" && p.model == "Unknown" {
         output.name()
+    } else if p.serial_number == "Unknown" || p.serial_number.is_empty() {
+        // (no serial, common on cheap panels, TVs and projectors: two of the same model would share one entry, their
+        // places and modes crossing over; the connector tells them apart)
+        format!("{} {} @{}", p.make, p.model, output.name())
     } else {
         format!("{} {} {}", p.make, p.model, p.serial_number)
     }
+}
+
+/// The key this screen was saved under before a missing serial added the connector (read once, for settings saved
+/// then).
+fn legacy_key(output: &Output) -> String {
+    let p = output.physical_properties();
+    format!("{} {} {}", p.make, p.model, p.serial_number)
 }
 
 /// HDR on a screen: SDR white's brightness in nits while it's on (look.rs: HdrElement), and the element's id.
@@ -86,7 +97,8 @@ pub fn main_name() -> Option<String> {
 
 /// What was saved for this screen, if anything.
 pub fn saved(output: &Output) -> Option<Value> {
-    load().get(key(output)).cloned()
+    let all = load();
+    all.get(key(output)).or_else(|| all.get(legacy_key(output))).cloned()
 }
 
 /// The saved resolution and refresh rate (mHz), for the backend to pick a mode with.
@@ -131,7 +143,7 @@ fn remember(output: &Output) {
     let mode = output.current_mode();
     let loc = output.current_location();
     let rot = ROTATIONS.iter().find(|r| r.0 == output.current_transform()).map_or("normal", |r| r.2);
-    let was = all.get(key(output)).cloned().unwrap_or(Value::Null);
+    let was = all.get(key(output)).or_else(|| all.get(legacy_key(output))).cloned().unwrap_or(Value::Null);
     let mirrored = mirror_of(output).is_some();
     all[key(output)] = json!({
         "w": mode.map(|m| m.size.w), "h": mode.map(|m| m.size.h), "mhz": mode.map(|m| m.refresh),
@@ -495,5 +507,26 @@ impl<B: Backend + 'static> HuginnState<B> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::output::{PhysicalProperties, Subpixel};
+
+    fn screen(name: &str, serial: &str) -> Output {
+        Output::new(
+            name.into(),
+            PhysicalProperties { size: (600, 340).into(), subpixel: Subpixel::Unknown, make: "Acme".into(), model: "View 27".into(), serial_number: serial.into() },
+        )
+    }
+
+    #[test]
+    fn two_of_one_model_without_serials_are_told_apart() {
+        let (a, b) = (screen("DP-1", "Unknown"), screen("DP-2", "Unknown"));
+        assert_ne!(key(&a), key(&b));
+        assert_eq!(legacy_key(&a), legacy_key(&b)); // (what they were saved under before: read once)
+        assert_eq!(key(&screen("DP-1", "SN123")), key(&screen("DP-2", "SN123"))); // a serial is the screen's own
     }
 }

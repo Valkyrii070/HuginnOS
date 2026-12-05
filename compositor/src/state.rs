@@ -426,11 +426,9 @@ impl<BackendData: Backend> PointerConstraintsHandler for HuginnState<BackendData
                         .to_f64();
 
                     let surface_location = origin + hint_location;
-                    if let Some(region) = locked_pointer.region()
-                        && region.contains(hint_location.to_i32_floor())
-                    {
-                        pointer.set_location(surface_location);
-                    } else {
+                    // (the hint is followed only inside the lock's region, when it has one: both branches used to
+                    // warp the same way)
+                    if locked_pointer.region().is_none_or(|region| region.contains(hint_location.to_i32_floor())) {
                         pointer.set_location(surface_location);
                     }
                 }
@@ -734,7 +732,7 @@ impl<BackendData: Backend + 'static> smithay::wayland::xdg_system_bell::XdgSyste
         *last = Some(std::time::Instant::now());
         drop(last);
         if self.huginn.access.flash {
-            *crate::access::FLASH_AT.lock().unwrap() = Some(std::time::Instant::now()); // every screen, white for a moment (render.rs)
+            *crate::access::FLASH_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); // every screen, white for a moment (render.rs)
         } else {
             self.say(crate::dbus::Outgoing::ShellKey("bell".into())); // the shell plays the alert sound
         }
@@ -778,7 +776,11 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                     profiling::scope!("dispatch_clients");
                     // Safety: we don't drop the display
                     unsafe {
-                        display.get_mut().dispatch_clients(data).unwrap();
+                        // (a client's own trouble is handled inside by disconnecting it; anything else is logged
+                        // rather than taking the session down)
+                        if let Err(err) = display.get_mut().dispatch_clients(data) {
+                            warn!(?err, "Dispatching to clients failed");
+                        }
                     }
                     Ok(PostAction::Continue)
                 },
@@ -850,7 +852,10 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
         // Settings' layouts (kxkbrc) if any, else the system's; Settings' key repeat (kcminputrc)
         let (layout, variant, options) = crate::input::layouts().unwrap_or_else(system_keyboard);
         let (rate, delay) = crate::input::repeat();
+        // (the keyboard's model too: an Apple or other non-pc105 keyboard's keys were read as a pc105's)
+        let model = system_model();
         let xkb = XkbConfig {
+            model: &model,
             layout: &layout,
             variant: &variant,
             options: options.clone(),
@@ -997,8 +1002,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         });
@@ -1012,8 +1018,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         }
@@ -1029,8 +1036,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         }
@@ -1043,8 +1051,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         }
@@ -1092,8 +1101,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -1137,8 +1147,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -1183,8 +1194,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -1214,8 +1226,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -1325,6 +1338,15 @@ pub fn take_presentation_feedback(
     }
 
     output_presentation_feedback
+}
+
+/// The keyboard model the system was set up with (/etc/default/keyboard's XKBMODEL; empty: xkb's default).
+pub fn system_model() -> String {
+    let text = std::fs::read_to_string("/etc/default/keyboard").unwrap_or_default();
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("XKBMODEL").and_then(|v| v.strip_prefix('=')))
+        .map(|v| v.trim().trim_matches('"').to_string())
+        .unwrap_or_default()
 }
 
 /// The keyboard layout the system was set up with (/etc/default/keyboard: the installer and Settings write it).

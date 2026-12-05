@@ -130,10 +130,13 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
                 return;
             }
             let geometry = window.geometry();
-            let loc = self.space.element_location(&window).unwrap();
+            let Some(loc) = self.space.element_location(&window) else {
+                return;
+            };
             let (initial_window_location, initial_window_size) = (loc, geometry.size);
 
             with_states(surface.wl_surface(), move |states| {
+                states.data_map.insert_if_missing(|| RefCell::new(SurfaceData::default()));
                 states
                     .data_map
                     .get::<RefCell<SurfaceData>>()
@@ -166,9 +169,14 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
             return;
         }
 
-        let start_data = pointer.grab_start_data().unwrap();
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
 
-        let window = self.window_for_surface(surface.wl_surface()).unwrap();
+        // (a window minimised or on another space isn't in the space: nothing to resize)
+        let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+            return;
+        };
 
         // If the focus was for a different surface, ignore the request.
         if start_data.focus.is_none()
@@ -183,10 +191,13 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
         }
 
         let geometry = window.geometry();
-        let loc = self.space.element_location(&window).unwrap();
+        let Some(loc) = self.space.element_location(&window) else {
+            return;
+        };
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
 
         with_states(surface.wl_surface(), move |states| {
+            states.data_map.insert_if_missing(|| RefCell::new(SurfaceData::default()));
             states
                 .data_map
                 .get::<RefCell<SurfaceData>>()
@@ -244,15 +255,12 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
 
                 if configure.serial >= serial && is_resizing {
                     with_states(&surface, |states| {
-                        let mut data = states
-                            .data_map
-                            .get::<RefCell<SurfaceData>>()
-                            .unwrap()
-                            .borrow_mut();
+                        let Some(data) = states.data_map.get::<RefCell<SurfaceData>>() else {
+                            return;
+                        };
+                        let mut data = data.borrow_mut();
                         if let ResizeState::WaitingForFinalAck(resize_data, _) = data.resize_state {
                             data.resize_state = ResizeState::WaitingForCommit(resize_data);
-                        } else {
-                            unreachable!()
                         }
                     });
                 }
@@ -282,11 +290,18 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
 
         let output_geometry = fullscreen_output_geometry(wl_surface, wl_output.as_ref(), &mut self.space);
 
-        if let Some(geometry) = output_geometry {
-            let output = wl_output
-                .as_ref()
-                .and_then(Output::from_resource)
-                .unwrap_or_else(|| self.space.outputs().next().unwrap().clone());
+        // (a window minimised or on another space isn't in the space: it's only told no)
+        let window = self
+            .space
+            .elements()
+            .find(|window| window.wl_surface().map(|s| &*s == wl_surface).unwrap_or(false))
+            .cloned();
+        let output = wl_output
+            .as_ref()
+            .and_then(Output::from_resource)
+            .filter(|o| self.space.outputs().any(|s| s == o))
+            .or_else(|| self.space.outputs().next().cloned());
+        if let (Some(geometry), Some(window), Some(output)) = (output_geometry, window, output) {
             let client = match self.display_handle.get_client(wl_surface.id()) {
                 Ok(client) => client,
                 Err(_) => return,
@@ -294,11 +309,6 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
             for output in output.client_outputs(&client) {
                 wl_output = Some(output);
             }
-            let window = self
-                .space
-                .elements()
-                .find(|window| window.wl_surface().map(|s| &*s == wl_surface).unwrap_or(false))
-                .unwrap();
 
             surface.with_pending_state(|state| {
                 state.states.set(xdg_toplevel::State::Fullscreen);
@@ -329,13 +339,14 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
             state.size = None;
             state.fullscreen_output.take()
         });
-        if let Some(output) = ret {
-            let output = Output::from_resource(&output).unwrap();
-            if let Some(fullscreen) = output.user_data().get::<FullscreenSurface>() {
-                trace!("Unfullscreening: {:?}", fullscreen.get());
-                fullscreen.clear();
-                self.backend_data.reset_buffers(&output);
-            }
+        // (the screen it was full on may have gone)
+        if let Some(output) = ret
+            && let Some(output) = Output::from_resource(&output)
+            && let Some(fullscreen) = output.user_data().get::<FullscreenSurface>()
+        {
+            trace!("Unfullscreening: {:?}", fullscreen.get());
+            fullscreen.clear();
+            self.backend_data.reset_buffers(&output);
         }
 
         // The protocol demands us to always reply with a configure,
@@ -350,14 +361,25 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         // NOTE: This should use layer-shell when it is implemented to
         // get the correct maximum size
-        let window = self.window_for_surface(surface.wl_surface()).unwrap();
+        // (a window minimised or on another space isn't in the space: it's only told no, as the protocol allows)
+        let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+            if surface.is_initial_configure_sent() {
+                surface.send_configure();
+            }
+            return;
+        };
         // the screen it's on (its middle); not mapped yet: the first one
         let Some(output) = self.output_of(&window).or_else(|| self.space.outputs().next().cloned()) else {
+            if surface.is_initial_configure_sent() {
+                surface.send_configure();
+            }
             return;
         };
         let output = &output;
+        let Some(geo) = self.space.output_geometry(output) else {
+            return;
+        };
         let geometry = {
-            let geo = self.space.output_geometry(output).unwrap();
             let zone = layer_map_for_output(output).non_exclusive_zone();
             let mut r = smithay::utils::Rectangle::new(geo.loc + zone.loc, zone.size);
             // One of Huginn's own apps under the island top bar: it reaches up behind the bar and puts its top
@@ -492,7 +514,9 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                 return;
             }
 
-            let mut initial_window_location = self.space.element_location(&window).unwrap();
+            let Some(mut initial_window_location) = self.space.element_location(&window) else {
+                return;
+            };
 
             // If surface is maximized then unmaximize it
             let changed = surface.with_pending_state(|state| {
@@ -520,6 +544,8 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                 initial_window_location = start_data.location.to_i32_round();
             }
 
+            // (a finger drags as the pointer does: a snapped window gets its own size back)
+            self.unsnap_for_drag(&window);
             let grab = TouchMoveSurfaceGrab {
                 start_data,
                 window,
@@ -557,7 +583,9 @@ impl<BackendData: Backend> HuginnState<BackendData> {
             return;
         }
 
-        let mut initial_window_location = self.space.element_location(&window).unwrap();
+        let Some(mut initial_window_location) = self.space.element_location(&window) else {
+            return;
+        };
 
         // If surface is maximized then unmaximize it
         let changed = surface.with_pending_state(|state| {
@@ -655,11 +683,11 @@ fn handle_toplevel_commit(space: &mut Space<WindowElement>, surface: &WlSurface)
             edges.intersects(ResizeEdge::TOP_LEFT).then(|| {
                 let new_x = edges
                     .intersects(ResizeEdge::LEFT)
-                    .then_some(loc.x + (size.w - geometry.size.w));
+                    .then_some(loc.x.saturating_add(size.w.saturating_sub(geometry.size.w)));
 
                 let new_y = edges
                     .intersects(ResizeEdge::TOP)
-                    .then_some(loc.y + (size.h - geometry.size.h));
+                    .then_some(loc.y.saturating_add(size.h.saturating_sub(geometry.size.h)));
 
                 (new_x, new_y).into()
             })

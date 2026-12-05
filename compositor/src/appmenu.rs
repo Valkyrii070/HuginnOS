@@ -47,11 +47,11 @@ pub fn menu_of(surface: &WlSurface) -> Option<AppMenu> {
 
 /// A bus name (":1.42", "org.example.App") and an object path ("/MenuBar/1") as D-Bus has them; anything else is
 /// dropped rather than passed on.
-fn bus_name(s: &str) -> bool {
+pub(crate) fn bus_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 255 && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.:-".contains(c)) && s.contains('.')
 }
 
-fn object_path(s: &str) -> bool {
+pub(crate) fn object_path(s: &str) -> bool {
     s.len() <= 255
         && s.starts_with('/')
         && (s == "/" || (!s.ends_with('/') && !s.contains("//")))
@@ -96,7 +96,7 @@ impl MenuData {
         let now = now.unwrap_or_default();
         with_states(&surface, |s| {
             s.data_map.insert_if_missing_threadsafe(|| Mutex::new(AppMenu::default()));
-            let mut held = s.data_map.get::<Mutex<AppMenu>>().unwrap().lock().unwrap();
+            let mut held = s.data_map.get::<Mutex<AppMenu>>().unwrap().lock().unwrap_or_else(|e| e.into_inner());
             let changed = *held != now;
             *held = now;
             changed

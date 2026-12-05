@@ -28,7 +28,10 @@ use std::{
     num::{NonZeroU16, NonZeroUsize},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering as AtomicOrdering},
+    },
     time::{Duration, Instant},
 };
 
@@ -119,6 +122,10 @@ pub struct Share {
     ask: Ask,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     input: Option<RegistrationToken>,
+    /// the viewer's latest pointer position, not yet taken (Input)
+    moved: Arc<AtomicU64>,
+    /// connections that ended in an error (a wrong password among them)
+    failed: Arc<AtomicU32>,
 }
 
 impl std::fmt::Debug for Share {
@@ -311,6 +318,9 @@ impl RdpServerDisplayUpdates for Updates {
 struct Input {
     to_loop: LoopSender<FromViewer>,
     surrogate: Option<u16>,
+    /// The latest pointer position not yet taken (1 << 32 | x << 16 | y; 0: none): a viewer sending moves at network
+    /// speed used to queue one event per move on the compositor's own loop, the one every window is drawn from.
+    moved: Arc<AtomicU64>,
 }
 
 /// A scan code (set 1, as RDP sends them) as an evdev key code.
@@ -395,11 +405,28 @@ impl RdpServerInputHandler for Input {
             MouseEvent::Scroll { x, y } => FromViewer::Afar(Afar::Wheel(f64::from(x), -f64::from(y))),
             MouseEvent::RelMove { .. } => return,
         };
+        if let FromViewer::Move(x, y) = ev {
+            let was = self.moved.swap(1 << 32 | u64::from(x) << 16 | u64::from(y), AtomicOrdering::AcqRel);
+            if was != 0 {
+                return; // (the loop hasn't taken the last one yet: it takes this one instead)
+            }
+        }
         let _ = self.to_loop.send(ev);
     }
 }
 
-struct Viewers(Arc<Mutex<Vec<String>>>);
+/// Connections that end in an error (a wrong password is one) before no more are taken this share.
+const MOST_FAILED: u32 = 10;
+
+/// Who is connected (IronRDP serves one connection at a time: it accepts the next once this one has ended), and how
+/// many connections have failed. Guessing the password used to cost nothing but time: now each failure makes the
+/// next attempt wait longer (2, 4, 8… seconds, 30 at most), and after ten no more are taken (the app is told, and a
+/// new share has a new password).
+struct Viewers {
+    list: Arc<Mutex<Vec<String>>>,
+    failed: Arc<AtomicU32>,
+    last_failed: Option<Instant>,
+}
 
 impl ConnectionHandler for Viewers {
     fn on_accept(&mut self, peer: SocketAddr) -> bool {
@@ -407,8 +434,19 @@ impl ConnectionHandler for Viewers {
             std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(std::net::IpAddr::V4).unwrap_or(std::net::IpAddr::V6(v6)),
             ip => ip,
         };
+        let failed = self.failed.load(AtomicOrdering::Relaxed);
+        if failed >= MOST_FAILED {
+            warn!("Screen Sharing: {ip} turned away ({failed} failed attempts: no more are taken)");
+            return false;
+        }
+        if let Some(at) = self.last_failed
+            && at.elapsed() < Duration::from_secs((1u64 << failed.min(5)).min(30))
+        {
+            warn!("Screen Sharing: {ip} turned away (too soon after a failed attempt)");
+            return false;
+        }
         info!("Screen Sharing: {ip} connecting");
-        if let Ok(mut v) = self.0.lock() {
+        if let Ok(mut v) = self.list.lock() {
             v.clear();
             v.push(ip.to_string());
         }
@@ -416,8 +454,14 @@ impl ConnectionHandler for Viewers {
     }
 
     fn on_disconnected(&mut self, peer: SocketAddr, _lasted: Duration, error: Option<&anyhow::Error>) -> PostConnectionAction {
-        info!("Screen Sharing: {peer} left{}", error.map(|e| format!(" ({e:#})")).unwrap_or_default());
-        if let Ok(mut v) = self.0.lock() {
+        if let Some(e) = error {
+            let n = self.failed.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+            self.last_failed = Some(Instant::now());
+            warn!("Screen Sharing: {peer} failed ({e:#}): {n} of {MOST_FAILED}");
+        } else {
+            info!("Screen Sharing: {peer} left");
+        }
+        if let Ok(mut v) = self.list.lock() {
             v.clear();
         }
         PostConnectionAction::Continue
@@ -506,6 +550,28 @@ impl Wayland {
     }
 }
 
+/// Clipboard work going on now (each a thread and a wl-paste or wl-copy): a viewer asking again and again used to
+/// start one per ask without end. Past this many, an ask is answered at once (nothing) or let go.
+const MOST_CLIP_WORK: usize = 4;
+static CLIP_WORK: AtomicUsize = AtomicUsize::new(0);
+
+/// `job` on a thread of its own, if fewer than MOST_CLIP_WORK are going; false (not done) otherwise.
+fn clip_work(job: impl FnOnce() + Send + 'static) -> bool {
+    if CLIP_WORK.fetch_add(1, AtomicOrdering::AcqRel) >= MOST_CLIP_WORK {
+        CLIP_WORK.fetch_sub(1, AtomicOrdering::AcqRel);
+        return false;
+    }
+    let spawned = std::thread::Builder::new().name("sharing-clipboard".into()).spawn(move || {
+        job();
+        CLIP_WORK.fetch_sub(1, AtomicOrdering::AcqRel);
+    });
+    if spawned.is_err() {
+        CLIP_WORK.fetch_sub(1, AtomicOrdering::AcqRel);
+        return false;
+    }
+    true
+}
+
 #[derive(Debug)]
 struct Clip {
     events: Events,
@@ -534,7 +600,7 @@ impl CliprdrBackend for Clip {
 
     fn on_ready(&mut self) {
         let (events, wayland) = (self.events.clone(), self.wayland.clone());
-        std::thread::spawn(move || Clip::announce(&events, &wayland));
+        clip_work(move || Clip::announce(&events, &wayland));
     }
 
     fn on_request_format_list(&mut self) {
@@ -554,7 +620,8 @@ impl CliprdrBackend for Clip {
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
         let (events, wayland, format) = (self.events.clone(), self.wayland.clone(), request.format);
-        std::thread::spawn(move || {
+        let answer = events.clone();
+        let started = clip_work(move || {
             let text = (format == ClipboardFormatId::CF_UNICODETEXT || format == ClipboardFormatId::CF_TEXT).then(|| wayland.text()).flatten();
             let response = match text {
                 Some(text) if format == ClipboardFormatId::CF_UNICODETEXT => FormatDataResponse::new_unicode_string(&text),
@@ -563,6 +630,9 @@ impl CliprdrBackend for Clip {
             };
             events.clip(ClipboardMessage::SendFormatData(response));
         });
+        if !started {
+            answer.clip(ClipboardMessage::SendFormatData(FormatDataResponse::new_error()));
+        }
     }
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
@@ -577,7 +647,7 @@ impl CliprdrBackend for Clip {
         };
         if let Some(text) = text.map(|t| t.trim_end_matches('\0').to_owned()) {
             let wayland = self.wayland.clone();
-            std::thread::spawn(move || wayland.set_text(&text));
+            clip_work(move || wayland.set_text(&text));
         }
     }
 
@@ -736,8 +806,14 @@ impl<B: Backend + 'static> HuginnState<B> {
     /// Start sharing (stopping any sharing first): "" when listening, else why not, in words for the person.
     pub fn share_start(&mut self, ask: Ask) -> String {
         self.share_stop();
-        if ask.password.len() < 8 || ask.user.is_empty() {
-            return "A name and a password of at least 8 characters, please.".into();
+        // (the app makes 12 letters and digits from 31 that don't look alike; any other caller is held to as much)
+        let strong = ask.password.chars().filter(|c| c.is_alphanumeric()).count() >= 12
+            && ask.password.chars().collect::<std::collections::BTreeSet<_>>().len() >= 4;
+        if !strong || ask.user.is_empty() {
+            return "A name and a password of at least 12 letters and digits, please.".into();
+        }
+        if ask.port < 1024 {
+            return "Sharing listens on port 1024 or above.".into();
         }
         let Some((layout, outputs)) = self.share_layout(&ask.output) else {
             return if ask.output == "*" {
@@ -780,6 +856,10 @@ impl<B: Backend + 'static> HuginnState<B> {
         let creds = Credentials { username: ask.user.clone(), password: ask.password.clone(), domain: None };
         let port = ask.port;
         let watching = viewers.clone();
+        let moved = Arc::new(AtomicU64::new(0));
+        let moved_in = moved.clone();
+        let failed = Arc::new(AtomicU32::new(0));
+        let failed_in = failed.clone();
         let wayland = self.socket_name.clone().map(Wayland);
         let spawned = std::thread::Builder::new().name("screen-sharing".into()).spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -810,9 +890,9 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let mut server = RdpServer::builder()
                     .with_addr(addr)
                     .with_hybrid(acceptor, tls.pub_key.clone())
-                    .with_input_handler(Input { to_loop, surrogate: None })
+                    .with_input_handler(Input { to_loop, surrogate: None, moved: moved_in })
                     .with_display_handler(display)
-                    .with_connection_handler(Some(Box::new(Viewers(watching))))
+                    .with_connection_handler(Some(Box::new(Viewers { list: watching, failed: failed_in, last_failed: None })))
                     .with_sound_factory(Some(Box::new(SoundFactory { events: sound })))
                     .with_cliprdr_factory(wayland.clone().map(|w| Box::new(ClipFactory { events: clip.clone(), wayland: w }) as Box<dyn CliprdrServerFactory>))
                     .build();
@@ -859,6 +939,8 @@ impl<B: Backend + 'static> HuginnState<B> {
             ask,
             stop: Some(stop),
             input,
+            moved,
+            failed,
         });
         String::new()
     }
@@ -894,12 +976,14 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let viewers = share.viewers.lock().map(|v| v.clone()).unwrap_or_default();
                 let viewers: Vec<String> = viewers.iter().map(|v| format!("{v:?}")).collect();
                 format!(
-                    "{{\"on\":true,\"output\":{:?},\"port\":{},\"size\":[{},{}],\"viewers\":[{}]}}",
+                    "{{\"on\":true,\"output\":{:?},\"port\":{},\"size\":[{},{}],\"viewers\":[{}],\"failed\":{},\"closed\":{}}}",
                     share.output,
                     share.port,
                     share.layout.w,
                     share.layout.h,
-                    viewers.join(",")
+                    viewers.join(","),
+                    share.failed.load(AtomicOrdering::Relaxed),
+                    share.failed.load(AtomicOrdering::Relaxed) >= MOST_FAILED
                 )
             }
             None => "{\"on\":false}".into(),
@@ -931,11 +1015,44 @@ impl<B: Backend + 'static> HuginnState<B> {
 
     fn from_viewer(&mut self, ev: FromViewer) {
         match ev {
-            FromViewer::Move(x, y) => {
-                let Some(at) = self.huginn.share.as_ref().and_then(|s| desktop_point(&s.layout, x, y)) else { return };
+            FromViewer::Move(..) => {
+                let Some(share) = self.huginn.share.as_ref() else { return };
+                let latest = share.moved.swap(0, AtomicOrdering::AcqRel);
+                if latest == 0 {
+                    return;
+                }
+                let (x, y) = ((latest >> 16 & 0xffff) as u16, (latest & 0xffff) as u16);
+                let Some(at) = desktop_point(&share.layout, x, y) else { return };
                 self.afar(Afar::To(at));
             }
             FromViewer::Afar(ev) => self.afar(ev),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_attempts_slow_and_then_stop_new_ones() {
+        let failed = Arc::new(AtomicU32::new(0));
+        let mut v = Viewers { list: Arc::new(Mutex::new(Vec::new())), failed: failed.clone(), last_failed: None };
+        let peer: SocketAddr = "192.168.1.9:50000".parse().unwrap();
+        assert!(v.on_accept(peer));
+        let wrong = anyhow::anyhow!("CredSSP: wrong password");
+        v.on_disconnected(peer, Duration::from_millis(30), Some(&wrong));
+        assert_eq!(failed.load(AtomicOrdering::Relaxed), 1);
+        // straight after a failure: turned away (each next one waits longer)
+        assert!(!v.on_accept(peer));
+        v.last_failed = Some(Instant::now() - Duration::from_secs(3));
+        assert!(v.on_accept(peer));
+        // a viewer who leaves normally isn't counted
+        v.on_disconnected(peer, Duration::from_secs(60), None);
+        assert_eq!(failed.load(AtomicOrdering::Relaxed), 1);
+        // ten failures: no more, however long it's been
+        failed.store(MOST_FAILED, AtomicOrdering::Relaxed);
+        v.last_failed = Some(Instant::now() - Duration::from_secs(3600));
+        assert!(!v.on_accept(peer));
     }
 }

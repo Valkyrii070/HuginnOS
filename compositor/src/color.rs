@@ -458,7 +458,16 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionCreatorParamsV1, HuginnSt
                 };
                 p.bt2020 = Some(bt2020);
             }
-            Request::SetLuminances { min_lum, max_lum, reference_lum } => p.lum = Some((min_lum, max_lum, reference_lum)),
+            Request::SetLuminances { min_lum, max_lum, reference_lum } => {
+                // (min in 0.0001 cd/m², the others in cd/m²: both above it, as the protocol requires; they went into
+                // the SDR shader's roll-off unchecked)
+                let min = u64::from(min_lum);
+                if u64::from(max_lum) * 10000 <= min || u64::from(reference_lum) * 10000 <= min {
+                    resource.post_error(Error::InvalidLuminance, "max_lum and reference_lum must be above min_lum");
+                    return;
+                }
+                p.lum = Some((min_lum, max_lum.min(10_000), reference_lum.min(10_000)));
+            }
             Request::SetTfPower { .. } | Request::SetPrimaries { .. } => {
                 resource.post_error(Error::UnsupportedFeature, "only named transfer functions and primaries are supported");
             }

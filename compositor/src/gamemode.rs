@@ -33,8 +33,11 @@ pub fn looks_like_game(class: &str, title: &str, pid: u32, tearing: bool) -> boo
     if tearing {
         return true;
     }
+    // (Wine and Proton name a window's class after its .exe; a title is anything a program likes, so a title ending
+    // in .exe alone, a file manager or an installer showing "setup.exe", no longer counts)
+    let _ = title;
     let class = class.to_ascii_lowercase();
-    if class.starts_with("steam_app_") || class.ends_with(".exe") || title.to_ascii_lowercase().ends_with(".exe") {
+    if class.starts_with("steam_app_") || class.ends_with(".exe") {
         return true;
     }
     if pid > 1 {
@@ -112,8 +115,13 @@ fn worker(rx: mpsc::Receiver<BTreeSet<u32>>) {
                 Ok(0) => tracing::info!(pid, "GameMode on for a game filling the screen"),
                 Ok(code) => tracing::warn!(pid, code, "GameMode didn't take the game"),
                 Err(err) => {
+                    // (not told, so asked again on the next change: it used to count as told for good, and GameMode
+                    // never came on for that game)
                     tracing::warn!(?err, "GameMode isn't there to ask");
                     bus = None;
+                    if let Ok(mut last) = LAST.lock() {
+                        last.clear();
+                    }
                     break;
                 }
             }
@@ -184,7 +192,7 @@ mod tests {
     fn games_are_told_apart() {
         assert!(looks_like_game("steam_app_1091500", "Cyberpunk 2077", 0, false));
         assert!(looks_like_game("eldenring.exe", "ELDEN RING", 0, false));
-        assert!(looks_like_game("", "Game.exe", 0, false));
+        assert!(!looks_like_game("", "setup.exe", 0, false));
         assert!(looks_like_game("org.mpv.mpv", "film", 0, true));
         assert!(!looks_like_game("org.mpv.mpv", "film", 0, false));
         assert!(!looks_like_game("huginn-video", "Holiday", std::process::id(), false));

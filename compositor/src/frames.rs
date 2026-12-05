@@ -52,7 +52,11 @@ pub fn report() -> String {
     let now = Instant::now();
     let second = Duration::from_secs(1);
     let mut rows = Vec::new();
-    if let Ok(all) = SCREENS.lock() {
+    if let Ok(mut all) = SCREENS.lock() {
+        // (a screen not heard from for a minute has gone: its entry goes too, rather than staying for the session)
+        if let Some(a) = all.as_mut() {
+            a.retain(|_, s| s.shown.back().or(s.drawn.back().map(|(t, _)| t)).is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60)));
+        }
         let mut names: Vec<&String> = all.as_ref().map(|a| a.keys().collect()).unwrap_or_default();
         names.sort();
         for name in names {

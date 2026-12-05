@@ -1,6 +1,6 @@
 use std::{convert::TryInto, sync::atomic::Ordering};
 
-use crate::{HuginnState, focus::PointerFocusTarget, shell::FullscreenSurface};
+use crate::{HuginnState, focus::{KeyboardFocusTarget, PointerFocusTarget}, shell::FullscreenSurface};
 
 #[cfg(feature = "udev")]
 use crate::udev::UdevData;
@@ -154,15 +154,16 @@ impl<BackendData: Backend> HuginnState<BackendData> {
         }
 
         self.exclusive_layer_focus(serial);
-        let inhibited = self
-            .space
-            .element_under(self.pointer.current_location())
-            .and_then(|(window, _)| {
-                let surface = window.wl_surface()?;
-                self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface)
-            })
-            .map(|inhibitor| inhibitor.is_active())
-            .unwrap_or(false);
+        // Shortcuts held back for a game or a remote desktop: only while the window asking has the keyboard (it was
+        // the window under the pointer, so a game left under the pointer on one screen held back the shortcuts of
+        // the app being typed into on another)
+        let inhibited = match keyboard.current_focus() {
+            Some(KeyboardFocusTarget::Window(w)) => w
+                .wl_surface()
+                .and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface))
+                .is_some_and(|inhibitor| inhibitor.is_active()),
+            _ => false,
+        };
 
         let presses = self.huginn.super_press;
         let action = keyboard
@@ -214,19 +215,18 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                 // so that we can decide on a release if the key
                 // should be forwarded to the client or not.
                 if let KeyState::Pressed = state {
-                    if !inhibited {
-                        let action = process_keyboard_shortcut(*modifiers, keysym, handle.raw_latin_sym_or_raw_current_sym());
+                    let action = process_keyboard_shortcut(*modifiers, keysym, handle.raw_latin_sym_or_raw_current_sym());
+                    // (held back for the window: everything but the text consoles, the hardware keys and locking the
+                    // screen, which no program can keep from the person at the computer)
+                    let action = action.filter(|a| !inhibited || matches!(a, KeyAction::VtSwitch(_) | KeyAction::Hardware(_) | KeyAction::Lock));
 
-                        if action.is_some() {
-                            suppressed_keys.push(keysym);
-                        }
-
-                        action
-                            .map(FilterResult::Intercept)
-                            .unwrap_or(FilterResult::Forward)
-                    } else {
-                        FilterResult::Forward
+                    if action.is_some() {
+                        suppressed_keys.push(keysym);
                     }
+
+                    action
+                        .map(FilterResult::Intercept)
+                        .unwrap_or(FilterResult::Forward)
                 } else {
                     let suppressed = suppressed_keys.contains(&keysym);
                     if suppressed {
@@ -312,7 +312,10 @@ impl<BackendData: Backend> HuginnState<BackendData> {
 
         let state = wl_pointer::ButtonState::from(evt.state());
 
-        // the line between two snapped windows: dragged (wm.rs)
+        // the line between two snapped windows: dragged (wm.rs); never while locked (a drag a lock cut short ends)
+        if self.huginn.wm.divider.is_some() && self.is_locked() {
+            self.huginn.wm.divider = None;
+        }
         if self.huginn.wm.divider.is_some() {
             if wl_pointer::ButtonState::Released == state {
                 self.divider_end();
@@ -833,6 +836,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
         match event {
             InputEvent::Keyboard { event } => {
                 self.touched();
+                self.physical_key();
                 let action = self.keyboard_key_to_action::<B>(event);
                 let _ = output_name;
                 self.process_common_key_action(action)
@@ -938,6 +942,7 @@ impl HuginnState<UdevData> {
         match event {
             InputEvent::Keyboard { event, .. } => {
                 self.touched();
+                self.physical_key();
                 match self.keyboard_key_to_action::<B>(event) {
                     KeyAction::VtSwitch(vt) => {
                         info!(to = vt, "Trying to switch vt");
@@ -1480,25 +1485,66 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym, raw: Opt
     })
 }
 
+impl<BackendData: Backend> HuginnState<BackendData> {
+    /// A virtual keyboard's keymap made the seat's, the seat's own kept to come back (physical_key).
+    fn use_virtual_keymap(&mut self, keymap: smithay::input::keyboard::KeymapFile) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        if !self.huginn.virtual_keymap {
+            let own = keyboard.with_xkb_state(self, |ctx| {
+                let xkb = ctx.xkb().lock().ok()?;
+                // SAFETY: the keymap is only read, inside this call, while the lock is held
+                let keymap = unsafe { xkb.keymap() };
+                Some(keymap.get_as_string(smithay::input::keyboard::xkb::KEYMAP_FORMAT_TEXT_V1))
+            });
+            // (the seat's own can't be kept: it isn't replaced either)
+            let Some(own) = own else {
+                return;
+            };
+            self.huginn.own_keymap = Some(own);
+        }
+        if let Err(err) = keyboard.set_keymap_from_keymap_file(self, keymap) {
+            warn!(?err, "Failed to apply virtual keyboard keymap");
+            return;
+        }
+        self.huginn.virtual_keymap = true;
+    }
+
+    /// A key from a real keyboard: the seat's own keymap back first, if a virtual keyboard's was in use.
+    pub fn physical_key(&mut self) {
+        if !std::mem::take(&mut self.huginn.virtual_keymap) {
+            return;
+        }
+        if let (Some(keyboard), Some(own)) = (self.seat.get_keyboard(), self.huginn.own_keymap.take())
+            && let Err(err) = keyboard.set_keymap_from_string(self, own)
+        {
+            warn!(?err, "The keyboard's own keymap couldn't be put back");
+        }
+    }
+}
+
 impl<BackendData: Backend> VirtualKeyboardHandler for HuginnState<BackendData> {
     fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
         let keyboard = self.seat.get_keyboard().unwrap();
 
         match event {
-            // The device's keycodes only mean anything under its own keymap, so
-            // activate it before processing events. Anvil never switches back;
-            // a real compositor should track which device the seat keymap came
-            // from and restore its configured one when a physical key arrives.
+            // The device's keycodes only mean anything under its own keymap, so it's the seat's while that device
+            // types; the seat's own (Settings' layouts) comes back with the next key from a real keyboard
+            // (physical_key). Any program can make a virtual keyboard: its keymap staying on the real one would make
+            // every key typed after it mean something else.
             InputEvent::DeviceAdded { device }
             | InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { device }) => {
-                let Some(keymap) = device.keymap() else {
-                    return;
-                };
-                if let Err(err) = keyboard.set_keymap_from_keymap_file(self, keymap) {
-                    warn!(?err, "Failed to apply virtual keyboard keymap");
+                if let Some(keymap) = device.keymap() {
+                    self.use_virtual_keymap(keymap);
                 }
             }
             InputEvent::Keyboard { event } => {
+                if !self.huginn.virtual_keymap
+                    && let Some(keymap) = smithay::backend::input::Event::device(&event).keymap()
+                {
+                    self.use_virtual_keymap(keymap);
+                }
                 match self.keyboard_key_to_action::<VirtualKeyboardBackend>(event) {
                     // VT switching is out of scope for virtual keyboards.
                     KeyAction::VtSwitch(_) => {}
