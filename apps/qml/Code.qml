@@ -56,6 +56,8 @@ GlassWindow {
     property var sig: null                         // the call being typed: {label, a, b, doc}
     property var fixMenu: null                     // quick fixes for the cursor's line: {items, k}
     property bool mdPreview: false                 // Markdown shown as it reads, beside its text
+    property bool shaderPreview: true              // a Godot shader drawn beside its code (Ctrl+Shift+V puts it away)
+    function togglePreview() { var t = win.tab; if (t && t.lang === "Godot Shader") shaderPreview = !shaderPreview; else mdPreview = !mdPreview }
     property var outlineRows: []
     property var matches: []
     property int matchAt: -1
@@ -250,6 +252,7 @@ GlassWindow {
         { name: "Add a Cursor Below", key: "Ctrl+Alt+Down", run: function () { var v = win.view(); if (v) v.addVertical(1) } },
         { name: "Add a Cursor Above", key: "Ctrl+Alt+Up", run: function () { var v = win.view(); if (v) v.addVertical(-1) } },
         { name: "Markdown: Show How It Reads", key: "Ctrl+Shift+V", run: function () { win.mdPreview = !win.mdPreview } },
+        { name: (win.shaderPreview ? "Shader: Hide the Preview" : "Shader: Show the Preview"), key: "", run: function () { win.shaderPreview = !win.shaderPreview } },
         { name: "Show the Outline", key: "", run: function () { win.showPanel("outline") } },
         { name: (Backend.options.formatOnSave ? "Stop Formatting When Saving" : "Format When Saving"), key: "", run: function () { Backend.setOption("formatOnSave", !Backend.options.formatOnSave) } },
         { name: (Backend.options.trimOnSave ? "Stop Tidying Line Ends When Saving" : "Tidy Line Ends When Saving"), key: "", run: function () { Backend.setOption("trimOnSave", !Backend.options.trimOnSave) } },
@@ -523,7 +526,7 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+Shift+\\"; enabled: win.free("Ctrl+Shift+\\"); onActivated: win.toBracket() }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: win.free("Ctrl+Shift+T"); onActivated: win.showPanel("tests") }
     Shortcut { sequence: "Ctrl+Alt+B"; enabled: win.free("Ctrl+Alt+B"); onActivated: win.blameOn = !win.blameOn }
-    function showCommit(sha, title) { if (!sha) return; var info = Backend.commitInfo(sha); win.ask("diff", { rel: "", staged: false, commit: info, rows: Backend.commitRows(sha, "") }) }
+    function showCommit(sha, title) { if (!sha) return; var info = Backend.commitInfo(sha); win.ask("diff", { rel: "", staged: false, commit: info, rows: Backend.commitRows(sha, ""), scene: Backend.scenes.commitChanges(sha), words: false }) }
     Shortcut { sequence: "Ctrl+B"; enabled: win.free("Ctrl+B"); onActivated: win.side = !win.side }
     Shortcut { sequence: "Ctrl+`"; enabled: win.free("Ctrl+`"); onActivated: win.toggleTerm() }
     Shortcut { sequence: "F5"; enabled: win.free("F5"); onActivated: win.debugIt() }
@@ -543,13 +546,13 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+N"; enabled: win.free("Ctrl+N"); onActivated: win.newFile() }
     Shortcut { sequence: "Ctrl+O"; enabled: win.free("Ctrl+O"); onActivated: { win.browseAt = Backend.root || Backend.home; win.ask("open") } }
     Shortcut { sequence: "Ctrl+Shift+I"; enabled: win.free("Ctrl+Shift+I"); onActivated: if (Backend.current >= 0) Backend.format(Backend.current) }
-    Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.free("Ctrl+Shift+V"); onActivated: win.mdPreview = !win.mdPreview }
+    Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.free("Ctrl+Shift+V"); onActivated: win.togglePreview() }
     Shortcut { sequence: "Alt+Z"; enabled: win.free("Alt+Z"); onActivated: Backend.setWrap(!Backend.wrap) }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; enabled: win.free("Ctrl+="); onActivated: Backend.setSize(Backend.size + 1) }
     Shortcut { sequence: "Ctrl+-"; enabled: win.free("Ctrl+-"); onActivated: Backend.setSize(Backend.size - 1) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.free("Ctrl+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current + 1) % Backend.tabs.length) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.free("Ctrl+Shift+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current - 1 + Backend.tabs.length) % Backend.tabs.length) }
-    Shortcut { sequence: "Escape"; enabled: aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || win.sheet !== null || win.sig !== null || win.fixMenu !== null || win.zen
+    Shortcut { sequence: "Escape"; enabled: aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen
         onActivated: { if (win.sheet) win.sheet = null; else if (aiPanel.visible) aiPanel.close(); else if (win.palOpen || win.tip || win.comp.length || win.menuFor || win.sig || win.fixMenu) win.closeOverlays(); else if (win.finding) { win.finding = false; var v = win.view(); if (v) v.focusEditor() } else if (win.zen) win.toggleZen() } }
 
     islands: [
@@ -691,8 +694,8 @@ GlassWindow {
                 color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 Column { id: menuCol; x: 6; y: 6; width: parent.width - 12
                     Repeater { model: !win.menuFor ? [] : win.menuFor.root ? ["New File Here", "New Folder Here", "Open Terminal Here", "Copy Path", "Show in Files", "Add a Folder to the Workspace…"].concat(win.menuFor.space ? ["Remove from the Workspace"] : [])
-                                   : win.menuFor.dir ? ["New File Here", "New Folder Here", "Open Terminal Here", "Copy Path", "Rename…", "Show in Files", "Move to Trash"]
-                                   : ["Open", "Open Terminal Here", "Copy Path", "Rename…", "Show in Files", "Move to Trash"]
+                                   : win.menuFor.dir ? ["New File Here", "New Folder Here", "Open Terminal Here", "Copy Path", "Rename…", "Move To…", "Show in Files", "Move to Trash"]
+                                   : ["Open", "Open Terminal Here", "Copy Path", "Rename…", "Move To…", "Show in Files", "Move to Trash"]
                         Pressable { required property string modelData; width: menuCol.width; height: 32; radius: 8; color: hovered ? Theme.t.hover : "transparent"
                             // what was picked is read first: clearing menuFor empties this Repeater, which ends this row (and
                             // with it modelData, win and Backend here), so every item used to do nothing
@@ -703,6 +706,7 @@ GlassWindow {
                                 else if (what === "New File Here") win.ask("new", { folder: f.path, dir: false })
                                 else if (what === "New Folder Here") win.ask("new", { folder: f.path, dir: true })
                                 else if (what === "Rename…") win.ask("rename", { path: f.path, name: f.name })
+                                else if (what === "Move To…") win.ask("move", { path: f.path, name: f.name, targets: Backend.moveTargets().filter(function (t) { return t.path !== f.path && t.path.indexOf(f.path + "/") !== 0 && t.path !== f.path.substring(0, f.path.lastIndexOf("/")) }) })
                                 else if (what === "Show in Files") Backend.reveal(f.path)
                                 else if (what === "Open Terminal Here") { win.bottom = "terminal"; win.term = true; Backend.terminalAt(f.path); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
                                 else if (what === "Copy Path") Backend.copyPath(f.path)
@@ -711,19 +715,20 @@ GlassWindow {
                             Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData; font.pixelSize: 12; color: modelData === "Move to Trash" ? Theme.t.danger : Theme.t.text } } } } } },
 
         // sheets: open a folder, unsaved changes, a clash on disk, names, the Run command, a diff
-        Item { anchors.fill: parent; z: 32; visible: win.sheet !== null
+        Item { anchors.fill: parent; z: 32; visible: !!win.sheet
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind !== "dirty") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                width: kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
-                height: kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
+                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
+                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
                              "new": win.sheet && win.sheet.dir ? "New folder" : "New file", "rename": "Rename “" + (win.sheet ? win.sheet.name : "") + "”",
                              "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?",
                              "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
-                             "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : "") })[card.kind] || "" }
+                             "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : ""),
+                             "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…" })[card.kind] || "" }
                 // ---- Settings: Code's own, kept in its settings.json under VS Code's names; a project's .vscode/settings.json lies over them
                 ListView { id: setList; objectName: "settingsList"; visible: card.kind === "settings"; x: 24; y: 58; width: parent.width - 48; height: parent.height - 58 - 66; clip: true; boundsBehavior: Flickable.StopAtBounds
                     model: card.kind === "settings" ? Backend.settingsList : []
@@ -990,7 +995,22 @@ GlassWindow {
                             Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } font.pixelSize: 11; secondary: true
                                 text: modelData.recent ? "recent · " + modelData.recent : modelData.git ? "Git" : "" } } } }
                 // a diff
-                ListView { id: diffList; visible: card.kind === "diff"; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true; boundsBehavior: Flickable.StopAtBounds
+                Row { objectName: "diffWords"; visible: card.kind === "diff" && !!win.sheet.scene && win.sheet.scene.length > 0; anchors { right: parent.right; rightMargin: 20; top: parent.top; topMargin: 16 } spacing: 2
+                    Seg { objectName: "inWords"; text: "In words"; on: !!win.sheet && win.sheet.words !== false; onClicked: { var s = Object.assign({}, win.sheet); s.words = true; win.sheet = s } }
+                    Seg { objectName: "asText"; text: "As text"; on: !!win.sheet && win.sheet.words === false; onClicked: { var s = Object.assign({}, win.sheet); s.words = false; win.sheet = s } } }
+                // a scene's changes in words: Node › property: before → after, nodes and connections added and gone
+                ListView { id: sceneList; objectName: "sceneList"; visible: card.kind === "diff" && !!win.sheet.scene && win.sheet.scene.length > 0 && win.sheet.words !== false
+                    x: 16; y: 60; width: parent.width - 32; height: parent.height - 124; clip: true; boundsBehavior: Flickable.StopAtBounds; spacing: 2
+                    model: visible ? win.sheet.scene : []
+                    section.property: "where"
+                    section.delegate: Label { required property string section; width: sceneList.width; topPadding: 10; text: section; font.pixelSize: 12; font.weight: Font.Bold; elide: Text.ElideRight }
+                    delegate: Row { required property var modelData; width: sceneList.width; spacing: 8; height: Math.max(24, swText.height + 6)
+                        Rectangle { width: 18; height: 18; radius: 9; anchors.verticalCenter: parent.verticalCenter
+                            color: /\+$/.test(modelData.kind) ? Qt.rgba(0.25, 0.73, 0.31, 0.3) : /-$/.test(modelData.kind) ? Qt.rgba(0.97, 0.32, 0.29, 0.3) : modelData.kind === "file" ? "transparent" : Qt.alpha(Theme.t.accent, 0.25)
+                            Label { anchors.centerIn: parent; font.pixelSize: 11; font.weight: Font.Bold; text: /\+$/.test(parent.parent.modelData.kind) ? "+" : /-$/.test(parent.parent.modelData.kind) ? "−" : parent.parent.modelData.kind === "move" ? "→" : parent.parent.modelData.kind === "file" ? "" : "~" } }
+                        Text { id: swText; width: parent.width - 30; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; text: modelData.text; color: Theme.t.text
+                            font.pixelSize: modelData.kind === "file" ? 13 : 12; font.family: modelData.kind === "prop" ? win.mono : Theme.t.font; font.weight: modelData.kind === "file" ? Font.Bold : Font.Normal; textFormat: Text.PlainText } } }
+                ListView { id: diffList; visible: card.kind === "diff" && !sceneList.visible; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true; boundsBehavior: Flickable.StopAtBounds
                     model: card.kind === "diff" ? win.sheet.rows : []
                     header: Column { visible: !!(win.sheet && win.sheet.commit && win.sheet.commit.sha); width: diffList.width; spacing: 2; bottomPadding: visible ? 10 : 0
                         height: visible ? implicitHeight : 0
@@ -1003,10 +1023,33 @@ GlassWindow {
                         Text { x: 44; width: 34; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter; text: modelData.new; color: win.gutterInk; font.family: win.mono; font.pixelSize: 11 }
                         Text { x: modelData.kind === "file" ? 10 : 86; anchors.verticalCenter: parent.verticalCenter; text: (modelData.kind === "add" ? "+ " : modelData.kind === "del" ? "− " : modelData.kind === "hunk" || modelData.kind === "file" ? "" : "  ") + modelData.text
                             color: modelData.kind === "hunk" ? Theme.t.text_secondary : Theme.t.text; font.family: win.mono; font.pixelSize: 12; font.weight: modelData.kind === "file" ? Font.Bold : Font.Normal; textFormat: Text.PlainText } } }
-                Label { visible: card.kind === "diff" && diffList.count === 0; anchors.centerIn: parent; secondary: true; text: "No differences" }
+                Label { visible: card.kind === "diff" && diffList.count === 0 && !sceneList.visible; anchors.centerIn: parent; secondary: true; text: "No differences" }
+                // ---- a scene in a merge conflict: what came in by itself, and each real clash, ours or theirs
+                Column { objectName: "settleSheet"; visible: card.kind === "settle"; x: 24; y: 58; width: parent.width - 48; spacing: 8
+                    Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                        text: !win.sheet || win.sheet.why ? (win.sheet ? win.sheet.why : "") : (win.sheet.auto + (win.sheet.auto === 1 ? " change" : " changes") + " from both sides came in by themselves. "
+                              + ((win.sheet.conflicts || []).length ? (win.sheet.conflicts.length === 1 ? "One thing" : win.sheet.conflicts.length + " things") + " both sides changed differently: choose which to keep." : "Nothing clashes.")) } }
+                ListView { id: settleList; objectName: "settleList"; visible: card.kind === "settle"; x: 24; y: 104; width: parent.width - 48; height: parent.height - 104 - 70; clip: true; spacing: 6; boundsBehavior: Flickable.StopAtBounds
+                    model: card.kind === "settle" ? (win.sheet.conflicts || []) : []
+                    delegate: Rectangle { id: cfRow; required property var modelData; required property int index; width: settleList.width; height: cfCol.height + 16; radius: 10; color: Theme.t.hover
+                        Column { id: cfCol; x: 12; y: 8; width: parent.width - 24; spacing: 4
+                            Label { width: parent.width; elide: Text.ElideRight; font.weight: Font.DemiBold; font.pixelSize: 12; text: cfRow.modelData.where + "  ·  " + cfRow.modelData.key }
+                            Label { visible: cfRow.modelData.base !== ""; width: parent.width; elide: Text.ElideRight; font.pixelSize: 11; secondary: true; font.family: win.mono; text: "was " + cfRow.modelData.base }
+                            SetChoice { name: cfRow.modelData.where + " " + cfRow.modelData.key; each: Math.floor((cfCol.width - 8) / 2); value: (win.sheet.picks || {})[cfRow.modelData.id] || "ours"
+                                options: [["ours", "Ours: " + cfRow.modelData.ours], ["theirs", "Theirs: " + cfRow.modelData.theirs]]
+                                onPicked: function (val) { var s = Object.assign({}, win.sheet), p = Object.assign({}, s.picks || {}); p[cfRow.modelData.id] = val; s.picks = p; win.sheet = s } } } } }
+                // ---- Move To…: the project's folders
+                ListView { id: moveList; objectName: "moveList"; visible: card.kind === "move"; x: 16; y: 58; width: parent.width - 32; height: parent.height - 58 - 70; clip: true; boundsBehavior: Flickable.StopAtBounds
+                    model: card.kind === "move" ? win.sheet.targets : []
+                    delegate: Pressable { required property var modelData; width: moveList.width; height: 30; radius: 8; color: hovered ? Theme.t.hover : "transparent"; name: "Move into " + modelData.rel
+                        onClicked: { var src = win.sheet.path; win.sheet = null; var why = Backend.moveTo(src, modelData.path); if (why) toast.say(why, true) }
+                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 13 }
+                        Label { x: 32; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideLeft; text: modelData.rel; font.pixelSize: 12 } } }
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: card.kind === "dirty"; text: "Don't Save"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.close(t, true) } }
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
+                    Btn { objectName: "settleBtn"; visible: card.kind === "settle" && !win.sheet.why; primary: true; text: "Write the Merged Scene"
+                        onClicked: { var s = win.sheet; win.sheet = null; var said = Backend.scenes.settle(s.rel, s.picks || {}); toast.say(said, !/^Settled/.test(said)) } }
                     Btn { text: card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
@@ -1015,7 +1058,7 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !!win.sheet.restore; text: "Go Back to This Version"; onClicked: { var r = win.sheet.restore; win.sheet = null; if (Backend.historyRestore(r.tab, r.id)) toast.say("That version is in the editor. Save to keep it; undo brings back what was here.", false) } }
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
-                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
+                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
                         text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
@@ -1052,7 +1095,7 @@ GlassWindow {
                 Seg { required property var modelData; objectName: "rail-" + modelData[0]; width: 36; height: 36; radius: 12; tipRight: true; visible: modelData[0] === "ai" ? win.aiOn : modelData[0] === "game" ? !!Backend.game.state.on : modelData[0] === "bugs" ? (!!Backend.game.state.on || Backend.bugs.reports.length > 0) : true
                     icon: modelData[1]; tip: modelData[2]; on: win.side && win.panel === modelData[0]
                     onClicked: if (on) win.side = false; else win.showPanel(modelData[0])
-                    Rectangle { visible: (modelData[0] === "git" && Backend.changes.length > 0) || (modelData[0] === "problems" && Backend.problems.length > 0)
+                    Rectangle { visible: (modelData[0] === "git" && Backend.changes.length > 0) || (modelData[0] === "problems" && (Backend.problems.length > 0 || Backend.scenes.broken.length > 0))
                                          || (modelData[0] === "tests" && Backend.tests.some(function (t) { return t.status === "failed" })) || (modelData[0] === "game" && !!Backend.game.state.running)
                         anchors { right: parent.right; top: parent.top; margins: 2 } width: 8; height: 8; radius: 4; color: modelData[0] === "git" ? win.modInk : modelData[0] === "game" ? win.addInk : win.delInk } } } } }
     Rectangle { id: sideBox; objectName: "sidePanel"; visible: win.side; x: railBox.x + railBox.width + 8; y: 64; width: win.sideW; height: parent.height - y - win.foot; radius: 16
@@ -1219,7 +1262,9 @@ GlassWindow {
                 Label { text: Backend.changes.length ? Backend.changes.length + " changed" : "Nothing changed since the last commit"; font.pixelSize: 11; secondary: true; topPadding: 4 } }
             ListView { id: changeList; visible: Backend.isGit && win.gitView === "changes"; y: gCol.y + gCol.height + 8; width: parent.width; height: parent.height - y; clip: true; model: Backend.changes; boundsBehavior: Flickable.StopAtBounds
                 delegate: Pressable { id: ch; required property var modelData; width: changeList.width; height: 30; radius: 8; color: hovered ? Theme.t.hover : "transparent"
-                    onClicked: win.ask("diff", { rel: modelData.path, staged: modelData.staged && !modelData.unstaged, rows: Backend.diff(modelData.path, modelData.staged && !modelData.unstaged), canStage: modelData.unstaged })
+                    onClicked: { var st = modelData.staged && !modelData.unstaged
+                        win.ask("diff", { rel: modelData.path, staged: st, rows: Backend.diff(modelData.path, st), canStage: modelData.unstaged,
+                                          scene: modelData.kind !== "conflict" && Backend.scenes.isScene(modelData.path) ? Backend.scenes.changes(modelData.path, st) : [] }) }
                     onDoubleClicked: Backend.openRel(modelData.path, -1, 0)
                     Text { x: 6; width: 14; anchors.verticalCenter: parent.verticalCenter; text: win.gitLetter(ch.modelData.kind); color: win.gitInk(ch.modelData.kind); font.weight: Font.Bold; font.pixelSize: 11 }
                     readonly property var lock: Backend.vcs.lockMap[modelData.path] || null
@@ -1228,6 +1273,8 @@ GlassWindow {
                         ink: ch.lock && ch.lock.mine ? Theme.t.accent : win.delInk }
                     Rectangle { visible: ch.modelData.staged && !ch.hovered; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } width: 8; height: 8; radius: 4; color: win.addInk }
                     Row { visible: ch.hovered; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 2
+                        Seg { objectName: "settleScene"; visible: ch.modelData.kind === "conflict" && Backend.scenes.isScene(ch.modelData.path); icon: "route"; tip: "Settle the scene, object by object…"
+                            onClicked: { var c = Backend.scenes.conflict(ch.modelData.path); win.ask("settle", { rel: ch.modelData.path, conflicts: c.conflicts || [], auto: c.auto || 0, why: c.why || "", picks: {} }) } }
                         Seg { visible: ch.modelData.kind === "conflict"; icon: "check"; tip: "Settled: mark it resolved"; onClicked: { var why = Backend.markResolved(ch.modelData.path); if (why) toast.say(why, !/resolved/.test(why)) } }
                         Seg { visible: Backend.vcs.lfs.lockable && (!!ch.lock ? ch.lock.mine : Backend.isLockable(ch.modelData.path)); icon: ch.lock ? "unlock" : "lock"
                             tip: ch.lock ? "Unlock (others can change it again)" : "Lock (only you can change it)"
@@ -1261,7 +1308,16 @@ GlassWindow {
                 Rectangle { x: 8; y: 9; width: 8; height: 8; radius: 4; color: modelData.severity === 1 ? win.delInk : modelData.severity === 2 ? "#E3B341" : win.modInk }
                 Label { id: probText; x: 24; y: 5; width: parent.width - 30; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: modelData.message; font.pixelSize: 12 }
                 Label { x: 24; y: probText.height + 7; text: modelData.name + "  " + (modelData.line + 1) + ":" + (modelData.col + 1) + (modelData.source ? "  ·  " + modelData.source : ""); font.pixelSize: 10; secondary: true } }
-            Label { visible: probList.count === 0; anchors.centerIn: parent; secondary: true; text: "No problems in your open files" } }
+            Label { visible: probList.count === 0 && Backend.scenes.broken.length === 0; anchors.centerIn: parent; secondary: true; text: "No problems in your open files" }
+            // res:// paths in the project (scenes, scripts, resources) that point at nothing
+            footer: Column { visible: Backend.scenes.broken.length > 0; width: probList.width; topPadding: 12; spacing: 2
+                Label { objectName: "brokenHead"; text: "PATHS THAT POINT AT NOTHING  ·  " + Backend.scenes.broken.length; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true; bottomPadding: 4 }
+                Repeater { model: Backend.scenes.broken
+                    Pressable { required property var modelData; width: probList.width; height: bpText.height + 24; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                        name: modelData.message + " in " + modelData.rel; onClicked: Backend.openRel(modelData.rel, modelData.line, modelData.col)
+                        Rectangle { x: 8; y: 9; width: 8; height: 8; radius: 4; color: "#E3B341" }
+                        Label { id: bpText; x: 24; y: 4; width: parent.width - 30; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight; text: modelData.res; font.family: win.mono; font.pixelSize: 11 }
+                        Label { x: 24; y: bpText.height + 6; text: modelData.rel + "  " + (modelData.line + 1); font.pixelSize: 10; secondary: true } } } } }
 
         // ---- tests
         Item { id: testPanel; objectName: "testPanel"; visible: win.panel === "tests"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
@@ -1547,7 +1603,7 @@ GlassWindow {
                     conflictTick.restart(); stickyTick.restart(); decoTick.restart(); foldTick.restart(); hintTick.restart()
                     if (peekAt) peekAt = null
                     rev++
-                    mmTick.restart(); if (mdShown) mdTick.restart()
+                    mmTick.restart(); if (mdShown) mdTick.restart(); if (shaderShown) shaderTick.restart()
                     if (win.finding) findTick.restart()
                     if (win.comp.length) filterOffer()
                     dropGhost(); if (win.aiInline) ghostTick.restart()
@@ -1557,6 +1613,9 @@ GlassWindow {
                 Timer { id: findTick; interval: 120; onTriggered: if (win.finding && v.index === Backend.current) win.refind() }
                 // Markdown as it reads: its text is taken a moment after typing stops, and only while it's shown
                 readonly property bool mdShown: win.mdPreview && info.lang === "Markdown" && visible
+                readonly property bool shaderShown: win.shaderPreview && info.lang === "Godot Shader" && visible && !info.binary
+                onShaderShownChanged: if (shaderShown) Backend.shader.compile(index)
+                Timer { id: shaderTick; interval: 350; onTriggered: if (v.shaderShown) Backend.shader.compile(v.index) }
                 property string mdCopy: ""                // (its own copy, taken while shown)
                 onMdShownChanged: if (mdShown) mdCopy = edit.text
                 Timer { id: mdTick; interval: 250; onTriggered: if (v.mdShown) v.mdCopy = edit.text }
@@ -1962,7 +2021,7 @@ GlassWindow {
                     MouseArea { width: parent.width; height: mmImg.height; cursorShape: Qt.PointingHandCursor
                         function go(y) { scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height, y / Math.max(1, mmImg.height) * scroll.contentHeight - scroll.height / 2)) }
                         onPressed: function (m) { go(m.y) } onPositionChanged: function (m) { go(m.y) } } }
-                Flickable { id: scroll; objectName: "codeScroll"; visible: !v.info.binary; anchors { fill: parent; margins: 2; bottomMargin: findBar.visible && v.visible ? 0 : 2; rightMargin: win.mdPreview && v.info.lang === "Markdown" ? v.width / 2 + 4 : mm.visible ? 104 : 2 } clip: true; boundsBehavior: Flickable.StopAtBounds
+                Flickable { id: scroll; objectName: "codeScroll"; visible: !v.info.binary; anchors { fill: parent; margins: 2; bottomMargin: findBar.visible && v.visible ? 0 : 2; rightMargin: (win.mdPreview && v.info.lang === "Markdown") || v.shaderShown ? v.width / 2 + 4 : mm.visible ? 104 : 2 } clip: true; boundsBehavior: Flickable.StopAtBounds
                     contentWidth: Backend.wrap ? width : Math.max(width, edit.x + edit.contentWidth + 60); contentHeight: edit.height + height * 0.5
                     function follow(r) {
                         if (r.y + edit.y - 10 < contentY) contentY = Math.max(0, r.y + edit.y - 10); else if (r.y + edit.y + r.height + 40 > contentY + height) contentY = r.y + edit.y + r.height + 40 - height
@@ -2274,6 +2333,124 @@ GlassWindow {
                         contentY: scroll.contentHeight > scroll.height ? Math.max(0, Math.min(contentHeight - height, scroll.contentY / (scroll.contentHeight - scroll.height) * (contentHeight - height))) : 0
                         Text { id: mdText; width: mdFlick.width; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: v.mdShown ? v.mdCopy : ""; color: Theme.t.text; font.pixelSize: 14
                             baseUrl: "file://" + v.path; onLinkActivated: function (link) { Qt.openUrlExternally(link) } } } }
+                // ---- a Godot shader drawn beside its code: on a sprite, a sphere or the sky; its uniforms as controls; its errors
+                Rectangle { id: shaderPane; objectName: "shaderPane"; visible: v.shaderShown; z: 3; anchors { right: parent.right; top: parent.top; bottom: parent.bottom; margins: 6 }
+                    width: parent.width / 2 - 10; radius: 12; color: Theme.t.dark ? "#16181D" : "#FFFFFF"; border.width: 1; border.color: Theme.t.islandLine; clip: true
+                    readonly property var st: Backend.shader.state
+                    readonly property bool mine: st.path === v.path
+                    property bool playing: true
+                    property real t: 0
+                    property var fx: null
+                    property string built: ""
+                    property var values: ({})                   // what the controls are set to (kept through each compile)
+                    property var pics: ({})                     // a picture chosen for a sampler
+                    property string picFor: ""
+                    function qmlValue(c, val) {
+                        var x = val || []
+                        if (c.type === "bool") return !!x[0]
+                        if (c.type === "int" || c.type === "uint") return Math.round(x[0] || 0)
+                        if (c.type === "float") return x[0] || 0
+                        if (c.type === "vec2") return Qt.vector2d(x[0], x[1])
+                        if (c.type === "vec3") return Qt.vector3d(x[0], x[1], x[2])
+                        if (c.type === "vec4") return Qt.vector4d(x[0], x[1], x[2], x[3])
+                        return undefined }
+                    function valueOf(c) { var k = c.name + ":" + c.type; return values[k] !== undefined ? values[k] : c.value }
+                    function set(c, val) { var m = Object.assign({}, values); m[c.name + ":" + c.type] = val; values = m; if (fx && fx[c.prop] !== undefined) fx[c.prop] = qmlValue(c, val) }
+                    function place() { if (!fx) return
+                        var s = Math.min(fxHost.width, fxHost.height) * 0.62
+                        fx.huginn_sprite = Qt.vector4d((fxHost.width - s) / 2, (fxHost.height - s) / 2, s, s)
+                        fx.huginn_texture_pixel_size = Qt.vector2d(1 / 256, 1 / 256) }
+                    function rebuild() {
+                        if (st.path !== v.path || !st.qml || st.qml === built) return       // (st itself: mine may not have caught up yet)
+                        var made = null
+                        try { made = Qt.createQmlObject(st.qml, fxHost, "shaderPreview") } catch (e) { toast.say("The preview couldn't be drawn: " + e.message, true); return }
+                        if (fx) fx.destroy()
+                        fx = made; built = st.qml
+                        var cs = st.controls || []
+                        for (var i = 0; i < cs.length; i++) {
+                            var c = cs[i]
+                            if (c.kind === "texture") { if (pics[c.prop]) fx.picture(c.prop, pics[c.prop]) }
+                            else if (fx[c.prop] !== undefined && values[c.name + ":" + c.type] !== undefined) fx[c.prop] = qmlValue(c, values[c.name + ":" + c.type])
+                        }
+                        place() }
+                    onStChanged: rebuild()
+                    onMineChanged: rebuild()
+                    onVisibleChanged: if (visible) rebuild()
+                    FrameAnimation { running: shaderPane.visible && shaderPane.playing; onTriggered: { shaderPane.t += frameTime; if (shaderPane.fx) { shaderPane.fx.huginn_time = shaderPane.t; shaderPane.fx.huginn_turn = shaderPane.t * 0.35 } } }
+                    Row { id: spHead; x: 14; y: 10; spacing: 6; height: 28; width: parent.width - 28
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: "PREVIEW"; font.pixelSize: 11; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true }
+                        Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true; width: parent.width - 220; elide: Text.ElideRight
+                            text: ({ canvas_item: "2D · on a sprite", spatial: "3D · on a sphere", sky: "Sky · looking around" })[shaderPane.st.kind] || "" }
+                        Seg { objectName: "shaderPlay"; icon: shaderPane.playing ? "pause" : "play"; tip: shaderPane.playing ? "Stop TIME" : "Let TIME run"; onClicked: shaderPane.playing = !shaderPane.playing }
+                        Seg { icon: "refresh"; tip: "TIME from 0"; onClicked: { shaderPane.t = 0; if (shaderPane.fx) shaderPane.fx.huginn_time = 0 } }
+                        Seg { icon: "x"; tip: "Hide the preview (Ctrl+Shift+V)"; onClicked: win.shaderPreview = false } }
+                    Rectangle { id: stage; objectName: "shaderStage"; x: 12; y: 44; width: parent.width - 24; height: Math.min(width * 0.72, parent.height * 0.48); radius: 10; clip: true
+                        color: shaderPane.st.kind === "canvas_item" ? "transparent" : "#0D1117"
+                        Image { anchors.fill: parent; visible: shaderPane.st.kind === "canvas_item"; source: "image://shadertex/screen"; fillMode: Image.PreserveAspectCrop; sourceSize: Qt.size(256, 256) }
+                        Item { id: fxHost; anchors.fill: parent; onWidthChanged: shaderPane.place(); onHeightChanged: shaderPane.place() }
+                        Rectangle { visible: !shaderPane.mine || (!shaderPane.st.ok && !shaderPane.fx); anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.55)
+                            Label { anchors.centerIn: parent; width: parent.width - 40; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: "#FFFFFF"
+                                text: !shaderPane.mine ? "Drawing…" : !Backend.shader.available ? "The preview needs Qt's shader baker (qt6-shader-baker)." : "Nothing to draw until it compiles." } }
+                        Rectangle { visible: shaderPane.mine && !!shaderPane.st.stale && !!shaderPane.fx; anchors { left: parent.left; bottom: parent.bottom; margins: 8 } height: 22; radius: 11
+                            width: staleL.width + 16; color: Qt.rgba(0, 0, 0, 0.6)
+                            Label { id: staleL; anchors.centerIn: parent; text: "the last version that worked"; font.pixelSize: 10; color: "#FFFFFF" } } }
+                    Flickable { id: spBody; x: 12; y: stage.y + stage.height + 10; width: parent.width - 24; height: parent.height - y - 10; clip: true; contentHeight: spCol.height; boundsBehavior: Flickable.StopAtBounds
+                        Column { id: spCol; width: spBody.width; spacing: 6
+                            // what's wrong, on its line (the lines are underlined in the code too)
+                            Repeater { model: shaderPane.mine ? (shaderPane.st.errors || []) : []
+                                Pressable { required property var modelData; width: spCol.width; height: seText.height + 12; radius: 8; color: hovered ? Theme.t.hover : Qt.alpha(win.delInk, 0.12)
+                                    name: (modelData.line >= 0 ? "Line " + (modelData.line + 1) + ": " : "") + modelData.message; onClicked: if (modelData.line >= 0) v.goTo(modelData.line, 0)
+                                    Label { id: seText; x: 10; y: 6; width: parent.width - 20; wrapMode: Text.WordWrap; font.pixelSize: 12; color: win.delInk
+                                        text: (modelData.line >= 0 ? "Line " + (modelData.line + 1) + "  " : "") + modelData.message } } }
+                            Label { visible: shaderPane.mine && shaderPane.st.vertexShown === false; width: spCol.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                                text: "vertex() isn't drawn on the sphere: the preview shows fragment()." }
+                            Label { visible: shaderPane.mine && (shaderPane.st.controls || []).length > 0; text: "UNIFORMS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true; topPadding: 4 }
+                            Repeater { id: spControls; model: shaderPane.mine ? (shaderPane.st.controls || []) : []
+                                Column { id: crow; required property var modelData; width: spCol.width; spacing: 3
+                                    readonly property var c: modelData
+                                    readonly property var val: shaderPane.valueOf(c)
+                                    Row { width: parent.width; spacing: 6; height: 22
+                                        Label { anchors.verticalCenter: parent.verticalCenter; text: crow.c.name; font.family: win.mono; font.pixelSize: 12; width: parent.width - 90; elide: Text.ElideRight }
+                                        Label { anchors.verticalCenter: parent.verticalCenter; visible: crow.c.kind === "number" && crow.c.count === 1; width: 50; horizontalAlignment: Text.AlignRight; font.pixelSize: 11; secondary: true
+                                            text: crow.val ? (crow.c.type === "float" ? Number(crow.val[0]).toFixed(2) : String(Math.round(crow.val[0]))) : "" }
+                                        Seg { visible: crow.c.kind === "number" || crow.c.kind === "color" || crow.c.kind === "bool"; icon: "check"; tip: "Make this its first value in the code"
+                                            onClicked: { var f = Backend.shader.firstValue(v.index, crow.c.name, crow.c.type, crow.val || []); if (f.text) { var at = edit.text.indexOf(f.old); if (at >= 0) v.replaceRange(at, at + f.old.length, f.text) } } } }
+                                    // a number (or each of a vector's): a slider in its range
+                                    Repeater { model: crow.c.kind === "number" && !(crow.c.enum && crow.c.enum.length) ? crow.c.count : 0
+                                        Knob { required property int index; width: crow.width; from: crow.c.min; to: crow.c.max; step: crow.c.step || 0; whole: crow.c.type === "int" || crow.c.type === "uint"
+                                            label: crow.c.count > 1 ? "xyzw".charAt(index) : ""; name: crow.c.name + (crow.c.count > 1 ? " " + "xyzw".charAt(index) : "")
+                                            value: crow.val ? crow.val[index] : 0
+                                            onMoved: function (x) { var a = (crow.val || []).slice(); a[index] = x; shaderPane.set(crow.c, a) } } }
+                                    Flow { visible: !!(crow.c.enum && crow.c.enum.length); width: crow.width; spacing: 4
+                                        Repeater { model: crow.c.enum || []
+                                            Seg { required property var modelData; required property int index; text: modelData; on: crow.val && Math.round(crow.val[0]) === index; onClicked: shaderPane.set(crow.c, [index]) } } }
+                                    Row { visible: crow.c.kind === "bool"; spacing: 8
+                                        Toggle { name: crow.c.name; on: !!(crow.val && crow.val[0]); onToggled: function (b) { shaderPane.set(crow.c, [b ? 1 : 0]) } } }
+                                    // a colour: what it is, and its red, green, blue (and alpha)
+                                    Row { visible: crow.c.kind === "color"; spacing: 8; width: crow.width
+                                        Rectangle { width: 34; height: 34; radius: 8; border.width: 1; border.color: Theme.t.islandLine; anchors.verticalCenter: parent.verticalCenter
+                                            color: crow.val ? Qt.rgba(crow.val[0], crow.val[1], crow.val[2], crow.val.length > 3 ? crow.val[3] : 1) : "transparent" }
+                                        Column { width: parent.width - 42; spacing: 1
+                                            Repeater { model: crow.c.kind === "color" ? (crow.c.type === "vec4" ? 4 : 3) : 0
+                                                Knob { required property int index; width: parent.width; from: 0; to: 1; label: "RGBA".charAt(index); name: crow.c.name + " " + ["red", "green", "blue", "alpha"][index]
+                                                    value: crow.val ? crow.val[index] : 0; onMoved: function (x) { var a = (crow.val || [0, 0, 0, 1]).slice(); a[index] = x; shaderPane.set(crow.c, a) } } } } }
+                                    // a picture it samples: the preview's own, or one of the project's
+                                    Row { visible: crow.c.kind === "texture"; spacing: 6
+                                        Image { width: 34; height: 34; source: shaderPane.pics[crow.c.prop] || ("image://shadertex/" + crow.c.texture); fillMode: Image.PreserveAspectCrop; sourceSize: Qt.size(68, 68) }
+                                        Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true; width: crow.width - 150; elide: Text.ElideLeft
+                                            text: shaderPane.pics[crow.c.prop] ? decodeURIComponent(shaderPane.pics[crow.c.prop].replace(/^.*\//, "")) : "the preview's " + crow.c.texture + (crow.c.repeat ? " · repeats" : "") }
+                                        Seg { text: "Choose…"; onClicked: shaderPane.picFor = shaderPane.picFor === crow.c.prop ? "" : crow.c.prop } }
+                                    Column { visible: shaderPane.picFor === crow.c.prop && crow.c.kind === "texture"; width: crow.width; spacing: 1
+                                        Pressable { width: parent.width; height: 24; radius: 6; color: hovered ? Theme.t.hover : "transparent"; name: "The preview's own picture"
+                                            onClicked: { var m = Object.assign({}, shaderPane.pics); delete m[crow.c.prop]; shaderPane.pics = m; shaderPane.picFor = ""; if (shaderPane.fx) shaderPane.fx.picture(crow.c.prop, "image://shadertex/" + crow.c.texture) }
+                                            Label { x: 8; anchors.verticalCenter: parent.verticalCenter; text: "The preview's own"; font.pixelSize: 11 } }
+                                        Repeater { model: shaderPane.picFor === crow.c.prop ? Backend.shader.pictures() : []
+                                            Pressable { required property var modelData; width: parent.width; height: 24; radius: 6; color: hovered ? Theme.t.hover : "transparent"; name: modelData.rel
+                                                onClicked: { var m = Object.assign({}, shaderPane.pics); m[crow.c.prop] = modelData.url; shaderPane.pics = m; shaderPane.picFor = ""; if (shaderPane.fx) shaderPane.fx.picture(crow.c.prop, modelData.url) }
+                                                Label { x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter; text: modelData.rel; font.pixelSize: 11; elide: Text.ElideLeft } } } }
+                                    Label { visible: crow.c.kind === "fixed"; font.pixelSize: 11; secondary: true; text: "keeps its first value here (" + crow.c.type + ")" } } } } } }
+                Seg { objectName: "shaderShow"; visible: v.visible && v.info.lang === "Godot Shader" && !win.shaderPreview; z: 4; anchors { right: parent.right; top: parent.top; margins: 10 }
+                    icon: "eye"; text: "Preview"; tip: "Show the shader's preview (Ctrl+Shift+V)"; onClicked: win.shaderPreview = true }
                 // what the language server says about the word under the cursor
                 Rectangle { id: peekBox; objectName: "peekBox"; visible: v.visible && v.peekAt !== null; z: 6; width: Math.min(760, v.width - 60); height: peekCode.contentHeight + 52; radius: 12; clip: true
                     color: win.slab; border.width: 1; border.color: Theme.t.accent
@@ -2503,6 +2680,26 @@ GlassWindow {
     // ================================================================ the status line: a row of small islands
     // The branch, the problems and whatever is going on at the left; where the cursor is, wrapping and the language
     // at the right. Each one is a way in: the branches, the problems, Go to Line, wrapping, the language's helper.
+    // a slider for a shader's number: drag, click, or the arrow keys (Shift: ten steps); to the screen reader, a slider
+    component Knob: Item { id: kb
+        property real from: 0; property real to: 1; property real step: 0; property real value: 0; property bool whole: false
+        property string label: ""; property string name: ""
+        signal moved(real x)
+        readonly property real frac: to > from ? Math.max(0, Math.min(1, (value - from) / (to - from))) : 0
+        function snap(x) { x = Math.max(from, Math.min(to, x)); if (whole) return Math.round(x); if (step > 0) x = from + Math.round((x - from) / step) * step; return Math.round(x * 10000) / 10000 }
+        function nudge(k) { var st = step > 0 ? step : whole ? 1 : (to - from) / 100; moved(snap(value + k * st)) }
+        height: 20; activeFocusOnTab: true
+        Accessible.role: Accessible.Slider; Accessible.name: name; Accessible.description: String(value); Accessible.focusable: true
+        Accessible.onIncreaseAction: nudge(1); Accessible.onDecreaseAction: nudge(-1)
+        Keys.onPressed: function (e) { var k = (e.modifiers & Qt.ShiftModifier) ? 10 : 1
+            if (e.key === Qt.Key_Right || e.key === Qt.Key_Up) { nudge(k); e.accepted = true } else if (e.key === Qt.Key_Left || e.key === Qt.Key_Down) { nudge(-k); e.accepted = true } }
+        Label { id: kbL; visible: kb.label !== ""; width: 14; anchors.verticalCenter: parent.verticalCenter; text: kb.label; font.pixelSize: 10; secondary: true }
+        Rectangle { id: kbTrack; x: kbL.visible ? 18 : 0; width: parent.width - x; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.hover
+            Rectangle { width: parent.width * kb.frac; height: parent.height; radius: 3; color: Theme.t.accent }
+            Rectangle { x: parent.width * kb.frac - 7; width: 14; height: 14; radius: 7; anchors.verticalCenter: parent.verticalCenter; color: "#FFFFFF"; border.width: kb.activeFocus ? 2 : 1; border.color: kb.activeFocus ? Theme.t.accent : Theme.t.islandLine }
+            MouseArea { anchors.fill: parent; anchors.margins: -8; preventStealing: true
+                function at(m) { kb.forceActiveFocus(); kb.moved(kb.snap(kb.from + (kb.to - kb.from) * Math.max(0, Math.min(1, m.x / kbTrack.width)))) }
+                onPressed: function (m) { at(m) } onPositionChanged: function (m) { if (pressed) at(m) } } } }
     component StatusPill: Pressable { height: 28; radius: 14; color: hovered ? win.glassHover : win.glass; border.width: 1; border.color: win.glassLine }
     Item { id: statusBar; objectName: "statusBar"; visible: !win.zen; x: 12; width: parent.width - 24; y: parent.height - 12 - height; height: 28
         Row { id: statusLeft; spacing: 8; width: parent.width - statusRight.width - 16; height: parent.height; clip: true
@@ -2518,8 +2715,9 @@ GlassWindow {
                         + (Backend.game.hitches.length ? " · " + Backend.game.hitches.length + (Backend.game.hitches.length === 1 ? " stutter" : " stutters") : "") } } }
             StatusPill { objectName: "problemsPill"; width: prRow.width + 24; onClicked: win.showPanel("problems")
                 Row { id: prRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.problems.length ? win.delInk : win.addInk }
-                    Label { text: Backend.problems.length ? Backend.problems.length + (Backend.problems.length === 1 ? " problem" : " problems") : "No problems"; font.pixelSize: 11 } } }
+                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.problems.length ? win.delInk : Backend.scenes.broken.length ? "#E3B341" : win.addInk }
+                    Label { text: Backend.problems.length ? Backend.problems.length + (Backend.problems.length === 1 ? " problem" : " problems")
+                                : Backend.scenes.broken.length ? Backend.scenes.broken.length + (Backend.scenes.broken.length === 1 ? " path points" : " paths point") + " at nothing" : "No problems"; font.pixelSize: 11 } } }
             StatusPill { objectName: "remotePill"; visible: !!Backend.remote.spec; width: rmRow.width + 24; color: hovered ? win.glassHover : Qt.tint(win.glass, Qt.alpha(Theme.t.accent, 0.18)); onClicked: win.openPalette(">Remote")
                 Row { id: rmRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.remote.connected ? win.addInk : win.delInk }

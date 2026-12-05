@@ -6444,6 +6444,8 @@ def main() -> int:
         engine.addImageProvider("easel", huginn_easel_ui.EaselThumbs(backend))
     if args.app == "code":
         engine.addImageProvider("minimap", huginn_code.MinimapProvider(backend))
+        import huginn_shader_preview
+        engine.addImageProvider("shadertex", huginn_shader_preview.ShaderTextures())       # what a shader preview samples
     if args.app == "scan":
         engine.addImageProvider("scan", huginn_scan.ScanImages(backend))
     if args.app == "monitor":                                     # apps' icons in System Monitor

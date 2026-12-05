@@ -5064,3 +5064,54 @@ against the real Godot 4.7.2, headless, in the test sandbox (official build, che
   game), a member variable set live (speed 450.5 printed), a shader reloaded, watching off, sends off; bug reports
   read, noted and copied; the ways in; the window: panel, pill, the number handle (Larger → saved → in the game).
 - Not covered: Unreal (Unreal Insights traces aren't read; Live Coding is Windows-only); C# hot reload.
+
+## Forge, segment two of the studio features: shader preview, scenes in words, scene-aware rename (2026-12-05)
+
+Tested against the real Godot 4.7.2 (headless, test sandbox only) and Qt's real shader baker (qsb 6.10.2, now in the
+image: `qt6-shader-baker` in 48-huginn-code.list).
+
+- `apps/huginn_shader_preview.py` (new): Godot's shading language → GLSL 450 for a Qt ShaderEffect, baked with qsb
+  (`--glsl "330,300 es,150"`, plus SPIR-V for Vulkan).
+  - The user's text is kept line for line after `#line 1`, so qsb's `ERROR: :N:` lines are the user's lines.
+    Declarations are blanked, the other stage's functions too; fragment()/vertex()/sky() become `_godot_<fn>` and a
+    generated main() calls them. Uniforms go in the std140 block as `u_<name>` (a #define keeps the user's names);
+    Forge feeds huginn_time, huginn_item, huginn_sprite, huginn_texture_pixel_size and huginn_turn.
+  - canvas_item: drawn on a sprite over a GridMesh (vertex() runs; VERTEX in pixels, UV, COLOR, TEXTURE, TIME,
+    SCREEN_UV, FRAGCOORD). spatial: a lit sphere ray-traced in the fragment stage (ALBEDO, ROUGHNESS, METALLIC,
+    EMISSION, NORMAL_MAP, ALPHA; unshaded honoured; vertex() not shown). sky: EYEDIR from a slowly turning camera.
+    particles and fog: said plainly they have no preview.
+  - Controls from hints (hint_range, source_color, hint_enum, bool, vecN, the texture hints and repeat/filter);
+    arrays and mats are fixed. "Make it the first value" rewrites the uniform's declaration in place.
+  - ShaderPreview (Backend.shader) compiles on a worker thread (newest version wins), puts errors in Problems
+    (source "shader preview"), keeps the last good component as stale. ShaderTextures ("image://shadertex/…") draws
+    the stand-in pictures (white, black, clear, normal, flow, noise, screen, a crystal sprite).
+- `apps/huginn_godot_scene.py` (new): .tscn/.tres read and written back exactly (sections keep their raw lines and
+  the blank lines between them; only changed sections are rewritten; load_steps kept right where it exists).
+  - diff(old, new): rows in words (property changes with values shown short, nodes/resources/connections added and
+    gone, renames and moves followed by unique_id, else by path).
+  - merge3(base, ours, theirs, choices): by node identity (unique_id, else path; path aliases follow renames, so
+    parent/from/to/editable refer to the right nodes); a node new on their side goes at the end of its parent's
+    subtree; a real clash (both changed one value differently; removed on one side and changed on the other)
+    is a conflict with ours/theirs/base; resource id clashes are renamed.
+  - scene_refs(root, script_res, name): connections' method/signal and property lines in scenes whose node uses the
+    script (directly or as an instanced scene's root); path_edits for moves; sidecars (.uid, .import); broken().
+- `apps/huginn_code_game.py`: SceneSide (Backend.scenes): isScene, changes(rel, staged), commitChanges(sha),
+  conflict(rel), settle(rel, choices), broken (looked for 1.5 s after a save, on a worker), refs/rename_in_scenes,
+  relocated(src, dst).
+- `huginn_code.py`: references and rename include scenes for GDScript; Files' Rename… and the new Move To…
+  (`moveTo`, `moveTargets`) share `_relocate` (sidecars move, open documents follow, res:// paths rewritten).
+- `Code.qml`: the preview pane (Ctrl+Shift+V; Knob sliders, colours, choices, pictures; errors → their line), the
+  diff sheet's In words / As text, the Settle the scene sheet, Move To…, broken paths under Problems (and in the
+  status bar and the rail's dot). The sheet now hides for any empty value (`!!win.sheet`).
+- Fixes found by the tests: the preview's ShaderEffect is built from the state itself (its `mine` binding could
+  lag the state's change signal, so the effect was never made); Move To… can put things at the project's top;
+  Move To… lists empty folders and not the file's own.
+- Tested: `code_round17_test.py` (63). Translated shaders baked by qsb; the translated GLSL drawn by Mesa's
+  llvmpipe through EGL (surfaceless, ctypes; `gl_VertexIndex` defined as gl_VertexID for GL) and its pixels checked
+  (tint × glow, a uniform changed, vertex() moving the sprite, the sampled picture, the lit sphere, the sky's
+  up and down); scenes written by Godot round-tripped exactly; the diff in words; a three-way merge loaded back by
+  Godot with both sides' changes, ours or theirs for the clash; references and renames of a function, a signal and
+  an exported variable (an instance's too) with Godot still connecting them; a script renamed and a folder and a
+  file moved with Godot loading the scene; broken paths; a real `git merge` conflict settled; the window's pane,
+  sheets and Problems section. Rounds 5–16, a11y and the smoke test still pass.
+- Not covered: visual shaders (.tres VisualShader), shader includes (#include), a 3D shader's vertex() and its light().

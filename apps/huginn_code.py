@@ -24,6 +24,7 @@ from PySide6.QtQuick import QQuickImageProvider
 import huginn_build as hb
 import huginn_code_ai as hca
 import huginn_code_game as hgame
+import huginn_shader_preview as hsp
 import huginn_code_more as more
 import huginn_code_tests as ct
 import huginn_container as hc
@@ -1174,6 +1175,10 @@ class Code(QObject):
         self._game = hgame.GameSide(self, self)               # the game Forge runs (Godot 4): stutters, errors, live changes
         self._game.said.connect(self.said)
         self._bugs = hgame.BugReports(self, self)             # Documents › Bug Reports, beside the code
+        self._shader = hsp.ShaderPreview(self, self)          # a Godot shader drawn beside its code
+        self._scenes = hgame.SceneSide(self, self)            # Godot's scenes: changes in words, merges, paths
+        self._look_tick = QTimer(self, interval=1500, singleShot=True)
+        self._look_tick.timeout.connect(self._scenes.look)
         self._build = hb.Builder(self, save_all=lambda: self.saveAll(), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
                                  decorate=lambda command: self._game.decorate(command))
         self._build.goTo.connect(lambda path, line, col: self.openFile(path, True, line, col))
@@ -1687,6 +1692,7 @@ def advice(sky: Sky) -> str:
         self.refreshGit()
         self._build.set_root(root)
         self._game.set_root(root)
+        self._scenes.look()
         self._keep()
         self.changed.emit()
 
@@ -1715,6 +1721,7 @@ def advice(sky: Sky) -> str:
         self._read_project()
         self._build.set_root(None)
         self._game.set_root(None)
+        self._scenes.look()
         self._keep()
         self.treeChanged.emit()
         self.changed.emit()
@@ -1870,14 +1877,61 @@ def advice(sky: Sky) -> str:
         why = self._not_ours(path)
         if why:
             return why
-        src = Path(path)
-        dst = src.with_name(name)
+        return self._relocate(Path(path), Path(path).with_name(name), "rename")
+
+    @Slot(str, str, result=str)
+    def moveTo(self, path: str, folder: str) -> str:
+        """The Files list's Move To…: into another folder of the project (a Godot project's paths follow it)."""
+        why = self._not_ours(path)
+        if why:
+            return why
+        src, there = Path(path), Path(os.path.abspath(folder or "."))
+        if not self._root or not (there == self._root or str(there).startswith(str(self._root) + os.sep)):
+            return "That folder is outside this project."
+        if not there.is_dir():
+            return "That folder isn't there."
+        if there == src.parent:
+            return ""
+        if src.is_dir() and (there == src or str(there).startswith(str(src) + os.sep)):
+            return "A folder can't go inside itself."
+        return self._relocate(src, there / src.name, "move")
+
+    @Slot(result="QVariantList")
+    def moveTargets(self) -> list:
+        """The project's folders, empty ones too, for Move To… ([{path, rel}]); not Git's, Godot's own or other tools'."""
+        if not self._root:
+            return []
+        root, out = str(self._root), [{"path": str(self._root), "rel": self._root.name + " (the top)"}]
+        for here, dirs, _files in os.walk(root):
+            dirs[:] = sorted((x for x in dirs if x not in HEAVY and not x.startswith(".")), key=str.lower)
+            for x in dirs:
+                full = os.path.join(here, x)
+                out.append({"path": full, "rel": os.path.relpath(full, root).replace(os.sep, "/")})
+            if len(out) >= 2000:
+                break
+        return out[:1] + sorted(out[1:2000], key=lambda x: x["rel"].lower())
+
+    def _abs_path(self, rel: str) -> str:
+        if len(self._roots) >= 2:
+            head, _, rest = rel.partition("/")
+            r = self._root_names().get(head)
+            if r is not None:
+                return str(Path(r) / rest) if rest else str(r)
+        return str(self._root / rel)
+
+    def _relocate(self, src: Path, dst: Path, how: str) -> str:
         if dst.exists() or dst.is_symlink():
             return "Something with that name is already there."
         try:
             src.rename(dst)
         except OSError as e:
-            return f"Couldn't rename it: {e.strerror or e}"
+            return f"Couldn't {how} it: {e.strerror or e}"
+        if src.suffix and dst.is_file():                     # what Godot keeps beside a file (its .uid, its .import) goes with it
+            for side in hgame.gs.sidecars(src):
+                try:
+                    side.rename(dst.with_name(dst.name + side.name[len(src.name):]))
+                except OSError:
+                    pass
         for i, d in enumerate(self._docs):
             if d.path == str(src) or d.path.startswith(str(src) + os.sep):
                 self._lsp_close(d)
@@ -1887,6 +1941,10 @@ def advice(sky: Sky) -> str:
         self._open_dirs = {str(dst) + p[len(str(src)):] if p == str(src) or p.startswith(str(src) + os.sep) else p for p in self._open_dirs}
         self._files_cache = None
         self._build_tree()
+        n, files = self._scenes.relocated(src, dst)
+        if n:
+            self.said.emit(f"{'Renamed' if how == 'rename' else 'Moved'}; {n} res:// path{'s' if n != 1 else ''} in {files} file{'s' if files != 1 else ''} "
+                           f"now name{'' if n != 1 else 's'} it (open files are changed but not saved).", False)
         self.changed.emit()
         return ""
 
@@ -2275,6 +2333,8 @@ def advice(sky: Sky) -> str:
         """A file has just been saved: a copy for its history, and the project's own rules read again if it is one."""
         p = Path(d.path)
         self._game.saved(d.path)                              # (the running game picks it up)
+        if p.suffix in hgame.gs.TEXT_SUFFIXES or p.name == "project.godot":
+            self._look_tick.start()                           # (a res:// path may have been fixed, or broken)
         if self.setting("huginn.localHistory") and not self._demo:
             more.history_keep(d.path, d.text)
         if self._root and (p.parent.name == ".vscode" or p.name in (".editorconfig", ".huginn-tasks.json") or p.suffix == ".code-workspace"):
@@ -2491,6 +2551,8 @@ def advice(sky: Sky) -> str:
     build = Property(QObject, lambda self: self._build, constant=True)
     game = Property(QObject, lambda self: self._game, constant=True)
     bugs = Property(QObject, lambda self: self._bugs, constant=True)
+    shader = Property(QObject, lambda self: self._shader, constant=True)
+    scenes = Property(QObject, lambda self: self._scenes, constant=True)
 
     def _get_ship(self):
         """Shipping (huginn_shipping.py): the Ship sheet's side, made the first time it's opened."""
@@ -2720,6 +2782,7 @@ def advice(sky: Sky) -> str:
         self.refreshGit()
         self._build.set_root(root)
         self._game.set_root(root)
+        self._scenes.look()
         self.changed.emit()
 
     def _get_folders(self) -> list:
@@ -5481,6 +5544,11 @@ def advice(sky: Sky) -> str:
         if not name:
             return
         c = self._client_for(d, start=False)
+        in_scenes = self._scenes.refs(d.path, name) if d.lang == "GDScript" else []   # connections, signals, exported values in scenes
+
+        def with_scenes(hits):
+            seen = {(h["path"], h["line"]) for h in hits}
+            return hits + [h for h in in_scenes if (h["path"], h["line"]) not in seen]
 
         def by_words():
             # open files as they are in their tabs (maybe unsaved), the rest of the project as it is on disk
@@ -5497,7 +5565,7 @@ def advice(sky: Sky) -> str:
                         break
                 if len(hits) >= 2000:
                     break
-            self._show_refs(name, hits + rest, exact=False)
+            self._show_refs(name, with_scenes(hits + rest), exact=False)
         if c and not c.up:                                         # still starting: ask once it's ready
             self._once_ready(c, lambda: self.references(i, line, col), by_words)
             return
@@ -5523,7 +5591,7 @@ def advice(sky: Sky) -> str:
                         texts[path] = []
                 lines = texts[path]
                 hits.append({"path": path, "line": ln, "col": col0, "length": len(name), "text": lines[ln][:400] if ln < len(lines) else ""})
-            self._show_refs(name, sorted(hits, key=lambda h: (h["path"] != d.path, h["path"], h["line"])), exact=True)
+            self._show_refs(name, with_scenes(sorted(hits, key=lambda h: (h["path"] != d.path, h["path"], h["line"]))), exact=True)
         c.request("textDocument/references", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}, "context": {"includeDeclaration": True}}, got)
 
     def _show_refs(self, name: str, hits: list, exact: bool) -> None:
@@ -5552,13 +5620,17 @@ def advice(sky: Sky) -> str:
             return
         c = self._client_for(d, start=False)
 
+        def scenes_too() -> str:
+            n = self._scenes.rename_in_scenes(d.path, old, new) if d.lang == "GDScript" else 0
+            return f" Also in {n} scene{'s' if n != 1 else ''} (their connections and values)." if n else ""
+
         def in_this_file():
             text, n = re.subn(rf"\b{re.escape(old)}\b", new, d.text)
             d.text = text
             d.version += 1
             self.textLoaded.emit(i)
             self.changed.emit()
-            self.said.emit(f"Renamed {n} use{'s' if n != 1 else ''} in this file (no language helper to look further).", False)
+            self.said.emit(f"Renamed {n} use{'s' if n != 1 else ''} in this file (no language helper to look further)." + scenes_too(), False)
         if c and not c.up:
             self._once_ready(c, lambda: self.renameSymbol(i, line, col, new), in_this_file)
             return
@@ -5581,7 +5653,7 @@ def advice(sky: Sky) -> str:
             for uri, es in (result.get("changes") or {}).items():
                 edits.setdefault(QUrl(uri).toLocalFile(), []).extend(es)
             done = self.apply_edits(edits)
-            self.said.emit(f"Renamed “{old}” to “{new}” in {done} file{'s' if done != 1 else ''}. Open files are changed but not saved.", False)
+            self.said.emit(f"Renamed “{old}” to “{new}” in {done} file{'s' if done != 1 else ''}. Open files are changed but not saved." + scenes_too(), False)
         c.request("textDocument/rename", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}, "newName": new}, got)
 
     def _once_ready(self, client, then, otherwise, wait: int = 8000) -> None:
@@ -6230,6 +6302,7 @@ def advice(sky: Sky) -> str:
         for t in list(self._terms):
             t.stop()
         self._game.close()
+        self._shader.close()
 
 
 class MinimapProvider(QQuickImageProvider):

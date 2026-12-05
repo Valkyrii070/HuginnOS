@@ -38,6 +38,22 @@ Files stay read-only until they're checked out, as Perforce leaves them. Startin
 ## Rename and find every use
 F2 renames the thing under the cursor everywhere it's used, across the project (the language server knows where; open files change but aren't saved until you save them). Shift+F12 lists every place it's used in the Search panel. Without a language server, rename changes whole words in the file and the list is found by name.
 
+In a Godot project, scenes count too. Find All References on a script's function lists the scenes that connect a signal to it; on a signal, the connections from it; on an exported variable, the scenes that set it, including on an instance of the scene. Renaming any of them renames it in those scenes, so the connections keep working.
+
+Rename a file or folder in the Files list, or move it with Move To… (right-click), and every res:// path that names it is changed to its new place, in scenes, scripts and resources. Its .uid or .import goes with it. Paths that point at nothing (a file deleted or moved outside Forge) are listed at the bottom of the Problems panel, each a link to its line.
+
+## Shader preview (Godot 4)
+A Godot shader (.gdshader) opens with a preview beside it, drawn as you type: a 2D shader on a sprite, a 3D one on a lit sphere, a sky shader looking around. Ctrl+Shift+V shows or hides it. TIME runs; pause it or start it from 0 at the top.
+
+Each uniform gets a control: a slider in its hint_range (or a range around its first value), a colour for source_color, a switch, choices for hint_enum, and a picture for a texture (Choose… has noise, a normal map, a flow map and others). Moving a control changes only the preview. The ✓ beside it makes that value the uniform's first value in your code.
+
+A mistake is shown in the preview and in Problems, and underlined on its line; the preview keeps the last version that worked until it compiles again. Particles and fog shaders have no preview, and a 3D shader's vertex() isn't shown on the sphere.
+
+## Scenes in Git (Godot 4)
+Click a changed .tscn in the Changes panel and its changes are told in words, node by node: Body › position: Vector2(10, 20) → Vector2(12, 20), nodes added, removed, renamed or moved, connections added or gone. As text shows the lines instead. History shows a commit's scenes the same way.
+
+When a merge leaves a scene in conflict, Settle the scene (the route icon on its row) merges it node by node. What only one side changed comes in by itself, and you choose Ours or Theirs only for what both sides changed differently. Write the Merged Scene, check it, then mark it resolved (✓). Renamed and moved nodes are followed by Godot's node ids (scenes saved by Godot 4.4 or later), so a connection to a node one side renamed still finds it.
+
 ## Run and the terminal
 Ctrl+` opens a terminal under the code, in the project's folder. Ctrl+Shift+` (or + at the top of the panel) opens another, each in a tab of its own: the game's server in one, Git in another. Ctrl+PgUp and Ctrl+PgDn go between them, × closes one, and typing exit closes it too. Run (Ctrl+F5) saves everything and runs the project its usual way (make, cargo run, npm run dev, go run…) or the file in front, in the terminal in front. Set the Run command… keeps your own in a file called .huginn-run.
 

@@ -18,3 +18,5 @@ sshfs
 openssh-client
 # Code reads a dev container's Docker Compose files, to say what they do before they're started
 python3-yaml
+# the shader preview compiles Godot shaders with Qt's shader baker (qsb)
+qt6-shader-baker

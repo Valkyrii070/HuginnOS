@@ -16,6 +16,7 @@ from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 
 import huginn_build as hb
 import huginn_godot_link as gl
+import huginn_godot_scene as gs
 
 RESOURCES = {".gdshader", ".gdshaderinc", ".tres", ".tscn", ".res", ".material", ".theme"}     # reloaded in the game as files
 BUDGETS = {"30": 1000 / 30, "60": 1000 / 60, "90": 1000 / 90, "120": 1000 / 120, "144": 1000 / 144}
@@ -504,3 +505,160 @@ def project_for_report(folder: str) -> str:
         if isinstance(r, str) and bc.project_of(r, up=1)[2] == name:
             return r
     return ""
+
+
+# ------------------------------------------------------------------------------------------- Godot's scenes in Forge
+class SceneSide(QObject):
+    """Backend.scenes: a scene's changes in words, a scene's merge settled object by object, and res:// paths that
+    point at nothing (Problems)."""
+    changed = Signal()
+
+    def __init__(self, code, parent=None):
+        super().__init__(parent)
+        self._code, self._broken, self._looking = code, [], False
+
+    def _godot(self) -> bool:
+        root = self._code._root
+        return bool(root) and (root / "project.godot").is_file()
+
+    def _git(self, *args) -> str:
+        import huginn_code
+        try:
+            r = huginn_code.git(self._code._root, *args, timeout=15)
+        except (OSError, Exception):                         # noqa: BLE001
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    @Slot(str, result=bool)
+    def isScene(self, rel: str) -> bool:
+        return rel.lower().endswith(gs.SCENE_SUFFIXES)
+
+    @Slot(str, bool, result="QVariantList")
+    def changes(self, rel: str, staged: bool) -> list:
+        """A scene's changes in words: staged (the last commit → what's staged) or not (what's staged → the file)."""
+        if not self._code._root or not self.isScene(rel):
+            return []
+        if staged:
+            old, new = self._git("show", f"HEAD:{rel}") or "", self._git("show", f":{rel}") or ""
+        else:
+            old = self._git("show", f":{rel}")
+            old = old if old is not None else (self._git("show", f"HEAD:{rel}") or "")
+            try:
+                new = (self._code._root / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                new = ""
+        return gs.diff(old, new)
+
+    @Slot(str, result="QVariantList")
+    def commitChanges(self, sha: str) -> list:
+        """The scenes a commit changed, each with its changes in words."""
+        if not self._code._root:
+            return []
+        files = (self._git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha) or "").split()
+        out = []
+        for rel in files:
+            if self.isScene(rel):
+                rows = gs.diff(self._git("show", f"{sha}^:{rel}") or "", self._git("show", f"{sha}:{rel}") or "")
+                out.append({"kind": "file", "where": rel, "text": rel})
+                out += rows
+        return out
+
+    @Slot(str, result="QVariantMap")
+    def conflict(self, rel: str) -> dict:
+        """A scene in a merge conflict: what came in by itself, and what clashes (each to choose)."""
+        if not self._code._root:
+            return {}
+        base, ours, theirs = gs.merge_sides(self._code._root, rel, lambda root, *a, **k: __import__("huginn_code").git(root, *a, **k))
+        if ours is None or theirs is None:
+            return {"rel": rel, "why": "Git doesn't have both sides of this file (is it still in conflict?)."}
+        got = gs.merge3(base, ours, theirs)
+        return {"rel": rel, "conflicts": got["conflicts"], "auto": got["auto"], "why": ""}
+
+    @Slot(str, "QVariantMap", result=str)
+    def settle(self, rel: str, choices) -> str:
+        """Write the merged scene (with these choices) into the file: open, it changes in its tab."""
+        choices = choices.toVariant() if hasattr(choices, "toVariant") else dict(choices or {})
+        base, ours, theirs = gs.merge_sides(self._code._root, rel, lambda root, *a, **k: __import__("huginn_code").git(root, *a, **k))
+        if ours is None or theirs is None:
+            return "Git doesn't have both sides of this file any more."
+        got = gs.merge3(base, ours, theirs, choices)
+        path = str(self._code._root / rel)
+        doc = next((d for d in self._code._docs if d.path == path), None)
+        if doc is not None:
+            self._code.apply_edits({path: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": len(doc.text.split("\n")), "character": 0}}, "newText": got["text"]}]})
+            self._code.save(self._code._docs.index(doc), True)
+        else:
+            try:
+                Path(path).write_text(got["text"], encoding="utf-8")
+            except OSError as e:
+                return f"Couldn't write it: {e.strerror or e}"
+        self._code.refreshGit()
+        n = len(got["conflicts"])
+        return f"Settled: {got['auto']} change{'s' if got['auto'] != 1 else ''} came in from both sides" + (f", {n} chosen" if n else "") + ". Mark it resolved (✓) to finish the merge."
+
+    # ---- paths that point at nothing
+    broken = Property("QVariantList", lambda self: self._broken, notify=changed)
+
+    @Slot()
+    def look(self) -> None:
+        if self._looking or not self._godot():
+            if not self._godot() and self._broken:
+                self._broken = []
+                self.changed.emit()
+            return
+        self._looking = True
+        root = self._code._root
+        texts = {d.path: d.text for d in self._code._docs}
+
+        def work():
+            try:
+                found = gs.broken(root, texts)
+            except Exception:                                # noqa: BLE001
+                found = []
+            rows = [dict(f, rel=Path(f["path"]).relative_to(root).as_posix()) for f in found]
+
+            def land():
+                self._broken, self._looking = rows, False
+                self.changed.emit()
+            self._code._back.emit(land)
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---- for Find All References, Rename and moving files
+    def script_res(self, path: str) -> str:
+        root = self._code._root
+        if not self._godot() or not path.endswith(".gd"):
+            return ""
+        try:
+            return gs.res_of(root, Path(path))
+        except ValueError:
+            return ""
+
+    def refs(self, path: str, name: str) -> list:
+        res = self.script_res(path)
+        if not res:
+            return []
+        return gs.scene_refs(self._code._root, res, name, {d.path: d.text for d in self._code._docs})
+
+    def rename_in_scenes(self, path: str, old: str, new: str) -> int:
+        res = self.script_res(path)
+        if not res:
+            return 0
+        edits = gs.rename_edits(self._code._root, res, old, new, {d.path: d.text for d in self._code._docs})
+        return self._code.apply_edits(edits) if edits else 0
+
+    def relocated(self, src: Path, dst: Path) -> tuple:
+        """A file or folder moved inside a Godot project: what Godot keeps beside it moves too, and every res:// that
+        named it names it again. (paths updated, files they were in)."""
+        root = self._code._root
+        if not self._godot():
+            return 0, 0
+        try:
+            old_res, new_res = gs.res_of(root, src), gs.res_of(root, dst)
+        except ValueError:
+            return 0, 0
+        edits = gs.path_edits(root, old_res, new_res, dst.is_dir(), {d.path: d.text for d in self._code._docs})
+        n = sum(len(v) for v in edits.values())
+        files = self._code.apply_edits(edits) if edits else 0
+        self.look()
+        return n, files
