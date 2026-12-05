@@ -419,9 +419,12 @@ class GameTest(QObject):
             bits.append(f"{got['logs']} log" + ("" if got["logs"] == 1 else "s"))
         bits.append("this computer's details")
         body = f"{got.get('app') or 'The game'}: " + ", ".join(bits[:-1]) + (" and " if len(bits) > 1 else "") + bits[-1] + ". In Documents › Bug Reports."
-        self._notify("Bug captured", body,
-                     [("show", "Add a Note", lambda: self._open_valhalla(f"testing:bugs:{folder}")),
-                      ("folder", "Show in Files", lambda: self._open_files(folder))])
+        project = str(got.get("project") or "")
+        acts = [("show", "Add a Note", lambda: self._open_valhalla(f"testing:bugs:{folder}")),
+                ("folder", "Show in Files", lambda: self._open_files(folder))]
+        if project:                                           # a game run from its project: the report opens beside its code
+            acts.insert(0, ("forge", "Open in Forge", lambda: self._open_forge(project, folder)))
+        self._notify("Bug captured", body, acts)
 
     # ------------------------------------------------------------------ banners and opening things
     def _notify(self, summary: str, body: str, actions: list) -> None:
@@ -463,6 +466,13 @@ class GameTest(QObject):
     def _open_valhalla(page: str) -> None:
         import subprocess
         subprocess.Popen([sys.executable, str(apps_dir() / "huginn_app.py"), "games", "--page", page],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    @staticmethod
+    def _open_forge(project: str, folder: Path) -> None:
+        """Forge, with the game's project and the bug report open beside its code (an open Forge takes it)."""
+        import subprocess
+        subprocess.Popen([sys.executable, str(apps_dir() / "huginn_app.py"), "code", project, "--page", f"bug:{folder}"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     @staticmethod

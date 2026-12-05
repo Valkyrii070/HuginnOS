@@ -98,6 +98,7 @@ def bug_rows(base: Path) -> list:
                      "seconds": rep.get("seconds") or 0,
                      "picture": QUrl.fromLocalFile(str(d / rep["picture"])).toString() if rep.get("picture") and (d / rep["picture"]).is_file() else "",
                      "logs": [{"path": p, "name": Path(p).name} for p in logs], "frames": rep.get("frames") or {}, "proton": rep.get("proton") or "",
+                     "project": (rep.get("project") or {}).get("name", "") if isinstance(rep.get("project"), dict) else "",
                      "note": note, "zip": str(zp) if zp.is_file() else "", "system": str(d / "system.txt") if (d / "system.txt").is_file() else ""})
     rows.sort(key=lambda r: -r["when"])
     return rows
@@ -272,6 +273,17 @@ class Testing(QObject):
         self.said.emit("Note saved, and the .zip made again with it.", False)
         self._bugs = bug_rows(self._bugs_dir)
         self.changed.emit()
+
+    @Slot(str)
+    def openInForge(self, folder: str) -> None:
+        """The report in Forge, beside the game's code (its project, when Forge has had it open; an open Forge takes it)."""
+        if self._demo:
+            self.said.emit(f"Would open {Path(folder).name} in Forge", False)
+            return
+        import huginn_code_game as hcg
+        project = hcg.project_for_report(folder)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve().with_name("huginn_app.py")), "code"] + ([project] if project else []) + ["--page", f"bug:{folder}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     @Slot(str)
     def trashBug(self, folder: str) -> None:

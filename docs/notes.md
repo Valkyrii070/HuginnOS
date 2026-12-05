@@ -5020,3 +5020,47 @@ reaches, with a ring round it, and Space or Return works.
 - Tested: `code_round15_test.py` (54): stand-ins for Godot (GUT's and gdUnit4's command lines and reports) and dotnet
   (list, TRX, tool install); CTest and pytest are the real ones; the window: the panel, Ctrl+T, real terminals.
 - Not yet: debugging C# (netcoredbg isn't in Ubuntu's archive).
+
+## Forge, segment one of the studio features: the running game, live changes, bug reports (2026-12-05)
+
+The game Forge runs now talks to Forge the way it talks to Godot's own editor. Godot 4.7.2's source
+(core/debugger, servers/debugger, scene/debugger, core/io/marshalls.cpp) was the reference; everything was tested
+against the real Godot 4.7.2, headless, in the test sandbox (official build, checksum checked; not in the image).
+
+- `apps/huginn_godot_link.py` (new): Godot's Variant encoding both ways (all types decoded; what Forge sends
+  encoded), framing (32-bit length, then Array [message, thread, data]; the main thread is 1), and GameLink, a
+  QTcpServer on 127.0.0.1 (port chosen by the system) that the game reaches with `--remote-debug tcp://127.0.0.1:PORT`.
+  On connect it turns off the game's breakpoints and error breaks (Forge's debugger is the DAP one through Godot's
+  editor) and turns on "profiler:servers" [true, [32, false]].
+  - Frames: "servers:profile_frame" (frame, process, physics and script times in seconds, then the slowest
+    functions by signature id), "servers:function_signature" ("res://x.gd::LINE::Class.func", the line being the one
+    after `func`). The frame time is the work only, so the frame rate is frames counted per second as they arrive.
+  - A stutter: past the budget and at least twice the median of the last 120 frames, after 30 frames.
+  - "error" (OutputError: time, file, func, line, error, description, warning, the call stack). push_error's own
+    place is Godot's C++, so the panel uses the first stack frame in the project.
+  - "reload_scripts" [paths] (state kept), "scene:reload_cached_files" [PackedStringArray], "scene:request_scene_tree"
+    → "scene:scene_tree" (6 values a node; a node's type is its script's class_name, else the script's path),
+    "scene:set_object_property" [id, name, value]; "debug_enter" is answered with "continue".
+- `apps/huginn_code_game.py` (new): GameSide (Backend.game) and BugReports (Backend.bugs).
+  - Forge's runs of a Godot 4 game get the argument (Builder takes a `decorate` hook; Run too); not the editor,
+    exports, imports, checks or scripts, and not when the project runs over SSH or in a container.
+  - Running Game panel (the gauge): live frame rate, a 240-frame graph with the budget line, Stutters (each with
+    the functions that took the time; click → its `func` line), Slowest (since start), Errors (with the stack);
+    Watch for stutters, Send saved changes, Aim for 30–144 fps. A status bar pill while it runs.
+  - Saves: .gd → reload_scripts; .gdshader, .tres, .tscn and other resources → reload_cached_files; .cs → says it
+    needs a run again (once).
+  - Tweak: the number under the cursor in GDScript or a shader, while the game runs, gets a handle (drag; Shift ×10;
+    ◂ ▸). The text changes, the file is saved (the game reloads it); a top-level `var x := <number>` is also set on
+    every live node of that script (found in the scene tree by class_name or path), since a reload keeps state.
+- Bug reports: huginn_bugcapture records the game's project by name in report.json (not its path) and tells the
+  game bar where it is; the notification gets Open in Forge; Valhalla's bug detail too (the project found among
+  Forge's recent ones by name). Forge's Bug Reports (the bug in the rail; this game's first) and the report view:
+  the clip (QtMultimedia in BugClip.qml, loaded on demand so Forge opens without it), where the logs point in the
+  code (Godot's at:/backtrace, res:// paths, .NET's `in …:line N`, file:line and Unreal's file(line), matched by
+  the end of the path inside the project), the logs, the computer, a note, Copy for the Issue Tracker (Markdown).
+  A second start of Forge hands the report to the one that's open (Code.listen's message has a third line).
+- Tested: `code_round16_test.py` (66), against the real Godot 4.7.2: the codec and messages, stutters traced to a
+  function and its line, the slowest, errors with stacks, a saved script reloaded ("before" → "after" printed by the
+  game), a member variable set live (speed 450.5 printed), a shader reloaded, watching off, sends off; bug reports
+  read, noted and copied; the ways in; the window: panel, pill, the number handle (Larger → saved → in the game).
+- Not covered: Unreal (Unreal Insights traces aren't read; Live Coding is Windows-only); C# hot reload.

@@ -41,6 +41,19 @@ F2 renames the thing under the cursor everywhere it's used, across the project (
 ## Run and the terminal
 Ctrl+` opens a terminal under the code, in the project's folder. Ctrl+Shift+` (or + at the top of the panel) opens another, each in a tab of its own: the game's server in one, Git in another. Ctrl+PgUp and Ctrl+PgDn go between them, × closes one, and typing exit closes it too. Run (Ctrl+F5) saves everything and runs the project its usual way (make, cargo run, npm run dev, go run…) or the file in front, in the terminal in front. Set the Run command… keeps your own in a file called .huginn-run.
 
+## The running game (Godot 4)
+When Forge runs a Godot 4 game (Run, Build › Run the Game, or Run as a Steam Deck), the game reports back to Forge as it would to Godot's own editor. The gauge in the rail opens the Running Game panel: the frame rate, a graph of the last few seconds of frames, and three lists.
+- **Stutters**: a frame that missed the budget (Aim for 30, 60, 90, 120 or 144 fps) and took at least twice the usual time. Each one shows how long it took and the script functions that took the time. Click a function to go to it.
+- **Slowest**: the functions that have taken the most time since the game started, with how often they were called and their worst frame.
+- **Errors**: what the game raised (push_error, a failed check, a script error), at the line in your code where it happened, with the calls that led there. The game carries on, so you can keep playing.
+Watching for stutters runs Godot's script profiler, which costs the game a little; switch it off in the panel when you don't need it. The status bar shows the game while it runs. A game started from Godot's editor reports to the editor instead.
+
+## Change it while it runs
+Save a script while the game runs from Forge and the game uses it straight away, keeping where it is and what its variables hold. A saved shader, scene or resource is loaded again in the game. While the game runs, put the cursor on a number in a GDScript or shader file and a handle appears above it: drag it left or right (Shift for ten at a time) or press ◂ and ▸. The number changes in the code and in the game. A member variable's starting number (var speed := 300.0) is also set on every live object of that script, since a running game keeps what its variables hold. C# changes need the game to be run again. "Send saved changes to the game" in the panel turns this off.
+
+## Bug reports beside the code
+A bug captured in a game (Super+Alt+B, or Capture a Bug in the game bar) opens in Forge: from the notification's Open in Forge, Valhalla's Testing › Bug Reports, or the bug in Forge's rail. The report shows the clip of the last 30 seconds (or the screen), and where its logs point in your code (Godot's errors and backtraces, .NET's and Unreal's file and line), each a link to that line. You'll also see the logs with errors and warnings marked, the computer's details, and a note to write. Copy for the Issue Tracker copies it as text for a bug tracker; attach the .zip beside the report for the clip and the full logs.
+
 ## Test a Windows build in Proton
 For a game, the Build menu has Test in Proton for each Windows build the project has: a Godot export preset for Windows (Export and Test in Proton when it hasn't been exported yet), an Unreal staged or packaged Windows build, or an .exe in the build folders. It runs the build through Proton, as Linux and Steam Deck players will, with Proton's log on, and at the end says how it went and what the log found (a missing DLL, a crash, graphics or Steamworks that wouldn't start). Test in Every Proton runs it for a minute in each Proton installed. The runs are listed in Valhalla › Testing › Windows Builds.
 

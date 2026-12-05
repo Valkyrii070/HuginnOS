@@ -332,6 +332,26 @@ def system_text(info: dict, app: str, frames: dict, now: float = None) -> str:
 
 
 # ------------------------------------------------------------------------------------------- putting it together
+def project_of(start: str, up: int = 6) -> tuple:
+    """The game project a folder is in (a Godot or Unreal one): (its folder, engine, name), or ("", "", "")."""
+    try:
+        d = Path(start).resolve()
+    except (OSError, RuntimeError):
+        return "", "", ""
+    for _ in range(up):
+        if (d / "project.godot").is_file():
+            m = re.search(r'^config/name\s*=\s*"([^"]*)"', (d / "project.godot").read_text(encoding="utf-8", errors="replace"), re.M)
+            return str(d), "godot", m.group(1) if m else d.name
+        u = next(iter(sorted(d.glob("*.uproject"))), None)
+        if u is not None:
+            return str(d), "unreal", u.stem
+        if d.parent == d:
+            break
+        d = d.parent
+    return "", "", ""
+
+
+
 def folder_for(app: str, when: float, base: Path = None) -> Path:
     base = base or reports_dir()
     stamp = time.strftime("%Y-%m-%d %H.%M.%S", time.localtime(when))
@@ -396,7 +416,11 @@ def capture(app: str, pid: int = 0, screen: str = "", frames: dict = None, ring:
             (folder / "logs" / name).write_text(scrub(tail(f)), encoding="utf-8")
         got["logs"] = len(logs)
     (folder / "system.txt").write_text(scrub(system_text(info, app, frames, now)), encoding="utf-8")
+    where, engine, project = project_of(info.get("cwd") or "") if info.get("cwd") else ("", "", "")
+    if where:                                            # (a game run from its project: Forge can open the report beside its code)
+        got["project"] = where
     report = {"app": app, "when": int(now), "clip": clip, "seconds": seconds if clip else 0,
+              "project": {"engine": engine, "name": project} if project else {},
               "picture": "screen.png" if got["picture"] else "", "logs": sorted(p.name for p in (folder / "logs").glob("*")) if logs else [],
               "frames": ft.summary(ms) if len(ms) >= 30 else {}, "proton": proton_of(info), "note": ""}
     (folder / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")

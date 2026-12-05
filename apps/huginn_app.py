@@ -6330,8 +6330,12 @@ def main() -> int:
         backend = huginn_help.Help(args.demo, args.target or "")
     elif args.app == "code":
         import huginn_code
+        bug = args.page[4:] if args.page.startswith("bug:") else ""
+        if bug and not target:                                     # (a bug report alone: its game's project, if Forge has had it open)
+            import huginn_code_game
+            target = huginn_code_game.project_for_report(bug) or target
         backend = huginn_code.Code(args.demo, str(target or ""), shell_class=Shell, settings=settings, trash=move_to_trash)
-        if not (args.demo or args.shot) and not backend.listen(str(target or "")):
+        if not (args.demo or args.shot) and not backend.listen(str(target or ""), bug):
             return 0                                               # Code was already open: the file went to it
         app.aboutToQuit.connect(backend.leaving)
     elif args.app == "easel":

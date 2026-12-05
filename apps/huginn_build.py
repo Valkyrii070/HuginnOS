@@ -574,8 +574,9 @@ class Builder(QObject):
     finished = Signal(str, int)               # the task's id and its exit code
     wantsTools = Signal(str)                  # a setup task was chosen: the pack's name, or "unreal" to choose the folder
 
-    def __init__(self, parent=None, save_all=None, env_path: list = (), known=None, remote=None):
+    def __init__(self, parent=None, save_all=None, env_path: list = (), known=None, remote=None, decorate=None):
         super().__init__(parent)
+        self._decorate = decorate                # (command) -> the command as run (Forge: a Godot game run reaches Forge)
         self._root, self._tasks, self._cfg = None, [], load_config()
         self._proc, self._task, self._status, self._started = None, None, "", 0.0
         self._problems, self._seen, self._state, self._tail, self._stopped = [], set(), {}, "", False
@@ -678,6 +679,8 @@ class Builder(QObject):
         self._pending, self._at = [], -1
         self._lines.clear()
         command, door, remote, mount = task["command"], None, None, None
+        if self._decorate:
+            command = self._decorate(command)
         if self._remote:
             door, remote, mount = self._remote()
         if remote:                                                   # over ssh or in a container, in the folder there; its paths come back as ours

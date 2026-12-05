@@ -42,6 +42,8 @@ GlassWindow {
         function resume() {} function pause() {} function stepOver() {} function stepIn() {} function stepOut() {} function restart() {} function stop() {}
         function selectFrame(f) {} function expand(r) {} function evaluate(x) {} function clearConsole() {} }
     property var sheet: null
+    property var bug: null                                 // the bug report open beside the code (Backend.bugs.read)
+    function openBug(folder) { var r = Backend.bugs.read(folder); if (r && r.folder) bug = r; else toast.say("That bug report couldn't be read.", true) }
     property bool shipping: false           // the Ship sheet (ShipSheet.qml): builds to itch.io and Steam
     property bool palOpen: false
     property bool finding: false
@@ -61,7 +63,7 @@ GlassWindow {
     property int curCol: 1
     property var menuFor: null
     property string browseAt: Backend.home
-    readonly property int sideW: !side ? 0 : panel === "ai" ? Math.max(300, Math.min(440, width * 0.3)) : 240
+    readonly property int sideW: !side ? 0 : panel === "ai" ? Math.max(300, Math.min(440, width * 0.3)) : panel === "game" || panel === "bugs" ? 300 : 240
     readonly property int foot: zen ? 12 : 52              // room under the panels: the status islands
     // ---- the glass: the panels are Code's own tinted glass and the code sits on a deeper pane of it, with the window's
     // light coming through. Reduce Transparency makes them solid; a VS Code theme you imported keeps its own paper.
@@ -495,7 +497,8 @@ GlassWindow {
         function onFixesFound(i, items) { if (i !== Backend.current) return; if (items.length) win.fixMenu = { items: items, k: 0 }; else toast.say("Nothing to fix on this line", false) }
         function onShown() { win.show(); win.raise(); win.requestActivate() }
     }
-    Component.onCompleted: syncDocs()
+    Component.onCompleted: { syncDocs(); if (typeof startPage === "string" && startPage.indexOf("bug:") === 0) { var f = startPage.slice(4); Qt.callLater(function () { win.openBug(f) }) } }
+    Connections { target: Backend; function onBugAsked(folder) { win.openBug(folder); win.raise(); win.requestActivate() } }
 
     Shortcut { sequence: "Ctrl+S"; enabled: win.free("Ctrl+S"); onActivated: win.save() }
     Shortcut { sequence: "Ctrl+Alt+S"; enabled: win.free("Ctrl+Alt+S"); onActivated: toast.say(Backend.saveAll() + " saved", false) }
@@ -585,6 +588,78 @@ GlassWindow {
         Toast { id: toast; z: 60; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 56 } },
         ShipSheet { objectName: "shipSheet"; anchors.fill: parent; z: 33; visible: win.shipping; onClose: { win.shipping = false; win.bld.refresh() } },
         AiPanel { id: aiPanel; z: 27; width: Math.min(680, win.width - 80); x: (win.width - width) / 2; anchors { bottom: parent.bottom; bottomMargin: 48 } maxHeight: win.height * 0.6 },
+
+        // a bug report beside the code: the clip and the screen, where in the code its logs point, the logs, the computer, a note
+        Item { id: bugView; objectName: "bugView"; anchors.fill: parent; z: 31; visible: !!win.bug && !!win.bug.folder
+            property string tab: "code"
+            property int logAt: 0
+            readonly property var r: win.bug || ({})
+            MouseArea { anchors.fill: parent; onClicked: win.bug = null }
+            Rectangle { x: 40; y: 40; width: parent.width - 80; height: parent.height - 80; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+                MouseArea { anchors.fill: parent }
+                Keys.onEscapePressed: win.bug = null
+                Row { id: bugTop; x: 20; y: 16; spacing: 10; width: parent.width - 40; height: 32
+                    Glyph { name: "bug"; size: 18; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
+                    Column { anchors.verticalCenter: parent.verticalCenter; width: parent.width - bugActs.width - 40
+                        Label { objectName: "bugTitle"; text: bugView.r.app || ""; font.weight: Font.Bold; font.pixelSize: 15; width: parent.width; elide: Text.ElideRight }
+                        Label { text: bugView.r.date || ""; font.pixelSize: 11; secondary: true } } }
+                Row { id: bugActs; anchors { right: parent.right; rightMargin: 16; top: parent.top; topMargin: 18 } spacing: 6
+                    Btn { objectName: "bugCopy"; text: "Copy for the Issue Tracker"; onClicked: { Backend.bugs.copyIssue(bugView.r.folder); toast.say("Copied: paste it into the issue, and attach the .zip beside the report.", false) } }
+                    Seg { icon: "folder"; tip: "Show in Files"; onClicked: Backend.bugs.showInFiles(bugView.r.folder) }
+                    Seg { icon: "x"; tip: "Close (Esc)"; onClicked: win.bug = null } }
+                // the left: the clip (or the screen as it was), and where the logs point in the code
+                Item { id: bugLeft; x: 20; y: 64; width: Math.round((parent.width - 60) * 0.52); height: parent.height - 84
+                    Rectangle { id: clipBox; width: parent.width; height: Math.round(width * 9 / 16); radius: 12; color: "#000000"; clip: true
+                        Loader { id: clipLoader; anchors.fill: parent; active: bugView.visible && !!bugView.r.clip; source: "BugClip.qml"
+                            onLoaded: { item.source = bugView.r.clip; item.poster = bugView.r.picture || "" } }
+                        Image { anchors.fill: parent; visible: !bugView.r.clip || clipLoader.status === Loader.Error; source: bugView.r.picture || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
+                        Label { visible: !bugView.r.clip && !bugView.r.picture; anchors.centerIn: parent; color: "#FFFFFF"; opacity: 0.7; text: "No clip or picture in this report"; font.pixelSize: 12 } }
+                    Row { id: clipBar; visible: clipLoader.status === Loader.Ready; y: clipBox.height + 8; spacing: 8; width: parent.width
+                        Seg { objectName: "clipPlay"; icon: clipLoader.item && clipLoader.item.playing ? "pause" : "play"; tip: clipLoader.item && clipLoader.item.playing ? "Pause" : "Play the clip"
+                            onClicked: if (clipLoader.item) clipLoader.item.toggle() }
+                        Rectangle { id: clipTrack; width: parent.width - 120; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.hover
+                            readonly property real frac: clipLoader.item && clipLoader.item.duration > 0 ? clipLoader.item.position / clipLoader.item.duration : 0
+                            Rectangle { width: parent.width * parent.frac; height: parent.height; radius: 3; color: Theme.t.accent }
+                            MouseArea { anchors.fill: parent; anchors.margins: -8; onClicked: function (m) { if (clipLoader.item) clipLoader.item.seek(clipLoader.item.duration * m.x / clipTrack.width) } }
+                            Accessible.role: Accessible.Slider; Accessible.name: "Where in the clip" }
+                        Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
+                            text: clipLoader.item ? Math.floor(clipLoader.item.position / 1000) + " / " + Math.round(clipLoader.item.duration / 1000) + " s" : "" } }
+                    Label { id: placesHead; y: clipBox.height + (clipBar.visible ? 44 : 12); text: "WHERE THE LOGS POINT IN THE CODE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true }
+                    ListView { id: bugPlaces; objectName: "bugPlaces"; y: placesHead.y + 20; width: parent.width; height: parent.height - y; clip: true; spacing: 2
+                        model: bugView.r.places || []; boundsBehavior: Flickable.StopAtBounds
+                        delegate: Pressable { required property var modelData; width: bugPlaces.width; height: bpWhat.height + 26; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                            name: modelData.where + ": " + modelData.what; onClicked: { var p = modelData; win.bug = null; Backend.openRel(p.rel, p.line0, 0) }
+                            Label { x: 8; y: 4; text: modelData.where; font.family: win.mono; font.pixelSize: 12; color: Theme.t.accent }
+                            Label { id: bpWhat; x: 8; y: 22; width: parent.width - 16; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; text: modelData.what; font.pixelSize: 11; secondary: true } }
+                        Label { visible: bugPlaces.count === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                            text: "The logs don't point at this project's code. Open this report with the game's project in Forge to link its lines." } } }
+                // the right: the logs (a place in this project's code is a link), the computer, and your note
+                Item { x: bugLeft.x + bugLeft.width + 20; y: 64; width: parent.width - x - 20; height: parent.height - 84
+                    Row { id: bugTabs; spacing: 2
+                        Seg { objectName: "bugTabLogs"; text: "Logs" + ((bugView.r.logs || []).length ? " " + bugView.r.logs.length : ""); on: bugView.tab === "code"; onClicked: bugView.tab = "code" }
+                        Seg { text: "Computer"; on: bugView.tab === "system"; onClicked: bugView.tab = "system" }
+                        Seg { objectName: "bugTabNote"; text: "Note"; on: bugView.tab === "note"; onClicked: bugView.tab = "note" } }
+                    Item { visible: bugView.tab === "code"; y: 40; width: parent.width; height: parent.height - 40
+                        Flow { id: logPick; width: parent.width; spacing: 4
+                            Repeater { model: bugView.r.logs || []
+                                Seg { required property var modelData; required property int index; text: modelData.name; on: bugView.logAt === index; onClicked: bugView.logAt = index } } }
+                        ListView { id: logRows; objectName: "logRows"; y: logPick.height + 8; width: parent.width; height: parent.height - y; clip: true; boundsBehavior: Flickable.StopAtBounds
+                            model: bugView.r.logs && bugView.r.logs.length ? bugView.r.logs[Math.min(bugView.logAt, bugView.r.logs.length - 1)].rows : []
+                            onModelChanged: Qt.callLater(function () { logRows.positionViewAtEnd() })
+                            delegate: Text { required property var modelData; width: logRows.width; wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; font.family: win.mono; font.pixelSize: 11
+                                text: modelData.text; font.underline: !!modelData.rel
+                                color: modelData.rel ? Theme.t.accent : modelData.kind === "bad" ? win.delInk : modelData.kind === "warn" ? "#E3B341" : Theme.t.text
+                                MouseArea { anchors.fill: parent; enabled: !!parent.modelData.rel; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: { var p = parent.modelData; win.bug = null; Backend.openRel(p.rel, p.line0, 0) } } }
+                            Label { visible: logRows.count === 0; secondary: true; font.pixelSize: 11; text: "No logs in this report." } } }
+                    Flickable { visible: bugView.tab === "system"; y: 40; width: parent.width; height: parent.height - 40; clip: true; contentHeight: sysText.height; boundsBehavior: Flickable.StopAtBounds
+                        TextEdit { id: sysText; width: parent.width; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText; text: bugView.r.system || ""
+                            font.family: win.mono; font.pixelSize: 11; color: Theme.t.text } }
+                    Column { visible: bugView.tab === "note"; y: 40; width: parent.width; spacing: 8
+                        Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; text: "What happened, and how to make it happen again. It goes in the report and its .zip (Valhalla shows the same note)." }
+                        TextBox { id: bugNote; objectName: "bugNote"; width: parent.width; lines: 6; name: "The bug report's note"; placeholder: "What you did, what you saw, what you expected" }
+                        Btn { text: "Save the Note"; primary: true; onClicked: { Backend.bugs.setNote(bugView.r.folder, bugNote.many); win.bug = Backend.bugs.read(bugView.r.folder); toast.say("Note saved in the report.", false) } } } } }
+            onVisibleChanged: if (visible) { tab = "code"; logAt = Math.max(0, (r.logs || []).findIndex(function (l) { return l.rows.some(function (x) { return x.rel }) })); bugNote.many = r.note || "" } },
 
         // the palette: files, commands (>), lines (:) and symbols (@)
         Item { anchors.fill: parent; z: 30; visible: win.palOpen
@@ -973,13 +1048,13 @@ GlassWindow {
     Rectangle { id: railBox; objectName: "rail"; visible: !win.zen; z: 3; x: 12; y: 64; width: 48; height: parent.height - y - win.foot; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine
         Grid { id: panes; columns: 1; x: 6; y: 6; spacing: 4
-            Repeater { model: [["files", "folder", "Files (Ctrl+Shift+E)"], ["search", "search", "Search (Ctrl+Shift+F)"], ["git", "route", "Changes (Ctrl+Shift+G)"], ["problems", "info", "Problems (Ctrl+Shift+M)"], ["tests", "check", "Tests (Ctrl+Shift+T)"], ["outline", "list", "Outline"], ["ai", "sparkle", "Huginn AI: Ask About the Project (Ctrl+Alt+I)"]]
-                Seg { required property var modelData; objectName: "rail-" + modelData[0]; width: 36; height: 36; radius: 12; tipRight: true; visible: modelData[0] !== "ai" || win.aiOn
+            Repeater { model: [["files", "folder", "Files (Ctrl+Shift+E)"], ["search", "search", "Search (Ctrl+Shift+F)"], ["git", "route", "Changes (Ctrl+Shift+G)"], ["problems", "info", "Problems (Ctrl+Shift+M)"], ["tests", "check", "Tests (Ctrl+Shift+T)"], ["outline", "list", "Outline"], ["game", "gauge", "The Running Game"], ["bugs", "bug", "Bug Reports"], ["ai", "sparkle", "Huginn AI: Ask About the Project (Ctrl+Alt+I)"]]
+                Seg { required property var modelData; objectName: "rail-" + modelData[0]; width: 36; height: 36; radius: 12; tipRight: true; visible: modelData[0] === "ai" ? win.aiOn : modelData[0] === "game" ? !!Backend.game.state.on : modelData[0] === "bugs" ? (!!Backend.game.state.on || Backend.bugs.reports.length > 0) : true
                     icon: modelData[1]; tip: modelData[2]; on: win.side && win.panel === modelData[0]
                     onClicked: if (on) win.side = false; else win.showPanel(modelData[0])
                     Rectangle { visible: (modelData[0] === "git" && Backend.changes.length > 0) || (modelData[0] === "problems" && Backend.problems.length > 0)
-                                         || (modelData[0] === "tests" && Backend.tests.some(function (t) { return t.status === "failed" }))
-                        anchors { right: parent.right; top: parent.top; margins: 2 } width: 8; height: 8; radius: 4; color: modelData[0] === "git" ? win.modInk : win.delInk } } } } }
+                                         || (modelData[0] === "tests" && Backend.tests.some(function (t) { return t.status === "failed" })) || (modelData[0] === "game" && !!Backend.game.state.running)
+                        anchors { right: parent.right; top: parent.top; margins: 2 } width: 8; height: 8; radius: 4; color: modelData[0] === "git" ? win.modInk : modelData[0] === "game" ? win.addInk : win.delInk } } } } }
     Rectangle { id: sideBox; objectName: "sidePanel"; visible: win.side; x: railBox.x + railBox.width + 8; y: 64; width: win.sideW; height: parent.height - y - win.foot; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine; clip: true
 
@@ -1213,6 +1288,118 @@ GlassWindow {
                     Seg { visible: tc.hovered; anchors { right: parent.right; rightMargin: 2 } y: 1; icon: "play"; tip: "Run this test"; onClicked: Backend.runTests([tc.modelData.id]) }
                     Text { id: msg; visible: tc.modelData.status === "failed" && tc.modelData.message !== ""; x: 24; y: 26; width: parent.width - 30; wrapMode: Text.WrapAnywhere; maximumLineCount: 6; elide: Text.ElideRight
                         text: tc.modelData.message; color: win.delInk; font.family: win.mono; font.pixelSize: 10; textFormat: Text.PlainText } } } }
+        // ---- the running game (a Godot 4 game Forge started): stutters traced to the code, the slowest functions, its errors
+        Item { id: gamePanel; objectName: "gamePanel"; visible: win.panel === "game"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
+            readonly property var gs: Backend.game.state
+            property string tab: "stutters"
+            Column { id: gameHead; width: parent.width; spacing: 8
+                Row { spacing: 8; width: parent.width
+                    Rectangle { width: 9; height: 9; radius: 4.5; anchors.verticalCenter: parent.verticalCenter; color: gamePanel.gs.running ? win.addInk : Theme.t.islandLine }
+                    Label { objectName: "gameSays"; width: parent.width - 20; elide: Text.ElideRight; font.weight: Font.DemiBold
+                        text: gamePanel.gs.running ? (gamePanel.gs.name || "The game") + (gamePanel.gs.watching && gamePanel.gs.fps ? "  ·  " + gamePanel.gs.fps + " fps" : "") : "The game isn't running" } }
+                Label { visible: !gamePanel.gs.running; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                    text: "Run it from Forge (Run, or Build › Run the Game) and Forge watches it: each stutter with the code that ran long, the slowest functions, and its errors. Saved scripts reach it while it runs." }
+                Row { spacing: 8; width: parent.width
+                    Toggle { id: watchT; name: "Watch for stutters"; on: gamePanel.gs.watching; onToggled: function (v) { Backend.game.watch(v) } }
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Watch for stutters"; font.pixelSize: 12 } }
+                Row { spacing: 8; width: parent.width
+                    Toggle { name: "Send saved changes to the game"; on: gamePanel.gs.sendSaves; onToggled: function (v) { Backend.game.setSendSaves(v) } }
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Send saved changes to the game"; font.pixelSize: 12; width: parent.width - 60; elide: Text.ElideRight } }
+                Row { spacing: 6
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Aim for"; font.pixelSize: 11; secondary: true }
+                    SetChoice { objectName: "budgetChoice"; name: "Frames a second to aim for"; each: 40; value: gamePanel.gs.budget
+                        options: [["30", "30"], ["60", "60"], ["90", "90"], ["120", "120"], ["144", "144"]]; onPicked: function (v) { Backend.game.setBudget(v) } }
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "fps"; font.pixelSize: 11; secondary: true } }
+                // the last four seconds or so: a bar a frame, the budget a line, the stutters red
+                Canvas { id: frameGraph; objectName: "frameGraph"; width: parent.width; height: 64
+                    property var g: Backend.game.graph
+                    onGChanged: requestPaint()
+                    Accessible.role: Accessible.Graphic; Accessible.name: "Frame times: " + (gamePanel.gs.typicalMs || 0) + " ms usually, " + Backend.game.hitches.length + " stutters"
+                    onPaint: {
+                        var c = getContext("2d"), w = width, h = height, n = g.length, budget = gamePanel.gs.budgetMs || 16.7
+                        c.reset()
+                        c.fillStyle = Theme.t.dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0, 0, 0, 0.05); c.fillRect(0, 0, w, h)
+                        if (!n) return
+                        var top = budget * 2
+                        for (var i = 0; i < n; i++) top = Math.max(top, g[i].ms)
+                        var bw = w / 240
+                        for (i = 0; i < n; i++) {
+                            var bh = Math.max(1, h * g[i].ms / top)
+                            c.fillStyle = g[i].hitch ? win.delInk : g[i].ms > budget ? "#E3B341" : Qt.alpha(Theme.t.accent, 0.75)
+                            c.fillRect(w - (n - i) * bw, h - bh, Math.max(1, bw - 0.5), bh)
+                        }
+                        var by = h - h * budget / top
+                        c.strokeStyle = Theme.t.text_secondary; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(0, by); c.lineTo(w, by); c.stroke()
+                    } }
+                Row { spacing: 2
+                    Seg { objectName: "gameTabStutters"; text: "Stutters" + (Backend.game.hitches.length ? " " + Backend.game.hitches.length : ""); on: gamePanel.tab === "stutters"; onClicked: gamePanel.tab = "stutters" }
+                    Seg { objectName: "gameTabSlowest"; text: "Slowest"; on: gamePanel.tab === "slowest"; onClicked: gamePanel.tab = "slowest" }
+                    Seg { objectName: "gameTabErrors"; text: "Errors" + (Backend.game.errors.length ? " " + Backend.game.errors.length : ""); on: gamePanel.tab === "errors"; onClicked: gamePanel.tab = "errors" }
+                    Seg { icon: "trash"; tip: "Clear"; onClicked: Backend.game.clear() } } }
+            // a stutter: how long, against the usual, and the functions that took the time (click one to go to it)
+            ListView { id: hitchList; objectName: "hitchList"; visible: gamePanel.tab === "stutters"; y: gameHead.height + 8; width: parent.width; height: parent.height - y; clip: true; spacing: 6
+                model: Backend.game.hitches; boundsBehavior: Flickable.StopAtBounds
+                delegate: Rectangle { id: hc; required property var modelData; width: hitchList.width; height: hcCol.height + 14; radius: 10; color: Theme.t.hover
+                    Column { id: hcCol; x: 10; y: 7; width: parent.width - 20; spacing: 3
+                        Row { spacing: 6
+                            Label { text: Math.round(hc.modelData.ms) + " ms"; font.weight: Font.Bold; color: win.delInk }
+                            Label { text: "usually " + hc.modelData.usualMs.toFixed(1) + " ms  ·  at " + Math.floor(hc.modelData.at / 60) + ":" + ("0" + Math.floor(hc.modelData.at % 60)).slice(-2); font.pixelSize: 11; secondary: true; anchors.verticalCenter: parent.verticalCenter } }
+                        Label { width: parent.width; wrapMode: Text.WordWrap; text: hc.modelData.blame; font.pixelSize: 11 }
+                        Repeater { model: hc.modelData.functions.slice(0, 5)
+                            Pressable { required property var modelData; width: hcCol.width; height: 24; radius: 6; name: modelData.short + " in " + modelData.where + ", " + modelData.selfMs.toFixed(1) + " milliseconds"
+                                color: hovered ? win.glassHover : "transparent"; onClicked: Backend.game.open(modelData.rel, modelData.line0)
+                                Label { x: 6; width: parent.width - 70; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; font.family: win.mono; font.pixelSize: 11
+                                    text: modelData.short + (modelData.where ? "  " + modelData.where : "") }
+                                Label { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } text: modelData.selfMs.toFixed(1) + " ms"; font.pixelSize: 11; secondary: true } } } } }
+                Label { visible: hitchList.count === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                    text: gamePanel.gs.running ? (gamePanel.gs.watching ? "No stutters yet: a frame that misses the budget and takes twice the usual shows up here." : "Watching is off.") : "" } }
+            // the functions that took the most time since the game started (or since Clear)
+            ListView { id: slowList; objectName: "slowList"; visible: gamePanel.tab === "slowest"; y: gameHead.height + 8; width: parent.width; height: parent.height - y; clip: true
+                model: Backend.game.slowest; boundsBehavior: Flickable.StopAtBounds
+                delegate: Pressable { required property var modelData; width: slowList.width; height: 40; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                    name: modelData.short + " in " + modelData.where + ": " + modelData.selfMs.toFixed(0) + " milliseconds in all"
+                    onClicked: Backend.game.open(modelData.rel, modelData.line0)
+                    Label { x: 8; y: 4; width: parent.width - 80; elide: Text.ElideRight; text: modelData.short; font.family: win.mono; font.pixelSize: 12 }
+                    Label { x: 8; y: 21; width: parent.width - 80; elide: Text.ElideLeft; text: modelData.where + "  ·  " + modelData.calls + " calls"; font.pixelSize: 10; secondary: true }
+                    Label { anchors { right: parent.right; rightMargin: 8 } y: 4; text: modelData.selfMs >= 1000 ? (modelData.selfMs / 1000).toFixed(1) + " s" : modelData.selfMs.toFixed(0) + " ms"; font.pixelSize: 12 }
+                    Label { anchors { right: parent.right; rightMargin: 8 } y: 21; text: "worst " + modelData.worstMs.toFixed(1); font.pixelSize: 10; secondary: true } }
+                Label { visible: slowList.count === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; text: gamePanel.gs.running ? "Nothing measured yet." : "" } }
+            // what the game said went wrong, with where, and the calls that led there
+            ListView { id: gameErrList; objectName: "gameErrList"; visible: gamePanel.tab === "errors"; y: gameHead.height + 8; width: parent.width; height: parent.height - y; clip: true; spacing: 4
+                model: Backend.game.errors; boundsBehavior: Flickable.StopAtBounds
+                delegate: Column { id: ge; required property var modelData; width: gameErrList.width; spacing: 1
+                    Pressable { width: parent.width; height: geText.height + 22; radius: 8; color: hovered ? Theme.t.hover : "transparent"; name: (ge.modelData.warning ? "Warning: " : "Error: ") + ge.modelData.message
+                        onClicked: Backend.game.open(ge.modelData.rel, ge.modelData.line0)
+                        Rectangle { x: 6; y: 8; width: 7; height: 7; radius: 3.5; color: ge.modelData.warning ? "#E3B341" : win.delInk }
+                        Label { id: geText; x: 20; y: 3; width: parent.width - 26; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: ge.modelData.message; font.pixelSize: 12 }
+                        Label { x: 20; y: geText.height + 4; text: ge.modelData.where + (ge.modelData.func ? "  ·  " + ge.modelData.func : ""); font.pixelSize: 10; secondary: true } }
+                    Repeater { model: ge.modelData.stack.slice(0, 4)
+                        Pressable { required property var modelData; visible: !!modelData.rel; x: 20; width: ge.width - 20; height: 20; radius: 5; color: hovered ? Theme.t.hover : "transparent"
+                            name: "Called from " + modelData.func + " at line " + modelData.line; onClicked: Backend.game.open(modelData.rel, modelData.line0)
+                            Label { x: 4; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 8; elide: Text.ElideMiddle; font.family: win.mono; font.pixelSize: 10; secondary: true
+                                text: "↳ " + modelData.func + "  " + modelData.rel.split("/").pop() + ":" + modelData.line } } } }
+                Label { visible: gameErrList.count === 0; width: parent.width; secondary: true; font.pixelSize: 11; text: gamePanel.gs.running ? "No errors." : "" } } }
+        // ---- bug reports (the game bar's Capture a Bug, Super+Alt+B): this game's first, each opens beside the code
+        Item { id: bugPanel; objectName: "bugPanel"; visible: win.panel === "bugs"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
+            property bool mineOnly: true
+            readonly property var all: Backend.bugs.reports
+            readonly property var shown: mineOnly && all.some(function (r) { return r.mine }) ? all.filter(function (r) { return r.mine }) : all
+            Row { id: bugHead; spacing: 4; height: 30; width: parent.width
+                Label { anchors.verticalCenter: parent.verticalCenter; width: parent.width - 70; elide: Text.ElideRight; text: "BUG REPORTS"; font.pixelSize: 11; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true }
+                Seg { icon: "refresh"; tip: "Look again"; onClicked: Backend.bugs.refresh() }
+                Seg { icon: "folder"; tip: "Show them in Files"; onClicked: Backend.bugs.showInFiles(Backend.bugs.reports.length ? Backend.bugs.reports[0].folder.replace(/\/[^\/]*$/, "") : "") } }
+            Row { id: bugMine; y: 34; spacing: 8; visible: bugPanel.all.some(function (r) { return r.mine }) && bugPanel.all.some(function (r) { return !r.mine })
+                Toggle { name: "Only this game's"; on: bugPanel.mineOnly; onToggled: function (v) { bugPanel.mineOnly = v } }
+                Label { anchors.verticalCenter: parent.verticalCenter; text: "Only this game's"; font.pixelSize: 12 } }
+            ListView { id: bugList; objectName: "bugList"; y: bugMine.visible ? 68 : 36; width: parent.width; height: parent.height - y; clip: true; spacing: 2; model: bugPanel.shown; boundsBehavior: Flickable.StopAtBounds
+                delegate: Pressable { required property var modelData; width: bugList.width; height: modelData.note ? 56 : 40; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                    name: "Bug report: " + modelData.app + ", " + modelData.date; onClicked: win.openBug(modelData.folder)
+                    Glyph { x: 8; y: 12; name: modelData.clip ? "video" : "bug"; size: 14 }
+                    Label { x: 30; y: 4; width: parent.width - 36; elide: Text.ElideRight; text: modelData.app; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                    Label { x: 30; y: 21; text: modelData.date; font.pixelSize: 10; secondary: true }
+                    Label { visible: !!modelData.note; x: 30; y: 36; width: parent.width - 36; elide: Text.ElideRight; text: modelData.note; font.pixelSize: 11 } }
+                Label { visible: bugList.count === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                    text: "No bug reports yet. In a game, Super+Alt+B (or Capture a Bug in the game bar) keeps the last 30 seconds, the logs and the computer's details; they open here, beside the code." } } }
         // ---- Huginn AI across the project: a conversation; the changes it offers, put in a file at a time
         Item { id: askPanel; objectName: "askPanel"; visible: win.panel === "ai"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
             readonly property var pa: Backend.project
@@ -1417,6 +1604,34 @@ GlassWindow {
                 function emmet() { var at = edit.cursorPosition, em = Backend.emmetAt(index, lineBefore(at))
                     if (em.body) startSnippet(at - em.back, at, em.body); else toast.say("There's no Emmet abbreviation before the cursor (it works in HTML and CSS).", true) }
                 function hover() { var lc = lineCol(); Backend.hover(index, lc[0], lc[1]) }
+                // ---- a number tweaked live (the game Forge runs): the number under the cursor in a script or shader
+                property var tweakAt: null                     // {a, b, text, line} while there's one to tweak
+                onTweakableChanged: tweakTick.restart()
+                readonly property bool tweakable: !!Backend.game.state.running && (info.lang === "GDScript" || info.lang === "Godot Shader") && !info.readOnly
+                function findTweak() {
+                    if (!tweakable || edit.selectedText !== "") { tweakAt = null; return }
+                    var at = edit.cursorPosition, ls = lineStartOf(at), rest = edit.getText(ls, Math.min(edit.length, ls + 500)), nl = rest.indexOf("\n")
+                    var line = nl >= 0 ? rest.slice(0, nl) : rest, col = at - ls, rx = /\d[\d_]*(\.\d+)?([eE][+-]?\d+)?/g, m
+                    var cut = line.indexOf(info.lang === "GDScript" ? "#" : "//")
+                    while ((m = rx.exec(line)) !== null) {
+                        var a = m.index, b = a + m[0].length
+                        if (col < a || col > b) continue
+                        if (a > 0 && /[A-Za-z_.]/.test(line.charAt(a - 1)) && !(line.charAt(a - 1) === "." && a > 1 && /\d/.test(line.charAt(a - 2)))) break
+                        if (/[A-Za-z_]/.test(line.charAt(b))) break
+                        if (cut >= 0 && cut < a) break
+                        if ((line.slice(0, a).split('"').length - 1) % 2 === 1) break
+                        var k = a - 1; while (k >= 0 && line.charAt(k) === " ") k--
+                        if (k >= 0 && line.charAt(k) === "-") { var j = k - 1; while (j >= 0 && line.charAt(j) === " ") j--; if (j < 0 || "=(,[{:+-*/<>".indexOf(line.charAt(j)) >= 0 || /\breturn$/.test(line.slice(0, j + 1))) a = k }
+                        tweakAt = { a: ls + a, b: ls + b, text: line.slice(a, b), line: lineCol()[0] }
+                        return
+                    }
+                    tweakAt = null
+                }
+                Timer { id: tweakTick; interval: 120; onTriggered: v.findTweak() }
+                Timer { id: tweakSend; interval: 220; onTriggered: v.sendTweak() }
+                property string tweakSaid: ""
+                function setTweak(text) { if (!tweakAt) return; edit.remove(tweakAt.a, tweakAt.b); edit.insert(tweakAt.a, text); tweakAt = { a: tweakAt.a, b: tweakAt.a + text.length, text: text, line: tweakAt.line }; if (!tweakSend.running) tweakSend.start() }
+                function sendTweak() { if (tweakAt) { var got = Backend.game.tweak(index, tweakAt.line); tweakSaid = got } }
                 function wordBefore() { var t = edit.getText(Math.max(0, edit.cursorPosition - 80), edit.cursorPosition); var m = /[A-Za-z_][A-Za-z0-9_]*$/.exec(t); return m ? m[0] : "" }
                 function offer(items) { win.compAll = items; filterOffer() }
                 // How well a suggestion matches what's typed: the same letters at its start, then in any case, then
@@ -1886,10 +2101,32 @@ GlassWindow {
                         onCursorPositionChanged: { if (v.visible) { var lc = v.lineCol(); win.curLine = lc[0] + 1; win.curCol = lc[1] + 1 } if (win.tip) win.tip = ""
                             if ((v.ghost !== "" || v.ghostJob >= 0) && cursorPosition !== v.ghostAt) v.dropGhost()
                             if (win.sig && v.visible && !v.inCall()) win.sig = null
-                            if (v.visible) { pairTick.restart(); decoTick.restart(); placeTick.restart()
+                            if (v.visible) { pairTick.restart(); decoTick.restart(); placeTick.restart(); if (v.tweakable || v.tweakAt) tweakTick.restart()
                                 if (v.index === Backend.current && !v.loading) win.noteMove(v.info.path, win.curLine - 1, win.curCol - 1) }
                             if (v.snip && !v.multiBusy) Qt.callLater(v.checkSnip)    // after the text has caught up (the cursor moves first)
                             if (win.fixMenu) win.fixMenu = null }
+                        // the handle over a number while the game runs: drag it, or press ◂ ▸ (Shift: ten at a time)
+                        Rectangle { id: tweakPill; objectName: "tweakPill"; visible: v.tweakAt !== null && v.tweakable; z: 20
+                            readonly property rect at: v.tweakAt ? edit.positionToRectangle(v.tweakAt.a) : Qt.rect(0, 0, 0, 0)
+                            x: Math.max(0, at.x - 26); y: at.y >= height + 4 ? at.y - height - 4 : at.y + at.height + 4
+                            width: tpRow.width + 8; height: 24; radius: 12; color: Theme.t.accent
+                            property string start: ""
+                            property real x0: 0
+                            Row { id: tpRow; x: 4; spacing: 2; anchors.verticalCenter: parent.verticalCenter
+                                Pressable { width: 18; height: 18; radius: 9; name: "Smaller, in the running game"; color: hovered ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
+                                    onClicked: if (v.tweakAt) v.setTweak(Backend.game.nudged(v.tweakAt.text, -1, false))
+                                    Glyph { anchors.centerIn: parent; name: "back"; size: 10; ink: Theme.t.onAccent } }
+                                Label { id: tpWords; anchors.verticalCenter: parent.verticalCenter; text: "⟷ drag"; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.t.onAccent
+                                    MouseArea { id: tpDrag; anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.SizeHorCursor; preventStealing: true
+                                        Accessible.role: Accessible.Slider; Accessible.name: "Drag to change " + (v.tweakAt ? v.tweakAt.text : "") + " in the running game"
+                                        onPressed: function (m) { tweakPill.start = v.tweakAt ? v.tweakAt.text : ""; tweakPill.x0 = mapToItem(edit, m.x, m.y).x }
+                                        onPositionChanged: function (m) { if (!pressed || !tweakPill.start) return
+                                            var dx = mapToItem(edit, m.x, m.y).x - tweakPill.x0, steps = Math.round(dx / 6) * ((m.modifiers & Qt.ShiftModifier) ? 10 : 1)
+                                            var t = Backend.game.nudged(tweakPill.start, steps, false); if (v.tweakAt && t !== v.tweakAt.text) v.setTweak(t) }
+                                        onReleased: { tweakSend.stop(); v.sendTweak() } } }
+                                Pressable { width: 18; height: 18; radius: 9; name: "Larger, in the running game"; color: hovered ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
+                                    onClicked: if (v.tweakAt) v.setTweak(Backend.game.nudged(v.tweakAt.text, 1, false))
+                                    Glyph { anchors.centerIn: parent; name: "forward"; size: 10; ink: Theme.t.onAccent } } } }
                         TapHandler { acceptedModifiers: Qt.AltModifier; onTapped: function (p) { var at = edit.positionAt(p.position.x, p.position.y); if (!v.taken(at, at)) v.extra = v.extra.concat([{ a: at, p: at }]) } }
                         TapHandler { acceptedModifiers: Qt.NoModifier; onTapped: if (v.extra.length) v.extra = [] }
                         onCursorRectangleChanged: if (v.visible) scroll.follow(cursorRectangle)
@@ -2273,6 +2510,12 @@ GlassWindow {
                 Row { id: brRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Glyph { name: "route"; size: 12; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     Label { text: Backend.branch + (Backend.changes.length ? " · " + Backend.changes.length + " changed" : ""); font.pixelSize: 11 } } }
+            StatusPill { objectName: "gamePill"; visible: !!Backend.game.state.running; width: gpRow.width + 24; onClicked: win.showPanel("game")
+                name: "The running game: " + (Backend.game.state.name || "") + ", " + Backend.game.hitches.length + " stutters"
+                Row { id: gpRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
+                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: win.addInk }
+                    Label { font.pixelSize: 11; text: (Backend.game.state.name || "The game") + (Backend.game.state.fps ? " · " + Backend.game.state.fps + " fps" : "")
+                        + (Backend.game.hitches.length ? " · " + Backend.game.hitches.length + (Backend.game.hitches.length === 1 ? " stutter" : " stutters") : "") } } }
             StatusPill { objectName: "problemsPill"; width: prRow.width + 24; onClicked: win.showPanel("problems")
                 Row { id: prRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.problems.length ? win.delInk : win.addInk }

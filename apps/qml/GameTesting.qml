@@ -213,6 +213,7 @@ Item {
                         Label { text: tp.bug ? tp.bug.app : ""; font.pixelSize: 19; font.weight: Font.DemiBold; width: parent.width - bugActs.width - 12; elide: Text.ElideRight }
                         Label { y: 26; secondary: true; font.pixelSize: 12; text: tp.bug ? [tp.bug.whenWords, tp.bug.proton ? "through " + tp.bug.proton : ""].filter(Boolean).join("  ·  ") : "" }
                         Row { id: bugActs; anchors.right: parent.right; spacing: 6
+                            Btn { objectName: "bugToForge"; visible: !!tp.bug && !!tp.bug.project; text: "Open in Forge"; primary: true; onClicked: tp.tt.openInForge(tp.bug.path) }
                             Btn { visible: !!tp.bug && tp.bug.clip !== ""; text: "Play the Clip"; onClicked: tp.tt.open(tp.bug.clip) }
                             Btn { text: "Show the .zip"; onClicked: tp.tt.open(tp.bug.path.replace(/\/[^\/]*$/, "")) }
                             Btn { text: "Move to Trash"; danger: true; onClicked: tp.tt.trashBug(tp.bug.path) } } }

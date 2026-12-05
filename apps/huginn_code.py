@@ -23,6 +23,7 @@ from PySide6.QtQuick import QQuickImageProvider
 
 import huginn_build as hb
 import huginn_code_ai as hca
+import huginn_code_game as hgame
 import huginn_code_more as more
 import huginn_code_tests as ct
 import huginn_container as hc
@@ -1170,7 +1171,11 @@ class Code(QObject):
         self._box_poll.timeout.connect(self._box_check)
         self._auto_save = QTimer(self, interval=1000, singleShot=True)
         self._auto_save.timeout.connect(lambda: self.autoSave("delay"))
-        self._build = hb.Builder(self, save_all=lambda: self.saveAll(), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place())
+        self._game = hgame.GameSide(self, self)               # the game Forge runs (Godot 4): stutters, errors, live changes
+        self._game.said.connect(self.said)
+        self._bugs = hgame.BugReports(self, self)             # Documents › Bug Reports, beside the code
+        self._build = hb.Builder(self, save_all=lambda: self.saveAll(), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
+                                 decorate=lambda command: self._game.decorate(command))
         self._build.goTo.connect(lambda path, line, col: self.openFile(path, True, line, col))
         self._build.said.connect(self.said.emit)
         self._build.finished.connect(self._built)
@@ -1681,6 +1686,7 @@ def advice(sky: Sky) -> str:
             self.select(max(0, min(saved.get("at", 0), len(self._docs) - 1)))
         self.refreshGit()
         self._build.set_root(root)
+        self._game.set_root(root)
         self._keep()
         self.changed.emit()
 
@@ -1708,6 +1714,7 @@ def advice(sky: Sky) -> str:
         self._space = {}
         self._read_project()
         self._build.set_root(None)
+        self._game.set_root(None)
         self._keep()
         self.treeChanged.emit()
         self.changed.emit()
@@ -2267,6 +2274,7 @@ def advice(sky: Sky) -> str:
     def _saved_file(self, d: Doc) -> None:
         """A file has just been saved: a copy for its history, and the project's own rules read again if it is one."""
         p = Path(d.path)
+        self._game.saved(d.path)                              # (the running game picks it up)
         if self.setting("huginn.localHistory") and not self._demo:
             more.history_keep(d.path, d.text)
         if self._root and (p.parent.name == ".vscode" or p.name in (".editorconfig", ".huginn-tasks.json") or p.suffix == ".code-workspace"):
@@ -2481,6 +2489,8 @@ def advice(sky: Sky) -> str:
     home = Property(str, lambda self: str(Path.home()), constant=True)
     debug = Property(QObject, lambda self: self._dbg, constant=True)
     build = Property(QObject, lambda self: self._build, constant=True)
+    game = Property(QObject, lambda self: self._game, constant=True)
+    bugs = Property(QObject, lambda self: self._bugs, constant=True)
 
     def _get_ship(self):
         """Shipping (huginn_shipping.py): the Ship sheet's side, made the first time it's opened."""
@@ -2709,6 +2719,7 @@ def advice(sky: Sky) -> str:
         self._build_tree()
         self.refreshGit()
         self._build.set_root(root)
+        self._game.set_root(root)
         self.changed.emit()
 
     def _get_folders(self) -> list:
@@ -4554,6 +4565,7 @@ def advice(sky: Sky) -> str:
         if remote:                                              # the project is on another computer or in a container: so is what it runs
             send((door.wrap(remote, command, tty=True, mount=mount) + "\r").encode("utf-8"))
             return
+        command = self._game.decorate(command)
         if self._root:
             send(f"cd {json.dumps(str(self._root))}\r".encode())
         send((command + "\r").encode("utf-8"))
@@ -6169,13 +6181,17 @@ def advice(sky: Sky) -> str:
     askProgram = Signal(str)
 
     # ---------------------------------------------------------------- one Code at a time
-    def listen(self, path: str = "") -> bool:
+    bugAsked = Signal(str)                                    # a bug report to show beside the code (from the game bar, or Valhalla)
+
+    def listen(self, path: str = "", bug: str = "") -> bool:
+        """The one Forge: a second start hands what it was given (a folder, a file, a bug report) to the Forge that's
+        open, and stops."""
         from PySide6.QtNetwork import QLocalServer, QLocalSocket
         name = f"huginn-code-{os.getuid()}"
         probe = QLocalSocket()
         probe.connectToServer(name)
         if probe.waitForConnected(300):
-            probe.write(("open\n" + (str(Path(path).expanduser().resolve()) if path else "")).encode("utf-8"))
+            probe.write(("open\n" + (str(Path(path).expanduser().resolve()) if path else "") + ("\n" + bug if bug else "")).encode("utf-8"))
             probe.waitForBytesWritten(1000)
             probe.disconnectFromServer()
             return False
@@ -6189,13 +6205,18 @@ def advice(sky: Sky) -> str:
 
             def read():
                 msg = bytes(sock.readAll()).decode("utf-8", "replace")
-                target = msg.split("\n", 1)[1].strip() if "\n" in msg else ""
+                parts = msg.split("\n")
+                target = parts[1].strip() if len(parts) > 1 else ""
+                bug_folder = parts[2].strip() if len(parts) > 2 else ""
                 if target:
                     if Path(target).is_dir():
-                        self.openFolder(target)
+                        if not self._root or Path(target).resolve() != self._root.resolve():
+                            self.openFolder(target)
                     else:
                         self.openFile(target)
                 self.shown.emit()
+                if bug_folder:
+                    self.bugAsked.emit(bug_folder)
             sock.readyRead.connect(read)
         self._door.newConnection.connect(came)
         return True
@@ -6208,6 +6229,7 @@ def advice(sky: Sky) -> str:
                 s.stop()
         for t in list(self._terms):
             t.stop()
+        self._game.close()
 
 
 class MinimapProvider(QQuickImageProvider):
