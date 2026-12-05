@@ -5115,3 +5115,77 @@ image: `qt6-shader-baker` in 48-huginn-code.list).
   file moved with Godot loading the scene; broken paths; a real `git merge` conflict settled; the window's pane,
   sheets and Problems section. Rounds 5–16, a11y and the smoke test still pass.
 - Not covered: visual shaders (.tres VisualShader), shader includes (#include), a 3D shader's vertex() and its light().
+
+## Forge, segment three of the studio features: a Steam Deck, frame budgets, crash reports (2026-12-05)
+
+Tested against the real Godot 4.7.2 (test sandbox only), a stand-in Deck (OpenSSH's sshd run as the test user on
+127.0.0.1, which Forge can't tell from a Deck but for SteamOS and a screen session), and a real C program's real core
+file read by the real gdb. Not tried on a real Steam Deck: that's the first thing to check on one.
+
+- `apps/huginn_remote_deck.py` (new): Decks in ~/.config/huginn/decks.json; Forge's own key ~/.ssh/huginn_deck
+  (ed25519, comment "Huginn Forge"), put on the Deck by ssh-copy-id typed into Forge's terminal (the password is typed
+  there by the person; Forge never sees it), or "own" for a Deck already reached with the person's SSH settings.
+  - ssh: BatchMode, StrictHostKeyChecking=accept-new, one shared connection (ControlMaster/ControlPersist=120 under
+    ~/.cache/huginn/deck-ssh), ssh's errors said as what to do (plain_why).
+  - probe: os-release, board_name (Jupiter = LCD, Galileo = OLED), home, arch, free space, and the screen session:
+    the environment (DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, XDG_RUNTIME_DIR, DBUS…) of the person's plasmashell/kwin
+    (Desktop Mode) read from /proc/PID/environ, or gamescope (Game Mode: refused, with how to switch).
+  - Sending: the project's files (not .git, .godot/editor, .godot/shader_cache, folders with a .gdignore, or the
+    export presets' folders) compared by size and mtime with `find -printf` there; what's changed goes as one tar
+    stream over ssh (Python's tarfile, mtimes kept), what's gone is removed there. Godot itself (the same binary,
+    by content hash) under ~/huginn-forge/godot/<hash>/.
+  - Running: `cd DIR && exec env … SteamDeck=1 sh -c WRAPPER huginn-forge GODOT --path . --fullscreen …` over its own
+    ssh. The wrapper runs the game with fd 3 = ssh's stdin (a background job's stdin is /dev/null in sh) and a
+    watcher that kills the game when that closes, so Stop, a killed Forge or a lost connection all stop it. Forge's
+    game link: the `--remote-debug tcp://127.0.0.1:PORT` Forge's decorate() adds is carried back with
+    `ssh -R 127.0.0.1:RPORT:127.0.0.1:PORT` (RPORT asked of the Deck, ExitOnForwardFailure). The exit code is the
+    game's (128 + signal from a crash).
+  - Builds: `--folder DIR -- ./exe` (Godot's Linux exports, Unreal's Packaged/Linux), `--proton` for a Windows .exe
+    through the Deck's newest Proton (STEAM_COMPAT_DATA_PATH in ~/huginn-forge/<project>/proton-prefix).
+  - ~/.cache/huginn/deck-runs/<project>.json while a run goes: GameSide.saved() sends the saved file (push()) before
+    it tells the game to reload; the Running Game panel says "on <Deck>".
+- `apps/huginn_code_deck.py` (new): Backend.decks: the sheet's list (checked when opened), pair() (port 22 checked,
+  key made, ssh-copy-id in the terminal, tried every 2.5 s for 4 minutes), make default, forget.
+- `huginn_build.py`: deck_tasks(): Run on the Steam Deck (<name>) for a Godot project (not C#, not Flathub's Godot),
+  for Linux builds (linux_builds()) and Windows builds; "setup:deck" opens the sheet (askDeck). Builder.output(),
+  task_group(), was_stopped().
+- `apps/huginn_budgets.py` (new): budgets.toml ([[budget]] scene, fps, slack, seconds, warmup, stutters, memory_mb,
+  draw_calls, nodes, where, args); each run with `--resolution 1280x800 --disable-vsync --max-fps 0` (SteamDeck=1),
+  the game link without Qt (a socket; set_skip_breakpoints, profiler:servers), frame time = the profile frame's
+  frame time (the main loop's whole frame), after the warmup. Monitors ("performance:profile_frame", once a second)
+  by the indices this Godot gives ClassDB.class_get_integer_constant("Performance", …) (cached by binary). Judged by
+  the (100 − slack) percentile, stutters (over budget and twice the median of the last 120), caps; the slow frames'
+  functions (self time) at their `func` line. On the paired Deck when it's ready (where = auto), else here; a
+  windowless Godot needs no screen there. JUnit + JSON; exit 1 when one fails.
+  - Forge: test kind "budgets" (test_frameworks, _find_tests, _test_runs → budget_results()); the Tests panel shows a
+    budget's numbers, a graph of its frames against the budget (Canvas) and the slow functions as links; command
+    "Frame Budget: Add One for This Scene" (Code.addBudget).
+- `apps/huginn_crash.py` (new): read(text) for Godot's crash handler (signal, the error before it, the C++ and
+  GDScript backtraces), .NET exceptions, Unreal's [Callstack], gdb backtraces, AddressSanitizer/UBSan, Rust panics,
+  Python tracebacks, Wine/Proton backtraces; match() puts each frame in the project (res://, inside the project, or
+  another computer's path that ends the same way, unique only); headline(). core_stack(): gdb -batch "bt 60" on a
+  core file or `coredumpctl dump PID`. capture(): a "<game> crash <date>" folder in Documents › Bug Reports
+  (report.json kind "crash", crash.txt, logs/, .zip), scrubbed like a bug report. capture_journal(): a journal entry
+  of systemd-coredump (MESSAGE_ID fc2e22bc…, only my own UID), its project (Godot --path, inside a recent Forge
+  project, an exported game's .pck by name), Godot's own log (user://logs/godot.log) when fresh.
+  - Forge: a run task that ends non-zero with a crash in its output (a Deck run too), or a game whose link drops with
+    a fresh crash in its godot.log (a run from the terminal): Code.crashCheck() → a report → `crashed` → the window
+    opens the file at the line, the crash card in Bug Reports (the game's frames, Engine and System Too, Report…).
+    The same crash seen twice within 30 s is one report. Bug Reports and Valhalla's Testing list crash reports.
+  - The shell (huginn_gametest.py): `journalctl -f -o json MESSAGE_ID=…` while the game testing tools are on; a crash
+    of mine → `huginn_crash.py capture --journal` (nice) → a banner: "<game> crashed", Open in Forge.
+  - The image gets systemd-coredump (48-huginn-code.list); gdb was there already.
+- Tested: `code_round18_test.py` (65). Crashes: Godot's real crash (OS.crash, signal 4 then abort) read and matched;
+  a real segfault's real core read by gdb (hit, game.c line 6); samples of the others; a report; a journal entry with
+  a stand-in coredumpctl handing over the real core. Budgets: real scenes measured headless (a light one passes; a
+  25 ms one fails naming burn() at its func line; a spiky one's stutters and node cap), JUnit and the exit code; one
+  that crashes while measured; one measured on the stand-in Deck. Deck: pairing (the key let in, ssh-copy-id typed),
+  probe, what's sent, the first run and the next (only what changed, what's gone removed), a crash there, Stop
+  stopping it there, refusals (Game Mode, no session, C#, Flathub), a build folder; Forge: the Build tasks, a run on
+  the Deck reaching Forge's game link, a save sent there and taken by the running game, Stop, a crash there opening
+  enemy.gd line 6, budgets in the Tests panel (one on the Deck); the window: the Deck sheet, the crash card, the
+  budgets' graphs. Rounds 5–17, a11y, game testing and the smoke test still pass.
+- Not covered: Game Mode runs (Steam would have to start the game: Valve's devkit tools do that, and Forge doesn't
+  use them); pairing through Valve's devkit service (its request isn't documented); breakpoints in a game on the
+  Deck (the Running Game panel works there, Godot's debugger stays local); Unreal frame budgets (Unreal Insights);
+  a crash's core when the system keeps none (core dumps off).

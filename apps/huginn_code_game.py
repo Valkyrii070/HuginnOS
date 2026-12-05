@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 import huginn_build as hb
 import huginn_godot_link as gl
 import huginn_godot_scene as gs
+import huginn_remote_deck as rd
 
 RESOURCES = {".gdshader", ".gdshaderinc", ".tres", ".tscn", ".res", ".material", ".theme"}     # reloaded in the game as files
 BUDGETS = {"30": 1000 / 30, "60": 1000 / 60, "90": 1000 / 90, "120": 1000 / 120, "144": 1000 / 144}
@@ -108,6 +110,7 @@ class GameSide(QObject):
             self._link = gl.GameLink(self, BUDGETS[self._budget_key])
             if self._link.listen():
                 self._link.changed.connect(self.changed.emit)
+                self._link.changed.connect(self._link_changed)
                 self._link.framesChanged.connect(self.framesChanged.emit)
                 self._link.framesChanged.connect(self.changed.emit)          # (the frame rate it shows)
                 self._link.errorRaised.connect(self._error)
@@ -117,6 +120,27 @@ class GameSide(QObject):
         self.changed.emit()
         self.framesChanged.emit()
         self.errorsChanged.emit()
+
+    def _link_changed(self) -> None:
+        """The game went (the link dropped): if it crashed, its log says so (a run from the terminal has no other
+        output Forge sees). A run on a Steam Deck is read from what it printed instead."""
+        lk, was = self._link, getattr(self, "_was_on", False)
+        self._was_on = bool(lk and lk.connected)
+        if not was or self._was_on or not self._root or rd.active_run(self._root):
+            return
+        root = self._root
+        from PySide6.QtCore import QTimer
+
+        def look():
+            import huginn_crash as hc
+            log = hc.godot_log(hc.project_info(root).get("name", ""))
+            try:
+                fresh = log is not None and time.time() - log.stat().st_mtime < 15 and "handle_crash:" in log.read_text(encoding="utf-8", errors="replace")[-200000:]
+            except OSError:
+                fresh = False
+            if fresh and root == self._root:
+                self._code.crashCheck("", str(log))
+        QTimer.singleShot(1200, look)                        # (Godot writes its last lines as it goes)
 
     @staticmethod
     def _wanted(root) -> bool:
@@ -139,7 +163,9 @@ class GameSide(QObject):
         frames = list(lk.hitches.graph)[-240:] if lk else []
         recent = sorted(ms for _n, ms, _h in frames[-60:])
         typical = recent[len(recent) // 2] if recent else 0
+        run = rd.active_run(self._root) if lk is not None and lk.connected else None
         return {"on": lk is not None, "running": bool(lk and lk.connected), "name": lk.name if lk else "", "watching": bool(lk and lk.watching),
+                "where": run.get("deck", "") if run else "",
                 "budget": self._budget_key, "budgetMs": round(BUDGETS[self._budget_key], 2), "sendSaves": self._send_saves,
                 "fps": lk.fps() if lk and lk.watching else 0, "typicalMs": round(typical, 2), "frames": len(frames)}
 
@@ -249,6 +275,23 @@ class GameSide(QObject):
         rel = res_to_rel(path, self._root)
         if not rel:
             return
+        run = rd.active_run(self._root)
+        deck = rd.find(run["deck"]) if run and not run.get("build") else None
+        if deck is not None:                                  # the game runs on a Steam Deck: the file goes there first
+            root, folder = self._root, run["folder"]
+
+            def work():
+                sent = rd.push(deck, root, [rel], folder)
+                self._code._back.emit(lambda: self._send_saved(path, rel) if sent else self.said.emit(
+                    f"{Path(path).name} couldn't be sent to {deck['name']}, so the game there still has the old one.", True))
+            threading.Thread(target=work, daemon=True).start()
+            return
+        self._send_saved(path, rel)
+
+    def _send_saved(self, path: str, rel: str) -> None:
+        lk = self._link
+        if lk is None or not lk.connected:
+            return
         res, suffix = "res://" + rel, Path(path).suffix.lower()
         if suffix == ".gd":
             lk.reload_scripts([res])
@@ -353,6 +396,7 @@ class BugReports(QObject):
                 continue
             proj = (r.get("project") or {}).get("name", "")
             out.append({"folder": str(f), "app": r.get("app", f.name), "when": int(r.get("when", 0)), "clip": bool(r.get("clip")), "note": r.get("note", ""),
+                        "kind": r.get("kind", "bug"), "headline": r.get("headline", ""), "short": crash_short(r),
                         "project": proj, "mine": bool(mine) and (proj == mine or r.get("app", "") == mine),
                         "date": time.strftime("%a %d %b, %H:%M", time.localtime(int(r.get("when", 0))))})
         out.sort(key=lambda x: -x["when"])
@@ -376,7 +420,7 @@ class BugReports(QObject):
         root = self._code._root
         clip = f / r["clip"] if r.get("clip") else None
         logs, places = [], []
-        for lf in sorted((f / "logs").glob("*")) if (f / "logs").is_dir() else []:
+        for lf in ([f / "crash.txt"] if (f / "crash.txt").is_file() else []) + (sorted((f / "logs").glob("*")) if (f / "logs").is_dir() else []):
             try:
                 text = lf.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -404,7 +448,17 @@ class BugReports(QObject):
                 "clip": QUrl.fromLocalFile(str(clip)).toString() if clip and clip.is_file() else "",
                 "picture": QUrl.fromLocalFile(str(f / r["picture"])).toString() if r.get("picture") and (f / r["picture"]).is_file() else "",
                 "note": r.get("note", ""), "system": system, "frames": r.get("frames") or {}, "proton": r.get("proton") or {},
-                "logs": logs, "places": places[:40], "zip": str(f.parent / (f.name + ".zip")) if (f.parent / (f.name + ".zip")).is_file() else ""}
+                "logs": logs, "places": places[:40], "zip": str(f.parent / (f.name + ".zip")) if (f.parent / (f.name + ".zip")).is_file() else "",
+                "kind": r.get("kind", "bug"), "crash": self._crash_of(r, f, root)}
+
+    def _crash_of(self, r: dict, f: Path, root) -> dict:
+        """A crash report's crash, each place in its stack matched to this project ({} for a bug report)."""
+        if r.get("kind") != "crash" or not isinstance(r.get("crash"), dict):
+            return {}
+        import huginn_crash as hc
+        c = hc.match(r["crash"], root) if root else dict(r["crash"], at={}, headline=r.get("headline", ""))
+        mine = [x for x in c.get("frames", []) if x.get("mine")]
+        return dict(c, mineCount=len(mine), otherCount=len(c.get("frames", [])) - len(mine))
 
     def _place(self, line: str, root):
         """The first place in a log line that is a file of this project: (its place in the project, 0-based line)."""
@@ -485,6 +539,17 @@ class BugReports(QObject):
     def showInFiles(self, folder: str) -> None:
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+
+def crash_short(r: dict) -> str:
+    """A crash report in a few words for a list: where it crashed, and why ("hit, enemy.gd line 6 · enemy health…")."""
+    c = r.get("crash") if r.get("kind") == "crash" else None
+    if not isinstance(c, dict):
+        return ""
+    at = next((f for f in c.get("frames", []) if f.get("file") and f.get("line") and not f.get("native")), None)
+    where = f"{(at.get('func') or '').split('(')[0].split('::')[-1].split('.')[-1]}, {at['file'].replace(chr(92), '/').rsplit('/', 1)[-1]} line {at['line']}" if at else ""
+    why = (c.get("message") or c.get("signalWords") or "").split("\n")[0][:80]
+    return " · ".join(x for x in (where.lstrip(", "), why) if x)
 
 
 def project_for_report(folder: str) -> str:

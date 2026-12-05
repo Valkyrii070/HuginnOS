@@ -43,7 +43,14 @@ GlassWindow {
         function selectFrame(f) {} function expand(r) {} function evaluate(x) {} function clearConsole() {} }
     property var sheet: null
     property var bug: null                                 // the bug report open beside the code (Backend.bugs.read)
-    function openBug(folder) { var r = Backend.bugs.read(folder); if (r && r.folder) bug = r; else toast.say("That bug report couldn't be read.", true) }
+    function openBug(folder) { var r = Backend.bugs.read(folder); if (r && r.crash && r.crash.at && r.crash.at.rel) openCrash(r); else if (r && r.folder) bug = r; else toast.say("That bug report couldn't be read.", true) }
+    // a crash: Forge at the line that crashed, the crash and its stack beside it (the Bug Reports panel)
+    property var crash: null
+    function openCrash(r) {
+        if (!r || !r.folder) return
+        crash = r; showPanel("bugs")
+        if (r.crash && r.crash.at && r.crash.at.rel) Backend.openRel(r.crash.at.rel, r.crash.at.line0, 0)
+        toast.say(r.crash && r.crash.headline ? r.crash.headline : "The game crashed.", true) }
     property bool shipping: false           // the Ship sheet (ShipSheet.qml): builds to itch.io and Steam
     property bool palOpen: false
     property bool finding: false
@@ -185,6 +192,8 @@ GlassWindow {
         { name: "Show Problems", key: "Ctrl+Shift+M", run: function () { win.showPanel("problems") } },
         { name: "Show Tests", key: "Ctrl+Shift+T", run: function () { win.showPanel("tests") } },
         { name: "Run All Tests", key: "", run: function () { win.showPanel("tests"); Backend.runTests([]) } },
+        { name: "Frame Budget: Add One for This Scene", key: "", run: function () { var why = Backend.addBudget(Backend.current); if (why) toast.say(why, true); else win.showPanel("tests") } },
+        { name: "Steam Deck: Pair or Choose One…", key: "", run: function () { Backend.decks.checkAll(); win.ask("deck", {}) } },
         { name: "Git: Blame (Who Changed Each Line)", key: "Ctrl+Alt+B", run: function () { win.blameOn = !win.blameOn } },
         { name: "Git: History", key: "", run: function () { win.showPanel("git"); win.gitView = "history"; win.historyRows = Backend.history("") } },
         { name: "Git: This File's History", key: "", run: function () { var v = win.view(); if (v) { win.showPanel("git"); win.gitView = "history"; win.historyRows = Backend.history(Backend.relOf ? Backend.relOf(Backend.current) : "") } } },
@@ -381,7 +390,12 @@ GlassWindow {
         function onAskProgram(guess) { win.ask("debugprog", { now: guess }) }
         function onAskAttach(config) { win.attachAsk(config) }
         function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) }
-        function onAskShip() { win.shipping = true } }
+        function onAskShip() { win.shipping = true }
+        function onAskDeck() { win.ask("deck", {}) }
+        function onCrashed(r) { win.openCrash(r) } }
+    Connections { target: Backend.decks
+        function onWantsTerminal(command) { win.bottom = "terminal"; win.term = true; Backend.run(command); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
+        function onSaid(msg, wrong) { toast.say(msg, wrong) } }
     Connections { target: Backend.ship
         function onWantsTask(tid) { win.shipping = false; win.bld.refresh(); win.runTask(tid) }
         function onWantsTerminal(command) { win.shipping = false; win.bottom = "terminal"; win.term = true; Backend.run(command); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
@@ -719,8 +733,8 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind !== "dirty") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
-                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
+                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
+                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
@@ -728,7 +742,7 @@ GlassWindow {
                              "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?",
                              "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
                              "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : ""),
-                             "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…" })[card.kind] || "" }
+                             "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…", "deck": "Steam Deck" })[card.kind] || "" }
                 // ---- Settings: Code's own, kept in its settings.json under VS Code's names; a project's .vscode/settings.json lies over them
                 ListView { id: setList; objectName: "settingsList"; visible: card.kind === "settings"; x: 24; y: 58; width: parent.width - 48; height: parent.height - 58 - 66; clip: true; boundsBehavior: Flickable.StopAtBounds
                     model: card.kind === "settings" ? Backend.settingsList : []
@@ -1045,12 +1059,59 @@ GlassWindow {
                         onClicked: { var src = win.sheet.path; win.sheet = null; var why = Backend.moveTo(src, modelData.path); if (why) toast.say(why, true) }
                         Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 13 }
                         Label { x: 32; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideLeft; text: modelData.rel; font.pixelSize: 12 } } }
+                // ---- Steam Decks: the ones paired, and pairing one
+                Flickable { id: deckSheet; objectName: "deckSheet"; visible: card.kind === "deck"; x: 24; y: 56; width: parent.width - 48; height: parent.height - 56 - 66
+                    clip: true; contentHeight: deckCol.height; boundsBehavior: Flickable.StopAtBounds
+                    readonly property var pairing: Backend.decks.pairing
+                    Column { id: deckCol; width: parent.width; spacing: 10
+                        Repeater { model: card.kind === "deck" ? Backend.decks.decks : []
+                            Rectangle { id: dRow; required property var modelData; width: deckCol.width; height: dCol.height + 20; radius: 10; color: Theme.t.hover
+                                Rectangle { x: 12; y: 15; width: 9; height: 9; radius: 4.5
+                                    color: dRow.modelData.state === "ok" && dRow.modelData.mode === "desktop" ? "#3DDC84" : dRow.modelData.state === "ok" || dRow.modelData.state === "checking" ? "#F5B83D"
+                                           : dRow.modelData.state === "off" ? win.delInk : Theme.t.islandLine }
+                                Column { id: dCol; x: 30; y: 10; width: parent.width - 30 - 120; spacing: 2
+                                    Label { width: parent.width; elide: Text.ElideRight; font.weight: Font.DemiBold; text: dRow.modelData.name + (dRow.modelData.default ? "  ·  runs go to this one" : "") }
+                                    Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 11; secondary: true
+                                        text: (dRow.modelData.what ? dRow.modelData.what + "  ·  " : "") + dRow.modelData.user + "@" + dRow.modelData.host + (dRow.modelData.port !== 22 ? ":" + dRow.modelData.port : "")
+                                              + (dRow.modelData.own ? "  ·  your SSH settings" : "") }
+                                    Label { visible: dRow.modelData.text !== ""; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; text: dRow.modelData.text
+                                        color: dRow.modelData.state === "off" ? win.delInk : Theme.t.text } }
+                                Row { anchors { right: parent.right; rightMargin: 8; top: parent.top; topMargin: 8 } spacing: 2
+                                    Seg { visible: !dRow.modelData.default; icon: "star"; tip: "Send runs to " + dRow.modelData.name; onClicked: Backend.decks.makeDefault(dRow.modelData.name) }
+                                    Seg { icon: "refresh"; tip: "Check it again"; onClicked: Backend.decks.check(dRow.modelData.name) }
+                                    Seg { icon: "trash"; tip: "Forget " + dRow.modelData.name; onClicked: Backend.decks.forget(dRow.modelData.name) } } } }
+                        Rectangle { objectName: "deckPairing"; visible: !!deckSheet.pairing.host; width: deckCol.width; height: pairText.height + 24; radius: 10
+                            color: Qt.alpha(Theme.t.accent, 0.12)
+                            Label { id: pairText; x: 14; y: 12; width: parent.width - 120; wrapMode: Text.WordWrap; font.pixelSize: 12
+                                text: (deckSheet.pairing.text || "") + (deckSheet.pairing.seconds > 3 ? "  (" + deckSheet.pairing.seconds + " s)" : "") }
+                            Btn { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: "Cancel"; onClicked: Backend.decks.cancelPairing() } }
+                        Label { visible: !deckSheet.pairing.host; topPadding: 6; text: Backend.decks.decks.length ? "PAIR ANOTHER" : "PAIR A STEAM DECK"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true }
+                        Label { visible: !deckSheet.pairing.host; width: deckCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; lineHeight: 1.15
+                            text: "Forge sends the game to a Steam Deck on your network and runs it on the Deck's screen. Its stutters, errors and crashes come back here, and saved scripts reach it as they do here.\n\n"
+                                  + "1.  On the Deck: Steam button › Power › Switch to Desktop.\n2.  Open Konsole there and type the two commands below (the first gives the deck user a password, if it has none yet).\n"
+                                  + "3.  Here: the Deck's address, then Pair. Type that same password in the terminal when it asks; Forge never sees it." }
+                        Rectangle { visible: !deckSheet.pairing.host && !deckOwn.on; width: deckCol.width; height: 58; radius: 8; color: Theme.t.capsule
+                            Text { x: 12; y: 10; color: Theme.t.text; font.family: win.mono; font.pixelSize: 12; text: "passwd\nsudo systemctl enable --now sshd"; textFormat: Text.PlainText }
+                            Seg { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } icon: "copy"; tip: "Copy the commands"
+                                onClicked: { Backend.copyText("passwd\nsudo systemctl enable --now sshd\n"); toast.say("Copied", false) } } }
+                        Row { visible: !deckSheet.pairing.host; spacing: 8
+                            Field { id: deckHost; objectName: "deckHost"; width: deckCol.width - 130 - 8; icon: "globe"; placeholder: "steamdeck.local, or its IP address"; text: "steamdeck.local"
+                                onAccepted: deckPair.clicked() }
+                            Field { id: deckUser; objectName: "deckUser"; width: 130; icon: "user"; placeholder: "user"; text: "deck"; onAccepted: deckPair.clicked() } }
+                        Row { visible: !deckSheet.pairing.host; spacing: 12; width: deckCol.width
+                            Toggle { id: deckOwn; objectName: "deckOwn"; name: "I already reach it over SSH (my own settings)"; on: false; onToggled: function (v) { on = v } }
+                            Label { anchors.verticalCenter: parent.verticalCenter; width: parent.width - deckOwn.width - 140; elide: Text.ElideRight; font.pixelSize: 12; text: "I already reach it over SSH" }
+                            Btn { id: deckPair; objectName: "deckPair"; primary: true; text: "Pair"; enabled: deckHost.text.trim() !== ""
+                                onClicked: { var h = deckHost.text.trim(), port = 22, m = /^(.*):(\d+)$/.exec(h); if (m && h.indexOf("]") < 0 && h.split(":").length === 2) { h = m[1]; port = parseInt(m[2]) }
+                                             Backend.decks.pair(h, deckUser.text.trim() || "deck", port, deckOwn.on) } } }
+                        Label { visible: !deckSheet.pairing.host; width: deckCol.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                            text: "Any Linux computer with SSH can be paired the same way: a SteamOS test machine, or a second PC." } } }
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: card.kind === "dirty"; text: "Don't Save"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.close(t, true) } }
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
                     Btn { objectName: "settleBtn"; visible: card.kind === "settle" && !win.sheet.why; primary: true; text: "Write the Merged Scene"
                         onClicked: { var s = win.sheet; win.sheet = null; var said = Backend.scenes.settle(s.rel, s.picks || {}); toast.say(said, !/^Settled/.test(said)) } }
-                    Btn { text: card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
+                    Btn { text: card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
                     Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true
@@ -1058,7 +1119,7 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !!win.sheet.restore; text: "Go Back to This Version"; onClicked: { var r = win.sheet.restore; win.sheet = null; if (Backend.historyRestore(r.tab, r.id)) toast.say("That version is in the editor. Save to keep it; undo brings back what was here.", false) } }
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
-                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
+                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
                         text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
@@ -1330,20 +1391,48 @@ GlassWindow {
                 Seg { visible: Backend.testOutput !== ""; icon: "list"; tip: "What the last run printed"; onClicked: win.ask("diff", { rel: "", staged: false, rows: Backend.testOutput.split("\n").map(function (l) { return { text: l, kind: "same", old: "", new: "" } }) }) } }
             Label { id: testSays; objectName: "testSays"; y: 36; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                 text: Backend.testBusy !== "" ? Backend.testBusy
-                      : !Backend.testKind ? (Backend.testNotes.length ? Backend.testNotes.join("\n") : "No tests found. Forge runs GUT and gdUnit4 (Godot), dotnet test, CTest, pytest, cargo test and go test.")
+                      : !Backend.testKind ? (Backend.testNotes.length ? Backend.testNotes.join("\n") : "No tests found. Forge runs GUT and gdUnit4 (Godot), dotnet test, CTest, pytest, cargo test and go test, and frame budgets for Godot scenes (budgets.toml: Frame Budget: Add One for This Scene, with a scene open).")
                       : (Backend.tests.length + (Backend.tests.length === 1 ? " test (" : " tests (") + Backend.testKinds + ")" + (testPanel.passed + testPanel.failed ? "  ·  " + testPanel.passed + " passed" + (testPanel.failed ? ", " + testPanel.failed + " failed" : "") : "")
                          + (Backend.testNotes.length ? "\n" + Backend.testNotes.join("\n") : "")) }
             ListView { id: testList; objectName: "testList"; y: testSays.y + testSays.height + 8; width: parent.width; height: parent.height - y; clip: true; model: Backend.tests; boundsBehavior: Flickable.StopAtBounds
                 section.property: "group"
                 section.delegate: Label { required property string section; width: testList.width; elide: Text.ElideLeft; text: section; font.pixelSize: 10; font.weight: Font.Bold; secondary: true; topPadding: 8; leftPadding: 4 }
-                delegate: Pressable { id: tc; required property var modelData; width: testList.width; height: msg.visible ? 30 + msg.height + 6 : 28; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                delegate: Pressable { id: tc; required property var modelData; width: testList.width; height: tcCol.height + 12; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                    name: tc.modelData.name + (tc.modelData.status ? ", " + tc.modelData.status : "")
                     onClicked: Backend.openTest(modelData.id)
                     Rectangle { x: 8; y: 10; width: 9; height: 9; radius: 4.5
                         color: tc.modelData.status === "passed" ? "#3DDC84" : tc.modelData.status === "failed" ? win.delInk : tc.modelData.status === "running" ? "#F5B83D" : tc.modelData.status === "skipped" ? "#9CA3AF" : Theme.t.islandLine }
-                    Label { x: 24; y: 6; width: parent.width - 60; elide: Text.ElideRight; text: tc.modelData.name; font.pixelSize: 12; font.family: win.mono }
-                    Seg { visible: tc.hovered; anchors { right: parent.right; rightMargin: 2 } y: 1; icon: "play"; tip: "Run this test"; onClicked: Backend.runTests([tc.modelData.id]) }
-                    Text { id: msg; visible: tc.modelData.status === "failed" && tc.modelData.message !== ""; x: 24; y: 26; width: parent.width - 30; wrapMode: Text.WrapAnywhere; maximumLineCount: 6; elide: Text.ElideRight
-                        text: tc.modelData.message; color: win.delInk; font.family: win.mono; font.pixelSize: 10; textFormat: Text.PlainText } } } }
+                    Column { id: tcCol; x: 24; y: 6; width: parent.width - 30; spacing: 4
+                        Label { width: parent.width - 30; elide: Text.ElideRight; text: tc.modelData.name; font.pixelSize: 12; font.family: win.mono }
+                        Text { id: msg; visible: (tc.modelData.status === "failed" || tc.modelData.status === "skipped") && tc.modelData.message !== ""; width: parent.width; wrapMode: Text.WrapAnywhere
+                            maximumLineCount: 6; elide: Text.ElideRight; text: tc.modelData.message; color: tc.modelData.status === "failed" ? win.delInk : Theme.t.text_secondary
+                            font.family: win.mono; font.pixelSize: 10; textFormat: Text.PlainText }
+                        // a frame budget's numbers and its frames, the budget drawn across them
+                        Label { visible: !!tc.modelData.detail && tc.modelData.status !== "running"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 10; secondary: true
+                            text: tc.modelData.detail || "" }
+                        Canvas { id: tcGraph; objectName: "budgetGraph"; visible: !!tc.modelData.graph && tc.modelData.graph.length > 1 && tc.modelData.status !== "running"
+                            width: parent.width; height: 34
+                            readonly property var pts: tc.modelData.graph || []
+                            onPtsChanged: requestPaint()
+                            onWidthChanged: requestPaint()
+                            onPaint: {
+                                var g = getContext("2d"), n = pts.length, budget = tc.modelData.budgetMs || 0
+                                g.reset()
+                                if (n < 2) return
+                                var top = Math.max(budget * 1.6, Math.max.apply(null, pts)), bw = width / n
+                                for (var k = 0; k < n; k++) {
+                                    var h = Math.max(1, pts[k] / top * height)
+                                    g.fillStyle = budget && pts[k] > budget ? "#F85149" : Qt.rgba(0.24, 0.86, 0.52, 0.75)
+                                    g.fillRect(k * bw, height - h, Math.max(1, bw - 0.5), h) }
+                                if (budget) { var y = height - budget / top * height; g.strokeStyle = Theme.t.text_secondary; g.lineWidth = 1; g.setLineDash([3, 3])
+                                    g.beginPath(); g.moveTo(0, y); g.lineTo(width, y); g.stroke() } } }
+                        Repeater { model: tc.modelData.status === "failed" ? (tc.modelData.culprits || []).filter(function (c) { return c.rel }) : []
+                            Pressable { required property var modelData; width: tcCol.width; height: 20; radius: 6; color: hovered ? Theme.t.hover : "transparent"
+                                name: "Go to " + modelData.name; onClicked: Backend.openRel(modelData.rel, Math.max(0, modelData.line - 1), 0)
+                                Glyph { x: 2; anchors.verticalCenter: parent.verticalCenter; name: "code"; size: 11 }
+                                Label { x: 18; width: parent.width - 20; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; font.pixelSize: 10; font.family: win.mono
+                                    text: modelData.name.split(".").pop() + "  " + modelData.rel + ":" + modelData.line + "  ·  " + modelData.ms.toFixed(1) + " ms a frame" } } } }
+                    Seg { visible: tc.hovered; anchors { right: parent.right; rightMargin: 2 } y: 1; icon: "play"; tip: "Run this test"; onClicked: Backend.runTests([tc.modelData.id]) } } } }
         // ---- the running game (a Godot 4 game Forge started): stutters traced to the code, the slowest functions, its errors
         Item { id: gamePanel; objectName: "gamePanel"; visible: win.panel === "game"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
             readonly property var gs: Backend.game.state
@@ -1352,9 +1441,10 @@ GlassWindow {
                 Row { spacing: 8; width: parent.width
                     Rectangle { width: 9; height: 9; radius: 4.5; anchors.verticalCenter: parent.verticalCenter; color: gamePanel.gs.running ? win.addInk : Theme.t.islandLine }
                     Label { objectName: "gameSays"; width: parent.width - 20; elide: Text.ElideRight; font.weight: Font.DemiBold
-                        text: gamePanel.gs.running ? (gamePanel.gs.name || "The game") + (gamePanel.gs.watching && gamePanel.gs.fps ? "  ·  " + gamePanel.gs.fps + " fps" : "") : "The game isn't running" } }
+                        text: gamePanel.gs.running ? (gamePanel.gs.name || "The game") + (gamePanel.gs.where ? " on " + gamePanel.gs.where : "") + (gamePanel.gs.watching && gamePanel.gs.fps ? "  ·  " + gamePanel.gs.fps + " fps" : "")
+                              : "The game isn't running" } }
                 Label { visible: !gamePanel.gs.running; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: "Run it from Forge (Run, or Build › Run the Game) and Forge watches it: each stutter with the code that ran long, the slowest functions, and its errors. Saved scripts reach it while it runs." }
+                    text: "Run it from Forge (Run, Build › Run the Game, or Build › Run on the Steam Deck) and Forge watches it: each stutter with the code that ran long, the slowest functions, and its errors. Saved scripts reach it while it runs, on a Deck too." }
                 Row { spacing: 8; width: parent.width
                     Toggle { id: watchT; name: "Watch for stutters"; on: gamePanel.gs.watching; onToggled: function (v) { Backend.game.watch(v) } }
                     Label { anchors.verticalCenter: parent.verticalCenter; text: "Watch for stutters"; font.pixelSize: 12 } }
@@ -1444,18 +1534,46 @@ GlassWindow {
                 Label { anchors.verticalCenter: parent.verticalCenter; width: parent.width - 70; elide: Text.ElideRight; text: "BUG REPORTS"; font.pixelSize: 11; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true }
                 Seg { icon: "refresh"; tip: "Look again"; onClicked: Backend.bugs.refresh() }
                 Seg { icon: "folder"; tip: "Show them in Files"; onClicked: Backend.bugs.showInFiles(Backend.bugs.reports.length ? Backend.bugs.reports[0].folder.replace(/\/[^\/]*$/, "") : "") } }
-            Row { id: bugMine; y: 34; spacing: 8; visible: bugPanel.all.some(function (r) { return r.mine }) && bugPanel.all.some(function (r) { return !r.mine })
+            // the crash just opened: what happened, and its stack, the project's own places first and each a link
+            Rectangle { id: crashCard; objectName: "crashCard"; visible: !!win.crash && !!win.crash.crash; y: 36; width: parent.width; height: visible ? ccCol.height + 20 : 0; radius: 10
+                color: Qt.alpha(win.delInk, 0.10); border.width: 1; border.color: Qt.alpha(win.delInk, 0.35)
+                readonly property var c: win.crash && win.crash.crash ? win.crash.crash : ({})
+                property bool engineToo: false
+                Column { id: ccCol; x: 12; y: 10; width: parent.width - 24; spacing: 4
+                    Row { width: parent.width; spacing: 6
+                        Glyph { name: "error"; size: 15; ink: win.delInk }
+                        Label { objectName: "crashHeadline"; width: parent.width - 50; wrapMode: Text.WordWrap; font.weight: Font.DemiBold; font.pixelSize: 12; text: crashCard.c.headline || "The game crashed" } }
+                    Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 10; secondary: true
+                        text: (win.crash ? win.crash.app + "  ·  " + win.crash.date : "") + (crashCard.c.engine ? "  ·  " + crashCard.c.engine.split(" (")[0] : "") }
+                    Text { visible: !!crashCard.c.message && (crashCard.c.headline || "").indexOf(crashCard.c.message.split("\n")[0]) < 0; width: parent.width; wrapMode: Text.WrapAnywhere
+                        maximumLineCount: 4; elide: Text.ElideRight; text: crashCard.c.message || ""; color: Theme.t.text; font.family: win.mono; font.pixelSize: 10; textFormat: Text.PlainText }
+                    Repeater { model: (crashCard.c.frames || []).filter(function (f) { return f.mine || crashCard.engineToo }).slice(0, 30)
+                        Pressable { required property var modelData; required property int index; width: ccCol.width; height: 22; radius: 6
+                            color: hovered && modelData.mine ? Theme.t.hover : "transparent"; enabled: modelData.mine
+                            name: (modelData.func || modelData.module) + (modelData.mine ? ", " + modelData.where : "")
+                            onClicked: Backend.openRel(modelData.rel, modelData.line0, 0)
+                            Label { x: 2; width: parent.width - 4; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideMiddle; font.pixelSize: 11; font.family: win.mono
+                                font.weight: index === 0 && modelData.mine ? Font.DemiBold : Font.Normal; opacity: modelData.mine ? 1 : 0.55
+                                text: (modelData.func || modelData.module || "?").split("(")[0] + (modelData.where ? "  " + modelData.where : "") } } }
+                    Flow { width: parent.width; spacing: 6
+                        Btn { visible: (crashCard.c.otherCount || 0) > 0; text: crashCard.engineToo ? "Only the Game's Code" : "Engine and System Too (" + (crashCard.c.otherCount || 0) + ")"
+                            onClicked: crashCard.engineToo = !crashCard.engineToo }
+                        Btn { text: "Report…"; onClicked: win.bug = win.crash }
+                        Btn { text: "Close"; onClicked: { win.crash = null; crashCard.engineToo = false } } } } }
+            Row { id: bugMine; y: crashCard.visible ? crashCard.y + crashCard.height + 8 : 34; spacing: 8; visible: bugPanel.all.some(function (r) { return r.mine }) && bugPanel.all.some(function (r) { return !r.mine })
                 Toggle { name: "Only this game's"; on: bugPanel.mineOnly; onToggled: function (v) { bugPanel.mineOnly = v } }
                 Label { anchors.verticalCenter: parent.verticalCenter; text: "Only this game's"; font.pixelSize: 12 } }
-            ListView { id: bugList; objectName: "bugList"; y: bugMine.visible ? 68 : 36; width: parent.width; height: parent.height - y; clip: true; spacing: 2; model: bugPanel.shown; boundsBehavior: Flickable.StopAtBounds
-                delegate: Pressable { required property var modelData; width: bugList.width; height: modelData.note ? 56 : 40; radius: 8; color: hovered ? Theme.t.hover : "transparent"
-                    name: "Bug report: " + modelData.app + ", " + modelData.date; onClicked: win.openBug(modelData.folder)
-                    Glyph { x: 8; y: 12; name: modelData.clip ? "video" : "bug"; size: 14 }
-                    Label { x: 30; y: 4; width: parent.width - 36; elide: Text.ElideRight; text: modelData.app; font.weight: Font.DemiBold; font.pixelSize: 12 }
+            ListView { id: bugList; objectName: "bugList"; y: bugMine.visible ? bugMine.y + 34 : (crashCard.visible ? crashCard.y + crashCard.height + 8 : 36); width: parent.width; height: parent.height - y
+                clip: true; spacing: 2; model: bugPanel.shown; boundsBehavior: Flickable.StopAtBounds
+                delegate: Pressable { required property var modelData; width: bugList.width; height: modelData.note || modelData.headline ? 56 : 40; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                    name: (modelData.kind === "crash" ? "Crash report: " : "Bug report: ") + modelData.app + ", " + modelData.date; onClicked: win.openBug(modelData.folder)
+                    Glyph { x: 8; y: 12; name: modelData.kind === "crash" ? "error" : modelData.clip ? "video" : "bug"; size: 14; ink: modelData.kind === "crash" ? win.delInk : Theme.t.text }
+                    Label { x: 30; y: 4; width: parent.width - 36; elide: Text.ElideRight; text: modelData.app + (modelData.kind === "crash" ? " crashed" : ""); font.weight: Font.DemiBold; font.pixelSize: 12 }
                     Label { x: 30; y: 21; text: modelData.date; font.pixelSize: 10; secondary: true }
-                    Label { visible: !!modelData.note; x: 30; y: 36; width: parent.width - 36; elide: Text.ElideRight; text: modelData.note; font.pixelSize: 11 } }
+                    Label { visible: !!modelData.note || !!modelData.headline; x: 30; y: 36; width: parent.width - 36; elide: Text.ElideRight; font.pixelSize: 11
+                        text: modelData.note || modelData.short || modelData.headline } }
                 Label { visible: bugList.count === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: "No bug reports yet. In a game, Super+Alt+B (or Capture a Bug in the game bar) keeps the last 30 seconds, the logs and the computer's details; they open here, beside the code." } } }
+                    text: "No bug reports yet. In a game, Super+Alt+B (or Capture a Bug in the game bar) keeps the last 30 seconds, the logs and the computer's details; they open here, beside the code. A game that crashes gets a crash report here by itself, opened at the line that crashed." } } }
         // ---- Huginn AI across the project: a conversation; the changes it offers, put in a file at a time
         Item { id: askPanel; objectName: "askPanel"; visible: win.panel === "ai"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
             readonly property var pa: Backend.project

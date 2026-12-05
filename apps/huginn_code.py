@@ -25,6 +25,9 @@ import huginn_build as hb
 import huginn_code_ai as hca
 import huginn_code_game as hgame
 import huginn_shader_preview as hsp
+import huginn_code_deck as hdeck
+import huginn_budgets as hbud
+import huginn_crash as hcrash
 import huginn_code_more as more
 import huginn_code_tests as ct
 import huginn_container as hc
@@ -904,7 +907,24 @@ def test_frameworks(root: Path) -> list:
         kinds.append("pytest")
     if shutil.which("ctest") and ct.uses_ctest(root):
         kinds.append("ctest")
+    if (root / hbud.FILE).is_file() and (root / "project.godot").is_file() and hb.godot_command(root):
+        kinds.append("budgets")
     return kinds
+
+
+def budget_results(text: str) -> dict:
+    """huginn_budgets.py's results file → {id: a test result, with the numbers the Tests panel draws}."""
+    try:
+        rows = json.loads(text or "[]")
+    except ValueError:
+        return {}
+    out = {}
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and r.get("id"):
+            out[r["id"]] = {"status": r.get("status", "failed"), "message": r.get("message", ""), "seconds": r.get("seconds", 0), "detail": r.get("detail", ""),
+                            "graph": r.get("graph", []), "budgetMs": r.get("budgetMs", 0), "culprits": [
+                                dict(c, rel=c["file"][6:] if str(c.get("file", "")).startswith("res://") else "") for c in r.get("culprits", [])]}
+    return out
 
 
 def test_framework(root: Path) -> str:
@@ -1177,6 +1197,8 @@ class Code(QObject):
         self._bugs = hgame.BugReports(self, self)             # Documents › Bug Reports, beside the code
         self._shader = hsp.ShaderPreview(self, self)          # a Godot shader drawn beside its code
         self._scenes = hgame.SceneSide(self, self)            # Godot's scenes: changes in words, merges, paths
+        self._decks = hdeck.DeckSide(self, self)              # Steam Decks on the network that games are sent to
+        self._decks.said.connect(self.said)
         self._look_tick = QTimer(self, interval=1500, singleShot=True)
         self._look_tick.timeout.connect(self._scenes.look)
         self._build = hb.Builder(self, save_all=lambda: self.saveAll(), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
@@ -2550,6 +2572,7 @@ def advice(sky: Sky) -> str:
     debug = Property(QObject, lambda self: self._dbg, constant=True)
     build = Property(QObject, lambda self: self._build, constant=True)
     game = Property(QObject, lambda self: self._game, constant=True)
+    decks = Property(QObject, lambda self: self._decks, constant=True)
     bugs = Property(QObject, lambda self: self._bugs, constant=True)
     shader = Property(QObject, lambda self: self._shader, constant=True)
     scenes = Property(QObject, lambda self: self._scenes, constant=True)
@@ -2567,12 +2590,15 @@ def advice(sky: Sky) -> str:
     # ---------------------------------------------------------------- build tasks and the tools they need
     askUnreal = Signal()                     # a task needs to know where Unreal Engine is: the window asks for its folder
     askShip = Signal()                       # "Ship to Steam or itch.io…": the window opens its Ship sheet (ShipSheet.qml)
+    askDeck = Signal()                       # "Steam Deck…": the window opens its Steam Deck sheet
     _tools_done = Signal(str, str)
 
     def _built(self, tid: str, code: int) -> None:
         """A task finished: what it made may be new files, and a fresh compile_commands.json is what clangd reads."""
         self._files_cache = None
         self._soon.start()
+        if code != 0 and self._build.task_group() == "run" and not self._build.was_stopped():
+            self.crashCheck(self._build.output())             # the game crashed: a crash report, and Forge at its line
         waiting, self._after_build = getattr(self, "_after_build", None), None
         if waiting and waiting[0] == tid:
             if code == 0:
@@ -2601,6 +2627,9 @@ def advice(sky: Sky) -> str:
         elif what == "ship":
             self._get_ship().refresh()
             self.askShip.emit()
+        elif what == "deck":
+            self._decks.checkAll()
+            self.askDeck.emit()
         else:
             self.addTools(what)
 
@@ -4646,6 +4675,11 @@ def advice(sky: Sky) -> str:
         getattr(term, "type_when_ready", term._send)(f"cd {json.dumps(str(where))}\r".encode())
 
     @Slot(str)
+    def copyText(self, text: str) -> None:
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(text)
+
+    @Slot(str)
     def copyPath(self, path: str) -> None:
         from PySide6.QtGui import QGuiApplication
         QGuiApplication.clipboard().setText(path)
@@ -5322,6 +5356,8 @@ def advice(sky: Sky) -> str:
             return ct.find_gut(root)
         if kind == "gdunit":
             return ct.find_gdunit(root)
+        if kind == "budgets":
+            return [{"id": b["id"], "name": b["name"], "file": hbud.FILE, "line": b["line"], "group": "Frame budgets", "kind": "budgets"} for b in hbud.read(root)]
         if kind == "dotnet":
             for proj in ct.dotnet_projects(root):
                 r = ct.run_quietly(["dotnet", "test", ct.rel(root, proj), "--list-tests", "--nologo"], root, 900)
@@ -5405,6 +5441,11 @@ def advice(sky: Sky) -> str:
                 if build is not None:
                     runs.append({"kind": kind, "argv": ct.ctest_runs(build, mine, report)[0], "targets": targets,
                                  "read": lambda code, out, rp=report, tg=targets: {t["id"]: r for t in tg if (r := ct.ctest_result(ct.read_junit(_read(Path(rp))), t))}})
+            elif kind == "budgets":
+                details = str(tmp / "budgets.json")
+                argv = [sys.executable, str(Path(hbud.__file__).resolve()), "run", str(root), "--json", details, "--godot", hb.godot_command(root)] \
+                    + (["--only"] + [t["id"] for t in mine] if mine else [])
+                runs.append({"kind": kind, "argv": argv, "targets": targets, "read": lambda code, out, dp=details: budget_results(_read(Path(dp)))})
             elif kind == "pytest":
                 argv = [sys.executable if self._python_has_pytest() else "python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}"] + [t["id"] for t in mine]
                 runs.append({"kind": kind, "argv": argv, "targets": targets,
@@ -5511,6 +5552,62 @@ def advice(sky: Sky) -> str:
     testNotes = Property("QVariantList", lambda self: list(getattr(self, "_test_notes", [])), notify=testsChanged)
     testBusy = Property(str, lambda self: getattr(self, "_test_busy", ""), notify=testsChanged)
     testOutput = Property(str, lambda self: getattr(self, "_test_out", ""), notify=testsChanged)
+
+    # ---------------------------------------------------------------- crashes
+    crashed = Signal("QVariantMap")          # a crash report was made: the window opens Forge at its line (win.openCrash)
+
+    def crashCheck(self, text: str, log: str = "") -> None:
+        """Was that a crash (in what a run printed, or a Godot game's log)? Then a crash report, matched to this project."""
+        root = self._root
+        if not root or not (text or log):
+            return
+        crash = hcrash.read(text) if text else None
+        if text and crash is None:
+            return
+
+        def work():
+            try:
+                got = hcrash.capture(hcrash.project_info(root).get("name") or root.name, text, log, root=str(root))
+            except OSError:
+                got = {}
+            if got:
+                self._back.emit(lambda: self._crash_made(got))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _crash_made(self, got: dict) -> None:
+        key = (got.get("headline"), (got.get("at") or {}).get("rel"), (got.get("at") or {}).get("line0"))
+        now = time.time()
+        if getattr(self, "_last_crash", None) and self._last_crash[0] == key and now - self._last_crash[1] < 30:
+            try:                                            # (the same crash seen twice: by the run's output and by the game's log)
+                shutil.rmtree(got["folder"])
+                Path(got["zip"]).unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        self._last_crash = (key, now)
+        self._bugs.refresh()
+        self.crashed.emit(self._bugs.read(got["folder"]))
+
+    @Slot(int, result=str)
+    def addBudget(self, i: int) -> str:
+        """A frame budget for the scene in tab i, at the end of budgets.toml (made when there's none), opened there."""
+        d = self._docs[i] if 0 <= i < len(self._docs) else None
+        if d is None or not self._root or not (self._root / "project.godot").is_file():
+            return "Frame budgets are for Godot projects."
+        if Path(d.path).suffix.lower() not in (".tscn", ".scn"):
+            return "Open the scene to give a budget to (a .tscn file), then try again."
+        try:
+            rel = Path(d.path).resolve().relative_to(self._root.resolve()).as_posix()
+        except ValueError:
+            return "That scene isn't in this project."
+        try:
+            line = hbud.add(self._root, "res://" + rel)
+        except OSError as e:
+            return f"Couldn't write {hbud.FILE}: {e.strerror or e}"
+        self.openFile(str(self._root / hbud.FILE), True, line, 0)
+        self.discoverTests()
+        self.said.emit(f"A 60 fps budget for {Path(d.path).name}: change it in {hbud.FILE}, then run it in Tests.", False)
+        return ""
 
     @Slot(str)
     def openTest(self, tid: str) -> None:

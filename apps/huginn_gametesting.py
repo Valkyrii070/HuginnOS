@@ -91,7 +91,7 @@ def bug_rows(base: Path) -> list:
             note = (d / "note.txt").read_text(encoding="utf-8").rstrip()
         except OSError:
             note = rep.get("note", "")
-        logs = sorted(str(p) for p in (d / "logs").glob("*")) if (d / "logs").is_dir() else []
+        logs = ([str(d / "crash.txt")] if (d / "crash.txt").is_file() else []) + (sorted(str(p) for p in (d / "logs").glob("*")) if (d / "logs").is_dir() else [])
         zp = d.parent / (d.name + ".zip")
         rows.append({"path": str(d), "app": rep.get("app") or d.name, "when": int(rep.get("when") or d.stat().st_mtime),
                      "clip": str(d / rep["clip"]) if rep.get("clip") and (d / rep["clip"]).is_file() else "",
@@ -99,7 +99,8 @@ def bug_rows(base: Path) -> list:
                      "picture": QUrl.fromLocalFile(str(d / rep["picture"])).toString() if rep.get("picture") and (d / rep["picture"]).is_file() else "",
                      "logs": [{"path": p, "name": Path(p).name} for p in logs], "frames": rep.get("frames") or {}, "proton": rep.get("proton") or "",
                      "project": (rep.get("project") or {}).get("name", "") if isinstance(rep.get("project"), dict) else "",
-                     "note": note, "zip": str(zp) if zp.is_file() else "", "system": str(d / "system.txt") if (d / "system.txt").is_file() else ""})
+                     "note": note, "zip": str(zp) if zp.is_file() else "", "system": str(d / "system.txt") if (d / "system.txt").is_file() else "",
+                     "kind": rep.get("kind", "bug"), "headline": rep.get("headline", "")})
     rows.sort(key=lambda r: -r["when"])
     return rows
 

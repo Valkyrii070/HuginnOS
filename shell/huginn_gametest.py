@@ -44,6 +44,22 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") 
 REPLAY_SECONDS = 30
 
 
+CRASH_MESSAGE = "fc2e22bc6ee647b6b90729ab34a250b1"         # systemd-coredump's "Process … dumped core"
+
+
+def crash_of(entry: dict, me: int = None) -> dict | None:
+    """A journal entry of a crash of one of my own programs (not a system service's, not someone else's): its PID and
+    program, else None."""
+    if not isinstance(entry, dict) or entry.get("MESSAGE_ID") != CRASH_MESSAGE:
+        return None
+    try:
+        if int(entry.get("COREDUMP_UID", -1)) != (os.getuid() if me is None else me):
+            return None
+        return {"pid": int(entry.get("COREDUMP_PID", 0)), "exe": str(entry.get("COREDUMP_EXE", ""))}
+    except (TypeError, ValueError):
+        return None
+
+
 def apps_dir() -> Path:
     for d in (HERE.parent / "apps", Path("/usr/share/huginn-apps")):
         if (d / "huginn_bugcapture.py").exists():
@@ -141,6 +157,56 @@ class GameTest(QObject):
         if not demo and hasattr(status, "gamePlayingChanged"):
             status.gamePlayingChanged.connect(self._want)
         self._want()
+        self._crash_feed, self._crash_tail, self._crash_jobs = None, b"", []
+        if not demo:
+            QTimer.singleShot(4000, self._watch_crashes)
+
+    # ------------------------------------------------------------------ crashes of a project's game
+    def _watch_crashes(self) -> None:
+        """The system's crash records (systemd-coredump, in the journal) as they come: a crash of a game made here
+        (run from its project, or built in it) becomes a crash report, and a banner opens Forge at the line."""
+        if self._crash_feed is not None or not self._tools_on or not shutil.which("journalctl") or not shutil.which("coredumpctl"):
+            return
+        p = QProcess(self)
+        p.readyReadStandardOutput.connect(lambda: self._crash_lines(p))
+        p.finished.connect(lambda *_a: setattr(self, "_crash_feed", None))
+        self._crash_feed = p
+        p.start("journalctl", ["-f", "-o", "json", "--no-pager", "-n", "0", f"MESSAGE_ID={CRASH_MESSAGE}"])
+
+    def _crash_lines(self, p: QProcess) -> None:
+        data = self._crash_tail + bytes(p.readAllStandardOutput())
+        *lines, self._crash_tail = data.split(b"\n")
+        for raw in lines:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line or len(self._crash_jobs) > 3:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if crash_of(entry) is None:
+                continue
+            job = QProcess(self)
+            job.finished.connect(lambda *_a, j=job: self._crash_captured(j))
+            self._crash_jobs.append(job)
+            job.start("nice", ["-n", "10", sys.executable, str(apps_dir() / "huginn_crash.py"), "capture", "--journal", json.dumps(entry)])
+
+    def _crash_captured(self, job: QProcess) -> None:
+        out = bytes(job.readAllStandardOutput()).decode("utf-8", "replace").strip().splitlines()
+        if job in self._crash_jobs:
+            self._crash_jobs.remove(job)
+        job.deleteLater()
+        try:
+            got = json.loads(out[-1]) if out else {}
+        except ValueError:
+            got = {}
+        if not got.get("folder"):
+            return                                            # (not a project's game, or nothing that could be read)
+        folder, root = Path(got["folder"]), str(got.get("root") or "")
+        acts = [("forge", "Open in Forge", lambda: self._open_forge(root, folder))] if root else []
+        acts.append(("folder", "Show in Files", lambda: self._open_files(folder)))
+        name = json.loads((folder / "report.json").read_text(encoding="utf-8")).get("app", "The game") if (folder / "report.json").is_file() else "The game"
+        self._notify(f"{name} crashed", (got.get("headline") or "Crashed").replace("Crashed ", "", 1) + ". A crash report is in Documents › Bug Reports.", acts)
 
     # ------------------------------------------------------------------ shown or not
     def _setting(self) -> str:
@@ -155,6 +221,8 @@ class GameTest(QObject):
         if on != self._tools_on:
             self._tools_on = on
             self.changed.emit()
+            if on and getattr(self, "_crash_feed", 1) is None:
+                self._watch_crashes()
 
     toolsOn = Property(bool, lambda self: self._tools_on, notify=changed)
 

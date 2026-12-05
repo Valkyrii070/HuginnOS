@@ -200,18 +200,20 @@ Item {
             ListView { id: bl; objectName: "bugList"; anchors { fill: parent; margins: 8; bottomMargin: 48 } clip: true; spacing: 4; model: tp.tt.bugs || []; boundsBehavior: Flickable.StopAtBounds
                 delegate: Pressable { id: br; required property var modelData; readonly property bool on: tp.bug && tp.bug.path === modelData.path
                     width: bl.width; height: 64; radius: 12; color: on ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"; onClicked: tp.bugPicked = modelData.path
-                    Label { x: 12; y: 8; width: parent.width - 24; elide: Text.ElideRight; text: br.modelData.app; font.weight: Font.DemiBold; color: br.on ? Theme.t.onAccent : Theme.t.text }
+                    Label { x: 12; y: 8; width: parent.width - 24; elide: Text.ElideRight; text: br.modelData.app + (br.modelData.kind === "crash" ? " crashed" : ""); font.weight: Font.DemiBold
+                        color: br.on ? Theme.t.onAccent : br.modelData.kind === "crash" ? "#F85149" : Theme.t.text }
                     Label { x: 12; y: 27; width: parent.width - 24; elide: Text.ElideRight; font.pixelSize: 11; color: br.on ? Theme.t.onAccent : Theme.t.text_secondary
                         text: [br.modelData.whenWords, br.modelData.clip ? br.modelData.seconds + " s clip" : "", br.modelData.logs.length ? br.modelData.logs.length + (br.modelData.logs.length === 1 ? " log" : " logs") : ""].filter(Boolean).join("  ·  ") }
                     Label { x: 12; y: 43; width: parent.width - 24; elide: Text.ElideRight; font.pixelSize: 11; font.italic: true; color: br.on ? Theme.t.onAccent : Theme.t.text_secondary
-                        text: br.modelData.note ? br.modelData.note.split("\n")[0] : "No note yet" } } }
+                        text: br.modelData.note ? br.modelData.note.split("\n")[0] : br.modelData.headline ? br.modelData.headline.replace(/^Crashed /, "") : "No note yet" } } }
             Btn { anchors { left: parent.left; leftMargin: 10; bottom: parent.bottom; bottomMargin: 10 } text: "Show Folder"; onClicked: tp.tt.open(tp.tt.bugsFolder) } }
         Card { objectName: "bugDetail"; visible: bugList.visible && !!tp.bug; anchors { left: bugList.right; leftMargin: 12; right: parent.right; top: parent.top; bottom: parent.bottom }
             Flickable { anchors.fill: parent; contentHeight: bd.height + 40; clip: true; boundsBehavior: Flickable.StopAtBounds
                 Column { id: bd; x: 20; y: 18; width: parent.width - 40; spacing: 12
                     Item { width: parent.width; height: 46
                         Label { text: tp.bug ? tp.bug.app : ""; font.pixelSize: 19; font.weight: Font.DemiBold; width: parent.width - bugActs.width - 12; elide: Text.ElideRight }
-                        Label { y: 26; secondary: true; font.pixelSize: 12; text: tp.bug ? [tp.bug.whenWords, tp.bug.proton ? "through " + tp.bug.proton : ""].filter(Boolean).join("  ·  ") : "" }
+                        Label { y: 26; secondary: true; font.pixelSize: 12; width: parent.width - bugActs.width - 12; elide: Text.ElideRight
+                            text: tp.bug ? [tp.bug.headline || "", tp.bug.whenWords, tp.bug.proton ? "through " + tp.bug.proton : ""].filter(Boolean).join("  ·  ") : "" }
                         Row { id: bugActs; anchors.right: parent.right; spacing: 6
                             Btn { objectName: "bugToForge"; visible: !!tp.bug && !!tp.bug.project; text: "Open in Forge"; primary: true; onClicked: tp.tt.openInForge(tp.bug.path) }
                             Btn { visible: !!tp.bug && tp.bug.clip !== ""; text: "Play the Clip"; onClicked: tp.tt.open(tp.bug.clip) }

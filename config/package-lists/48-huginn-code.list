@@ -20,3 +20,5 @@ openssh-client
 python3-yaml
 # the shader preview compiles Godot shaders with Qt's shader baker (qsb)
 qt6-shader-baker
+# crashes are kept (systemd-coredump) so Forge can show a game's crash at its line (huginn_crash.py; gdb reads them)
+systemd-coredump

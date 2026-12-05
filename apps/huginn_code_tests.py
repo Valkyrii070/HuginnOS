@@ -12,7 +12,8 @@ import json, re, shlex, subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-NAMES = {"gut": "GUT", "gdunit": "gdUnit4", "dotnet": "dotnet test", "ctest": "CTest", "pytest": "pytest", "cargo": "cargo test", "go": "go test"}
+NAMES = {"gut": "GUT", "gdunit": "gdUnit4", "dotnet": "dotnet test", "ctest": "CTest", "pytest": "pytest", "cargo": "cargo test", "go": "go test",
+         "budgets": "frame budgets"}
 SKIP = {".git", ".godot", ".import", "node_modules", "bin", "obj", "target", "addons", ".venv", "venv", "__pycache__", "Intermediate", "Binaries",
         "DerivedDataCache", "Saved", "Packaged", ".vs", "packages"}
 LIMIT = 4000                                            # files looked at, at most

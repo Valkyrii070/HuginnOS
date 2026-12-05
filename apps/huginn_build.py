@@ -366,6 +366,9 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     if ue_play:
         out.append(_task("deck:unreal", "Play as a Steam Deck", f"{deck} --name {q(root.name)} -- {ue_play.replace(' -windowed', '')} -ResX=1280 -ResY=800",
                          "run", "Unreal, at the Deck's 1280×800 and 60 a second"))
+    # a Steam Deck on the network (huginn_remote_deck.py): the game sent to it and run on its screen
+    if engine or first or godot_cmd or ue_play:
+        out += deck_tasks(root, godot_cmd, [b for b in huginn_protontest.windows_builds(root)[:6] if b["ready"]])
     if first:
         out.append(_task("proton:every", "Test in Every Proton (1 min each)", f"{tester} every {q(first)} --seconds 60", "test",
                          f"{os.path.basename(first)}: starts in each Proton installed and passes if it's still running a minute later"))
@@ -391,6 +394,45 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
         out.append(_task("setup:Git LFS", "This project uses Git LFS: add it", "", "setup", "its large files are placeholders until then"))
     elif uses_lfs(root):
         out.append(_task("lfs:pull", "Fetch Large Files (Git LFS)", "git lfs install --local && git lfs pull", "setup", "Git LFS"))
+    return out
+
+
+def linux_builds(root: Path) -> list:
+    """Linux builds the project has made: Godot's Linux exports that are there, and Unreal's packaged game.
+    [{name, folder (relative), run (inside it)}]."""
+    out = []
+    if (root / "project.godot").is_file():
+        for name, platform, path in export_presets(root):
+            dest = root / path.removeprefix("res://") if path else None
+            if platform.lower().startswith("linux") and dest and dest.is_file():
+                out.append({"name": name, "folder": os.path.relpath(dest.parent, root), "run": dest.name})
+    packaged = root / "Packaged" / "Linux"
+    for sh in sorted(packaged.glob("*.sh"))[:2] if packaged.is_dir() else []:
+        out.append({"name": f"{sh.stem} (packaged)", "folder": os.path.relpath(packaged, root), "run": sh.name})
+    return out
+
+
+def deck_tasks(root: Path, godot_cmd: str, windows: list) -> list:
+    """Run on the paired Steam Deck: the Godot project itself (sent as it is, with the same Godot), Linux builds, and
+    Windows builds through Proton there; and the sheet that pairs one."""
+    import huginn_remote_deck as rdeck
+    q, out, deck = shlex.quote, [], rdeck.find()
+    if deck:
+        remote = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_remote_deck.py'))} run --project ."
+        who = deck["name"]
+        if godot_cmd and not godot_uses_dotnet(root) and not godot_cmd.startswith("flatpak "):
+            out.append(_task("deckrun:godot", f"Run on the Steam Deck ({who})", f"{remote} -- {godot_cmd}", "run",
+                             "sends what changed and runs it on the Deck's screen; its stutters, errors and crashes come back here"))
+        for b in linux_builds(root):
+            out.append(_task(f"deckrun:{b['folder']}/{b['run']}", f"Run on the Steam Deck: {b['name']}", f"{remote} --folder {q(b['folder'])} -- {q(b['run'])}", "run",
+                             f"{b['folder']}, on {who}"))
+        for b in windows:
+            exe = Path(b["exe"])
+            rel = os.path.relpath(exe.parent, root) if str(exe).startswith(str(root)) else str(exe.parent)
+            out.append(_task(f"deckrun:{rel}/{exe.name}", f"Run on the Steam Deck: {b['name']}", f"{remote} --folder {q(rel)} --proton -- {q(exe.name)}", "run",
+                             f"{exe.name} through Proton on {who}"))
+    out.append(_task("setup:deck", "Steam Deck…" if deck else "Run on a Steam Deck: Pair One…", "", "setup",
+                     "Decks on your network that games are sent to" if deck else "a Steam Deck on your network, to send the game to"))
     return out
 
 
@@ -782,6 +824,16 @@ class Builder(QObject):
         self._show()
         self._tell_signin(code, crashed)
         self.finished.emit(self._task["id"] if self._task else "", code)
+
+    def output(self, limit: int = 6000) -> str:
+        """What the last task printed (its last lines)."""
+        return "\n".join(r.get("text", "") for r in self._lines.rows[-limit:])
+
+    def task_group(self) -> str:
+        return (self._task or {}).get("group", "")
+
+    def was_stopped(self) -> bool:
+        return bool(self._stopped)
 
     def _tell_signin(self, code: int, crashed: bool) -> None:
         """Code's sign-in widget, Last Build (/usr/share/huginn/signin-widgets/huginn.code.build.json): passed or

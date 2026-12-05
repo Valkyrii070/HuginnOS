@@ -70,6 +70,29 @@ Save a script while the game runs from Forge and the game uses it straight away,
 ## Bug reports beside the code
 A bug captured in a game (Super+Alt+B, or Capture a Bug in the game bar) opens in Forge: from the notification's Open in Forge, Valhalla's Testing › Bug Reports, or the bug in Forge's rail. The report shows the clip of the last 30 seconds (or the screen), and where its logs point in your code (Godot's errors and backtraces, .NET's and Unreal's file and line), each a link to that line. You'll also see the logs with errors and warnings marked, the computer's details, and a note to write. Copy for the Issue Tracker copies it as text for a bug tracker; attach the .zip beside the report for the clip and the full logs.
 
+## When the game crashes
+When a game Forge runs crashes, Forge opens the file at the line that crashed. The crash and its stack are in the Bug Reports panel, the game's own functions first, each a link; Engine and System Too shows the rest. It reads Godot's crash report (the script functions that were running and Godot's words before it), a C# exception, Unreal's callstack, Rust panics, Python tracebacks, AddressSanitizer reports and Proton's backtraces.
+
+A game you play outside Forge counts too, if it's one of your projects: run with its Godot, or built in its folder. A banner says it crashed, and Open in Forge goes to the line. For a C, C++ or Rust game built with debug information, Forge reads the crash the system kept (with gdb) to find its file and line. Each crash is kept as a crash report in Documents › Bug Reports, with what the game printed and its logs, and a .zip to send.
+
+## Run on a Steam Deck
+Build › Run on the Steam Deck sends the game to a Steam Deck on your network and runs it full screen on the Deck. The Running Game panel then shows the Deck's own frame times, stutters and errors. Saved scripts reach the game there as they do here, and a crash on the Deck opens Forge at its line. The first run sends Godot and the whole project; later runs send only what changed. Stop ends the game on the Deck.
+
+To pair a Deck (Build › Pair a Steam Deck…):
+1. On the Deck, switch to Desktop Mode (Steam button › Power).
+2. Open Konsole there and type `passwd`, then `sudo systemctl enable --now sshd`.
+3. In Forge, type the Deck's address (steamdeck.local, or its IP address) and choose Pair.
+4. Type the Deck's password in the terminal when it asks. Forge never sees the password, and you only type it once.
+
+If you already reach the Deck over SSH, choose "I already reach it over SSH" instead. Any Linux computer with SSH pairs the same way.
+
+The Deck needs to be in Desktop Mode, signed in, for a run. A Godot project is run from its files with the same Godot this computer uses. Exported Linux builds and Unreal's packaged game are listed under Build too, and Windows builds run through Proton on the Deck. A C# Godot project needs an exported Linux build, since the Deck has no .NET.
+
+## Frame budgets
+A frame budget is a test that fails when a scene is too slow. With a scene open, choose Frame Budget: Add One for This Scene in Ctrl+Shift+P. That adds it to budgets.toml beside project.godot, where you set the frame rate to hold (fps), how many slow frames are allowed (slack, in percent), how long to measure (seconds) and, if you like, the most stutters, memory, draw calls or nodes allowed.
+
+The budgets run with the other tests in the Tests panel. Each one runs its scene for a while at the Steam Deck's 1280×800, with V-Sync off, and times every frame with Godot's own profiler. When a Deck is paired and ready, the measuring happens on the Deck. Otherwise it happens on this computer, and the result says where it ran. A passed budget shows its numbers and a graph of its frames against the budget. A failed one says by how much, and which function took the time in the slow frames: click it to go to it. For a level that needs a player, make a small scene that flies a camera through it and budget that. A build machine can run the same check: `python3 /usr/share/huginn-apps/huginn_budgets.py run . --junit budgets.xml`.
+
 ## Test a Windows build in Proton
 For a game, the Build menu has Test in Proton for each Windows build the project has: a Godot export preset for Windows (Export and Test in Proton when it hasn't been exported yet), an Unreal staged or packaged Windows build, or an .exe in the build folders. It runs the build through Proton, as Linux and Steam Deck players will, with Proton's log on, and at the end says how it went and what the log found (a missing DLL, a crash, graphics or Steamworks that wouldn't start). Test in Every Proton runs it for a minute in each Proton installed. The runs are listed in Valhalla › Testing › Windows Builds.
 
@@ -98,7 +121,7 @@ Ctrl+Alt+B shows, by every line, who last changed it, when and why; the line you
 The history of the folder, or of the file you're in, with the branches drawn as lines: click a change to see what it did, file by file.
 
 ## Tests
-The Tests panel finds the project's tests and runs them all, a file, or one: GUT and gdUnit4 in a Godot project (run by the project's own Godot, without a window), C#'s through dotnet test (xUnit, NUnit, MSTest, gdUnit4Net), CTest for CMake (build the project once first), pytest, Go and Rust. A project with several kinds runs each in turn. Stop leaves what it hadn't finished as not run. Failures show what was expected and what came instead; click to go to the test. Ctrl+Shift+T runs them again.
+The Tests panel finds the project's tests and runs them all, a file, or one: GUT and gdUnit4 in a Godot project (run by the project's own Godot, without a window), C#'s through dotnet test (xUnit, NUnit, MSTest, gdUnit4Net), CTest for CMake (build the project once first), pytest, Go and Rust, and a Godot project's frame budgets (below). A project with several kinds runs each in turn. Stop leaves what it hadn't finished as not run. Failures show what was expected and what came instead; click to go to the test. Ctrl+Shift+T runs them again.
 
 ## Back and forward
 Alt+Left goes back to where you were before a jump (go to definition, a search result, a click far away) and
