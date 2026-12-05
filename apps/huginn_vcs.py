@@ -369,11 +369,22 @@ def p4_state(root: Path, path: str) -> dict:
             "exclusive": exclusive, "others": others, "otherLock": lock or (others[0] if others and exclusive else ""), "locked": "ourLock" in r}
 
 
+def p4_escape(path: str) -> str:
+    """A path in Perforce's own spelling (% first, so it isn't escaped twice)."""
+    return path.replace("%", "%25").replace("@", "%40").replace("#", "%23").replace("*", "%2A")
+
+
 def p4_do(root: Path, verb: str, paths: list) -> str:
     """edit / add / delete / revert / lock / unlock some files: "" or why not."""
     if verb not in ("edit", "add", "delete", "revert", "lock", "unlock") or not paths:
         return "Nothing to do."
-    recs, why = p4(root, verb, *paths)
+    # a file's name as Perforce reads it: @ # * % are its own syntax (a revision, a changelist, wildcards), so they're
+    # written as %40 %23 %2A %25 (notes@2x.png was read as "notes" at changelist "2x.png"); add takes them as they are
+    # with -f, as Perforce asks
+    if verb == "add":
+        recs, why = p4(root, "add", "-f", *paths) if any(c in "".join(map(str, paths)) for c in "@#*%") else p4(root, verb, *paths)
+    else:
+        recs, why = p4(root, verb, *[p4_escape(str(x)) for x in paths])
     if why:
         if "exclusive" in why and "already opened" in why:
             st = p4_state(root, paths[0])

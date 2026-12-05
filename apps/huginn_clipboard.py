@@ -47,7 +47,9 @@ def set_enabled(on: bool) -> None:
 def _index() -> list:
     try:
         rows = json.loads((DIR / "index.json").read_text(encoding="utf-8"))
-        return [r for r in rows if isinstance(r, dict) and (DIR / r.get("file", "-")).exists()]
+        # a file of the store's own, by its bare name: "../../Documents/x" in a changed index can't be removed through it
+        return [r for r in rows if isinstance(r, dict) and isinstance(r.get("file"), str) and Path(r["file"]).name == r["file"]
+                and not r["file"].startswith(".") and (DIR / r["file"]).exists()]
     except (OSError, ValueError):
         return []
 

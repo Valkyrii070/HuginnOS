@@ -267,6 +267,7 @@ class Feeds(QObject):
             self._file.parent.mkdir(parents=True, exist_ok=True)
             part = self._file.with_name(".feeds.json.saving")
             part.write_text(json.dumps({"feeds": self._feeds, "items": self._items, "size": self._size}, ensure_ascii=False), encoding="utf-8")
+            os.chmod(part, 0o600)                                   # what you read is yours alone (F-4)
             os.replace(part, self._file)
         except OSError as err:
             self.said.emit(f"Couldn't save: {err.strerror or err}", True)
@@ -418,8 +419,11 @@ class Feeds(QObject):
         try:
             if not url.lower().startswith(("http://", "https://")):          # (a feed may name anything; only the web is fetched)
                 raise OSError("That isn't a web address.")
+            from huginn_extra import CheckedRedirects, reachable_host
+            if not reachable_host(url):                                     # (this computer, or the network's own)
+                raise OSError("That address is this computer's or the network's own, not a feed's.")
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=25) as reply:
+            with urllib.request.build_opener(CheckedRedirects()).open(req, timeout=25) as reply:
                 return reply.status, reply.read(15_000_000), reply.headers.get("ETag", ""), reply.headers.get("Last-Modified", ""), reply.geturl(), reply.headers.get("Content-Type", "")
         except urllib.error.HTTPError as err:
             if err.code == 304:
@@ -446,7 +450,7 @@ class Feeds(QObject):
             address = address[5:].lstrip("/") if address[5:].startswith("//") else address[5:]
         if address and not re.match(r"https?://", address, re.I):
             address = "https://" + address
-        if self._demo or not re.match(r"https?://[^\s/]+\.[^\s/]+|https?://(localhost|127\.0\.0\.1)\b", address) or re.search(r"\s", address):
+        if self._demo or not re.match(r"https?://[^\s/]+\.[^\s/]+", address) or re.search(r"\s", address):
             if not self._demo:
                 self.said.emit("Type a web address, like example.com or example.com/feed.", True)
             return

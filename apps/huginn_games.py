@@ -769,10 +769,13 @@ def ge_install(rel: dict, folder: Path, progress=None) -> str:
     try:
         with _get(rel["tar"], 60) as resp, open(part, "wb") as out:
             total = int(resp.headers.get("Content-Length") or rel.get("size") or 0)
+            most = min(2 * 1024 ** 3, int(rel.get("size") or 0) or 2 * 1024 ** 3)     # GitHub's size for it, at most 2 GB (G-1)
             while True:
                 chunk = resp.read(1 << 20)
                 if not chunk:
                     break
+                if got + len(chunk) > most:
+                    raise ValueError("The download is larger than the release says, so it wasn't installed.")
                 out.write(chunk)
                 h.update(chunk)
                 got += len(chunk)

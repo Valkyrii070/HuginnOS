@@ -74,10 +74,18 @@ RUN = run
 HAVE = shutil.which
 
 
+FETCH_MOST = 200 * 1024 * 1024                  # the browser's tarball is a few MB: far more than that is refused
+
+
 def fetch(url: str, timeout: float = 30) -> bytes:
+    if not url.startswith("https://"):
+        raise OSError(f"not an https address: {url[:80]}")
     req = urllib.request.Request(url, headers={"User-Agent": "Huginn-OS-Software-Update", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as reply:          # noqa: S310  (https only, below)
-        return reply.read()
+    with urllib.request.urlopen(req, timeout=timeout) as reply:          # noqa: S310  (https only, above)
+        data = reply.read(FETCH_MOST + 1)
+        if len(data) > FETCH_MOST:
+            raise OSError("the download was larger than it could be")
+        return data
 
 
 FETCH = fetch

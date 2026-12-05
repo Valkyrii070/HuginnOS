@@ -637,10 +637,13 @@ class Money(QObject):
             self._budgets.pop(category, None)
         else:
             try:
-                cents = abs(parse_amount(amount))
+                cents = parse_amount(amount)
             except ValueError:
                 return "That isn't an amount."
-            self._budgets[category] = cents
+            if cents <= 0:                                  # 0 or less takes the budget away (-50 became a budget of 50)
+                self._budgets.pop(category, None)
+            else:
+                self._budgets[category] = cents
         self._keep()
         self.changed.emit()
         return ""

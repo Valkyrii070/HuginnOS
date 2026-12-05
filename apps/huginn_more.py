@@ -723,6 +723,8 @@ def read_vcards(text: str) -> list:
         elif key == "ADR" and not now["address"]:
             parts = [_vc_in(p).strip() for p in _vc_split(value)]
             now["address"] = "\n".join(p for p in parts if p)
+        elif key in ("ADR", "URL"):
+            now["extra"].append(line)                              # a second address or site: kept (it was dropped for good)
         elif key == "BDAY":
             m = re.match(r"(\d{4})-?(\d{2})-?(\d{2})", value.strip())
             now["birthday"] = "-".join(m.groups()) if m else ""
@@ -972,6 +974,9 @@ class Contacts(QObject):
         first number or email) is not added twice."""
         path = QUrl(path).toLocalFile() if path.startswith("file:") else path
         try:
+            if Path(path).stat().st_size > 50_000_000:             # (read whole whatever its size: a huge file hung Contacts)
+                self.failed.emit("That file is over 50 MB: it isn't an address book Contacts can read.")
+                return 0
             new = read_vcards(Path(path).read_text(encoding="utf-8", errors="replace"))
         except OSError as err:
             self.failed.emit(f"Couldn't read that file: {err.strerror or err}")
@@ -1156,7 +1161,10 @@ class Weather(QObject):
         """One web request. Tests stand in for this."""
         req = urllib.request.Request(url, headers={"User-Agent": "HuginnWeather/1.0"})
         with urllib.request.urlopen(req, timeout=12) as reply:
-            return json.loads(reply.read().decode("utf-8"))
+            data = reply.read(4_000_001)                       # a forecast is a few KB: more than 4 MB isn't one (W-1)
+            if len(data) > 4_000_000:
+                raise OSError("the answer was far larger than a forecast")
+            return json.loads(data.decode("utf-8"))
 
     def _go(self, what: str, url: str, tag: str) -> None:
         def work():

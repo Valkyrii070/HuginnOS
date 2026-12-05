@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -51,9 +52,43 @@ def web_only(url: str) -> str:
 
 def fetch(url: str, timeout: float = 20, limit: int = 8_000_000) -> bytes:
     web_only(url)
+    if not reachable_host(url):                               # (a feed's say-so can't make it fetch this computer)
+        raise OSError("that address is this computer's or the network's own")
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout) as reply:
-        return reply.read(limit)
+    with urllib.request.build_opener(CheckedRedirects()).open(req, timeout=timeout) as reply:
+        data = reply.read(limit + 1)
+        if len(data) > limit:                          # (it was cut at the limit and parsed as if whole)
+            raise OSError(f"the answer was larger than {limit // 1_000_000} MB")
+        return data
+
+
+def reachable_host(url: str) -> bool:
+    """A feed's, an episode's or a forecast's address may name this computer or the network's own plumbing
+    (localhost, 169.254.x.x, multicast): those aren't fetched, on a feed's say-so or after a redirect. (A web server of
+    your own on the home network still is.)"""
+    import ipaddress
+    import socket
+    import urllib.parse
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if not host or host.lower() in ("localhost", "localhost.localdomain") or host.lower().endswith(".localhost"):
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return True                                   # (not resolved: the fetch itself will say so)
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+            return False
+    return True
+
+
+class CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Redirects followed only to the web, and only to hosts reachable_host allows."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith(("http://", "https://")) or not reachable_host(newurl):
+            raise urllib.error.HTTPError(newurl, code, "redirected somewhere that isn't fetched", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def plain_net_error(err: Exception) -> str:
@@ -802,9 +837,10 @@ class Maps(Worker):
     def _keep(self) -> None:
         if self._demo:
             return
-        try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            self._file.write_text(json.dumps({"places": self._saved, "miles": self._miles, "view": self._view}), encoding="utf-8")
+        try:                                  # whole, and yours alone: "Home" and the places you keep say where you live (M-2)
+            from huginn_more import write_whole
+            write_whole(self._file, json.dumps({"places": self._saved, "miles": self._miles, "view": self._view}))
+            os.chmod(self._file, 0o600)
         except OSError:
             pass
 
@@ -1097,7 +1133,9 @@ class Podcasts(Worker):
             part = target.with_name("." + target.name + ".part")
             try:
                 req = urllib.request.Request(web_only(e["url"]), headers={"User-Agent": AGENT})
-                with urllib.request.urlopen(req, timeout=40) as reply, open(part, "wb") as out:
+                if not reachable_host(e["url"]):                     # (an episode naming this computer or the network's own)
+                    raise OSError("that address isn't fetched")
+                with urllib.request.build_opener(CheckedRedirects()).open(req, timeout=40) as reply, open(part, "wb") as out:
                     total = 0
                     while True:
                         block = reply.read(262144)
@@ -1326,11 +1364,15 @@ def read_epub(path: Path) -> dict:
     import posixpath
     import xml.etree.ElementTree as ET
     with zipfile.ZipFile(path) as z:
-        box = z.read("META-INF/container.xml")[:100_000]
+        def small(name: str, most: int) -> bytes:       # its size looked at before it's unpacked (a tiny book could unpack to gigabytes)
+            if z.getinfo(name).file_size > most:
+                raise ValueError("bad book")
+            return z.read(name)
+        box = small("META-INF/container.xml", 100_000)
         if b"<!ENTITY" in box:
             raise ValueError("bad book")
         opf_name = ET.fromstring(box).find(".//{*}rootfile").get("full-path")
-        raw = z.read(opf_name)[:5_000_000]
+        raw = small(opf_name, 5_000_000)
         if b"<!ENTITY" in raw:
             raise ValueError("bad book")
         opf, base = ET.fromstring(raw), posixpath.dirname(opf_name)
@@ -1380,11 +1422,13 @@ class Books(Worker):
     def _keep(self) -> None:
         if self._demo:
             return
-        try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            self._file.write_text(json.dumps(self._state), encoding="utf-8")
-        except OSError:
-            pass
+        try:                                            # whole or not at all (a cut-short books.json lost every book's place)
+            from huginn_more import write_whole
+            write_whole(self._file, json.dumps(self._state))
+        except OSError as err:
+            if not getattr(self, "_said_save", False):        # said once, not at every page turned
+                self._said_save = True
+                self.said.emit(f"Your place in your books couldn't be kept: {err.strerror or err}", True)
 
     def _cover(self, path: Path, member: str) -> str:
         """The cover picture, copied out once into the cache so the screen can show it."""

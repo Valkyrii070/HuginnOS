@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import time
 from pathlib import Path
 
@@ -543,6 +544,12 @@ class Live(QObject):
                 self._items["alarm:" + key] = alarm_item(key, alarm)
                 changed = True
                 self._ring()
+            if time.time() - getattr(self, "_missed_looked", 0) > 60:     # one missed while asleep or off: said, once
+                self._missed_looked = time.time()
+                for when, label in al.missed(now):
+                    subprocess.Popen(["notify-send", "-a", "Clock", "-i", "alarm-symbolic", f"You missed your {when} alarm",
+                                      (label + ". " if label else "") + "The computer was asleep or off when it was due."],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for key, since in list(self._alarms_ringing.items()):      # nobody stopped it: it gives up
                 if time.time() - since > al.RING_FOR:
                     self._end_alarm(key, False)

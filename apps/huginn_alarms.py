@@ -42,9 +42,16 @@ def write(data: dict) -> None:
 
 
 def change(edit) -> dict:
-    data = read()
-    edit(data)
-    write(data)
+    """Read, change and write under a lock: Clock and the top bar's alarm island both change the file (one side's
+    change could be lost: an alarm just turned off coming back, a snooze forgotten)."""
+    import fcntl
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p.with_name(".clock.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read()
+        edit(data)
+        write(data)
     return data
 
 
@@ -145,6 +152,34 @@ def due(now: dt.datetime, ringing: dict) -> list:
                 out.append((key, a))
                 break
     return out
+
+
+def missed(now: dt.datetime) -> list:
+    """Alarms whose moment passed while the computer was asleep or off (more than LATE ago, within the last 12 hours)
+    and that weren't rung: each is marked as rung for that moment and returned once, so it can be said ("you missed
+    your 7:00 alarm") instead of nothing at all. [(time "HH:MM", label)]"""
+    found = []
+
+    def edit(data):
+        for a in data["alarms"]:
+            if not a.get("on"):
+                continue
+            h, m = (int(x) for x in a["time"].split(":"))
+            days = set(int(x) for x in a.get("days") or [])
+            for back in (0, 1):                                    # today's, or yesterday evening's
+                day = now.date() - dt.timedelta(days=back)
+                when = dt.datetime.combine(day, dt.time(h, m))
+                late = (now - when).total_seconds()
+                key = f"{a['id']}@{when.isoformat(timespec='minutes')}"
+                if LATE < late <= 12 * 3600 and (not days or day.weekday() in days) and data["rang"].get(a["id"]) != key:
+                    data["rang"][a["id"]] = key
+                    if not a.get("days"):
+                        a["on"] = False                            # a one-off has had its moment
+                    found.append((a["time"], str(a.get("label") or "")))
+                    break
+    if any(a.get("on") for a in read()["alarms"]):
+        change(edit)
+    return found
 
 
 def rang(key: str, snooze: bool = False, now: dt.datetime = None) -> None:

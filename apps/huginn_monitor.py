@@ -750,9 +750,28 @@ class Monitor(QObject):
         """Stop it at once, for something that ignores End."""
         self._signal(list(pids), signal.SIGKILL)
 
+    # what pausing would freeze the whole desktop with (Monitor itself included): never paused from here (MO-1)
+    NEVER_PAUSED = ("huginn-compositor", "huginn_shell.py", "huginn_sessiond.py", "huginn_polkit.py", "huginn_monitor.py",
+                    "huginn-session-apps", "Xwayland", "pipewire", "wireplumber", "dbus-daemon", "dbus-broker", "systemd")
+
     @Slot("QVariantList")
     def pause(self, pids) -> None:
-        self._signal(list(pids), signal.SIGSTOP)
+        keep = []
+        for pid in pids:
+            try:
+                ipid = int(pid)
+            except (TypeError, ValueError):
+                continue
+            try:
+                with open(f"/proc/{ipid}/cmdline", "rb") as fh:
+                    names = {os.path.basename(w.decode("utf-8", "replace")) for w in fh.read().split(b"\0") if w}
+            except OSError:
+                names = set()
+            if ipid == os.getpid() or names & set(self.NEVER_PAUSED):
+                self.failed.emit("That's part of the desktop itself: pausing it would freeze everything, Monitor included.")
+                continue
+            keep.append(pid)
+        self._signal(keep, signal.SIGSTOP)
 
     @Slot("QVariantList")
     def resume(self, pids) -> None:

@@ -128,6 +128,8 @@ def _exts(mimes: list) -> tuple:
 def for_app(names: list, mimes: list, limit: int = 4) -> list:
     """An app's recent files: those the shared list says it opened (by any of `names`), then the newest files of
     the kinds it opens in Documents, Desktop and Downloads."""
+    if not remembering():                                  # recent files off: none shown either (only writing stopped)
+        return []
     wanted = {n.lower() for n in names if n}
     rows, seen = [], set()
     for path, stamp, apps in _entries():
@@ -154,6 +156,8 @@ def for_app(names: list, mimes: list, limit: int = 4) -> list:
 
 
 def latest(limit: int = 3) -> list:
+    if not remembering():                                  # recent files off: none shown either
+        return []
     rows = [_row(p, s) for p, s, _ in _entries()[:limit]]
     if len(rows) < limit:                                  # a new account: the newest files nearby
         have = {r["path"] for r in rows}

@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 import re
+import secrets
+import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -114,7 +116,8 @@ def move_to_trash(path: str) -> None:
             bin_dir, top = home, None
     n = 1
     while True:
-        name = src.name if n == 1 else f"{src.stem} {n}{src.suffix}"
+        stem, suffix = split_name(src.name)
+        name = src.name if n == 1 else f"{stem} {n}{suffix}"
         note = bin_dir / "info" / f"{name}.trashinfo"
         if not os.path.lexists(bin_dir / "files" / name):
             try:
@@ -202,9 +205,52 @@ def _rm(path) -> None:
         os.unlink(path)
 
 
+DOUBLE_ENDINGS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar.lzma")
+
+
+def split_name(name: str) -> tuple:
+    """(stem, ending), with endings like .tar.gz kept whole ("archive.tar.gz" → "archive", ".tar.gz": its second copy
+    is "archive 2.tar.gz", not "archive.tar 2.gz")."""
+    low = name.lower()
+    for end in DOUBLE_ENDINGS:
+        if low.endswith(end) and len(name) > len(end):
+            return name[:-len(end)], name[-len(end):]
+    if name.startswith(".") and name.count(".") == 1:
+        return name, ""
+    return Path(name).stem, Path(name).suffix
+
+
+# Ctrl with punctuation, as terminals send them (Ctrl+A–Z are worked out)
+CTRL_PUNCT = {Qt.Key_BracketRight.value: 0x1D, Qt.Key_Backslash.value: 0x1C, Qt.Key_Underscore.value: 0x1F, Qt.Key_At.value: 0x00,
+              Qt.Key_AsciiCircum.value: 0x1E, Qt.Key_BracketLeft.value: 0x1B}
+
+
+def without_place(path: str) -> str:
+    """A picture with its location (EXIF GPS) as a copy without it, in a private temporary folder; the picture itself
+    when it has none or can't be read. The original is never changed."""
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            exif = img.getexif()
+            if 0x8825 not in exif:
+                return path
+            del exif[0x8825]
+            folder = Path(tempfile.mkdtemp(prefix="huginn-send-"))
+            out = folder / Path(path).name
+            kw = {"exif": exif.tobytes()}
+            if img.format == "JPEG":
+                kw.update(quality=95, subsampling="keep" if img.mode == "RGB" else 0)
+            img.save(out, format=img.format, **kw)
+            return str(out)
+    except Exception:                                     # noqa: BLE001  (sent as it is rather than not at all)
+        return path
+
+
 def free_name(folder: Path, name: str, tag: str = "") -> Path:
-    """A name not taken in `folder`: "a.txt" → "a copy.txt" → "a copy 2.txt" (or "a 2.txt" with no tag)."""
-    stem, suffix = (name, "") if (folder / name).is_dir() or name.startswith(".") and name.count(".") == 1 else (Path(name).stem, Path(name).suffix)
+    """A name not taken in `folder`: "a.txt" → "a copy.txt" → "a copy 2.txt" (or "a 2.txt" with no tag). A folder (a real
+    one: not a link to one) has no ending."""
+    here = folder / name
+    stem, suffix = (name, "") if here.is_dir() and not here.is_symlink() else split_name(name)
     n = 1
     while True:
         extra = (tag if n == 1 else f"{tag} {n}") if tag else ("" if n == 1 else f" {n}")
@@ -1346,6 +1392,10 @@ class Files(QObject):
                         count += 1
                     except OSError as err:
                         problem = problem or f"Couldn't put “{it['name']}” back: {err.strerror or err}"
+            taken = [d for d in data if os.path.lexists(d)]
+            if taken:                                              # (it said nothing: the item just stayed in the Trash)
+                problem = problem or (f"“{Path(taken[0]).name}” is taken where it came from, so it stays in the Trash"
+                                      + (f" (and {len(taken) - 1} more)." if len(taken) > 1 else ". Restore it from there: it gets a name of its own."))
             redo = ("Redo Move to Trash", "trash", back) if back else None
         elif kind == "move":
             back = []
@@ -1634,9 +1684,9 @@ class Files(QObject):
 
         def work():
             import zipfile
-            part = folder / f".{target.name}.huginn-part"
+            part = folder / f".{target.name}.{secrets.token_hex(4)}.huginn-part"
             total = max(1, sum(self._weigh(s) for s in sources))
-            done = 0
+            done = links = odd = 0
             try:
                 with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     for src in sources:
@@ -1646,8 +1696,18 @@ class Files(QObject):
                         for m in members:
                             if self._stop:
                                 raise InterruptedError
-                            if m.is_symlink() or not (m.is_dir() or m.is_file()):
-                                continue                           # links and devices are left out
+                            if m.is_symlink():
+                                # kept as a link, as zip keeps them (unzip and Archives make it a link again); it was
+                                # left out without a word, so a project's linked files went missing from its archive
+                                info = zipfile.ZipInfo(os.path.relpath(m, folder))
+                                info.create_system = 3
+                                info.external_attr = (0o120777 << 16)
+                                z.writestr(info, os.readlink(m))
+                                links += 1
+                                continue
+                            if not (m.is_dir() or m.is_file()):
+                                odd += 1                           # devices, pipes: nothing to keep (said below)
+                                continue
                             z.write(m, os.path.relpath(m, folder))
                             done += 1 if m.is_dir() else os.lstat(m).st_size + 1
                             self._progress = min(1.0, done / total)
@@ -1659,7 +1719,9 @@ class Files(QObject):
             except (OSError, zipfile.LargeZipFile, ValueError) as err:
                 part.unlink(missing_ok=True)
                 return "", f"Couldn't make the archive: {getattr(err, 'strerror', None) or err}", False
-            return f"Made “{target.name}”.", "", False
+            extra = (f" {links} link{'' if links == 1 else 's'} kept as links." if links else "") + \
+                (f" {odd} special file{'' if odd == 1 else 's'} (devices, pipes) left out." if odd else "")
+            return f"Made “{target.name}”.{extra}", "", False
         self._start("Compressing", work)
 
     @Slot("QVariantList")
@@ -1746,12 +1808,52 @@ class Files(QObject):
                 self._progress = min(1.0, state["done"] / state["total"])
                 self.jobChanged.emit()
 
+        journal = []          # this item's changes, to put back if it fails part-way: ("was", kept, path) | ("new", path)
+
+        def put_aside(target: Path) -> None:
+            """A file about to be replaced is kept beside it until the whole item is done (a Replace that failed half-way
+            left a folder that was neither the old one nor the new one, with originals gone)."""
+            if os.path.lexists(target):
+                kept = target.parent / f".{target.name}.{secrets.token_hex(4)}.huginn-was"
+                os.rename(target, kept)
+                journal.append(("was", kept, target))
+            else:
+                journal.append(("new", target))
+
+        def put_back() -> list:
+            """Undo this item's changes, newest first; what couldn't be put back is said."""
+            left = []
+            for entry in reversed(journal):
+                try:
+                    if entry[0] == "was":
+                        if os.path.lexists(entry[2]) and not (entry[2].is_dir() and not entry[2].is_symlink()):
+                            os.unlink(entry[2])
+                        os.rename(entry[1], entry[2])
+                    elif entry[1].is_dir() and not entry[1].is_symlink():
+                        entry[1].rmdir()                           # (only if empty: never anything of yours)
+                    elif os.path.lexists(entry[1]):
+                        os.unlink(entry[1])
+                except OSError:
+                    left.append(str(entry[-1]))
+            journal.clear()
+            return left
+
+        def settle() -> None:
+            for entry in journal:
+                if entry[0] == "was":
+                    try:
+                        _rm(entry[1])
+                    except OSError:
+                        pass
+            journal.clear()
+
         def copy_file(src: Path, target: Path) -> None:
             if target.is_dir() and not target.is_symlink():
                 raise IsADirectoryError(21, "a folder with that name is in the way", str(target))
-            part = target.parent / f".{target.name}.huginn-part"
+            # a name of its own, made new (a fixed ".name.huginn-part" truncated a file of yours that had that name)
+            part = target.parent / f".{target.name}.{secrets.token_hex(4)}.huginn-part"
             try:
-                with open(src, "rb") as fin, open(part, "wb") as fout:
+                with open(src, "rb") as fin, open(part, "xb") as fout:
                     while True:
                         if self._stop:
                             raise InterruptedError
@@ -1761,6 +1863,7 @@ class Files(QObject):
                         fout.write(block)
                         tick(len(block))
                 shutil.copystat(src, part, follow_symlinks=True)
+                put_aside(target)
                 os.replace(part, target)
                 tick(1)
             except BaseException:
@@ -1776,14 +1879,15 @@ class Files(QObject):
             if src.is_symlink():
                 if target.is_dir() and not target.is_symlink():
                     raise IsADirectoryError(21, "a folder with that name is in the way", str(target))
-                if os.path.lexists(target):
-                    _rm(target)
+                put_aside(target)
                 os.symlink(os.readlink(src), target)
                 tick(1)
             elif src.is_dir():
                 if os.path.lexists(target) and not target.is_dir():
-                    _rm(target)
-                target.mkdir(exist_ok=True)
+                    put_aside(target)
+                if not target.is_dir():
+                    target.mkdir()
+                    journal.append(("new", target))
                 for child in sorted(os.listdir(src)):
                     copy_any(src / child, target / child)          # an existing folder is merged into, never emptied
                 try:
@@ -1823,20 +1927,27 @@ class Files(QObject):
                                 moved = False                      # another drive: copy it over, then remove the original
                         if not moved:
                             copy_any(src, target)
+                            settle()
                             _rm(src)
                         if fresh:
                             moved_pairs.append((str(src), str(target)))       # only a move that replaced nothing can be undone
                     else:
                         fresh = not os.path.lexists(target)
                         copy_any(src, target)
+                        settle()
                         if fresh:
                             copied.append(str(target))
                     count += 1
                 except InterruptedError:
+                    left = put_back()
+                    if left:
+                        errors.append(f"“{src.name}”: stopped half-way, and {len(left)} file{'' if len(left) == 1 else 's'} couldn't be put back")
                     stopped = True
                     break
                 except OSError as err:
-                    errors.append(f"“{src.name}”: {err.strerror or err}")
+                    left = put_back()                              # as it was before, not half the new one
+                    errors.append(f"“{src.name}”: {err.strerror or err}" + (f" ({len(left)} file{'' if len(left) == 1 else 's'} couldn't be put back)" if left else
+                                                                            " (what was there is as it was)"))
             word = "moved" if move else "copied"
             good = f"{count} item{'' if count == 1 else 's'} {word}" + (" before you stopped it." if stopped else ".") if count or stopped else ""
             bad = ""
@@ -2648,7 +2759,12 @@ class Calendar(QObject):
     @Slot(str)
     def importFile(self, path: str) -> None:
         try:
-            raw = Path(path).read_bytes()[:5_000_000]
+            # a big calendar whole, or not at all: it was cut at 5 MB and the part said as if it were everything
+            if Path(path).stat().st_size > 50_000_000:
+                self._notice = "That calendar file is over 50 MB: nothing was added."
+                self.changed.emit()
+                return
+            raw = Path(path).read_bytes()
             found = self.read_ics(raw.decode("utf-8", "replace"))
         except OSError as err:
             self._notice = f"Couldn't read that calendar file: {err.strerror or err}"
@@ -3300,6 +3416,31 @@ class Photos(QObject):
         except ImportError:                                # numpy or Pillow missing: Photos still shows pictures
             self._pe = None
         self._items = self._scan()
+        # pictures added, renamed or taken away by anything else (Files, a camera, a sync) show without starting again:
+        # the library's folders are watched, and looked at again once things settle (P-6)
+        self._watch = QFileSystemWatcher(self)
+        self._settle = QTimer(self, singleShot=True, interval=800, timeout=self._rescan)
+        self._watch.directoryChanged.connect(lambda _d: self._settle.start())
+        self._watch_folders()
+
+    def _watch_folders(self) -> None:
+        if self._watch.directories():
+            self._watch.removePaths(self._watch.directories())
+        folders = []
+        if self._folder.is_dir():
+            for root, dirs, _files in os.walk(self._folder):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                folders.append(root)
+                if len(folders) > 400:                     # (enough for a library; inotify has its limits)
+                    break
+        self._watch.addPaths(sorted(set(f for f in folders if os.path.isdir(f))))
+
+    def _rescan(self) -> None:
+        items = self._scan()
+        if items != self._items:
+            self._items = items
+            self.changed.emit()
+        self._watch_folders()
 
     def _scan(self) -> list:
         rows = []
@@ -3329,7 +3470,9 @@ class Photos(QObject):
 
     @Slot(str)
     def sendByMail(self, path: str) -> None:
-        send_by_mail([path])
+        """Attach the picture to a new message: a copy without where it was taken, when the picture says (its GPS),
+        and the picture itself otherwise. (The file was sent as it was, with the place in it, and nothing said so.)"""
+        send_by_mail([without_place(path)])
 
     @Property("QVariantList", notify=changed)
     def albums(self):
@@ -4270,7 +4413,8 @@ class Shell(QObject):
     def __init__(self, settings, start: Path = None, run: list = None):
         super().__init__()
         self._settings, self._fd, self._pid, self._title = settings, -1, 0, "Terminal"
-        self._run = [a for a in (run or []) if a != "--"]
+        run = list(run or [])
+        self._run = run[1:] if run[:1] == ["--"] else run      # only a leading separator (every "--" went: grep -- -r changed)
         self._cols, self._rows, self._lines, self._ok = 100, 30, [], True
         try:
             import pyte
@@ -4352,7 +4496,7 @@ class Shell(QObject):
         if not self._ready:
             self._settle.start()
         if self._screen.title:
-            self._title = self._screen.title
+            self._title = plain_title(self._screen.title)
         if not self._paint.isActive():
             self._paint.start()
 
@@ -4442,6 +4586,8 @@ class Shell(QObject):
             self._send(special[key])
         elif ctrl and Qt.Key_A.value <= key <= Qt.Key_Z.value:
             self._send(bytes([key - Qt.Key_A.value + 1]))
+        elif ctrl and key in CTRL_PUNCT:                       # Ctrl+] (ssh, telnet), Ctrl+\ (quit), Ctrl+_ , Ctrl+@, Ctrl+^
+            self._send(bytes([CTRL_PUNCT[key]]))
         elif text:
             self._send(text.encode("utf-8"))
 
@@ -4517,11 +4663,33 @@ class Shell(QObject):
         return [i for i, r in enumerate(self._text_rows()) if q in r.lower()] if q else []
 
     def stop(self) -> None:
+        """Closing a tab hangs up on everything started in it, as a real terminal's hang-up does: every process of the
+        shell's session (jobs in the background included), not only the shell."""
         if self._pid > 0:
-            try:
-                os.kill(self._pid, signal.SIGHUP)
-            except OSError:
-                pass
+            hup_session(self._pid)
+
+
+def hup_session(leader: int) -> None:
+    """SIGHUP to the shell and every process in its session (the shell is the session's leader)."""
+    try:
+        os.kill(leader, signal.SIGHUP)
+    except OSError:
+        pass
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit() or int(entry.name) == leader:
+            continue
+        try:
+            if os.getsid(int(entry.name)) == leader:
+                os.kill(int(entry.name), signal.SIGHUP)
+        except OSError:
+            pass
+
+
+def plain_title(title: str) -> str:
+    """A window title a program set, as plain text: no control or direction-changing characters (a title could be made
+    to read as something else), at most 120 characters."""
+    import unicodedata
+    return "".join(c for c in str(title) if unicodedata.category(c) not in ("Cc", "Cf"))[:120]
 
 
 class Terminal(QObject):
@@ -4947,7 +5115,10 @@ class Archives(QObject):
             if folder.is_dir():
                 for p in sorted(folder.iterdir()):
                     if p.is_file() and (p.suffix.lower() in ARCHIVE_SUFFIXES or ".tar." in p.name.lower()):
-                        rows.append({"name": p.name, "path": str(p), "size": human_size(p.stat().st_size)})
+                        try:                                   # (a download finishing or going just then)
+                            rows.append({"name": p.name, "path": str(p), "size": human_size(p.stat().st_size)})
+                        except OSError:
+                            continue
         return rows[:40]
 
     name = Property(str, lambda self: self._path.name if self._path else "", notify=changed)
@@ -5071,6 +5242,16 @@ class Archives(QObject):
                             raise OSError(f"“{info.filename}” points outside the folder")
                         if info.file_size > 4 * 1024 * 1024 and info.file_size > 400 * max(1, info.compress_size):
                             raise OSError(f"“{info.filename}” is built to expand far beyond its size")
+                        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                            # a link (they came out as small text files holding where they pointed): made a link again
+                            # when it points within what's unpacked, otherwise left out
+                            to = z.read(info).decode("utf-8", "replace")
+                            where = (target.parent / to).resolve()
+                            if not to.startswith("/") and (where == root or root in where.parents) and len(to) < 4096:
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                os.symlink(to, target)
+                                count += 1
+                            continue
                         z.extract(info, root)
                         count += not info.is_dir()
             elif tarfile.is_tarfile(self._path):
@@ -5088,6 +5269,13 @@ class Archives(QObject):
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
                 if r.returncode != 0:
                     raise OSError((r.stderr.strip().splitlines() or ["couldn't unpack"])[-1])
+                # links that lead out of the folder are taken away, whatever bsdtar's build allowed (its safety was
+                # the only one here: link targets were never looked at)
+                for q in list(root.rglob("*")):
+                    if q.is_symlink():
+                        where = (q.parent / os.readlink(q)).resolve()
+                        if where != root and root not in where.parents:
+                            q.unlink()
                 count = sum(1 for q in root.rglob("*") if q.is_file())
         except (OSError, zipfile.BadZipFile, tarfile.TarError, zipfile.LargeZipFile, EOFError, subprocess.SubprocessError) as err:
             shutil.rmtree(dest, ignore_errors=True)
@@ -5671,9 +5859,10 @@ class Store(QObject):
 
     @Property("QVariantList", notify=changed)
     def fresh(self):
-        """Recently updated verified apps, for a second shelf on Discover."""
+        """Recently updated verified apps, for a second shelf on Discover: newest release first (it was reverse
+        alphabetical)."""
         rows = [a for a in self._apps.values() if a["verified"]]
-        return sorted(rows, key=lambda a: a["name"].lower(), reverse=True)[:6]
+        return sorted(rows, key=lambda a: (-(a.get("releasedAt") or 0), a["name"].lower()))[:6]
 
     # -- Today and Kits (huginn_storefront.py): nothing here needs anyone to write it each week ---------------
     def _listed(self, ids, cap: int = 12) -> list:
@@ -6001,8 +6190,20 @@ class FileThumb(QQuickImageProvider):
         super().__init__(QQuickImageProvider.ImageType.Image, QQuickImageProvider.Flag.ForceAsynchronousImageLoading)
         self._cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "thumbs"
         self._last = ("", None)
-        try:                                                     # keep the cache from growing for ever: past 5000, drop the oldest half
-            kept = sorted(self._cache.glob("*.png"), key=lambda f: f.stat().st_mtime)
+        try:
+            # keep the cache from growing for ever, and from keeping pictures of photos long gone: none not looked at for
+            # 30 days (each use touches its file), and past 5000 the oldest half
+            cutoff = time.time() - 30 * 86400
+            kept = []
+            for f in self._cache.glob("*.png"):
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        f.unlink()
+                    else:
+                        kept.append(f)
+                except OSError:
+                    pass
+            kept.sort(key=lambda f: f.stat().st_mtime)
             for old in kept[:len(kept) // 2] if len(kept) > 5000 else []:
                 old.unlink(missing_ok=True)
         except OSError:
@@ -6026,6 +6227,10 @@ class FileThumb(QQuickImageProvider):
         if kept.exists() and not big:
             saved = QImage(str(kept))
             if not saved.isNull():
+                try:
+                    os.utime(kept)                             # (in use: kept past the 30 days)
+                except OSError:
+                    pass
                 return saved
         suffix = os.path.splitext(path)[1].lower()
         if suffix == ".pdf":
@@ -6078,8 +6283,12 @@ class FileThumb(QQuickImageProvider):
             painter.drawPath(mark)
         painter.end()
         try:
-            self._cache.mkdir(parents=True, exist_ok=True)
+            # pictures of your files are yours alone (the cache was readable by every account here)
+            self._cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self._cache.stat().st_mode & 0o077:
+                os.chmod(self._cache, 0o700)
             out.save(str(kept), "PNG")
+            os.chmod(kept, 0o600)
         except OSError:
             pass
         return out
@@ -6667,9 +6876,33 @@ def main() -> int:
         window = engine.rootObjects()[0]
 
         def grab():
-            window.grabWindow().save(args.shot)
+            if not window.grabWindow().save(args.shot):          # (a picture that wasn't saved was an exit 0)
+                print(f"huginn: the picture couldn't be saved to {args.shot}", file=sys.stderr)
+                app.exit(3)
+                return
             app.quit()
-        QTimer.singleShot(4800 if args.app == "monitor" else int(os.environ.get("HUGINN_SHOT_DELAY", "900")), grab)
+        try:
+            delay = max(0, min(60000, int(os.environ.get("HUGINN_SHOT_DELAY", "900"))))
+        except ValueError:
+            delay = 900
+        QTimer.singleShot(4800 if args.app == "monitor" else delay, grab)
+    else:
+        # the app's own crashes are kept, as games' are: an error in a slot left only a traceback nobody saw from the
+        # dock (it carries on after one: this writes it down, in ~/.local/state/huginn/crashes)
+        def keep_crash(kind, value, tb):
+            import traceback
+            try:
+                where = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "huginn" / "crashes"
+                where.mkdir(mode=0o700, parents=True, exist_ok=True)
+                f = where / f"{args.app}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+                with os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as out:
+                    out.write("".join(traceback.format_exception(kind, value, tb)))
+                for old in sorted(where.glob("*.txt"))[:-50]:
+                    old.unlink(missing_ok=True)
+            except OSError:
+                pass
+            sys.__excepthook__(kind, value, tb)
+        sys.excepthook = keep_crash
     code = app.exec()
     del engine
     return code

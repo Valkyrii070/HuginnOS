@@ -5830,3 +5830,47 @@ the Blocker 4 draft patch is superseded by the compositor round. What was new is
   (A4-L3) does stop the walk (the break is in the walk's loop). The non-interactive portal screenshot (A5-L1) is the
   portal's specification. QML fault isolation (A4-M1), single-instance apps (RC11) and the two pollers (A4-L4/L5) are
   larger pieces of work for later.
+
+## The everyday apps' leftovers, second part (2026-12-05)
+
+The rest of the everyday report's Mediums and Lows, after the capstone round. Tested in `leftovers_round2_test.py`
+(38 checks); Files, Photos, Archives, Terminal and Monitor fuzzed (250 calls each, nothing found).
+
+- **Files.** A Replace (copy or move onto what's there) that fails or is stopped part-way puts back every file it
+  had replaced and takes away what it had added: what was there is as it was, or the message says how many couldn't
+  be (F-2). Staging files get a name of their own each time, made new, so a file of yours can't be one (F-6).
+  Compress keeps links as links and says how many, and says what special files it left out (F-3). Undoing Move to
+  Trash says when a name was taken again (F-5). New names keep endings like .tar.gz whole and treat a link to a
+  folder as a file (F-8, F-9). Perforce names are written as Perforce reads them (@ # * %, F-4).
+- **Archives.** A zipped link comes out as a link when it points inside what's unpacked (it was a text file), and
+  is left out otherwise (A-5); after bsdtar, links that lead out are taken away whatever bsdtar allowed (A-4); the
+  list of archives nearby survives a file going (A-6).
+- **Photos.** Mailing a picture sends a copy without where it was taken (GPS), the original untouched (P-4); the
+  library's folders are watched, so pictures added or taken away elsewhere show (P-6); Files' thumbnails are private
+  (0700/0600) and go after 30 days unused (P-7, F-07). P-8: the scan cap does stop the walk (checked).
+- **Terminal.** The wrapper's dangling --workdir is an error, not a loop for ever (T3), and says what it ignores
+  (T7); only a leading -- is taken off a command (T4); closing a tab hangs up on its whole session (T5); titles are
+  plain text (T6); Ctrl+] Ctrl+\ Ctrl+_ Ctrl+@ Ctrl+^ Ctrl+[ reach the program (T8).
+- **The framework.** Recent files off means none are shown either (F-08); the clipboard's index can only name its
+  own files (F-14); downloads over their limit are refused, not cut and parsed (F-11); feeds, episodes and the
+  shared fetch don't fetch this computer or the network's plumbing (localhost, 169.254.x.x), also after a redirect
+  (Feeds F-1, Podcasts P-1; a server of yours on the home network still works); an app's own crash is written to
+  ~/.local/state/huginn/crashes (F-10); --shot says when its picture wasn't saved and survives a bad delay (F-16).
+- **Tier 2.** Books keeps its place whole and says when it can't, and measures an EPUB's parts before unpacking them
+  (B-1, B-2). Calendar imports a big file whole (up to 50 MB) or not at all (CAL-4). Clock's alarm changes are locked
+  against each other, and an alarm missed while the computer slept is said once (CK-1, CK-2). Contacts keeps a second
+  address and site for export and refuses files over 50 MB (CT-1, CT-2). Feeds' store is 0600 (F-4); Maps' places
+  are written whole and 0600 (M-2); Weather's answers are capped (W-1); GE-Proton's download can't exceed its
+  release's size (G-1); Monitor never pauses the compositor, shell, session helpers or itself (MO-1); Money's budget
+  of 0 or less takes it away (M9); the Store's fresh shelf is by release date (P2); Sheets' filter list holds 2000
+  values and always the hidden ones (S-L10); the browser update's download is https-only and capped (L3).
+- **Checked, and why left.** X-1: the shared Btn, Seg, Pressable and Toggle carry the accessibility (role, name
+  from their words or tip), so the fourteen surfaces aren't silent; the report searched the surfaces only. W-L2:
+  Replace All is already one undo step (checked against QTextDocument). Feeds F-2 and Podcasts' plain-HTTP feeds:
+  many feeds are HTTP only; they stay allowed. Authenticator L6/P1, pinentry L7, MAIL-5 (the config file is yours or
+  the administrator's), Steam's extra packages (L5), the installer's resume (M9) and GRUB package check (L6), Music's
+  scan cap (MV-1), Podcasts' unkeep confirmation (P-3): small, or larger than a fix; for later.
+- **Office, not done yet.** Spilling (S-M4) and TEXT() format codes (S-M3), the Word round-trip gaps (list restarts,
+  table borders, footnotes, comment replies, checklists), Writer's per-keystroke work (W-M4), rename and trash in the
+  document lists (D-M2), crash recovery (D-M8) and screen-reader names inside the editors' canvases: each a feature
+  of its own, next.

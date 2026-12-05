@@ -1309,13 +1309,13 @@ class Sheets(FileList):
             return []
         r0, _, r1, _ = flt["range"]
         hidden = set(flt["hide"].get(c, []))
-        seen = []
+        seen = set()                                   # (a set: a long column's list took a while to make)
         for r in range(r0 + 1, r1 + 1):
-            t = self.shown(r, c)
-            if t not in seen:
-                seen.append(t)
-        seen.sort(key=lambda t: (t == "", _sort_key(t)))
-        return [{"value": t, "label": t or "(empty)", "shown": t not in hidden} for t in seen[:500]]
+            seen.add(self.shown(r, c))
+        ordered = sorted(seen, key=lambda t: (t == "", _sort_key(t)))
+        # the hidden ones always listed, so a value past the cut can still be shown again (S-L10)
+        listed = ordered[:2000] + [t for t in ordered[2000:] if t in hidden]
+        return [{"value": t, "label": t or "(empty)", "shown": t not in hidden} for t in listed]
 
     @Slot(int, "QVariantList")
     @on_grid
