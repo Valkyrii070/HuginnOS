@@ -251,8 +251,10 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     import huginn_vscode                                             # the project's .vscode/tasks.json, as VS Code would list them
     out += huginn_vscode.tasks(root, known)
 
+    engine = False                                                  # (an engine here to make builds with: shipping is offered)
     if (root / "project.godot").is_file():
         godot = godot_command(root, cfg)
+        engine = bool(godot)
         if godot:
             old = godot_major(root) == 3                               # (Godot 3 has other words for "no window" and "export")
             quiet = (shutil.which("godot3-server") or f"{godot} --no-window") if old else f"{godot} --headless"
@@ -273,6 +275,7 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     uproj = uproject_of(root)
     if uproj:
         ue, name = unreal_root(uproj, cfg), uproj.stem
+        engine = engine or bool(ue)
         try:
             has_code = bool(json.loads(uproj.read_text(encoding="utf-8", errors="replace")).get("Modules")) or (root / "Source").is_dir()
         except (OSError, ValueError):
@@ -366,6 +369,23 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     if first:
         out.append(_task("proton:every", "Test in Every Proton (1 min each)", f"{tester} every {q(first)} --seconds 60", "test",
                          f"{os.path.basename(first)}: starts in each Proton installed and passes if it's still running a minute later"))
+
+    # shipping (huginn_ship.py): set up in the Ship sheet, then a task for each place the builds go
+    import huginn_ship
+    shipcfg = huginn_ship.load_project(root)
+    has = {k: bool((shipcfg.get(k) or {}).get("project" if k == "itch" else "app")) for k in ("itch", "steam")}
+    if has["itch"] or has["steam"] or engine or first:
+        shipper = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_ship.py'))} push ."
+        if has["itch"]:
+            out.append(_task("ship:itch", "Ship to itch.io", f"{shipper} --to itch", "package", f"butler: {shipcfg['itch']['project']}"))
+        if has["steam"]:
+            out.append(_task("ship:steam", "Ship to Steam", f"{shipper} --to steam", "package", f"steamcmd: app {shipcfg['steam']['app']}"))
+        if has["itch"] and has["steam"]:
+            out.append(_task("ship:all", "Ship Everywhere", f"{shipper} --to all", "package", "itch.io and Steam"))
+        if has["itch"] or has["steam"]:
+            out.append(_task("ship:check", "Check What Would Ship", f"{shipper} --to all --check", "package", "looks the builds over and asks itch.io and Steam, uploading nothing"))
+        out.append(_task("setup:ship", "Shipping…" if has["itch"] or has["steam"] else "Ship to Steam or itch.io…", "", "setup",
+                         "where the builds go, the tools, signing in, the version and patch notes"))
 
     if uses_lfs(root) and not shutil.which("git-lfs"):
         out.append(_task("setup:Git LFS", "This project uses Git LFS: add it", "", "setup", "its large files are placeholders until then"))

@@ -4916,3 +4916,41 @@ Testing › Steam Deck and Forge's Build menu (`huginn_deck.py`). From Valve's p
   build through a stand-in gamescope and Proton, Forge's tasks, and the page with real files: answers, the copy, a
   run started there). The compositor's tests. Not tried: real gamescope (the test copy of the image hasn't got it),
   a real Deck, or a monitor's real EDID size.
+
+## Shipping to Steam and itch.io (2026-12-04, night)
+
+Forge's Ship sheet and Build tasks upload a game's builds: to itch.io through butler, to Steam through SteamPipe
+(steamcmd). `huginn_ship.py` does the work (and is the command the tasks run), `huginn_shipping.py` is the sheet's
+side, `ShipSheet.qml` the sheet.
+
+- *Set up once, for the team.* `.huginn-ship.json` in the project: itch.io's project (user/game) and a channel for
+  each build folder; Steam's app ID, a branch, and a depot for each folder; what to leave out. The Steam account
+  that uploads is each person's (`~/.config/huginn/ship.json`, per app), as are where the tools are.
+- *The tools.* Neither is in the image. Get butler: itch.io's broth server (no checksum is published; the zip is
+  refused if a name would land outside its folder, and kept only if it runs). Get steamcmd: Valve's tarball (the
+  same checks; it updates itself the first time it runs). Also found: either on the PATH (Ubuntu's steamcmd
+  package), a Steamworks SDK's ContentBuilder, the itch app's own butler.
+- *Signing in is yours.* Sign In types `butler login` or `steamcmd +login NAME +quit` into Forge's terminal; you
+  finish it there (the browser for itch.io; password and Steam Guard for Steam). Signed in is read from butler's
+  credentials file and from steamcmd's config.vdf listing the account. Nothing here holds a password.
+- *A release.* Its version (read from Godot's config/version, Unreal's ProjectVersion, package.json or Cargo.toml,
+  or typed), its patch notes (the commits since the last release that went up, else the last tag), and a Git tag
+  if asked. Each folder is looked over first: there, not empty, a program for its system (an .exe; an executable
+  ELF), steam_appid.txt flagged for Steam, debug files and .git left out; a folder that isn't ready stops it all
+  before anything goes up.
+  - itch.io: `butler push FOLDER user/game:CHANNEL --userversion V --if-changed --ignore …` (`--dry-run` to check).
+  - Steam: an app build script written to the cache with its depots inline, each depot's folder its own
+    ContentRoot, Desc "V: the first note", SetLive for the branch (never the default branch, which Valve only sets
+    live on Steamworks' site: said so), Preview to check; run as `steamcmd +login NAME +run_app_build … +quit`.
+  - Results: itch.io's new build number and Steam's BuildID, and plain words with what to do for a refused
+    sign-in, Steam Guard, a wrong app ID or depot, butler not signed in, a project that isn't the account's.
+  - Each release is kept with its commit in `~/.local/share/huginn/ship/`; the sheet lists them.
+- *Forge.* Ship to itch.io, Ship to Steam, Ship Everywhere and Check What Would Ship in the Build panel once it's
+  set up; Ship to Steam or itch.io… (Shipping… after) in any game project with an engine to build with.
+- Tested: `ship_test.py` (46): versions, suggestions, looking builds over, the app build script, patch notes
+  since a release, stand-in butler and steamcmd (pushes, dry runs, BuildIDs, Steam Guard and sign-in refusals,
+  the default branch, a missing folder stopping everything, the tag), the downloads from a server here (and a zip
+  that would escape its folder refused), the Build tasks, the sheet's side, and Forge's window running Ship to
+  itch.io through its Build panel and signing in through its terminal. Not tried: the real butler or steamcmd, or
+  itch.io's and Steam's servers (none can be reached from here); butler's exact words for a new build number are
+  matched loosely.

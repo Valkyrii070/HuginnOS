@@ -2408,10 +2408,20 @@ def advice(sky: Sky) -> str:
     home = Property(str, lambda self: str(Path.home()), constant=True)
     debug = Property(QObject, lambda self: self._dbg, constant=True)
     build = Property(QObject, lambda self: self._build, constant=True)
+
+    def _get_ship(self):
+        """Shipping (huginn_shipping.py): the Ship sheet's side, made the first time it's opened."""
+        if getattr(self, "_ship", None) is None:
+            import huginn_shipping
+            self._ship = huginn_shipping.Shipping(lambda: str(self._root) if self._root else "", self._demo, self)
+        return self._ship
+
+    ship = Property(QObject, _get_ship, constant=True)
     project = Property(QObject, lambda self: self._project, constant=True)
 
     # ---------------------------------------------------------------- build tasks and the tools they need
     askUnreal = Signal()                     # a task needs to know where Unreal Engine is: the window asks for its folder
+    askShip = Signal()                       # "Ship to Steam or itch.io…": the window opens its Ship sheet (ShipSheet.qml)
     _tools_done = Signal(str, str)
 
     def _built(self, tid: str, code: int) -> None:
@@ -2443,6 +2453,9 @@ def advice(sky: Sky) -> str:
     def _tools_wanted(self, what: str) -> None:
         if what == "unreal":
             self.askUnreal.emit()
+        elif what == "ship":
+            self._get_ship().refresh()
+            self.askShip.emit()
         else:
             self.addTools(what)
 

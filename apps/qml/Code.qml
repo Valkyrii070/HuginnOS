@@ -42,6 +42,7 @@ GlassWindow {
         function resume() {} function pause() {} function stepOver() {} function stepIn() {} function stepOut() {} function restart() {} function stop() {}
         function selectFrame(f) {} function expand(r) {} function evaluate(x) {} function clearConsole() {} }
     property var sheet: null
+    property bool shipping: false           // the Ship sheet (ShipSheet.qml): builds to itch.io and Steam
     property bool palOpen: false
     property bool finding: false
     property bool replacing: false
@@ -363,7 +364,12 @@ GlassWindow {
             if (win.split && (win.otherTab < 0 || win.otherTab >= Backend.tabs.length || win.otherTab === Backend.current)) win.split = false }
         function onAskProgram(guess) { win.ask("debugprog", { now: guess }) }
         function onAskAttach(config) { win.attachAsk(config) }
-        function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) } }
+        function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) }
+        function onAskShip() { win.shipping = true } }
+    Connections { target: Backend.ship
+        function onWantsTask(tid) { win.shipping = false; win.bld.refresh(); win.runTask(tid) }
+        function onWantsTerminal(command) { win.shipping = false; win.bottom = "terminal"; win.term = true; Backend.run(command); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
+        function onSaid(msg, wrong) { toast.say(msg, wrong) } }
     function startFind(rep) {
         finding = true; replacing = rep
         var v = view()
@@ -555,7 +561,8 @@ GlassWindow {
                 Seg { objectName: "buildButton"; visible: win.bld.tasks.length > 0; icon: win.bld.running ? "stop" : "check"; text: win.bld.running ? "Stop" : "Build"; on: win.bld.running
                     tip: win.bld.running ? "Stop “" + win.bld.taskName + "”" : "Build (Ctrl+Shift+B)"; onClicked: win.bld.running ? win.bld.stop() : win.buildIt() }
                 Seg { objectName: "runButton"; icon: "play"; text: "Run"; primary: !win.dbg.active; tip: "Run (Ctrl+F5): " + (Backend.runCommand() || "nothing yet"); onClicked: win.runIt() } } },
-        Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 56 } },
+        Toast { id: toast; z: 60; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 56 } },
+        ShipSheet { objectName: "shipSheet"; anchors.fill: parent; z: 33; visible: win.shipping; onClose: { win.shipping = false; win.bld.refresh() } },
         AiPanel { id: aiPanel; z: 27; width: Math.min(680, win.width - 80); x: (win.width - width) / 2; anchors { bottom: parent.bottom; bottomMargin: 48 } maxHeight: win.height * 0.6 },
 
         // the palette: files, commands (>), lines (:) and symbols (@)

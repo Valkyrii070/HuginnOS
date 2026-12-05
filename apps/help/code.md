@@ -46,6 +46,13 @@ For a game, the Build menu has Test in Proton for each Windows build the project
 
 Run as a Steam Deck (in the same menu, for Godot's Run the Game, Unreal's Play, and each Windows build) runs it at the Deck's 1280×800 and 60 frames a second, in gamescope. Valhalla › Testing › Steam Deck has the other frame rates, FSR, the Deck's real size and Valve's Verified checklist.
 
+## Ship to Steam and itch.io
+In a game project, the Build panel's Ship to Steam or itch.io… opens the Ship sheet. Say where each build folder goes: an itch.io channel (windows, linux, mac or html5 tag it for that system) and a Steam depot, with the app ID and a branch to set it live on. That set-up is kept in .huginn-ship.json in the project, so your team ships the same way; the Steam account that uploads stays your own.
+
+Neither uploader comes with Huginn OS: Get butler fetches itch.io's from itch.io, Get steamcmd fetches Valve's from Valve (or use the one in your Steamworks SDK). Sign In opens Forge's terminal for you to finish: butler in your browser, steamcmd with your password and Steam Guard code, once (Steam remembers it after that).
+
+Give the version (Forge reads it from the project) and the patch notes (it starts them with the commits since the last release), and choose whether to tag the commit. Look Them Over checks each folder first: there, not empty, a program for its system, and nothing that shouldn't ship (debug files are left out; steam_appid.txt is flagged). Check What Would Ship asks both stores without uploading anything. Ship to itch.io, Ship to Steam and Ship Everywhere run in the Build panel and end with each build's number. Players get Steam builds from the default branch, and Valve only lets that be set live on Steamworks' site. Each release is listed at the bottom of the sheet.
+
 ## Debugging
 Click beside a line number (or press F9) to put a red breakpoint there, then press F5. The program runs until it reaches one and stops; that line is marked, and the Debug panel shows the call stack, what every variable holds (open lists and objects a level at a time) and a console where you can work out an expression in the stopped program. F5 carries on, F10 steps over a line, F11 steps into a function, Shift+F11 steps out, Shift+F5 stops. Breakpoints stay with the project and move with their lines as you edit.
 Python is debugged with debugpy. C, C++, Rust and Go use GDB on the program you built (build it with debugging information, such as gcc -g or cargo build): Code asks which program the first time, guesses the newest one in the build folders, and keeps it in .huginn-debug.
