@@ -1,10 +1,21 @@
-//! HDR pictures from apps (wp-color-management-v1): games and video players say their surfaces are HDR (PQ, BT.2020)
-//! and ask what each screen wants. On an HDR screen such a surface's pixels go out as they are (the HDR pass in
-//! look.rs leaves them alone, except where something is drawn over them); everything else is still turned into HDR
-//! from sRGB. A screen that isn't in HDR asks for sRGB, so apps draw SDR there.
+//! Colour from apps (wp-color-management-v1), and what each screen is turned into.
 //!
-//! What's offered: the parametric creator with named primaries (sRGB, BT.2020) and named transfer functions (sRGB,
-//! gamma 2.2, PQ), luminances, and the perceptual intent. ICC profiles and scRGB aren't.
+//! Apps say what their surfaces' pictures are made of: colours (sRGB/BT.709, Display P3, DCI-P3, Adobe RGB, BT.2020,
+//! BT.601's PAL and NTSC, PAL-M, generic film, CIE XYZ, or their own primaries), a curve (sRGB's, gamma 2.2 or 2.8 or
+//! any power, BT.1886 (2.4, video's reference monitors), linear, PQ (HDR10), HLG (broadcast HDR), SMPTE ST 428
+//! (cinema's XYZ)), brightness and mastering metadata, or an ICC profile; and how to fit them into a screen that
+//! can't show all of it (the rendering intent: perceptual keeps the hue and gives up saturation, relative
+//! colorimetric clips, absolute keeps the source's white).
+//!
+//! What a screen is sent, frame by frame (look.rs: ConvertElement, over what's been drawn):
+//! - an HDR screen: everything in BT.2020 and PQ (sRGB windows at the SDR white Settings sets); apps' PQ BT.2020
+//!   pictures with nothing over them go out as they are; others (HLG, P3, …) are converted.
+//! - a screen with a colour profile (displays.rs, icc.rs): every window turned from its colours into the screen's
+//!   (sRGB is then shown right on a wide-gamut screen, and wide colour shows in full), the screen's response and
+//!   calibration in its hardware curve.
+//! - any other screen: pictures that aren't sRGB turned into sRGB (HDR tone-mapped to the screen's white).
+//!
+//! Everything converted is dithered by a fraction of a step, so smooth gradients don't band on an 8-bit link.
 
 use std::sync::{
     Mutex,
@@ -18,7 +29,7 @@ use smithay::{
             wp_color_management_output_v1::{self, WpColorManagementOutputV1},
             wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
             wp_color_management_surface_v1::{self, WpColorManagementSurfaceV1},
-            wp_color_manager_v1::{self, Feature, Primaries, RenderIntent, TransferFunction, WpColorManagerV1},
+            wp_color_manager_v1::{self, Feature, Primaries as Named, RenderIntent, TransferFunction, WpColorManagerV1},
             wp_image_description_creator_icc_v1::{self, WpImageDescriptionCreatorIccV1},
             wp_image_description_creator_params_v1::{self, WpImageDescriptionCreatorParamsV1},
             wp_image_description_info_v1::WpImageDescriptionInfoV1,
@@ -34,14 +45,44 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2, compositor::with_states},
 };
 
+use crate::icc::{self, Primaries};
 use crate::state::{Backend, HuginnState};
+
+/// How a picture's numbers become light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tf {
+    /// sRGB's piecewise curve
+    Srgb,
+    /// a plain power: gamma 2.2, 2.8, or an app's own
+    Power(f32),
+    /// BT.1886: video's reference monitor (2.4, black at zero)
+    Bt1886,
+    Linear,
+    /// SMPTE ST 2084 (HDR10, Dolby Vision's base): absolute, up to 10 000 nits
+    Pq,
+    /// ARIB STD-B67 / BT.2100 HLG: relative, broadcast HDR
+    Hlg,
+    /// SMPTE ST 428-1: cinema's XYZ (2.6, white at 48 nits)
+    St428,
+}
+
+/// How to fit colours a screen can't show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Intent {
+    /// keep the hue, give up saturation
+    Perceptual,
+    /// white onto the screen's white, the rest clipped
+    Relative,
+    /// the source's white kept (DCI's greenish projector white stays greenish)
+    Absolute,
+}
 
 /// What a picture is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Desc {
     pub id: u32,
-    pub pq: bool,
-    pub bt2020: bool,
+    pub tf: Tf,
+    pub prim: Primaries,
     /// min (0.0001 cd/m²), max, reference white (cd/m²)
     pub lum: (u32, u32, u32),
     /// the brightest the picture actually gets (cd/m²), when the app says (its content light level, or the display
@@ -49,26 +90,52 @@ pub struct Desc {
     pub peak: Option<u32>,
 }
 
-static NEXT: AtomicU32 = AtomicU32::new(10_000);
-
-fn fresh(pq: bool, bt2020: bool, lum: (u32, u32, u32)) -> Desc {
-    Desc { id: NEXT.fetch_add(1, Ordering::Relaxed), pq, bt2020, lum, peak: None }
-}
-
-/// What a screen wants: HDR (PQ, BT.2020, its SDR white) while HDR is on, else sRGB.
-pub fn screen_desc(output: &Output) -> Desc {
-    match crate::displays::hdr_sdr(output) {
-        Some(sdr) => Desc { id: 2000 + sdr.round() as u32, pq: true, bt2020: true, lum: (50, 1000, sdr.round() as u32), peak: None },
-        None => Desc { id: 1, pq: false, bt2020: false, lum: (2000, 80, 80), peak: None },
+impl Desc {
+    pub fn is_hdr(&self) -> bool {
+        matches!(self.tf, Tf::Pq | Tf::Hlg)
+    }
+    /// Plain sRGB: nothing to convert on a screen without a profile.
+    pub fn plain(&self) -> bool {
+        self.tf == Tf::Srgb && self.prim == Primaries::SRGB
+    }
+    /// PQ with BT.2020's colours: an HDR screen's own signal.
+    pub fn hdr10(&self) -> bool {
+        self.tf == Tf::Pq && self.prim == Primaries::BT2020
     }
 }
 
-/// The surface's own description, if it set one.
-struct SurfaceDesc(Mutex<Option<Desc>>);
+static NEXT: AtomicU32 = AtomicU32::new(10_000);
 
-/// Whether this surface's pixels are HDR (PQ).
+fn fresh(tf: Tf, prim: Primaries, lum: (u32, u32, u32)) -> Desc {
+    Desc { id: NEXT.fetch_add(1, Ordering::Relaxed), tf, prim, lum, peak: None }
+}
+
+const SDR_LUM: (u32, u32, u32) = (2000, 80, 80);
+
+/// What a screen wants: HDR (PQ, BT.2020, its SDR white) while HDR is on; with a colour profile, its own colours
+/// (apps drawing in them are shown without conversion); else sRGB.
+pub fn screen_desc(output: &Output) -> Desc {
+    if let Some(sdr) = crate::displays::hdr_sdr(output) {
+        return Desc { id: 2000 + sdr.round() as u32, tf: Tf::Pq, prim: Primaries::BT2020, lum: (50, 1000, sdr.round() as u32), peak: None };
+    }
+    match crate::displays::profile(output) {
+        Some(p) if p.wide() => Desc {
+            id: 3000 + crate::displays::colour_of(output).generation.get() % 1000,
+            tf: Tf::Srgb,
+            prim: p.primaries(),
+            lum: SDR_LUM,
+            peak: None,
+        },
+        _ => Desc { id: 1, tf: Tf::Srgb, prim: Primaries::SRGB, lum: SDR_LUM, peak: None },
+    }
+}
+
+/// The surface's own description and intent, if it set one.
+struct SurfaceDesc(Mutex<Option<(Desc, Intent)>>);
+
+/// Whether this surface's pixels are HDR (PQ or HLG).
 pub fn is_hdr(surface: &WlSurface) -> bool {
-    desc_of(surface).is_some_and(|d| d.pq)
+    desc_of(surface).is_some_and(|d| d.is_hdr())
 }
 
 /// Objects to tell when a screen's description changes.
@@ -80,7 +147,7 @@ fn preferred_for(surface: &WlSurface, fallback: Option<&Output>) -> Option<Desc>
     out.as_ref().or(fallback).map(screen_desc)
 }
 
-/// HDR was turned on or off on a screen (or its SDR white changed): apps that asked are told.
+/// HDR was turned on or off on a screen, its SDR white changed, or its colour profile did: apps that asked are told.
 pub fn screen_changed(output: &Output) {
     for (obj, wl) in OUTPUTS.lock().unwrap().iter() {
         if obj.is_alive() && Output::from_resource(wl).as_ref() == Some(output) {
@@ -98,18 +165,19 @@ pub fn screen_changed(output: &Output) {
 
 /// The surface's own description, if it set one.
 pub fn desc_of(surface: &WlSurface) -> Option<Desc> {
-    with_states(surface, |s| s.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()))
+    with_states(surface, |s| s.data_map.get::<SurfaceDesc>().and_then(|d| d.0.lock().unwrap().map(|x| x.0)))
 }
 
 /// On a screen: the parts of windows' surfaces (subsurfaces too: a video player's picture often is one) that say
-/// what their pictures are, with nothing over them, and what each says (physical, the screen's own coordinates).
+/// what their pictures are (and aren't plain sRGB), with nothing over them, and what each says (physical, the
+/// screen's own coordinates).
 ///
 /// `pointer`: where the pointer is, when the pass using these is drawn over it (it's left out, as it's drawn in sRGB).
 pub fn described_parts(
     space: &smithay::desktop::Space<crate::shell::WindowElement>,
     output: &Output,
     pointer: Option<smithay::utils::Point<f64, smithay::utils::Logical>>,
-) -> Vec<(Rectangle<i32, Physical>, Desc)> {
+) -> Vec<(Rectangle<i32, Physical>, Desc, Intent)> {
     use smithay::{
         backend::renderer::utils::RendererSurfaceStateUserData,
         desktop::{layer_map_for_output, space::SpaceElement},
@@ -149,7 +217,7 @@ pub fn described_parts(
             },
         };
         if let Some(root) = w.wl_surface() {
-            let mut found: Vec<(Rectangle<i32, Logical>, Desc)> = Vec::new();
+            let mut found: Vec<(Rectangle<i32, Logical>, Desc, Intent)> = Vec::new();
             with_surface_tree_downward(
                 &root,
                 loc - w.geometry().loc,
@@ -158,9 +226,9 @@ pub fn described_parts(
                     match view {
                         Some(view) => {
                             let at = *at + view.offset;
-                            if let Some(d) = states.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()) {
-                                if d.pq || d.bt2020 {
-                                    found.push((Rectangle::new(at, view.dst), d));
+                            if let Some((d, i)) = states.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()) {
+                                if !d.plain() {
+                                    found.push((Rectangle::new(at, view.dst), d, i));
                                 }
                             }
                             let _ = surface;
@@ -172,9 +240,9 @@ pub fn described_parts(
                 |_, _, _| {},
                 |_, _, _| true,
             );
-            for (r, d) in found {
+            for (r, d, i) in found {
                 for part in Rectangle::subtract_rects_many([local(r)], over.iter().copied()) {
-                    parts.push((part, d));
+                    parts.push((part, d, i));
                 }
             }
         }
@@ -185,29 +253,115 @@ pub fn described_parts(
     parts
 }
 
-/// On an HDR screen: the parts of HDR (PQ) pictures with nothing over them, which the HDR pass leaves as they are.
-pub fn hdr_parts(
-    space: &smithay::desktop::Space<crate::shell::WindowElement>,
-    output: &Output,
-    pointer: smithay::utils::Point<f64, smithay::utils::Logical>,
-) -> Vec<Rectangle<i32, Physical>> {
-    described_parts(space, output, Some(pointer)).into_iter().filter(|(_, d)| d.pq).map(|(r, _)| r).collect()
+// --------------------------------------------------------------------------------------------- conversions
+/// One conversion for the display pass's shader (look.rs: CONVERT_FRAG): `m`, linear source → linear target
+/// (column after column, as GL takes it); `tf`: [how the source is encoded (0 sRGB, 1 power, 2 PQ, 3 HLG, 4 linear,
+/// 5 ST 428), its gamma, its reference white (nits), its brightest (nits)]; `to`: [0 SDR (sRGB's curve) or 1 HDR
+/// (PQ), the SDR white on an HDR screen (nits), 1 to keep hue when fitting colours, the dither step].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Conv {
+    pub m: [f32; 9],
+    pub tf: [f32; 4],
+    pub to: [f32; 4],
 }
 
-/// On a screen not in HDR: pictures that aren't plain sRGB (HDR, or BT.2020's wider colours) and what to do to
-/// each to show it in sRGB: [reference white (nits), the picture's brightest (nits), PQ? 1/0, BT.2020? 1/0].
-pub fn sdr_parts(
+/// What a screen is turned into.
+pub enum Target {
+    /// plain sRGB
+    Srgb,
+    /// a screen with a colour profile
+    Profile(std::rc::Rc<icc::DisplayProfile>),
+    /// an HDR screen (BT.2020, PQ), SDR white at this many nits
+    Hdr(f32),
+}
+
+impl Target {
+    pub fn of(output: &Output) -> Self {
+        if let Some(sdr) = crate::displays::hdr_sdr(output) {
+            return Target::Hdr(sdr as f32);
+        }
+        match crate::displays::profile(output) {
+            Some(p) => Target::Profile(p),
+            None => Target::Srgb,
+        }
+    }
+}
+
+fn columns(m: &icc::Mat3) -> [f32; 9] {
+    [m[0][0], m[1][0], m[2][0], m[0][1], m[1][1], m[2][1], m[0][2], m[1][2], m[2][2]].map(|v| v as f32)
+}
+
+/// How to turn one description into a screen's colours. `dither`: the step to dither by (a 1/255 for an 8-bit
+/// screen, a 1/1023 for a 10-bit one).
+pub fn conv(d: &Desc, intent: Intent, target: &Target, dither: f32) -> Conv {
+    let absolute = intent == Intent::Absolute;
+    let m = match target {
+        Target::Srgb => if absolute { icc::convert_absolute(&d.prim, &Primaries::SRGB) } else { icc::convert(&d.prim, &Primaries::SRGB) },
+        Target::Hdr(_) => if absolute { icc::convert_absolute(&d.prim, &Primaries::BT2020) } else { icc::convert(&d.prim, &Primaries::BT2020) },
+        Target::Profile(p) => if absolute { p.matrix_from_absolute(&d.prim) } else { p.matrix_from(&d.prim) },
+    };
+    let (kind, gamma) = match d.tf {
+        Tf::Srgb => (0.0, 2.2),
+        Tf::Power(g) => (1.0, g),
+        Tf::Bt1886 => (1.0, 2.4),
+        Tf::Pq => (2.0, 1.0),
+        Tf::Hlg => (3.0, 1.0),
+        Tf::Linear => (4.0, 1.0),
+        Tf::St428 => (5.0, 2.6),
+    };
+    let reference = if d.lum.2 > 0 { d.lum.2 as f32 } else { 203.0 };
+    let peak = d.peak.unwrap_or(d.lum.1) as f32;
+    let (out, sdr) = match target {
+        Target::Hdr(sdr) => (1.0, *sdr),
+        _ => (0.0, 0.0),
+    };
+    Conv { m: columns(&m), tf: [kind, gamma, reference, peak.max(reference)], to: [out, sdr, (intent == Intent::Perceptual) as u8 as f32, dither] }
+}
+
+/// The plain sRGB everything else is drawn in.
+pub fn srgb() -> Desc {
+    Desc { id: 1, tf: Tf::Srgb, prim: Primaries::SRGB, lum: SDR_LUM, peak: None }
+}
+
+/// The display pass for a screen this frame: what everything not described is turned into (None: left as it is),
+/// the described parts with their own conversions, and the parts left as they are (an HDR screen's own signal).
+pub struct Plan {
+    pub whole: Option<Conv>,
+    pub parts: Vec<(Rectangle<i32, Physical>, Conv)>,
+    pub skip: Vec<Rectangle<i32, Physical>>,
+}
+
+impl Plan {
+    pub fn is_empty(&self) -> bool {
+        self.whole.is_none() && self.parts.is_empty()
+    }
+}
+
+/// `pointer`: where the pointer is (drawn over the pass, in sRGB); `described`: false while the overview or the lock
+/// screen shows (apps' pictures are under it, or shrunk).
+pub fn plan(
     space: &smithay::desktop::Space<crate::shell::WindowElement>,
     output: &Output,
-) -> Vec<(Rectangle<i32, Physical>, [f32; 4])> {
-    described_parts(space, output, None)
-        .into_iter()
-        .map(|(r, d)| {
-            let reference = if d.lum.2 > 0 { d.lum.2 as f32 } else { 203.0 };
-            let peak = d.peak.unwrap_or(d.lum.1) as f32;
-            (r, [reference, peak.max(reference), d.pq as u8 as f32, d.bt2020 as u8 as f32])
-        })
-        .collect()
+    pointer: Option<smithay::utils::Point<f64, smithay::utils::Logical>>,
+    described: bool,
+    bits: u32,
+) -> Plan {
+    let target = Target::of(output);
+    let dither = if bits >= 10 { 1.0 / 1023.0 } else { 1.0 / 255.0 };
+    let parts = if described { described_parts(space, output, pointer) } else { Vec::new() };
+    let whole = match target {
+        Target::Srgb => None,
+        _ => Some(conv(&srgb(), Intent::Perceptual, &target, dither)),
+    };
+    let mut plan = Plan { whole, parts: Vec::new(), skip: Vec::new() };
+    for (r, d, i) in parts {
+        if matches!(target, Target::Hdr(_)) && d.hdr10() {
+            plan.skip.push(r);
+        } else {
+            plan.parts.push((r, conv(&d, i, &target, dither)));
+        }
+    }
+    plan
 }
 
 // ------------------------------------------------------------------------------------------------- the protocol
@@ -220,16 +374,43 @@ pub struct FeedbackData(Weak<WlSurface>);
 pub struct ParamsData(Mutex<Params>);
 #[derive(Default)]
 pub struct Params {
-    pq: Option<bool>,
-    bt2020: Option<bool>,
+    tf: Option<Tf>,
+    prim: Option<Primaries>,
     lum: Option<(u32, u32, u32)>,
     max_cll: Option<u32>,
     mastering_max: Option<u32>,
 }
-pub struct IccData;
+#[derive(Default)]
+pub struct IccData(Mutex<Option<Vec<u8>>>);
 /// An image description; `info`: whether the app may ask what's in it (those from screens and preferences).
 pub struct DescData(pub Desc, pub bool);
 pub struct InfoData;
+
+const NAMED: [(Named, Primaries); 10] = [
+    (Named::Srgb, Primaries::SRGB),
+    (Named::Bt2020, Primaries::BT2020),
+    (Named::DisplayP3, Primaries::DISPLAY_P3),
+    (Named::DciP3, Primaries::DCI_P3),
+    (Named::AdobeRgb, Primaries::ADOBE_RGB),
+    (Named::Pal, Primaries::PAL),
+    (Named::Ntsc, Primaries::NTSC),
+    (Named::PalM, Primaries::PAL_M),
+    (Named::GenericFilm, Primaries::GENERIC_FILM),
+    (Named::Cie1931Xyz, Primaries::CIE1931_XYZ),
+];
+
+fn named_tf(tf: TransferFunction) -> Option<Tf> {
+    Some(match tf {
+        TransferFunction::Srgb => Tf::Srgb,
+        TransferFunction::Gamma22 => Tf::Power(2.2),
+        TransferFunction::Gamma28 => Tf::Power(2.8),
+        TransferFunction::Bt1886 => Tf::Bt1886,
+        TransferFunction::St2084Pq => Tf::Pq,
+        TransferFunction::Hlg => Tf::Hlg,
+        TransferFunction::St428 => Tf::St428,
+        _ => return None,
+    })
+}
 
 pub fn init<B: Backend + 'static>(dh: &DisplayHandle) {
     dh.create_global::<HuginnState<B>, WpColorManagerV1, _>(1, ManagerGlobal);
@@ -238,6 +419,11 @@ pub fn init<B: Backend + 'static>(dh: &DisplayHandle) {
 fn ready<B: Backend + 'static>(data_init: &mut DataInit<'_, HuginnState<B>>, id: New<WpImageDescriptionV1>, d: Desc, info: bool) {
     let obj = data_init.init(id, DescData(d, info));
     obj.ready(d.id);
+}
+
+fn failed<B: Backend + 'static>(data_init: &mut DataInit<'_, HuginnState<B>>, id: New<WpImageDescriptionV1>, why: String) {
+    let obj = data_init.init(id, DescData(fresh(Tf::Srgb, Primaries::SRGB, (0, 0, 0)), false));
+    obj.failed(Cause::Unsupported, why);
 }
 
 impl<B: Backend + 'static> GlobalDispatch2<WpColorManagerV1, HuginnState<B>> for ManagerGlobal {
@@ -250,13 +436,24 @@ impl<B: Backend + 'static> GlobalDispatch2<WpColorManagerV1, HuginnState<B>> for
         data_init: &mut DataInit<'_, HuginnState<B>>,
     ) {
         let m = data_init.init(resource, ManagerData);
-        m.supported_intent(RenderIntent::Perceptual);
-        m.supported_feature(Feature::Parametric);
-        m.supported_feature(Feature::SetLuminances);
-        for tf in [TransferFunction::Srgb, TransferFunction::Gamma22, TransferFunction::St2084Pq] {
+        for intent in [RenderIntent::Perceptual, RenderIntent::Relative, RenderIntent::Saturation, RenderIntent::Absolute, RenderIntent::RelativeBpc] {
+            m.supported_intent(intent);
+        }
+        for f in [Feature::IccV2V4, Feature::Parametric, Feature::SetPrimaries, Feature::SetTfPower, Feature::SetLuminances, Feature::SetMasteringDisplayPrimaries] {
+            m.supported_feature(f);
+        }
+        for tf in [
+            TransferFunction::Srgb,
+            TransferFunction::Gamma22,
+            TransferFunction::Gamma28,
+            TransferFunction::Bt1886,
+            TransferFunction::St2084Pq,
+            TransferFunction::Hlg,
+            TransferFunction::St428,
+        ] {
             m.supported_tf_named(tf);
         }
-        for p in [Primaries::Srgb, Primaries::Bt2020] {
+        for (p, _) in NAMED {
             m.supported_primaries_named(p);
         }
         m.done();
@@ -295,15 +492,13 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagerV1, HuginnState<B>> for Manag
                 FEEDBACK.lock().unwrap().push((obj, surface.downgrade()));
             }
             Request::CreateIccCreator { obj } => {
-                data_init.init(obj, IccData);
-                resource.post_error(wp_color_manager_v1::Error::UnsupportedFeature, "ICC profiles aren't supported");
+                data_init.init(obj, IccData::default());
             }
             Request::CreateParametricCreator { obj } => {
                 data_init.init(obj, ParamsData::default());
             }
             Request::CreateWindowsScrgb { image_description } => {
-                let obj = data_init.init(image_description, DescData(fresh(false, false, (0, 0, 0)), false));
-                obj.failed(Cause::Unsupported, "scRGB isn't supported".into());
+                failed(data_init, image_description, "scRGB isn't supported: use PQ (HDR10) or another transfer function".into());
             }
             Request::Destroy => {}
             _ => {}
@@ -327,7 +522,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementOutputV1, HuginnState<B>> 
             match wl.and_then(|w| Output::from_resource(&w)) {
                 Some(output) => ready(data_init, image_description, screen_desc(&output), true),
                 None => {
-                    let obj = data_init.init(image_description, DescData(fresh(false, false, (0, 0, 0)), false));
+                    let obj = data_init.init(image_description, DescData(fresh(Tf::Srgb, Primaries::SRGB, (0, 0, 0)), false));
                     obj.failed(Cause::NoOutput, "the screen is gone".into());
                 }
             }
@@ -351,7 +546,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, HuginnState<B>>
     ) {
         use wp_color_management_surface_v1::Request;
         let Ok(surface) = self.0.upgrade() else { return };
-        let set = |d: Option<Desc>| {
+        let set = |d: Option<(Desc, Intent)>| {
             with_states(&surface, |s| {
                 if let Some(sd) = s.data_map.get::<SurfaceDesc>() {
                     *sd.0.lock().unwrap() = d;
@@ -360,12 +555,17 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, HuginnState<B>>
         };
         match request {
             Request::SetImageDescription { image_description, render_intent } => {
-                if !matches!(render_intent, WEnum::Value(RenderIntent::Perceptual)) {
-                    resource.post_error(wp_color_management_surface_v1::Error::RenderIntent, "only the perceptual intent is supported");
-                    return;
-                }
+                let intent = match render_intent {
+                    WEnum::Value(RenderIntent::Perceptual | RenderIntent::Saturation) => Intent::Perceptual,
+                    WEnum::Value(RenderIntent::Relative | RenderIntent::RelativeBpc) => Intent::Relative,
+                    WEnum::Value(RenderIntent::Absolute) => Intent::Absolute,
+                    _ => {
+                        resource.post_error(wp_color_management_surface_v1::Error::RenderIntent, "that rendering intent isn't supported");
+                        return;
+                    }
+                };
                 match image_description.data::<DescData>() {
-                    Some(d) => set(Some(d.0)),
+                    Some(d) => set(Some((d.0, intent))),
                     None => resource.post_error(wp_color_management_surface_v1::Error::ImageDescription, "not a ready image description"),
                 }
             }
@@ -399,13 +599,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceFeedbackV1, HuginnS
         use wp_color_management_surface_feedback_v1::Request;
         let first = state.space.outputs().next().cloned();
         let pick = |id| -> (New<WpImageDescriptionV1>, Desc) {
-            let d = self.0.upgrade().ok().and_then(|s| preferred_for(&s, first.as_ref())).unwrap_or(Desc {
-                id: 1,
-                pq: false,
-                bt2020: false,
-                lum: (2000, 80, 80),
-                peak: None,
-            });
+            let d = self.0.upgrade().ok().and_then(|s| preferred_for(&s, first.as_ref())).unwrap_or_else(srgb);
             (id, d)
         };
         match request {
@@ -437,30 +631,57 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionCreatorParamsV1, HuginnSt
         let mut p = self.0.lock().unwrap();
         match request {
             Request::SetTfNamed { tf } => {
-                let pq = match tf {
-                    WEnum::Value(TransferFunction::St2084Pq) => true,
-                    WEnum::Value(TransferFunction::Srgb | TransferFunction::Gamma22) => false,
-                    _ => {
-                        resource.post_error(Error::InvalidTf, "that transfer function isn't supported");
-                        return;
-                    }
-                };
-                p.pq = Some(pq);
+                if p.tf.is_some() {
+                    resource.post_error(Error::AlreadySet, "the transfer function is set already");
+                    return;
+                }
+                match tf {
+                    WEnum::Value(tf) => match named_tf(tf) {
+                        Some(t) => p.tf = Some(t),
+                        None => resource.post_error(Error::InvalidTf, "that transfer function isn't supported"),
+                    },
+                    _ => resource.post_error(Error::InvalidTf, "that transfer function isn't supported"),
+                }
+            }
+            Request::SetTfPower { eexp } => {
+                if p.tf.is_some() {
+                    resource.post_error(Error::AlreadySet, "the transfer function is set already");
+                    return;
+                }
+                let g = eexp as f32 / 10_000.0;
+                if !(1.0..=10.0).contains(&g) {
+                    resource.post_error(Error::InvalidTf, "a power curve's exponent goes from 1.0 to 10.0");
+                    return;
+                }
+                p.tf = Some(Tf::Power(g));
             }
             Request::SetPrimariesNamed { primaries } => {
-                let bt2020 = match primaries {
-                    WEnum::Value(Primaries::Bt2020) => true,
-                    WEnum::Value(Primaries::Srgb) => false,
-                    _ => {
-                        resource.post_error(Error::InvalidPrimariesNamed, "those primaries aren't supported");
-                        return;
-                    }
-                };
-                p.bt2020 = Some(bt2020);
+                if p.prim.is_some() {
+                    resource.post_error(Error::AlreadySet, "the primaries are set already");
+                    return;
+                }
+                match primaries {
+                    WEnum::Value(n) => match NAMED.iter().find(|(x, _)| *x == n) {
+                        Some((_, prim)) => p.prim = Some(*prim),
+                        None => resource.post_error(Error::InvalidPrimariesNamed, "those primaries aren't supported"),
+                    },
+                    _ => resource.post_error(Error::InvalidPrimariesNamed, "those primaries aren't supported"),
+                }
+            }
+            Request::SetPrimaries { r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y } => {
+                if p.prim.is_some() {
+                    resource.post_error(Error::AlreadySet, "the primaries are set already");
+                    return;
+                }
+                let prim = Primaries::from_millionths([r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y]);
+                if !prim.plausible() {
+                    resource.post_error(Error::InvalidPrimariesNamed, "those primaries aren't a colour space");
+                    return;
+                }
+                p.prim = Some(prim);
             }
             Request::SetLuminances { min_lum, max_lum, reference_lum } => {
-                // (min in 0.0001 cd/m², the others in cd/m²: both above it, as the protocol requires; they went into
-                // the SDR shader's roll-off unchecked)
+                // (min in 0.0001 cd/m², the others in cd/m²: both above it, as the protocol requires)
                 let min = u64::from(min_lum);
                 if u64::from(max_lum) * 10000 <= min || u64::from(reference_lum) * 10000 <= min {
                     resource.post_error(Error::InvalidLuminance, "max_lum and reference_lum must be above min_lum");
@@ -468,21 +689,23 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionCreatorParamsV1, HuginnSt
                 }
                 p.lum = Some((min_lum, max_lum.min(10_000), reference_lum.min(10_000)));
             }
-            Request::SetTfPower { .. } | Request::SetPrimaries { .. } => {
-                resource.post_error(Error::UnsupportedFeature, "only named transfer functions and primaries are supported");
-            }
-            // mastering display, content light levels: taken, not needed (the screen's own metadata is used)
+            // content light levels and the mastering display's brightest: what's rolled off on an SDR screen
             Request::SetMaxCll { max_cll } => p.max_cll = (max_cll > 0).then_some(max_cll),
             Request::SetMasteringLuminance { max_lum, .. } => p.mastering_max = (max_lum > 0).then_some(max_lum),
             // the mastering display's colours, the average light level: taken, not needed
             Request::SetMasteringDisplayPrimaries { .. } | Request::SetMaxFall { .. } => {}
             Request::Create { image_description } => {
-                let (Some(pq), Some(bt2020)) = (p.pq, p.bt2020) else {
+                let (Some(tf), Some(prim)) = (p.tf, p.prim) else {
                     resource.post_error(Error::IncompleteSet, "a transfer function and primaries are needed");
                     return;
                 };
-                let lum = p.lum.unwrap_or(if pq { (50, 10000, 203) } else { (2000, 80, 80) });
-                let desc = Desc { peak: p.max_cll.or(p.mastering_max), ..fresh(pq, bt2020, lum) };
+                let lum = p.lum.unwrap_or(match tf {
+                    Tf::Pq => (50, 10000, 203),
+                    Tf::Hlg => (50, 1000, 203),
+                    Tf::St428 => (0, 52, 48),
+                    _ => SDR_LUM,
+                });
+                let desc = Desc { peak: p.max_cll.or(p.mastering_max), ..fresh(tf, prim, lum) };
                 ready(data_init, image_description, desc, false);
             }
             _ => {}
@@ -495,14 +718,55 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionCreatorIccV1, HuginnState
         &self,
         _state: &mut HuginnState<B>,
         _client: &Client,
-        _resource: &WpImageDescriptionCreatorIccV1,
+        resource: &WpImageDescriptionCreatorIccV1,
         request: wp_image_description_creator_icc_v1::Request,
         _dhandle: &DisplayHandle,
         data_init: &mut DataInit<'_, HuginnState<B>>,
     ) {
-        if let wp_image_description_creator_icc_v1::Request::Create { image_description } = request {
-            let obj = data_init.init(image_description, DescData(fresh(false, false, (0, 0, 0)), false));
-            obj.failed(Cause::Unsupported, "ICC profiles aren't supported".into());
+        use wp_image_description_creator_icc_v1::{Error, Request};
+        match request {
+            Request::SetIccFile { icc_profile, offset, length } => {
+                if self.0.lock().unwrap().is_some() {
+                    resource.post_error(Error::AlreadySet, "the ICC file is set already");
+                    return;
+                }
+                if length == 0 || length > 32 << 20 {
+                    resource.post_error(Error::BadSize, "an ICC profile is 1 byte to 32 MB");
+                    return;
+                }
+                let file = std::fs::File::from(icc_profile);
+                let mut data = vec![0u8; length as usize];
+                use std::os::unix::fs::FileExt;
+                let mut got = 0usize;
+                while got < data.len() {
+                    match file.read_at(&mut data[got..], offset as u64 + got as u64) {
+                        Ok(0) => {
+                            resource.post_error(Error::OutOfFile, "the ICC profile is shorter than said");
+                            return;
+                        }
+                        Ok(n) => got += n,
+                        Err(_) => {
+                            resource.post_error(Error::BadFd, "the ICC profile can't be read");
+                            return;
+                        }
+                    }
+                }
+                *self.0.lock().unwrap() = Some(data);
+            }
+            Request::Create { image_description } => {
+                let Some(data) = self.0.lock().unwrap().take() else {
+                    resource.post_error(Error::IncompleteSet, "no ICC file was given");
+                    return;
+                };
+                match icc::app_profile(&data) {
+                    Ok((prim, srgb, gamma)) => {
+                        let tf = if srgb { Tf::Srgb } else { Tf::Power(gamma as f32) };
+                        ready(data_init, image_description, fresh(tf, prim, SDR_LUM), false);
+                    }
+                    Err(why) => failed(data_init, image_description, why),
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -535,23 +799,30 @@ fn send_info(info: &WpImageDescriptionInfoV1, d: Desc) {
     if !info.is_alive() {
         return;
     }
-    {
-        {
-            let prim = if d.bt2020 { Primaries::Bt2020 } else { Primaries::Srgb };
-            info.primaries_named(prim);
-            info.tf_named(if d.pq { TransferFunction::St2084Pq } else { TransferFunction::Srgb });
-            info.luminances(d.lum.0, d.lum.1, d.lum.2);
-            // the screen's own primaries (x, y × 1 000 000): red, green, blue, white
-            let c = if d.bt2020 {
-                [708_000, 292_000, 170_000, 797_000, 131_000, 46_000, 312_700, 329_000]
-            } else {
-                [640_000, 330_000, 300_000, 600_000, 150_000, 60_000, 312_700, 329_000]
-            };
-            info.target_primaries(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
-            info.target_luminance(d.lum.0, d.lum.1);
-            info.done();
+    match NAMED.iter().find(|(_, p)| *p == d.prim) {
+        Some((n, _)) => info.primaries_named(*n),
+        None => {
+            let c = d.prim.millionths();
+            info.primaries(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
         }
     }
+    match d.tf {
+        Tf::Srgb => info.tf_named(TransferFunction::Srgb),
+        Tf::Pq => info.tf_named(TransferFunction::St2084Pq),
+        Tf::Hlg => info.tf_named(TransferFunction::Hlg),
+        Tf::Bt1886 => info.tf_named(TransferFunction::Bt1886),
+        Tf::St428 => info.tf_named(TransferFunction::St428),
+        Tf::Linear => info.tf_power(10_000),
+        Tf::Power(g) if (g - 2.2).abs() < 1e-4 => info.tf_named(TransferFunction::Gamma22),
+        Tf::Power(g) if (g - 2.8).abs() < 1e-4 => info.tf_named(TransferFunction::Gamma28),
+        Tf::Power(g) => info.tf_power((g * 10_000.0).round() as u32),
+    }
+    info.luminances(d.lum.0, d.lum.1, d.lum.2);
+    // what the screen can actually show (its own colours, with a profile)
+    let c = d.prim.millionths();
+    info.target_primaries(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
+    info.target_luminance(d.lum.0, d.lum.1);
+    info.done();
 }
 
 impl<B: Backend + 'static> Dispatch2<WpImageDescriptionInfoV1, HuginnState<B>> for InfoData {
@@ -564,5 +835,34 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionInfoV1, HuginnState<B>> f
         _dhandle: &DisplayHandle,
         _data_init: &mut DataInit<'_, HuginnState<B>>,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversions_say_how_the_source_is_encoded() {
+        let d = Desc { id: 5, tf: Tf::Pq, prim: Primaries::BT2020, lum: (50, 10000, 203), peak: Some(1000) };
+        let c = conv(&d, Intent::Perceptual, &Target::Srgb, 1.0 / 255.0);
+        assert_eq!(c.tf, [2.0, 1.0, 203.0, 1000.0]);
+        assert_eq!(c.to[0], 0.0);
+        assert_eq!(c.to[2], 1.0);
+        // BT.2020 → sRGB, column-major: the first column is what red becomes
+        assert!((c.m[0] - 1.6605).abs() < 2e-3 && (c.m[1] - -0.1246).abs() < 2e-3);
+        let h = conv(&srgb(), Intent::Relative, &Target::Hdr(203.0), 1.0 / 1023.0);
+        assert_eq!(h.to[0], 1.0);
+        assert_eq!(h.to[1], 203.0);
+        // sRGB → BT.2020 (the HDR shader's old constant, column-major)
+        assert!((h.m[0] - 0.6274).abs() < 2e-3 && (h.m[3] - 0.3293).abs() < 2e-3 && (h.m[8] - 0.8956).abs() < 2e-3);
+    }
+
+    #[test]
+    fn named_curves() {
+        assert_eq!(named_tf(TransferFunction::Gamma22), Some(Tf::Power(2.2)));
+        assert_eq!(named_tf(TransferFunction::Hlg), Some(Tf::Hlg));
+        assert_eq!(named_tf(TransferFunction::ExtLinear), None);
+        assert!(NAMED.iter().all(|(_, p)| p.plausible()));
     }
 }

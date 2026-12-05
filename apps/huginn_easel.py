@@ -1227,6 +1227,7 @@ class Document:
         self.dpi = 72
         self.version = 0
         self.guides = []                                        # [{"axis": "x" or "y", "at": pixels}]
+        self.icc = None                                         # the picture's colour profile (ICC bytes); None: sRGB
         self._vector_cache = {}
         self._mask_cache = {}
         self._fx_cache = {}
@@ -1930,7 +1931,8 @@ class Document:
     # -------------------------------------------------------------- the whole document as data (for undo)
     def snapshot(self) -> dict:
         return {"w": self.w, "h": self.h, "layers": [copy_layer(l) for l in self.layers], "active": self.active,
-                "selection": QImage(self.selection) if self.selection is not None else None, "guides": [dict(g) for g in self.guides]}
+                "selection": QImage(self.selection) if self.selection is not None else None, "guides": [dict(g) for g in self.guides],
+                "icc": self.icc}
 
     def restore(self, snap: dict) -> None:
         self.w, self.h = snap["w"], snap["h"]
@@ -1942,6 +1944,7 @@ class Document:
         self.active = snap["active"] if any(l["id"] == snap["active"] for l in self.layers) else self.layers[-1]["id"]
         self.selection = QImage(snap["selection"]) if snap["selection"] is not None else None
         self.guides = [dict(g) for g in snap.get("guides", self.guides)]
+        self.icc = snap.get("icc", self.icc)
         self.touch()
 
     # -------------------------------------------------------------- the selection
@@ -2033,6 +2036,9 @@ class Document:
     def manifest(self) -> dict:
         out = {"format": "huginn-easel", "version": 1, "w": self.w, "h": self.h, "dpi": self.dpi, "active": self.active, "layers": [],
                "guides": self.guides}
+        if self.icc:                                                # (the profile itself is profile.icc in the file)
+            import huginn_colour
+            out["profile"] = huginn_colour.name_of(self.icc)
         for l in self.layers:
             entry = {k: l[k] for k in ("id", "name", "kind", "visible", "locked", "opacity", "blend", "maskOn")}
             for k in ("group", "open", "fx", "place", "sfilters"):
@@ -2054,6 +2060,8 @@ class Document:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("mimetype", "application/x-huginn-easel", compress_type=zipfile.ZIP_STORED)
             z.writestr("manifest.json", json.dumps(self.manifest(), indent=1))
+            if self.icc:
+                z.writestr("profile.icc", self.icc)
             todo = []
             for l in self.layers:
                 if l["kind"] == "pixel":
@@ -2138,6 +2146,10 @@ class Document:
             if not doc.layers:
                 doc.layers.append(new_layer("pixel", "Layer 1", doc.w, doc.h))
             doc.active = m.get("active") if any(l["id"] == m.get("active") for l in doc.layers) else doc.layers[-1]["id"]
+            if "profile.icc" in names and z.getinfo("profile.icc").file_size < 16 << 20:
+                import huginn_colour
+                icc = z.read("profile.icc")
+                doc.icc = icc if huginn_colour.info(icc).get("space") == "RGB" else None
             doc.guides = [g for g in (m.get("guides") if isinstance(m.get("guides"), list) else []) if isinstance(g, dict) and g.get("axis") in ("x", "y")]
             import huginn_easel_more as more
             doc.layers = more.normalize(doc.layers)
@@ -2257,18 +2269,15 @@ class Document:
         img = reader.read()
         if img.isNull():
             raise ValueError(reader.errorString() or "That picture couldn't be read.")
-        # a photo in a wider colour space (Adobe RGB, Display P3) is brought into sRGB, Easel's own, so its colours
-        # look as they should here and come out the same; one with no profile is taken as sRGB already
-        try:
-            cs = img.colorSpace()
-            if cs.isValid() and cs != QColorSpace(QColorSpace.NamedColorSpace.SRgb):
-                img.convertToColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
-        except (AttributeError, RuntimeError, TypeError):
-            pass
+        # a photo with its own profile (Display P3 from a phone, Adobe RGB from a camera) keeps it: its numbers keep
+        # meaning what they meant, it's shown through it (huginn_colour) and written out with it; one with no profile,
+        # or sRGB's, is sRGB
+        icc = embedded_profile(img)
         img = img.convertToFormat(FMT)
         doc = cls(img.width(), img.height(), None)
         doc.layers[0]["image"] = img
         doc.layers[0]["name"] = "Background"
+        doc.icc = icc
         try:
             doc.dpi = round(img.dotsPerMeterX() * 0.0254) or 72
         except Exception:                                            # noqa: BLE001
@@ -2294,6 +2303,16 @@ class Document:
         img.setDotsPerMeterX(dpm)
         img.setDotsPerMeterY(dpm)
         part = str(Path(path).with_name(f".{Path(path).name}.saving{ext}"))
+        if self.icc and ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"):
+            save_with_profile(img, part, ext, quality, self.icc, int(self.dpi or 72))   # the picture's profile goes in the file
+            os.replace(part, path)
+            return
+        if self.icc:                                                   # a format with no room for a profile: made sRGB
+            import huginn_colour
+            img = huginn_colour.to_srgb(img, self.icc)
+            img.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
+            img.setDotsPerMeterX(dpm)
+            img.setDotsPerMeterY(dpm)
         if not img.save(part, None, quality):
             raise OSError(f"Couldn't write {Path(path).name}.")
         os.replace(part, path)
@@ -2381,6 +2400,42 @@ def _fit(img: QImage, w: int, h: int) -> QImage:
     p.drawImage(0, 0, img)
     p.end()
     return out
+
+
+def embedded_profile(img: QImage):
+    """The colour profile a picture came with (PNG's iCCP, JPEG's and WebP's ICC, TIFF's), if it's an RGB one that
+    isn't sRGB: kept as the document's, so its numbers keep meaning what they meant (a Display P3 photo from a phone
+    stays Display P3). None for sRGB or none."""
+    try:
+        cs = img.colorSpace()
+        if not cs.isValid():
+            return None
+        icc = bytes(cs.iccProfile())
+        if not icc:
+            return None
+        import huginn_colour
+        if huginn_colour.info(icc).get("space") != "RGB" or huginn_colour.same_as_srgb(icc):
+            return None
+        return icc
+    except Exception:                                                  # noqa: BLE001  (an odd profile: treated as sRGB)
+        return None
+
+
+def save_with_profile(img: QImage, path: str, ext: str, quality: int, icc: bytes, dpi: int = 72) -> None:
+    """A flat picture written with its colour profile in it (Pillow writes ICC into PNG, JPEG, WebP and TIFF)."""
+    from PIL import Image
+    rgba = img.convertToFormat(QImage.Format.Format_RGBA8888)
+    w, h = rgba.width(), rgba.height()
+    pil = Image.frombuffer("RGBA", (w, h), bytes(rgba.constBits())[: rgba.bytesPerLine() * h], "raw", "RGBA", rgba.bytesPerLine(), 1)
+    kind = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP", ".tif": "TIFF", ".tiff": "TIFF"}[ext]
+    if kind == "JPEG":
+        pil = pil.convert("RGB")
+    opts = {"icc_profile": icc, "dpi": (dpi, dpi)}
+    if kind in ("JPEG", "WEBP"):
+        opts["quality"] = max(1, min(100, int(quality if quality >= 0 else 92)))
+    if kind == "TIFF":
+        opts["compression"] = "tiff_lzw"
+    pil.save(path, kind, **opts)
 
 
 def open_any(path: str) -> Document:

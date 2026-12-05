@@ -2246,11 +2246,24 @@ def melt_has(kind: str, name: str) -> bool:
     return f"- {name}\n" in out or out.rstrip().endswith(f"- {name}")
 
 
+# The picture's colour standard, written into every video: without it a player guesses, and QuickTime, browsers and
+# phones guess differently (the same file looking washed out in one and too dark in another). Clips' pictures are
+# Rec. 709 (HD), the standard every editor and site expects for SDR.
+REC709_TAGS = ["colorspace=709", "color_primaries=bt709", "color_trc=bt709"]
+# 10 bits a channel: smooth skies and gradients without banding (H.265 Main 10, AV1; ProRes is 10-bit already)
+TEN_BIT = ("h265", "av1")
+
+
 def export_command(project_file: str, target: str, preset: str, quality: str, width: int, height: int, fps: int, threads: int = 0,
-                   frames: tuple = None) -> list:
+                   frames: tuple = None, depth: int = 8) -> list:
     pr = PRESETS[preset]
     part = [f"in={int(frames[0])}", f"out={int(frames[1])}"] if frames else []    # only the marked part (in and out frames)
-    args = ["melt", project_file] + part + ["-progress", "-consumer", f"avformat:{target}"] + list(pr["args"])
+    vargs = list(pr["args"])
+    if depth == 10 and preset in TEN_BIT:
+        vargs = [("pix_fmt=yuv420p10le" if a == "pix_fmt=yuv420p" else a) for a in vargs]
+    args = ["melt", project_file] + part + ["-progress", "-consumer", f"avformat:{target}"] + vargs
+    if "vn=1" not in pr["args"]:
+        args += REC709_TAGS
     if pr.get("crf"):
         args.append(f"crf={pr['crf'].get(quality, list(pr['crf'].values())[1])}")
     if "vn=1" not in pr["args"]:
@@ -3680,8 +3693,12 @@ class Clips(QObject):
     def setProject(self, key: str, value) -> None:
         if hasattr(value, "toVariant"):
             value = value.toVariant()
-        if key not in ("name", "size", "fps", "duck", "duckBy", "loudness", "chapters"):
+        if key not in ("name", "size", "fps", "duck", "duckBy", "loudness", "chapters", "depth"):
             return
+        if key == "depth" and value not in (8, 10, "8", "10"):
+            return
+        if key == "depth":
+            value = int(value)
         if key == "size" and value not in SIZES:
             return
         try:
@@ -4056,6 +4073,7 @@ class Clips(QObject):
     smoothing = Property("QVariantMap", lambda self: dict(self._smoothing), notify=changed)
     chapters = Property("QVariantList", lambda self: [{"at": a, "end": b, "name": n} for a, b, n in chapter_list(self._p)], notify=changed)
     chaptersOn = Property(bool, lambda self: self._p.get("chapters", True) is not False, notify=changed)
+    exportDepth = Property(int, lambda self: int(self._p.get("depth", 8)), notify=changed)
     captions = Property("QVariantList", lambda self: [{"at": a, "end": b, "text": t} for a, b, t in captions_of(self._p)], notify=changed)
     hasCaptionTrack = Property(bool, lambda self: bool(caption_track(self._p)), notify=changed)
     words = Property("QVariantMap", lambda self: {"busy": self._words["busy"], "step": self._words["step"]}, notify=changed)
@@ -4588,7 +4606,8 @@ class Clips(QObject):
                 return
         # the film's own frames: the whole film was made a frame longer than it is
         span = (round(rng[0] * fps), max(round(rng[0] * fps), round(rng[1] * fps) - 1)) if rng else (0, max(0, round(total(film) * fps) - 1))
-        args = export_command(str(work / "project.mlt"), str(part_file), preset, quality, W, H, fps, frames=span)
+        args = export_command(str(work / "project.mlt"), str(part_file), preset, quality, W, H, fps, frames=span,
+                              depth=int(film.get("depth", self._p.get("depth", 8))))
         proc = QProcess(self)
         proc.setProcessChannelMode(QProcess.MergedChannels)
         self._export.update(busy=True, share=0.0, path="", proc=proc, target=str(target), part=str(part_file), log="")

@@ -69,6 +69,29 @@ Column {
                 onPicked: function (v) { Backend.setMirror(pg.cur.name, v) } } }
         SetRow { title: "Turn"; sub: "For a screen on its side"
             SetChoice { each: 70; options: [["normal", "None"], ["left", "Left"], ["right", "Right"], ["inverted", "Upside"]]; value: pg.cur ? pg.cur.rotation : "normal"; onPicked: function (v) { Backend.setRotation(pg.cur.name, v) } } } }
+    // colour (Huginn's own compositor): the screen's profile, calibration, and what happens while colour is judged
+    SetCard { id: colourCard; visible: !!(pg.d.ownCompositor && pg.cur && pg.cur.colour && pg.cur.colour.available && pg.cur.enabled); title: "Colour" + (pg.screens.length > 1 && pg.cur ? " · " + pg.cur.label : "")
+        readonly property var c: pg.cur && pg.cur.colour ? pg.cur.colour : ({})
+        note: c.profile ? (c.calibrated ? "Calibrated. " : "") + "Windows are drawn in this screen's own colours, " + c.bits + " bits a colour" + (c.hardware ? "." : "; its curve can't be changed, so calibration isn't applied.")
+                        : (c.wide ? "This screen shows more colours than sRGB (" + c.ofSrgb + "%), so without a profile everyday colours look oversaturated." : "")
+        SetRow { title: "Colour profile"; glyph: "display"; tile: "#3B82F6"
+            sub: colourCard.c.profile ? "Easel, Clips, Photos and every app draw their colour through it" : "Off: the screen's own colours"
+            SetPick { text: colourCard.c.label || "Off"
+                onClicked: { var c = colourCard.c
+                    var opts = [{ id: "none", label: "Off", sub: "The screen's own colours, as before" }]
+                    if (c.edid) opts.push({ id: "edid", label: "From the display", sub: "The colours it says it has" + (c.ofSrgb ? " (" + c.ofSrgb + "% of sRGB's)" : "") })
+                    opts = opts.concat(pg.d.profiles || [])
+                    win.pick("Colour profile", opts, c.profile || "none", function (v) { Backend.setColourProfile(pg.cur.name, v) }) } } }
+        SetRow { title: "Calibrate"; sub: "Needs a colour sensor. About 15 minutes, in the light you work in."
+            Btn { text: "Calibrate…"; onClicked: Backend.calibrate() } }
+        SetRow { title: "Add a profile"; sub: "From the screen's maker, or a calibration done elsewhere (.icc)"
+            Btn { text: "Choose…"; onClicked: Picker.open("Add a colour profile", [["Colour profiles", "*.icc *.icm *.ICC *.ICM"]], function (p) { if (p.length) Backend.addColourProfile(pg.cur.name, p[0]) }) } } }
+    SetCard { visible: !!(pg.d.ownCompositor && pg.cur && pg.cur.colour && pg.cur.colour.available); title: "While you judge colour"
+        note: "Easel's Curves, Levels and proofing, and Clips' colour grading."
+        SetRow { title: "Pause night light"; sub: "Its warmth would tint what you're judging"
+            Toggle { on: !!(pg.cur && pg.cur.colour && pg.cur.colour.pauseNightLight); onToggled: function (v) { Backend.setJudgingPause(v) } } }
+        SetRow { title: "Quiet the window"; sub: "Easel and Clips drop their tint and glow, and fade them back after"
+            Toggle { on: Settings.quietWhileJudging; onToggled: function (v) { Settings.set("quietWhileJudging", v ? "true" : "false") } } } }
     SetCard { title: "Drawing"
         SetRow { title: "Glass"; sub: "The frosted glass behind the bar, the dock and panels. Light is quicker to draw, for many fast screens or slower graphics."
             SetChoice { each: 70; options: [["full", "Full"], ["light", "Light"], ["off", "Off"]]; value: Settings.glass; onPicked: function (v) { Settings.set("glass", v) } } }

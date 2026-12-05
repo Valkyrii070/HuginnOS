@@ -74,7 +74,7 @@ fn legacy_key(output: &Output) -> String {
     format!("{} {} {}", p.make, p.model, p.serial_number)
 }
 
-/// HDR on a screen: SDR white's brightness in nits while it's on (look.rs: HdrElement), and the element's id.
+/// HDR on a screen: SDR white's brightness in nits while it's on (look.rs: ColourPass), and the pass's id.
 pub struct Hdr {
     pub sdr: std::cell::Cell<Option<f64>>,
     pub id: smithay::backend::renderer::element::Id,
@@ -88,6 +88,101 @@ pub fn hdr_of(output: &Output) -> &Hdr {
 /// SDR white in nits while HDR is on, else None.
 pub fn hdr_sdr(output: &Output) -> Option<f64> {
     hdr_of(output).sdr.get()
+}
+
+/// A screen's colour profile (Settings › Displays › Colour): none (the screen's own colours, as it always was), the
+/// primaries in its EDID ("edid"), or an ICC profile ("file:" and its path). With one, the display pass (look.rs)
+/// turns every window's colours into the screen's and its hardware curve gets the profile's response and
+/// calibration (udev.rs). Kept per screen in displays.json ("colourProfile").
+pub struct Colour {
+    pub profile: std::cell::RefCell<Option<std::rc::Rc<crate::icc::DisplayProfile>>>,
+    /// the screen's EDID, as the backend read it (for "From the display")
+    pub edid: std::cell::RefCell<Option<Vec<u8>>>,
+    /// changes with the profile: the id of the image description apps are told about (color.rs)
+    pub generation: std::cell::Cell<u32>,
+}
+
+pub fn colour_of(output: &Output) -> &Colour {
+    output.user_data().insert_if_missing(|| Colour {
+        profile: std::cell::RefCell::new(None),
+        edid: std::cell::RefCell::new(None),
+        generation: std::cell::Cell::new(0),
+    });
+    output.user_data().get::<Colour>().unwrap()
+}
+
+/// The screen's colour profile, if it has one (none on an HDR screen: its signal is BT.2020 and PQ).
+pub fn profile(output: &Output) -> Option<std::rc::Rc<crate::icc::DisplayProfile>> {
+    if hdr_sdr(output).is_some() {
+        return None;
+    }
+    colour_of(output).profile.borrow().clone()
+}
+
+/// Which profiles a screen can be given, for Settings: (source, name).
+fn profile_for(output: &Output, source: &str) -> Result<Option<crate::icc::DisplayProfile>, String> {
+    match source {
+        "" | "none" => Ok(None),
+        "edid" => {
+            let edid = colour_of(output).edid.borrow().clone();
+            edid.as_deref()
+                .and_then(crate::icc::DisplayProfile::from_edid)
+                .map(Some)
+                .ok_or_else(|| "This screen doesn't say what its colours are, so it needs a profile from a file (or a calibration).".into())
+        }
+        _ => {
+            let path = source.strip_prefix("file:").ok_or("That isn't a colour profile.")?;
+            let data = std::fs::read(path).map_err(|_| "That colour profile can't be read.".to_string())?;
+            if data.len() > 8 << 20 {
+                return Err("That file is too big to be a screen's colour profile.".into());
+            }
+            crate::icc::DisplayProfile::from_icc(&data, source).map(Some)
+        }
+    }
+}
+
+/// Give a screen a colour profile (or none) now; the backend redoes its curves afterwards.
+pub fn set_profile(output: &Output, source: &str) -> Result<(), String> {
+    let p = profile_for(output, source)?;
+    let c = colour_of(output);
+    *c.profile.borrow_mut() = p.map(std::rc::Rc::new);
+    c.generation.set(c.generation.get().wrapping_add(1));
+    Ok(())
+}
+
+/// While someone judges colour (Easel's Curves, its proofing, Clips' grading: they say so over the bus, again every
+/// half a minute or so), night light can step aside. Who's judging, and until when.
+static JUDGES: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+/// Settings › Displays › "Pause night light while judging colour"
+pub static PAUSE_NIGHT_WHILE_JUDGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// How long an app's word lasts unless it says it again (an app that quits or hangs lets go by itself)
+pub const JUDGING_LASTS: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// `who` (its bus name) is judging colour, or has stopped.
+pub fn set_judging(who: &str, on: bool) {
+    let mut j = JUDGES.lock().unwrap();
+    j.retain(|(w, _)| w != who);
+    if on {
+        j.push((who.to_string(), std::time::Instant::now() + JUDGING_LASTS));
+    }
+}
+
+pub fn judging() -> bool {
+    let now = std::time::Instant::now();
+    let mut j = JUDGES.lock().unwrap();
+    j.retain(|(_, until)| *until > now);
+    !j.is_empty()
+}
+
+/// Night light is held off: someone is judging colour and Settings says to.
+pub fn night_paused() -> bool {
+    PAUSE_NIGHT_WHILE_JUDGING.load(std::sync::atomic::Ordering::Relaxed) && judging()
+}
+
+/// The setting, as it was saved.
+pub fn load_colour_settings() {
+    let pause = load().get("_colour").and_then(|c| c.get("pauseNightLight")).and_then(|v| v.as_bool()).unwrap_or(true);
+    PAUSE_NIGHT_WHILE_JUDGING.store(pause, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The main screen (the top bar and dock's), by its connector name, if one was chosen.
@@ -153,8 +248,10 @@ fn remember(output: &Output) {
         "y": if mirrored { was.get("y").cloned().unwrap_or(json!(0)) } else { json!(loc.y) },
         "hdr": hdr_sdr(output).is_some(), "sdr": hdr_sdr(output).unwrap_or(203.0),
     });
-    if let Some(m) = was.get("mirror") {
-        all[key(output)]["mirror"] = m.clone();
+    for kept in ["mirror", "colourProfile"] {
+        if let Some(m) = was.get(kept) {
+            all[key(output)][kept] = m.clone();
+        }
     }
     save(&all);
 }
@@ -229,6 +326,7 @@ impl<B: Backend + 'static> HuginnState<B> {
     /// A screen just plugged in: put back its saved rotation, size of things and place.
     pub fn restore_display(&mut self, output: &Output) {
         let Some(s) = saved(output) else {
+            *colour_of(output).edid.borrow_mut() = self.backend_data.edid(output);
             // never set up here: a size of things to suit how sharp it is
             if let Some(scale) = auto_scale(output).filter(|s| (s - 1.0).abs() > 0.01) {
                 tracing::info!(name = output.name(), scale, "size of things, from the screen's size");
@@ -261,6 +359,19 @@ impl<B: Backend + 'static> HuginnState<B> {
             if self.backend_data.set_hdr(output, true).is_ok() {
                 hdr_of(output).sdr.set(Some(sdr));
             }
+        }
+        self.restore_colour(output, &s);
+    }
+
+    /// The screen's colour profile, as it was saved (its EDID read first, for "From the display").
+    fn restore_colour(&mut self, output: &Output, s: &Value) {
+        *colour_of(output).edid.borrow_mut() = self.backend_data.edid(output);
+        if let Some(src) = s.get("colourProfile").and_then(|v| v.as_str()) {
+            if let Err(why) = set_profile(output, src) {
+                tracing::warn!(name = output.name(), why, "the screen's colour profile couldn't be used");
+            }
+            self.backend_data.refresh_colour();
+            crate::color::screen_changed(output);
         }
     }
 
@@ -299,10 +410,36 @@ impl<B: Backend + 'static> HuginnState<B> {
                     "pos": {"x": loc.x, "y": loc.y},
                     "hdr": hdr_sdr(o).is_some(), "sdr-brightness": hdr_sdr(o).unwrap_or(203.0).round() as i64,
                     "hdrCapable": self.backend_data.hdr_capable(o),
+                    "colour": self.colour_json(o),
                 })
             })
             .collect();
         json!({ "outputs": outputs }).to_string()
+    }
+
+    /// A screen's colour, for Settings › Displays: its profile (source, name), its colours as xy, whether they're
+    /// wider than sRGB, whether its EDID gives them, whether its hardware curve can carry a profile, its link's
+    /// bits a channel, and the judging setting.
+    fn colour_json(&self, o: &Output) -> Value {
+        let c = colour_of(o);
+        let p = c.profile.borrow().clone();
+        let edid = c.edid.borrow().as_deref().and_then(crate::icc::DisplayProfile::from_edid);
+        let gamut = |p: &crate::icc::DisplayProfile| {
+            let x = p.primaries();
+            json!({"r": x.r, "g": x.g, "b": x.b, "w": x.w, "wide": p.wide(),
+                   "ofSrgb": (x.area() / crate::icc::Primaries::SRGB.area() * 100.0).round()})
+        };
+        json!({
+            "profile": p.as_ref().map(|p| p.source.clone()).unwrap_or_default(),
+            "name": p.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+            "calibrated": p.as_ref().is_some_and(|p| p.vcgt.is_some()),
+            "gamut": p.as_deref().map(gamut).or_else(|| edid.as_ref().map(gamut)),
+            "edid": edid.is_some(),
+            "hardware": self.backend_data.colour_hardware(o),
+            "bits": self.backend_data.bits(o),
+            "pauseNightLight": PAUSE_NIGHT_WHILE_JUDGING.load(std::sync::atomic::Ordering::Relaxed),
+            "judging": judging(),
+        })
     }
 
     /// One change to one screen: "" when done, else why not.
@@ -378,6 +515,7 @@ impl<B: Backend + 'static> HuginnState<B> {
                 }
                 let sdr = saved(&output).and_then(|s| s.get("sdr").and_then(|v| v.as_f64())).unwrap_or(203.0);
                 hdr_of(&output).sdr.set(on.then_some(sdr));
+                self.backend_data.refresh_colour();
                 self.backend_data.reset_buffers(&output);
                 crate::color::screen_changed(&output);
             }
@@ -395,6 +533,45 @@ impl<B: Backend + 'static> HuginnState<B> {
                 }
                 _ => return "That isn't a brightness for SDR white.".into(),
             },
+            // the screen's colour profile: "colour-profile.none", ".edid", ".file:/path/to/profile.icc"
+            "colour-profile" => {
+                if hdr_sdr(&output).is_some() && value != "none" {
+                    return "While HDR is on the screen takes BT.2020 colours itself; turn HDR off to use a colour profile.".into();
+                }
+                if colour_of(&output).edid.borrow().is_none() {
+                    *colour_of(&output).edid.borrow_mut() = self.backend_data.edid(&output);
+                }
+                if let Err(why) = set_profile(&output, value) {
+                    return why;
+                }
+                let mut all = load();
+                if !all.get(key(&output)).is_some_and(|v| v.is_object()) {
+                    all[key(&output)] = json!({});
+                }
+                match value {
+                    "" | "none" => {
+                        if let Some(entry) = all.get_mut(key(&output)).and_then(|v| v.as_object_mut()) {
+                            entry.remove("colourProfile");
+                        }
+                    }
+                    v => all[key(&output)]["colourProfile"] = json!(v),
+                }
+                save(&all);
+                self.backend_data.refresh_colour();
+                self.backend_data.reset_buffers(&output);
+                crate::color::screen_changed(&output);
+                return String::new();
+            }
+            // for every screen: night light steps aside while colour is judged ("judging-pause.on" / ".off")
+            "judging-pause" => {
+                let on = value == "on";
+                PAUSE_NIGHT_WHILE_JUDGING.store(on, std::sync::atomic::Ordering::Relaxed);
+                let mut all = load();
+                all["_colour"]["pauseNightLight"] = json!(on);
+                save(&all);
+                self.backend_data.refresh_colour();
+                return String::new();
+            }
             // show the same as another screen ("mirror.NAME"), or its own desktop again ("mirror.")
             "mirror" => {
                 if value.is_empty() {

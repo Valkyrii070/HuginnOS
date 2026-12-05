@@ -69,6 +69,11 @@ GlassWindow {
     Connections { target: Backend; function onSaid(msg, wrong) { toast.say(msg, wrong) } }
     DropArea { anchors.fill: parent; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
 
+    // Judging colour: the Colour tab (grading, matching, the scopes) is open. The window drops its own colour and light
+    // meanwhile (Theme.setJudging), and night light can step aside (Settings › Displays).
+    readonly property bool judgingColour: win.hasClip && win.tab === "colour"
+    onJudgingColourChanged: Theme.setJudging(judgingColour)
+    Component.onDestruction: Theme.setJudging(false)
     // a sheet open, or a title or name being typed: the keys are theirs, not the timeline's (Escape still closes a sheet)
     readonly property bool keysFree: win.sheet === null && !win.typingText
     Shortcut { sequence: "Space"; enabled: win.keysFree; onActivated: Backend.toggle() }
@@ -331,7 +336,7 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 560; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
+                height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) + (!!win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
                         : kind === "startOver" ? 180 : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : card.kind === "startOver" ? "Start over?" : "Bring in footage, music and pictures" }
@@ -377,19 +382,23 @@ GlassWindow {
                                 Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where; secondary: true; font.pixelSize: 11 } } } } }
                 Column { visible: card.kind === "export"; x: 24; y: 56; width: parent.width - 48; spacing: 10
                     Repeater { model: Backend.presets
-                        Pressable { required property var modelData; readonly property bool on: win.sheet && win.sheet.preset === modelData.id; width: parent.width; height: 44; radius: 10
+                        Pressable { required property var modelData; readonly property bool on: !!(win.sheet && win.sheet.preset === modelData.id); width: parent.width; height: 44; radius: 10
                             color: on ? Qt.alpha(Theme.t.accent, 0.2) : hovered ? Theme.t.hover : "transparent"; border.width: on ? 1 : 0; border.color: Theme.t.accent
                             onClicked: win.sheet = Object.assign({}, win.sheet, { preset: modelData.id })
                             Label { x: 12; y: 5; text: modelData.name; font.weight: Font.DemiBold }
                             Label { x: 12; y: 23; text: modelData.detail; font.pixelSize: 11; secondary: true } } }
-                    Row { spacing: 8; visible: win.sheet && ["prores", "m4a", "wav"].indexOf(win.sheet.preset) < 0
+                    Row { spacing: 8; visible: !!(win.sheet && ["prores", "m4a", "wav"].indexOf(win.sheet.preset) < 0)
                         Label { text: "Quality"; width: 70; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }
                         Chips { width: 380; items: [["high", "High"], ["medium", "Medium"], ["small", "Small file"]]; current: (win.sheet && win.sheet.quality) || ""
                             onChosen: function (id) { win.sheet = Object.assign({}, win.sheet, { quality: id }) } } }
-                    Row { spacing: 8; visible: win.sheet && ["m4a", "wav"].indexOf(win.sheet.preset) < 0
+                    Row { spacing: 8; visible: !!(win.sheet && ["m4a", "wav"].indexOf(win.sheet.preset) < 0)
                         Label { text: "Size"; width: 70; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }
                         Chips { width: 380; items: [["", "Project's"], ["4k", "4K"], ["1080p", "1080p"], ["720p", "720p"], ["half", "Half"]]; current: (win.sheet && win.sheet.size) || ""
                             onChosen: function (id) { win.sheet = Object.assign({}, win.sheet, { size: id }) } } }
+                    Row { objectName: "depthRow"; spacing: 8; visible: !!(win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0)
+                        Label { text: "Colour"; width: 70; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }
+                        Chips { width: 380; items: [["8", "8-bit"], ["10", "10-bit · no banding in skies"]]; current: String(Backend.exportDepth)
+                            onChosen: function (id) { Backend.setProject("depth", Number(id)) } } }
                     Row { spacing: 8; visible: Backend.markedRange.length === 2
                         Label { text: "Make"; width: 70; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }
                         Chips { width: 380; current: win.sheet && win.sheet.part === false ? "all" : "part"

@@ -417,6 +417,8 @@ def parse_screens(text: str) -> list:
                     "resolutions": [{"id": f"{w}x{h}", "label": f"{w} × {h}"} for w, h in sizes],
                     "rates": [{"id": str(r), "label": f"{r:g} Hz"} for r in rates], "modes": modes,
                     "model": str(o.get("model") or "").strip(), "key": str(o.get("key") or name), "mirror": str(o.get("mirror") or ""),
+                    # colour (Huginn's own compositor): the screen's profile, its colours, its bits a channel
+                    "colour": colour_state(o.get("colour")),
                     "label": "Built-in screen" if name.startswith(("eDP", "LVDS", "DSI")) else name.replace("-", " ")})
     # a screen's model names it better than its socket ("DELL U2723QE"); two of the same model keep the socket too
     models = [s["model"] for s in out]
@@ -424,6 +426,28 @@ def parse_screens(text: str) -> list:
         if s["model"] and not s["builtIn"]:
             s["label"] = s["model"] if models.count(s["model"]) == 1 else f"{s['model']} ({s['name'].replace('-', ' ')})"
     return out
+
+
+def colour_state(c) -> dict:
+    """A screen's colour as Settings shows it, from the compositor's answer (displays.rs: colour_json)."""
+    c = c if isinstance(c, dict) else {}
+    gamut = c.get("gamut") if isinstance(c.get("gamut"), dict) else None
+    src = str(c.get("profile") or "")
+    return {"available": bool(c), "profile": src, "name": str(c.get("name") or ""), "calibrated": bool(c.get("calibrated")),
+            "edid": bool(c.get("edid")), "hardware": bool(c.get("hardware")), "bits": int(c.get("bits") or 8),
+            "wide": bool(gamut and gamut.get("wide")), "ofSrgb": int(gamut.get("ofSrgb") or 0) if gamut else 0,
+            "pauseNightLight": c.get("pauseNightLight", True) is not False, "judging": bool(c.get("judging")),
+            "label": ("Off: its own colours" if not src else "From the display" if src == "edid" else (c.get("name") or Path(src[5:]).stem))}
+
+
+def display_profiles() -> list:
+    """Screen profiles on the computer (a calibration's, a maker's), for Settings › Displays › Colour profile."""
+    try:
+        import huginn_colour
+        return [{"id": "file:" + p["id"], "label": p["name"], "sub": p["id"].replace(str(Path.home()), "~")}
+                for p in huginn_colour.installed() if p["space"] == "RGB" and p["class"] == "display"]
+    except Exception:                                          # noqa: BLE001
+        return []
 
 
 def best_mode(modes: list, w: int, h: int, hz: float = None) -> str:
@@ -483,7 +507,8 @@ def load_displays() -> dict:
         sc = next((x for x in screens if x["name"] == m["name"]), None)
         m["label"] = sc["label"] if sc else m["model"] or m["name"].replace("-", " ")
     return {"available": bool(own) or HAVE("kscreen-doctor") is not None, "screens": screens, "night": night, "brightness": brightness,
-            "monitors": monitors}
+            "monitors": monitors, "profiles": display_profiles() if own else [], "ownCompositor": bool(own),
+            "calibrator": bool(HAVE("displaycal") or HAVE("flatpak") and RUN(["flatpak", "info", "net.displaycal.DisplayCAL"])[0] == 0)}
 
 
 # Monitors' brightness over the cable (DDC/CI, VCP code 10), with ddcutil. Finding them is slow (a second or more),
@@ -1609,7 +1634,12 @@ def demo_state() -> dict:
                                  {"name": "DP-2", "builtIn": False, "enabled": True, "primary": True, "scale": 1.25, "rotation": "normal", "x": 1920, "y": 0,
                                   "w": 3840, "h": 2160, "hz": 60, "modeId": "4", "resolution": "3840x2160", "label": "DP 2",
                                   "resolutions": [{"id": "3840x2160", "label": "3840 × 2160"}, {"id": "2560x1440", "label": "2560 × 1440"}, {"id": "1920x1080", "label": "1920 × 1080"}],
-                                  "rates": [{"id": "60", "label": "60 Hz"}, {"id": "30", "label": "30 Hz"}], "modes": []}]},
+                                  "rates": [{"id": "60", "label": "60 Hz"}, {"id": "30", "label": "30 Hz"}], "modes": [],
+                                  "colour": {"available": True, "profile": "file:/home/demo/.local/share/icc/DELL U2723QE 2026-12-03.icc", "name": "DELL U2723QE 2026-12-03",
+                                             "calibrated": True, "edid": True, "hardware": True, "bits": 10, "wide": True, "ofSrgb": 135,
+                                             "pauseNightLight": True, "judging": False, "label": "DELL U2723QE 2026-12-03"}}],
+                     "profiles": [{"id": "file:/home/demo/.local/share/icc/DELL U2723QE 2026-12-03.icc", "label": "DELL U2723QE 2026-12-03", "sub": "~/.local/share/icc"}],
+                     "ownCompositor": True, "calibrator": False},
         "sound": {"available": True, "effects": {"alert": "bell", "alertVolume": 0.7, "volumeFeedback": True},
                   "alerts": [{"id": i, "label": l} for i, l in (("bell", "Bell"), ("chime", "Chime"), ("soft", "Soft"), ("knock", "Knock"), ("none", "None"))],
                   "speakers": {"sink": "hp", "index": 3, "channels": [{"pos": "FL", "label": "Front left"}, {"pos": "FR", "label": "Front right"}],
@@ -2240,6 +2270,58 @@ class SystemSettings(QObject):
         self._act("displays", lambda: self._kscreen(f"output.{name}.mirror.{source}", what="Showing the same on both screens")
                   or ("Both screens show the same now." if source else "It has its own desktop again."),
                   demo_change=lambda s: [x.update(mirror=source) for x in s["screens"] if x["name"] == name])
+
+    # -------------------------------------------------------------- displays: colour
+    @Slot(str, str)
+    def setColourProfile(self, name: str, source: str) -> None:
+        """A screen's colour profile: "none" (its own colours), "edid" (what it says its colours are), or "file:"
+        and an ICC profile's path."""
+        if not (source in ("none", "edid") or source.startswith("file:/")):
+            return
+        label = "Off" if source == "none" else "From the display" if source == "edid" else Path(source[5:]).stem
+        self._act("displays", lambda: self._kscreen(f"output.{name}.colour-profile.{source}", what="Setting the colour profile")
+                  or ("The screen shows its own colours again." if source == "none" else "Colours are now shown as they're meant to look on this screen."),
+                  demo_change=lambda s: [x.update(colour=dict(x.get("colour") or {}, profile="" if source == "none" else source, label=label))
+                                         for x in s["screens"] if x["name"] == name])
+
+    @Slot(str, str)
+    def addColourProfile(self, name: str, path: str) -> None:
+        """A profile from a file (a calibration done elsewhere, or the screen maker's): kept in ~/.local/share/icc and
+        used for this screen."""
+        def work():
+            import huginn_colour
+            try:
+                kept = huginn_colour.add(path)
+            except (OSError, ValueError) as err:
+                raise Failed(str(err) or "That profile can't be read.")
+            self._kscreen(f"output.{name}.colour-profile.file:{kept}", what="Setting the colour profile")
+            return "Added, and used for this screen."
+        self._act("displays", work, demo_change=lambda s: None)
+
+    @Slot()
+    def calibrate(self) -> None:
+        """Measure the screens with a colour sensor: DisplayCAL (ArgyllCMS) makes a profile, with calibration, that
+        then shows up under Colour profile."""
+        if self._demo:
+            self.said.emit("DisplayCAL opens to measure the screen.", False)
+            return
+        if HAVE("displaycal"):
+            subprocess.Popen(["displaycal"], start_new_session=True)
+        elif HAVE("flatpak") and RUN(["flatpak", "info", "net.displaycal.DisplayCAL"])[0] == 0:
+            subprocess.Popen(["flatpak", "run", "net.displaycal.DisplayCAL"], start_new_session=True)
+        else:
+            self.said.emit("Calibrating needs DisplayCAL (free, in the App Store) and a colour sensor, such as a Calibrite or a Datacolor Spyder. "
+                           "When it has made a profile, choose it here.", True)
+            return
+        self.said.emit("DisplayCAL is opening. When it has made a profile, choose it here under Colour profile.", False)
+
+    @Slot(bool)
+    def setJudgingPause(self, on: bool) -> None:
+        """Night light steps aside while colour is judged (Easel's Curves and proofing, Clips' grading)."""
+        screens = self._state.get("displays", {}).get("screens", [])
+        name = next((x["name"] for x in screens if x.get("enabled")), screens[0]["name"] if screens else "")
+        self._act("displays", lambda: self._kscreen(f"output.{name}.judging-pause.{'on' if on else 'off'}", what="Changing night light"),
+                  demo_change=lambda s: [x.update(colour=dict(x.get("colour") or {}, pauseNightLight=on)) for x in s["screens"]])
 
     # ---------------------------------------------------------------- where apps open (window rules)
     def _rules_file(self):

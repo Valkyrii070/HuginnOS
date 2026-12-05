@@ -61,6 +61,8 @@ pub enum Request {
     ConfigureDisplay(String, String, mpsc::Sender<String>),
     /// Night light: the colour temperature, in kelvin (6500: off)
     NightLight(u32),
+    /// An app (its bus name) is judging colour, or has stopped (displays.rs: night light can step aside)
+    JudgeColour(String, bool),
     /// A small picture of one window, for the dock's window cards: JSON {"path", "w", "h"}, or ""
     WindowPicture(u64, mpsc::Sender<String>),
     /// Mice and touchpads (input.rs): JSON
@@ -461,6 +463,13 @@ impl Compositor {
     /// from Settings' schedule.
     fn night_light(&self, kelvin: u32) {
         let _ = self.to_loop.send(Request::NightLight(kelvin));
+    }
+
+    /// An app is judging colour (Easel's Curves or proofing, Clips' grading) or has stopped. It says so again every
+    /// half a minute while it is: an app that quits without saying lets go by itself after 75 seconds.
+    fn judge_colour(&self, #[zbus(header)] header: zbus::message::Header<'_>, on: bool) {
+        let who = header.sender().map(|s| s.to_string()).unwrap_or_default();
+        let _ = self.to_loop.send(Request::JudgeColour(who, on));
     }
 
     /// Mice and touchpads, as JSON: [{"sys", "name", "touchpad", "tap", "natural", "left", "speed", "dwt", "canDwt",

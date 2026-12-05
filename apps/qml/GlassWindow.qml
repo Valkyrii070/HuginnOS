@@ -37,8 +37,15 @@ Window {
     readonly property real liftLeft: lifted ? (barInfo.left || 0) + 8 : 12              // and how far in, each side
     readonly property real liftRight: lifted ? (barInfo.right || 0) + 8 : 12
     readonly property real r: maximised || visibility === Window.FullScreen ? 0.01 : corner
-    property color tintColor: Theme.t.accent   // Help borrows the colour of the app it is talking about
-    readonly property real glowPeak: Math.min(0.75, Theme.t.glowStrength * glowBoost)
+    // Help borrows the colour of the app it is talking about. (The app's own colour, not the accent: while colour is
+    // judged the accent turns grey, and the light fades out in the app's colour rather than jumping to grey.)
+    property color tintColor: Theme.t.appColour || Theme.t.accent
+    property real glowPeak: Math.min(0.75, Theme.t.glowStrength * glowBoost)
+    // Judging colour (Theme.setJudging: Easel's Curves and proofing, Clips' grading): the tint, the light and the
+    // islands fade to neutral, and back, over a quarter of a second
+    Behavior on glowPeak { NumberAnimation { duration: Theme.t.still ? 0 : 250; easing.type: Easing.InOutQuad } }
+    Behavior on baseColor { ColorAnimation { duration: Theme.t.still ? 0 : 250; easing.type: Easing.InOutQuad } }
+    Behavior on islandColor { ColorAnimation { duration: Theme.t.still ? 0 : 250; easing.type: Easing.InOutQuad } }
     // The name island's colour: an app whose panels are its own glass (Code) gives it the same; in the top bar's row
     // (filled, under Huginn's own compositor) it stays the bar's, beside the shell's islands
     property color islandColor: Theme.t.island
