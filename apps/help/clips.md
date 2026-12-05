@@ -8,7 +8,7 @@ Press Import, or drop files or folders on the window. They go into the library o
 Drag from the library onto a track, or double-click to add to the end of V1 (the main track) or the music track. Video tracks stack: V2 and above sit over V1, for picture-in-picture, logos and titles. Sound tracks sit underneath.
 
 ## Move, trim and cut
-Drag a clip to move it (it snaps to cuts, markers and the playhead). Drag either end to trim it. With Ripple on, what follows moves up to close the gap. B is the blade: click a clip to cut it there; S cuts everything under the playhead. Delete removes; Shift+Delete closes the gap too. Ctrl+D duplicates; Ctrl+Z undoes.
+Drag a clip to move it (it snaps to cuts, markers, beats and the playhead; N (or the Snap button, on a wide window) turns that off). Drag either end to trim it. With Ripple on, what follows moves up to close the gap. B is the blade: click a clip to cut it there; S cuts everything under the playhead. Delete removes; Shift+Delete closes the gap too. Ctrl+D duplicates; Ctrl+Z undoes.
 
 ## Play and find your place
 Space plays and pauses. L plays too; press it again to go twice, four, then eight times as fast. J does the same backwards, K stops, and pressing the other way slows down a step first. The arrow keys step a frame, Shift+arrows a second, Up and Down jump between cuts. M drops a marker.
@@ -42,7 +42,7 @@ T (or Title) adds words on a layer at the playhead: lower third, big title, head
 Pick a clip and choose how it goes into the next: cross dissolve, wipes, circle, clock, barn door or diagonal, and how long. A transition uses a little footage from beyond the cut; if there isn't any, the clips overlap and the film gets that much shorter.
 
 ## Make the video
-Export (Ctrl+E): Best for sharing (H.264), Smaller file (H.265), For the web (AV1), Editing master (ProRes 422 HQ) or sound only, at the project's size or another, in high, medium or small quality. It goes to Videos/Clips, never over another file. Save as an MLT Project hands the edit to Shotcut or Kdenlive.
+Export (Ctrl+E): Best for sharing (H.264), Smaller file (H.265), For the web (AV1), Editing master (ProRes 422 HQ), With Eclipsa Audio (H.264 with IAMF sound, YouTube's immersive audio), or sound only (AAC, or an uncompressed WAV), at the project's size or another, in high, medium or small quality. It goes to Videos/Clips, never over another file; if there isn't room for it there, Clips says so before it starts. Save as an MLT Project (in the project's panel, with nothing picked) hands the edit to Shotcut or Kdenlive.
 
 ## Easing
 Between keyframes, things can start slowly, end slowly, both, or hold still and jump: pick it under Between Keyframes on the Place tab.
@@ -57,7 +57,7 @@ Filmed the same moment with two to four cameras? Pick their clips (Ctrl-click) a
 On the Effects tab, press Draw a Box Round It and draw a box round something in the picture: Clips follows it as it moves. Pixelate it (faces, number plates), or add a title that moves with it. A title or picture above can follow it too, from its Place tab.
 
 ## Insert and overwrite
-Click something in the library to pick it (its edge lights up), then press Insert ( , ) or Overwrite ( . ). Insert puts it in at the playhead and moves everything after it along, on every track that isn't locked, so nothing falls out of step. Overwrite puts it over whatever was there on its track and moves nothing. Mark In and Out first (I and O) and it fills exactly that stretch.
+Click something in the library to pick it (its edge lights up), then press Insert ( , ) or Overwrite ( . ). Insert puts it in at the playhead and moves everything after it along, on every track that isn't locked, so nothing falls out of step. Overwrite puts it over whatever was there on its track and moves nothing. Mark In and Out first (I and O) and it fills exactly that stretch; Alt+X (or double-clicking the marked stretch on the ruler) clears it. Double-click any knob, colour wheel, pan or fader to set it back to where it started. Shift+Z (or Fit, beside the zoom on a wide window) shows the whole film; double-click Fit for the usual zoom.
 
 ## Blending layers
 A layer (V2 and above) normally covers what's under it. Click the small word under its name to change how they meet: Screen and Add for light leaks, fire and anything shot on black; Multiply and Darken for shadows and textures; Overlay, Soft Light and Hard Light for contrast; Difference for lining two shots up.
@@ -84,4 +84,4 @@ In Colour, One Colour changes a single range of colour and leaves the rest: pick
 In Speed, slow a clip down and turn on Smooth Slow Motion: instead of showing each picture twice or more, Clips works out the pictures in between from how things move, in the background, for the part of the footage used. It plays as it was until they're ready. Footage filmed at a high frame rate is already smooth and needs none. Fast movement can smear a little at its edges.
 
 ## Chapters
-Markers become chapters when you make the video: named by the markers, the first from the start. They're written into the video (players show them in their timeline) and beside it as a list video sites read from a description ("0:00 Start"). Turn them off in Make the Video.
+Markers become chapters when you make the video: named by the markers (double-click one to name it, give it a colour or delete it), the first from the start. They're written into the video (players show them in their timeline) and beside it as a list video sites read from a description ("0:00 Start"). Turn them off in Make the Video.

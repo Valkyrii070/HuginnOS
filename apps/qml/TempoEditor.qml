@@ -22,7 +22,7 @@ Item {
     property var batchFiles: []
     property string batchRecipe: "podcast"
     property string batchKind: "same"
-    property string voiceFor: ed.use === "music" ? "podcast" : ed.use
+    property string voiceFor: ed.use                       // (music too: it was quietly cleaned up for a podcast instead)
     property string voiceHow: "normal"
     property string expKind: "wav"
     property string expWhat: "all"
@@ -111,6 +111,11 @@ Item {
     Shortcut { enabled: edv.keys; sequence: "Right"; onActivated: ed.nudge(span / 50, false) }
     Shortcut { enabled: edv.keys; sequence: "Shift+Left"; onActivated: ed.nudge(-span / 50, true) }
     Shortcut { enabled: edv.keys; sequence: "Shift+Right"; onActivated: ed.nudge(span / 50, true) }
+    // a fixed small step whatever the zoom (10 ms): for trimming a selection's edge to the sample, nearly
+    Shortcut { enabled: edv.keys; sequence: "Alt+Left"; onActivated: ed.nudge(-480, false) }
+    Shortcut { enabled: edv.keys; sequence: "Alt+Right"; onActivated: ed.nudge(480, false) }
+    Shortcut { enabled: edv.keys; sequence: "Alt+Shift+Left"; onActivated: ed.nudge(-480, true) }
+    Shortcut { enabled: edv.keys; sequence: "Alt+Shift+Right"; onActivated: ed.nudge(480, true) }
 
     // a dropped sound opens here (when this one is saved)
     DropArea { anchors.fill: parent; keys: ["text/uri-list"]
@@ -249,8 +254,10 @@ Item {
                     else ed.scrollBy(-d / 120 * edv.span * 0.12) } } }
         // the spectrogram's frequencies, down its left side
         Repeater { model: wave.specHeight > 40 ? [100, 300, 1000, 3000, 8000, 16000] : []
-            Label { required property var modelData; z: 7; x: wave.x + 4; y: wave.y + wave.yOfFreq(modelData) - 7; visible: y > wave.y + wave.specTop && y < wave.y + wave.specTop + wave.specHeight - 12
-                text: modelData >= 1000 ? (modelData / 1000) + "k" : String(modelData); font.pixelSize: 9; color: "#C8FFFFFF"; style: Text.Outline; styleColor: "#80000000" } }
+            // (on a dark chip: the spectrogram's loudest colours are pale, and white on them couldn't be read)
+            Rectangle { required property var modelData; z: 7; x: wave.x + 4; y: wave.y + wave.yOfFreq(modelData) - 8; width: fq.implicitWidth + 8; height: 16; radius: 5; color: "#B0000000"
+                visible: y > wave.y + wave.specTop && y < wave.y + wave.specTop + wave.specHeight - 14
+                Text { id: fq; anchors.centerIn: parent; text: parent.modelData >= 1000 ? (parent.modelData / 1000) + "k" : String(parent.modelData); font.pixelSize: 10; color: "#FFFFFF" } } }
 
         // labels: a tag at each, a line under what each covers
         Item { id: labelLane; objectName: "labelLane"; x: wave.x; y: wave.y + wave.height + 4; width: wave.width; height: 26; clip: true
@@ -294,6 +301,12 @@ Item {
                             Label { text: modelData.goal ? "goal " + modelData.goal : ""; font.pixelSize: 9; secondary: true } } } } }
             Label { visible: !(ed.report.tiles || []).length; y: 20; width: 300; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                 text: ed.checking ? "Listening to the recording…" : "Open or record something, and Tempo listens for what it needs." }
+            // the selection measured on its own (its peak, its loudness): the whole recording when nothing's selected
+            Column { objectName: "measureBox"; visible: (ed.report.tiles || []).length > 0; y: tiles.height + 12; width: 300; spacing: 4
+                Row { height: 28; Seg { objectName: "measureGo"; text: edv.hasSel ? "Measure the Selection" : "Measure It All"; onClicked: ed.measureSelection() } }
+                Label { visible: ed.measure.peak !== undefined; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11
+                    text: ed.measure.peak === undefined ? "" : (ed.measure.whole ? "All of it" : ed.measure.seconds.toFixed(1) + " s selected") + ": peak " + ed.measure.peak + " dB, average " + ed.measure.rms
+                          + " dB" + (ed.measure.lufs !== null && ed.measure.lufs !== undefined ? ", " + ed.measure.lufs + " LUFS" : " (too short for a loudness)") } }
             // what it found, each with its fix
             Flickable { x: 320; width: parent.width - 320 - 300; height: parent.height - 10; clip: true; contentHeight: findings.height
                 boundsBehavior: Flickable.StopAtBounds   // (every finding the check made: the list scrolls when there are many)
@@ -322,7 +335,7 @@ Item {
                     Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 10; secondary: true
                         text: "Rumble and hum out, the noise lowered as far as it needs, clicks fixed, esses softened, and the loudness set. On " + (edv.hasSel ? "the selection." : "all of it.") }
                     Flow { width: parent.width; spacing: 4
-                        Repeater { model: [["podcast", "Podcast"], ["video", "Video"], ["audiobook", "Audiobook"], ["broadcast", "Radio and TV"], ["keep", "Keep Its Level"]]
+                        Repeater { model: [["podcast", "Podcast"], ["video", "Video"], ["audiobook", "Audiobook"], ["broadcast", "Radio and TV"], ["music", "Music"], ["keep", "Keep Its Level"]]
                             Seg { required property var modelData; anchors.verticalCenter: undefined; text: modelData[1]; on: edv.voiceFor === modelData[0]; onClicked: edv.voiceFor = modelData[0] } } }
                     Row { spacing: 4
                         Repeater { model: [["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]]

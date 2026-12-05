@@ -26,8 +26,16 @@ def _arr(img: QImage) -> np.ndarray:
 
 def _img(a: np.ndarray) -> QImage:
     h, w = a.shape[:2]
-    data = np.ascontiguousarray(np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8))
+    data = np.ascontiguousarray(a) if a.dtype == np.uint8 else np.ascontiguousarray(np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8))
     return QImage(data.data, w, h, w * 4, FMT).copy()
+
+
+def _arr8(img: QImage) -> np.ndarray:
+    """_arr as bytes (B, G, R, A 0..255), a copy: a quarter of the memory, for what a big picture keeps a while."""
+    img = img.convertToFormat(FMT)
+    w, h = img.width(), img.height()
+    a = np.frombuffer(img.constBits(), np.uint8, count=img.bytesPerLine() * h).reshape(h, img.bytesPerLine())[:, :w * 4]
+    return a.reshape(h, w, 4).copy()
 
 
 def _rgb(colour: str) -> np.ndarray:
@@ -464,6 +472,8 @@ def warp_region(src: np.ndarray, dx: np.ndarray, dy: np.ndarray, box: tuple, out
     ix, iy = sx.astype(np.int32), sy.astype(np.int32)
     tx, ty = (sx - ix)[..., None], (sy - iy)[..., None]
     v = (src[iy, ix] * (1 - tx) * (1 - ty) + src[iy, ix + 1] * tx * (1 - ty) + src[iy + 1, ix] * (1 - tx) * ty + src[iy + 1, ix + 1] * tx * ty)
+    if out.dtype == np.uint8:                                # (bytes in and out: rounded, not cut down)
+        v = np.clip(v + 0.5, 0, 255)
     out[y0:y1, x0:x1] = np.where(inside[..., None], v, 0.0)
 
 

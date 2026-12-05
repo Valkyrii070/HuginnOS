@@ -97,6 +97,8 @@ pub struct Huginn {
     pub alt_alone: bool,
     /// A three-finger swipe in progress: how far it has gone.
     pub swipe: Option<(f64, f64)>,
+    /// when the compositor's own three-finger swipe or pinch last heard from the touchpad (input_handler.rs)
+    pub gesture_at: Option<std::time::Instant>,
     /// Spaces, the Overview, snapping, hiding into the dock (wm.rs).
     pub wm: crate::wm::Wm,
     pub lock: Option<Lock>,
@@ -260,8 +262,8 @@ impl<B: Backend + 'static> HuginnState<B> {
             Request::SignOut => self.sign_out(),
             Request::Afar(ev) => self.afar(ev),
             #[cfg(feature = "rdp")]
-            Request::ShareStart(output, port, user, password, cert, key, tx) => {
-                let ask = crate::rdp::Ask { output, port, user, password, cert: cert.into(), key: key.into() };
+            Request::ShareStart(output, port, user, password, cert, key, control, clipboard, tx) => {
+                let ask = crate::rdp::Ask { output, port, user, password, cert: cert.into(), key: key.into(), control, clipboard };
                 let _ = tx.send(self.share_start(ask));
             }
             #[cfg(feature = "rdp")]

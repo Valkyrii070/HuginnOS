@@ -166,7 +166,10 @@ def _layers(raw, n0: int = 0, camera_ok: bool = True, notes: list = None) -> lis
              "parent": str(la.get("parent") or "")}
         if kind in ("art", "camera"):
             keys = []
+            unknown = 0
             for k in sorted([k for k in (la.get("keys") or []) if isinstance(k, dict)], key=lambda k: _num(k.get("frame", 0), 0, LONGEST - 1, 0)):
+                if kind != "camera":                          # (drawings of a kind this Flipbook doesn't know: said, not lost quietly)
+                    unknown += sum(1 for sh in (k.get("shapes") or []) if not (isinstance(sh, dict) and sh.get("kind") in KINDS))
                 k = _key(k, kind == "camera")
                 if keys and k["frame"] == keys[-1]["frame"]:
                     notes.append(f"a second keyframe at frame {k['frame'] + 1} on “{o['name']}”")
@@ -175,6 +178,8 @@ def _layers(raw, n0: int = 0, camera_ok: bool = True, notes: list = None) -> lis
             if not keys or keys[0]["frame"] != 0:
                 keys.insert(0, _key({"frame": 0}, kind == "camera"))
             o["keys"] = keys
+            if unknown:
+                notes.append(f"{unknown} drawing{'s' if unknown != 1 else ''} of a kind this Flipbook doesn't know, on “{o['name']}”")
         elif kind == "folder":
             o["open"] = la.get("open", True) is not False
         else:
@@ -218,6 +223,11 @@ def clean(doc: dict, notes: list = None) -> dict:
             out["symbols"][str(sid)[:40]] = {"name": str(sym.get("name") or "Symbol")[:80], "layers": layers,
                                              "length": max(int(_num(sym.get("length", 1), 1, LONGEST, 1)), _last_frame(layers) + 1)}
     out["length"] = max(out["length"], _last_frame(out["layers"]) + 1)
+    # what a newer Flipbook (or another program) put in the file that this one doesn't use is kept as it was, and
+    # written back with it (it was dropped on the first save)
+    for key, value in doc.items():
+        if key not in out and key not in ("layers", "symbols") and isinstance(key, str) and len(key) <= 60:
+            out[key] = value
     return out
 
 
@@ -287,6 +297,8 @@ def key_index(keys: list, frame: int) -> int:
 def key_at(layer: dict, frame: int):
     """The keyframe showing at a frame, and the one after it (or None)."""
     keys = layer["keys"]
+    if not keys:                                             # (a layer left with no keyframes shows an empty one, not a crash)
+        return {"frame": 0, "tween": "none", "shapes": []}, None
     at = key_index(keys, frame)
     return keys[at], (keys[at + 1] if at + 1 < len(keys) else None)
 
@@ -541,7 +553,7 @@ def cam_at(doc: dict, frame: int):
     b = nxt["cam"]
     t = ease((frame - k["frame"]) / max(1, nxt["frame"] - k["frame"]), k.get("ease", "linear"), k.get("curve"))
     return {"x": a["x"] + (b["x"] - a["x"]) * t, "y": a["y"] + (b["y"] - a["y"]) * t, "rot": a["rot"] + (b["rot"] - a["rot"]) * t,
-            "zoom": a["zoom"] * (b["zoom"] / a["zoom"]) ** t}                # (zooming at an even pace)
+            "zoom": max(0.05, a["zoom"] or 1.0) * (max(0.05, b["zoom"] or 1.0) / max(0.05, a["zoom"] or 1.0)) ** t}   # (an even pace; never by 0)
 
 
 def cam_transform(doc: dict, cam: dict) -> QTransform:

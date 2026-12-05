@@ -19,6 +19,7 @@ import math
 import os
 import struct
 import threading
+import time
 import urllib.parse
 from ctypes import CFUNCTYPE, POINTER, Structure, c_char_p, c_float, c_int, c_int32, c_uint32, c_void_p, cast, pointer
 from pathlib import Path
@@ -222,9 +223,15 @@ def _describe(uri: str, p) -> dict | None:
     if lib.startswith("file://") and _links_toolkit(lib[7:]):
         return None
     author = p.get_author_name()
+    # (one that keeps settings beyond its knobs, a sound bank, a loaded file, through LV2's state interface: Tempo
+    # keeps only the knobs, so those go back to the plugin's own when the song opens. It's said when it's added.)
+    try:
+        keeps = bool(p.has_extension_data(w.new_uri("http://lv2plug.in/ns/ext/state#interface")))
+    except Exception:                                 # noqa: BLE001  (an older lilv: not known)
+        keeps = False
     return {"uri": uri, "name": str(p.get_name()), "kind": "instrument" if instrument else "effect",
             "category": category.replace(" Plugin", "") or ("Instrument" if instrument else "Effect"),
-            "author": str(author) if author is not None else "", "ins": ins, "outs": outs}
+            "author": str(author) if author is not None else "", "ins": ins, "outs": outs, "keepsState": keeps}
 
 
 def _links_toolkit(path: str) -> bool:
@@ -242,8 +249,36 @@ def _links_toolkit(path: str) -> bool:
 
 
 def _stamp() -> str:
+    """What's installed, as far as the catalogue cares: each bundle's libraries and descriptions by name, size and
+    when they changed. (It was each folder's time and count only, so a plugin replaced in place, same name, kept its
+    old entry.)"""
+    import hashlib
     dirs = [Path(d) for d in (os.environ.get("LV2_PATH") or f"{Path.home()}/.lv2:/usr/local/lib/lv2:/usr/lib/lv2").split(":")]
-    return "|".join(f"{d}:{int(d.stat().st_mtime)}:{len(list(d.iterdir()))}" for d in dirs if d.is_dir())
+    h = hashlib.sha1()
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        try:
+            bundles = sorted(d.iterdir())
+        except OSError:
+            continue
+        for b in bundles:
+            try:
+                files = sorted(b.iterdir()) if b.is_dir() else [b]
+            except OSError:
+                continue
+            for f in files:
+                if f.suffix in (".so", ".ttl"):
+                    try:
+                        st = f.stat()
+                    except OSError:
+                        continue
+                    h.update(f"{f}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()
+
+
+SCAN_EACH = 20          # seconds one plugin may take to be tried before it's taken as stuck
+SCAN_ALL = 300          # seconds the whole scan may take
 
 
 def catalogue(refresh: bool = False) -> list:
@@ -267,22 +302,44 @@ def catalogue(refresh: bool = False) -> list:
     import sys
     import tempfile
     CACHE.mkdir(parents=True, exist_ok=True)
-    found, broken = [], []
+    found, broken, slow = [], [], []
+    began = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
         out, progress = Path(tmp) / "found.jsonl", Path(tmp) / "trying"
-        for _attempt in range(40):                    # each round past the plugin that took the last one down
+        # each round runs past the plugin that took the last one down (crashed, or stuck past SCAN_EACH seconds); the
+        # whole scan stops at SCAN_ALL. Its output isn't kept (a noisy plugin's could be anything, and of any size).
+        # It used to be up to forty rounds of five minutes each, with every byte the plugins printed held in memory.
+        for _attempt in range(40):
             progress.write_text("")
             try:
-                done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--scan", str(out), str(progress), json.dumps(broken)],
-                                      timeout=300, capture_output=True).returncode == 0
-            except subprocess.TimeoutExpired:
-                done = False
-            if done:
+                kid = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--scan", str(out), str(progress), json.dumps(broken)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            except OSError:
+                break
+            trying, since, stuck = "", time.monotonic(), False
+            while kid.poll() is None:
+                time.sleep(0.2)
+                try:
+                    now = progress.read_text().strip()
+                except OSError:
+                    now = ""
+                if now != trying:
+                    trying, since = now, time.monotonic()
+                elif time.monotonic() - since > SCAN_EACH or time.monotonic() - began > SCAN_ALL:
+                    kid.kill()
+                    kid.wait()
+                    stuck = True
+                    break
+            if kid.returncode == 0 and not stuck:
                 break
             culprit = progress.read_text().strip()
             if not culprit or culprit in broken:
                 break
             broken.append(culprit)
+            if stuck:
+                slow.append(culprit)                   # (stuck once might be a slow first start: tried again next time)
+            if time.monotonic() - began > SCAN_ALL:
+                break
         if out.exists():
             for line in out.read_text().splitlines():
                 try:
@@ -294,7 +351,8 @@ def catalogue(refresh: bool = False) -> list:
     found.sort(key=lambda d: (d["kind"], d["name"].lower()))
     try:
         part = cache.with_name(f"plugins.{os.getpid()}.part")
-        part.write_text(json.dumps({"stamp": stamp, "plugins": found, "broken": broken}))
+        # (one that was only slow isn't left out for good: the list isn't kept as final, so the next start looks again)
+        part.write_text(json.dumps({"stamp": stamp if not slow else "", "plugins": found, "broken": broken, "slow": slow}))
         os.replace(part, cache)
     except OSError:
         pass

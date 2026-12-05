@@ -11,6 +11,7 @@ Recording: notes from the on-screen keyboard, the computer keyboard (musical typ
 MIDI devices, /dev/snd/midiC*D*), and sound from the microphone.
 """
 import copy
+import faulthandler
 import functools
 import json
 import math
@@ -82,12 +83,43 @@ def mux_command(video: str, song: str, out: str, offset: float, duration: float)
     return args + ["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-t", f"{max(0.1, duration):.3f}", out]
 
 try:
-    from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QAudioSource, QMediaDevices
+    from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QAudioSource, QMediaDevices
 except ImportError:                                           # no Qt Multimedia: the clock runs silently
     QAudioSink = None
 
 STATE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "tempo" / "state.json"
 OLD_STATE = STATE.parent.parent / "studio" / "state.json"     # from when Tempo was called Studio
+# Plugins run inside Tempo (as in most music programs): one that crashes takes Tempo down with it. So Tempo leaves a
+# mark while it's open, with the plugins in the song, and the crash's own record (the code it was in), and next time
+# says what happened and which plugin it was in, to take off. The song itself was saved as you went.
+OPEN_MARK = STATE.parent / "open.json"
+CRASH_LOG = STATE.parent / "crash.log"
+
+
+def last_time(mark: Path = OPEN_MARK, log: Path = CRASH_LOG) -> str:
+    """What to say if Tempo didn't close properly last time ("" if it did)."""
+    if not mark.exists():
+        return ""
+    try:
+        names = [str(n)[:60] for n in json.loads(mark.read_text(encoding="utf-8")).get("plugins", [])][:6]
+    except (OSError, ValueError, AttributeError, TypeError):
+        names = []
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")[-60000:]
+    except OSError:
+        text = ""
+    # (faulthandler writes every thread; the one that crashed is "Current thread", up to the next blank line)
+    here = text.split("Current thread", 1)[1].split("\n\n", 1)[0] if "Current thread" in text else ""
+    in_plugin = "huginn_tempo_lv2" in here
+    if in_plugin and names:
+        return (f"Tempo closed suddenly last time, inside a plugin ({', '.join(names)}). The song was saved as you went. "
+                "If it happens again, take that plugin off its track.")
+    if in_plugin:
+        return "Tempo closed suddenly last time, inside a plugin. The song was saved as you went."
+    if names:
+        return (f"Tempo didn't close properly last time, with plugins in the song ({', '.join(names)}). The song was "
+                "saved as you went. If it keeps happening, try the song without them.")
+    return "Tempo closed suddenly last time. The song was saved as you went." if here else ""
 COLOURS = {"instrument": "#4FA3FF", "drummer": "#FFC53D", "audio": "#3DDC84", "loop": "#B57BFF", "stack": "#FF8A5B"}
 TEMPLATES = {
     "empty": ("Empty Song", "Start with one instrument.", [("instrument", "grand", "Piano")]),
@@ -183,6 +215,35 @@ class Player:
         self.timer = QTimer(owner, interval=10)
         self.timer.timeout.connect(self._feed)
         self.timer.start()
+        self.frame_bytes = 8                 # what the sink takes for a frame (two 32-bit floats, checked when opened)
+        self.told = False                    # the window was told the sound card won't play (once)
+
+    def _open_sink(self, buffer_blocks: int):
+        """A sink for 48 kHz stereo float, or None (and the window told) when the sound card won't take that: Qt
+        would otherwise hand it to a card that plays it at another speed, or not at all, and say nothing."""
+        dev = QMediaDevices.defaultAudioOutput()
+        fmt = QAudioFormat()
+        fmt.setSampleRate(se.SR)
+        fmt.setChannelCount(2)
+        fmt.setSampleFormat(QAudioFormat.SampleFormat.Float)
+        if dev.isNull() or not fmt.isValid() or not dev.isFormatSupported(fmt):
+            if not self.told:
+                self.told = True
+                self.owner.said.emit("The sound card won't play 48 kHz stereo, so Tempo plays silently. Check the "
+                                     "output in Settings > Sound.", True)
+            return None, None
+        sink = QAudioSink(dev, fmt, self.owner)
+        sink.setBufferSize(se.BLOCK * 8 * buffer_blocks)
+        io = sink.start()
+        got = sink.format()
+        if io is None or sink.error() != QAudio.Error.NoError or got.sampleRate() != se.SR or got.channelCount() != 2:
+            sink.stop()
+            if not self.told:
+                self.told = True
+                self.owner.said.emit("The sound card didn't start, so Tempo plays silently.", True)
+            return None, None
+        self.frame_bytes = max(1, got.bytesPerFrame())
+        return sink, io
 
     def start(self, project: dict, audio_dir: Path, at_frame: int, cycle, metronome: bool, count_in: int) -> None:
         self.stop()
@@ -213,6 +274,7 @@ class Player:
         def work():
             m = se.Mixer(snap, audio_dir)
             m.seek(at_frame)
+            seam = cycle[1] if cycle and cycle[1] > cycle[0] else None
             song = at_frame - lead                             # the count-in plays before the song starts
             counting_in = lead > 0
             import bisect
@@ -233,7 +295,9 @@ class Player:
                     block = np.zeros((n, 2), np.float32)
                     click(block, counting, count_at, song, song + n)
                 else:
-                    n = se.BLOCK
+                    # (a block never runs past the cycle's end: it's cut there and the cycle comes round at once,
+                    # rather than up to a block, 21 ms, too late)
+                    n = se.BLOCK if seam is None or not song < seam else max(1, min(se.BLOCK, seam - song))
                     block = m.render(n)
                     if metronome:                              # higher on the bar's first beat
                         click(block, clicks, click_at, song, song + n)
@@ -258,13 +322,7 @@ class Player:
         self.thread = threading.Thread(target=guarded, daemon=True)
         self.thread.start()
         if self.device:
-            fmt = QAudioFormat()
-            fmt.setSampleRate(se.SR)
-            fmt.setChannelCount(2)
-            fmt.setSampleFormat(QAudioFormat.SampleFormat.Float)
-            self.sink = QAudioSink(QMediaDevices.defaultAudioOutput(), fmt, self.owner)
-            self.sink.setBufferSize(se.BLOCK * 8 * 6)
-            self.io = self.sink.start()
+            self.sink, self.io = self._open_sink(6)
         self.clock0 = time.monotonic()
 
     def failed(self, gen: int, err: Exception) -> None:
@@ -287,9 +345,13 @@ class Player:
 
     def played_frames(self) -> int:
         if self.sink is not None:
-            buffered = (self.sink.bufferSize() - self.sink.bytesFree()) // 8
+            buffered = (self.sink.bufferSize() - self.sink.bytesFree()) // self.frame_bytes
             return max(0, self.written - buffered)
         return int((time.monotonic() - self.clock0) * se.SR)
+
+    def settled(self) -> bool:
+        """Something of this start has been handed to the sound card (until then song_frame doesn't know where it is)."""
+        return bool(self.marks)
 
     def song_frame(self) -> int:
         played = self.played_frames()
@@ -312,7 +374,7 @@ class Player:
     def _feed(self) -> None:
         """Hand blocks to the sound card while it has room (or at the clock's pace when there's none)."""
         if self.running:
-            want = (self.sink.bytesFree() // (se.BLOCK * 8)) if self.sink is not None else \
+            want = (self.sink.bytesFree() // (se.BLOCK * self.frame_bytes)) if self.sink is not None else \
                 max(0, (self.played_frames() + se.BLOCK * 3 - self.written) // se.BLOCK)
             for _ in range(int(want)):
                 with self.lock:
@@ -331,15 +393,11 @@ class Player:
                 self.owner._levels = levels
         elif self.live:                                       # only live notes: a sink of their own
             if self.sink is None and self.device:
-                fmt = QAudioFormat()
-                fmt.setSampleRate(se.SR)
-                fmt.setChannelCount(2)
-                fmt.setSampleFormat(QAudioFormat.SampleFormat.Float)
-                self.sink = QAudioSink(QMediaDevices.defaultAudioOutput(), fmt, self.owner)
-                self.sink.setBufferSize(se.BLOCK * 8 * 3)
-                self.io = self.sink.start()
+                self.sink, self.io = self._open_sink(3)
+                if self.sink is None:
+                    self.device = False
             if self.sink is not None:
-                while self.live and self.sink.bytesFree() >= se.BLOCK * 8:
+                while self.live and self.sink.bytesFree() >= se.BLOCK * self.frame_bytes:
                     self.io.write(QByteArray(np.clip(self._mix_live(np.zeros((se.BLOCK, 2), np.float32)), -1, 1).tobytes()))
             else:
                 for v in list(self.live):                     # nowhere to play: let the notes run out
@@ -389,6 +447,8 @@ class Tempo(QObject):
         self._p = None
         self._folder = None
         self._undo, self._redo, self._coalesce = [], [], None
+        self._ver = 0                                         # each edit's number (what's kept from the song follows it)
+        self._fk_cache, self._peak_cache = {}, {}
         self._pos = 0.0                                       # the playhead, in beats
         self._playing = False
         self._recording = False
@@ -412,8 +472,13 @@ class Tempo(QObject):
         self._midi_in.connect(self._midi_event)
         self._pedal, self._sustained = False, set()              # a keyboard's sustain pedal, and the notes it holds
         self._back.connect(lambda fn: fn())
-        self._midi_threads = []
+        self._midi_threads = {}                                # device path: its reader
+        self._held_at = {}                                     # pitch: when it was struck (a note-off lost holds it)
+        self._midi_names = []
+        self._midi_timer = QTimer(self, interval=3000)         # keyboards plugged in (and out) while Tempo is open
+        self._midi_timer.timeout.connect(self._listen_midi)
         self._mic = None
+        self._monitor, self._mon_sink, self._mon_io = False, None, None   # hearing yourself as you record: off till asked
         self._busy = set()                                    # tracks being frozen or bounced
         self._plugins, self._plugin_state = [], "finding" if se.lv2 is not None and se.lv2.available() else "none"
         self._plugin_controls = {}
@@ -434,6 +499,8 @@ class Tempo(QObject):
             if last and (Path(last) / "project.json").exists():
                 self.openProject(last)
             self._listen_midi()
+            self._midi_timer.start()
+            self._watch_crashes()
 
     # ---------------------------------------------------------------- songs on disk
     def _root(self) -> Path:
@@ -462,6 +529,7 @@ class Tempo(QObject):
         except OSError as e:
             self.said.emit(f"Couldn't save the song: {e.strerror or e}", True)
             return
+        self._mark_open()
         self._tell_signin()
 
     def _tell_signin(self) -> None:
@@ -486,6 +554,7 @@ class Tempo(QObject):
             se.warm_instruments([t.get("instrument") for t in self._p.get("tracks", []) if t.get("kind") != "audio"])
 
     def _keep(self) -> None:
+        self._ver += 1                                       # (what's worked out from the song is worked out again)
         self._warm()
         self._save_timer.start()
         if self._playing:                                    # the song being played follows edits
@@ -494,6 +563,7 @@ class Tempo(QObject):
         self.clockChanged.emit()                             # the display too (bar.beat, tempo and signature here)
 
     def _before(self, coalesce=None) -> None:
+        self._ver += 1
         if coalesce is not None and coalesce == self._coalesce and self._undo:
             return
         self._coalesce = coalesce
@@ -517,6 +587,7 @@ class Tempo(QObject):
         p = {"version": 1, "name": name, "tempo": 110, "sig": [4, 4], "key": 0, "mode": "major", "metronome": False, "countIn": 1,
              "cycle": {"on": False, "start": 0, "end": 16}, "tracks": [], "regions": [], "master": {"volume": 0, "room": 1.8, "effects": []}}
         self._p = p
+        self._ver += 1
         for kind, inst, tname in TEMPLATES.get(template, TEMPLATES["empty"])[2]:
             self._add_track(kind, inst, tname)
         if template not in ("empty", "voice"):                # something to hear straight away
@@ -550,6 +621,7 @@ class Tempo(QObject):
             return
         self.stop()                                          # (the song playing or recording ends first: not into this one)
         self._p = p
+        self._ver += 1
         self._folder = Path(path)
         self._undo, self._redo, self._pos = [], [], 0.0
         self._sel_track = self._p["tracks"][0]["id"] if self._p.get("tracks") else ""
@@ -627,16 +699,42 @@ class Tempo(QObject):
                 "output": t.get("output", ""), "members": members, "summary": summary, "open": t.get("open", True), "lane": t.get("lane", "volume"),
                 "midiFx": t.get("midiFx") or {}, "outputName": (self._t(t.get("output", "")) or {}).get("name", ""),
                 "frozenState": ("busy" if t["id"] in self._busy else "" if not t.get("frozen") else
-                                "on" if (t.get("frozen") or {}).get("key") == se.freeze_key(self._p, t) else "stale"),
+                                "on" if (t.get("frozen") or {}).get("key") == self._freeze_key(t) else "stale"),
                 "hidden": bool(t.get("output") and not (self._t(t["output"]) or {}).get("open", True))}
 
+    def _freeze_key(self, t: dict) -> str:
+        """se.freeze_key, worked out once per edit (the track list is read again on every change, and the key hashes
+        the track's whole content and stats its files)."""
+        k = (self._ver, t["id"])
+        if k not in self._fk_cache:
+            if len(self._fk_cache) > 256:
+                self._fk_cache.clear()
+            self._fk_cache[k] = se.freeze_key(self._p, t, self._folder)
+        return self._fk_cache[k]
+
     def _peaks(self, r: dict, file: str, count: int) -> list:
-        """A recording's shape as the region plays it: from its offset, reversed, and stretched to the tempo."""
+        """A recording's shape as the region plays it: from its offset, reversed, and stretched to the tempo. Kept by
+        everything it depends on (the file as it is on disk included): worked out again on every read of the tracks
+        before, for every sound region, which slowed every change in a long song."""
         if self._demo:
             return []
         path = file
         if self._folder and not os.path.isabs(path):
             path = str(self._folder / path)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return []
+        tempo = float(self._p.get("tempo", 120))
+        key = (path, st.st_size, st.st_mtime_ns, r.get("reverse"), r.get("follow"), r.get("srcTempo"), tempo, r.get("offset"), r.get("length"), count)
+        if key in self._peak_cache:
+            return self._peak_cache[key]
+        if len(self._peak_cache) > 512:
+            self._peak_cache.clear()
+        self._peak_cache[key] = got = self._peaks_now(r, path, count)
+        return got
+
+    def _peaks_now(self, r: dict, path: str, count: int) -> list:
         a = se.load_audio(path)
         if not a.size:
             return []
@@ -656,6 +754,44 @@ class Tempo(QObject):
     position = Property(float, lambda self: self._pos, notify=clockChanged)
     playing = Property(bool, lambda self: self._playing, notify=changed)
     recording = Property(bool, lambda self: self._recording, notify=changed)
+    monitor = Property(bool, lambda self: self._monitor, notify=changed)
+
+    @Slot(bool)
+    def setMonitor(self, on: bool) -> None:
+        """Hear the microphone in your headphones as you record it (with speakers it would howl, so it's off until
+        asked for, and says so). Its own small output, apart from the song's, so it comes back quickly."""
+        self._monitor = bool(on)
+        if self._monitor:
+            self.said.emit("You'll hear the microphone as you record: use headphones, or it will howl.", False)
+        elif self._mon_sink is not None:
+            self._stop_monitor()
+        self.changed.emit()
+
+    def _start_monitor(self, fmt) -> None:
+        try:
+            out = QMediaDevices.defaultAudioOutput()
+            if out.isNull() or not out.isFormatSupported(fmt):
+                self.said.emit("You can't hear yourself on this output (it won't play 48 kHz mono); the take still records.", True)
+                return
+            self._mon_sink = QAudioSink(out, fmt, self)
+            self._mon_sink.setBufferSize(4 * 1024)            # (about 20 ms: what you hear is late by no more)
+            self._mon_io = self._mon_sink.start()
+        except Exception:                                    # noqa: BLE001  (hearing yourself is a help; the take is what matters)
+            self._mon_sink = self._mon_io = None
+
+    def _stop_monitor(self) -> None:
+        if self._mon_sink is not None:
+            self._mon_sink.stop()
+        self._mon_sink = self._mon_io = None
+
+    def _mic_read(self, io) -> None:
+        data = bytes(io.readAll())
+        if self._rec:
+            self._rec["bytes"].extend(data)
+        if self._mon_io is not None and data:
+            free = self._mon_sink.bytesFree()                 # (never queued behind: what doesn't fit now is dropped)
+            if free >= 4:
+                self._mon_io.write(data[-(free - free % 4):] if len(data) > free else data)
     levels = Property("QVariantMap", lambda self: self._levels, notify=clockChanged)
     selectedTrack = Property(str, lambda self: self._sel_track, notify=changed)
     selectedRegion = Property(str, lambda self: self._sel_region, notify=changed)
@@ -980,7 +1116,7 @@ class Tempo(QObject):
         threading.Thread(target=work, daemon=True).start()
 
     def _sound_file(self, sub: str, stem: str, audio) -> str:
-        folder = (self._folder / sub) if self._folder else Path("/tmp") / f"tempo-{sub}"
+        folder = (self._folder / sub) if self._folder else self._unsaved() / sub
         folder.mkdir(parents=True, exist_ok=True)
         f = folder / f"{stem}.wav"
         se.write_wav(str(f), audio, 24)
@@ -999,7 +1135,7 @@ class Tempo(QObject):
             t2 = self._t(tid)
             if t2 is None:
                 return
-            key = se.freeze_key(snap, next(x for x in snap["tracks"] if x["id"] == tid))
+            key = se.freeze_key(snap, next(x for x in snap["tracks"] if x["id"] == tid), self._folder)
             file = self._sound_file("freeze", f"{tid}-{key[:10]}", audio)
             self._before()
             t2["frozen"] = {"file": file, "key": key}
@@ -1276,6 +1412,7 @@ class Tempo(QObject):
         self._before()
         t.setdefault("effects", []).append({"kind": "plugin", "uri": uri, "name": info["name"], "params": {}, "on": True})
         self._keep()
+        self._say_state(info)
 
     @Slot(str, str)
     def usePluginInstrument(self, tid: str, uri: str) -> None:
@@ -1293,6 +1430,13 @@ class Tempo(QObject):
         if not t.get("name") or t["name"] == old or t["name"] in [v["name"] for v in se.INSTRUMENTS.values()]:
             t["name"] = info["name"]
         self._keep()
+        self._say_state(info)
+
+    def _say_state(self, info: dict) -> None:
+        """A plugin with settings of its own beyond its knobs (LV2 state): Tempo keeps its knobs only, so it's said."""
+        if info.get("keepsState"):
+            self.said.emit(f"{info['name']} keeps settings of its own (a sound bank, a loaded file) that Tempo can't save "
+                           "yet: its knobs are kept, the rest goes back to its defaults when the song opens again.", False)
 
     @Slot(str, int, str, "QVariant")
     def setPluginParam(self, tid: str, index: int, symbol: str, value) -> None:
@@ -1492,7 +1636,7 @@ class Tempo(QObject):
         while k + se.SR // 10 < len(data):
             pieces.append(data[k:k + span])
             k += span
-        folder = (self._folder / "audio") if self._folder else Path("/tmp")
+        folder = (self._folder / "audio") if self._folder else self._unsaved()
         folder.mkdir(parents=True, exist_ok=True)
         takes = []
         for n, piece in enumerate(pieces):
@@ -1578,7 +1722,7 @@ class Tempo(QObject):
         if r.get("kind") == "audio" and r.get("comp"):
             m = se.Mixer({"tempo": self._p["tempo"], "tempoChanges": self._p.get("tempoChanges") or [], "tracks": [], "regions": []}, self._folder)
             audio = m._region_audio({}, dict(r, follow=False, reverse=False, transpose=0, gain=0, fadeIn=0, fadeOut=0))
-            folder = (self._folder / "audio") if self._folder else Path("/tmp")
+            folder = (self._folder / "audio") if self._folder else self._unsaved()
             fname = f"comp-{uuid.uuid4().hex[:6]}.wav"
             se.write_wav(str(folder / fname), audio, 24)
             r["file"], r["offset"] = (f"audio/{fname}" if self._folder else str(folder / fname)), 0.0
@@ -1866,8 +2010,9 @@ class Tempo(QObject):
         if not sec:
             return ""
         a, n = sec["start"], sec["length"]
-        inside = [r for r in self._p["regions"] if a - 1e-6 <= r["start"] < a + n - 1e-6]
         self._before()
+        self._split_edges(a, a + n)
+        inside = [r for r in self._p["regions"] if a - 1e-6 <= r["start"] < a + n - 1e-6]
         self._shift_from(a + n, n)
         for r in inside:
             c = copy.deepcopy(r)
@@ -1882,6 +2027,15 @@ class Tempo(QObject):
         self._keep()
         return copy_sec["id"]
 
+    def _split_edges(self, a: float, b: float) -> None:
+        """Regions across a section's edges, cut at them: duplicating or deleting a section took only the regions that
+        start inside it, so one across its start was neither copied nor cut, and one across its end stayed at full
+        length over the music that closed up. (A region that loops is left whole: its repeats aren't cut.)"""
+        for edge in (a, b):
+            for r in list(self._p.get("regions", [])):
+                if int(r.get("loops", 1) or 1) <= 1 and r["start"] + 1e-6 < edge < r["start"] + r["length"] - 1e-6:
+                    self._split(r, edge)
+
     @Slot(str)
     def deleteSection(self, sid: str) -> None:
         """The section and its music go, and the rest of the song closes up."""
@@ -1892,6 +2046,7 @@ class Tempo(QObject):
             return
         a, n = sec["start"], sec["length"]
         self._before()
+        self._split_edges(a, a + n)
         self._p["regions"] = [r for r in self._p["regions"] if not (a - 1e-6 <= r["start"] < a + n - 1e-6)]
         for t in self._p["tracks"]:
             for prm, pts in (t.get("automation") or {}).items():
@@ -1939,10 +2094,10 @@ class Tempo(QObject):
     # ---------------------------------------------------------------- regions
     def _drummer_region(self, t: dict, start: float, bars: int) -> dict:
         d = t.get("drummer") or {}
-        bpb = max(1, int(round(self._bar_len(start))))        # the drummer plays the bars where it is
+        bpb = max(0.25, float(self._bar_len(start)))           # the drummer plays the bars where it is (3.5 beats in 7/8)
         notes = se.drummer(d.get("style", "pop"), float(d.get("complexity", 0.5)), float(d.get("loudness", 0.5)), bars, bpb,
                            float(d.get("fills", 0.4)), seed=int(start) + 11)
-        return {"id": self._id("r"), "track": t["id"], "start": float(start), "length": float(bars * bpb), "kind": "drummer", "notes": notes,
+        return {"id": self._id("r"), "track": t["id"], "start": float(start), "length": round(float(bars * bpb), 4), "kind": "drummer", "notes": notes,
                 "name": d.get("style", "pop").title()}
 
     def _refresh_generated(self) -> None:
@@ -1952,7 +2107,7 @@ class Tempo(QObject):
                 fresh = self._drummer_region(t, r["start"], max(1, int(round(r["length"] / self._bar_len(r["start"])))))
                 r["notes"] = fresh["notes"]
             elif r.get("loop"):
-                bpb = max(1, int(round(self._bar_len(r["start"]))))
+                bpb = max(0.25, float(self._bar_len(r["start"])))
                 r["notes"] = se.loop_notes(r["loop"], int(self._p.get("key", 0)), self._p.get("mode", "major"), bpb)
 
     @Slot(str, str, "QVariant")
@@ -2000,9 +2155,9 @@ class Tempo(QObject):
         if t is None or t["kind"] == "audio" or (se.settings(t.get("instrument") or {}).get("engine") == "kit") != kit:
             t = self._add_track("instrument", inst, name)
         at = self._bar_at(max(0.0, float(start)))
-        bpb = max(1, int(round(self._bar_len(at))))
+        bpb = max(0.25, float(self._bar_len(at)))             # (3.5 beats in 7/8: the song's own bars)
         notes = se.loop_notes(loop_id, int(self._p.get("key", 0)), self._p.get("mode", "major"), bpb)
-        r = {"id": self._id("r"), "track": t["id"], "start": at, "length": float(bars * bpb), "kind": "midi",
+        r = {"id": self._id("r"), "track": t["id"], "start": at, "length": round(float(bars * bpb), 4), "kind": "midi",
              "notes": notes, "loop": loop_id, "name": name}
         self._p["regions"].append(r)
         self._sel_track, self._sel_region = t["id"], r["id"]
@@ -2021,7 +2176,7 @@ class Tempo(QObject):
         if lp is None:
             return
         tempo = float((self._p or {}).get("tempo", 110))
-        bpb = int(((self._p or {}).get("sig") or [4])[0])
+        bpb = max(0.25, float(self._bar_len(self._pos)))
         r = {"notes": se.loop_notes(loop_id, int((self._p or {}).get("key", 0)), (self._p or {}).get("mode", "major"), bpb), "length": lp[5] * bpb}
         audio = se.render_midi_region(r, {"id": lp[3]}, tempo)
         self._player.play_live("preview", audio * 0.8)
@@ -2079,6 +2234,12 @@ class Tempo(QObject):
         if not r or not r["start"] < at < r["start"] + r["length"]:
             return ""
         self._before()
+        b = self._split(r, at)
+        self._keep()
+        return b["id"]
+
+    def _split(self, r: dict, at: float) -> dict:
+        """splitRegion's cut, with no undo step of its own: the second half, added to the song."""
         cut = at - r["start"]
         b = copy.deepcopy(r)
         b["id"] = self._id("r")
@@ -2088,13 +2249,39 @@ class Tempo(QObject):
             b["offset"] = float(r.get("offset", 0)) + self._tm().clock(float(r["start"]))(cut)
         else:
             notes = r.get("notes") or []
-            r["notes"] = [n for n in notes if n["t"] < cut]
+            # (a note across the cut ends at it, rather than playing on into the second half's time)
+            r["notes"] = [dict(n, d=round(min(float(n.get("d", 0.25)), cut - n["t"]), 4)) for n in notes if n["t"] < cut]
             b["notes"] = [dict(n, t=n["t"] - cut) for n in notes if n["t"] >= cut]
+        # the drawn controllers (bend, mod wheel, pedal…) and a comp's pieces were kept whole in both halves, at the
+        # first half's times, so the second played the start's: each half now has its own, the second's from zero,
+        # with the value at the cut kept on both sides of it
+        if r.get("cc"):
+            first, second = {}, {}
+            for kind, pts in r["cc"].items():
+                pts = sorted(pts)
+                at_cut = None
+                if pts:
+                    xs, ys = [float(q[0]) for q in pts], [float(q[1]) for q in pts]
+                    at_cut = float(np.interp(cut, xs, ys))
+                a = [list(q) for q in pts if q[0] <= cut]
+                z = [[round(q[0] - cut, 4), q[1]] for q in pts if q[0] >= cut]
+                if at_cut is not None:
+                    if not a or a[-1][0] < cut:
+                        a.append([round(cut, 4), at_cut])
+                    if not z or z[0][0] > 0:
+                        z.insert(0, [0.0, at_cut])
+                if a:
+                    first[kind] = a
+                if z:
+                    second[kind] = z
+            r["cc"], b["cc"] = first, second
+        if r.get("comp"):
+            r["comp"] = [[c0, min(c1, cut), k] for c0, c1, k in r["comp"] if c0 < cut]
+            b["comp"] = [[max(0.0, c0 - cut), c1 - cut, k] for c0, c1, k in b["comp"] if c1 > cut]
         b.pop("loop", None)
         r.pop("loop", None)
         self._p["regions"].append(b)
-        self._keep()
-        return b["id"]
+        return b
 
     @Slot(str, result=str)
     def duplicateRegion(self, rid: str) -> str:
@@ -2207,7 +2394,10 @@ class Tempo(QObject):
         if r is None:
             return
         t = step / 4
-        hit = next((k for k, n in enumerate(notes) if n["p"] == pitch and abs(n["t"] - t) < 1e-3), -1)
+        # (a hit played in, or swung, isn't exactly on the sixteenth: within half a step it's this step's, shown and
+        # taken off as such, rather than a second note added beside it)
+        near = [(abs(n["t"] - t), k) for k, n in enumerate(notes) if n["p"] == pitch and abs(n["t"] - t) < 0.125 - 1e-6]
+        hit = min(near)[1] if near else -1
         if hit >= 0:
             notes.pop(hit)
         else:
@@ -2224,9 +2414,14 @@ class Tempo(QObject):
         r, notes = self._notes(rid)
         if notes is None or grid <= 0:
             return
+        length = float(r.get("length", 0) or 0)
         for n in notes:
             q = round(n["t"] / grid) * grid
             n["t"] = round(n["t"] + (q - n["t"]) * max(0.0, min(1.0, strength)), 4)
+            # (a note near the end rounded onto or past it would never play: it stays inside, a grid step from the end)
+            if length > 0 and n["t"] >= length:
+                n["t"] = round(max(0.0, length - grid), 4)
+            n["t"] = max(0.0, n["t"])
         self._keep()
 
     # ---------------------------------------------------------------- mastering
@@ -2277,15 +2472,36 @@ class Tempo(QObject):
             m["on"] = bool(value)
             self._keep()
         elif key in ("character", "target"):
+            character = value if key == "character" else m.get("character", "clean")
+            target = value if key == "target" else m.get("target", "streaming")
             if getattr(self, "_master_mix", None) is None:
-                self.masterSong(value if key == "character" else m.get("character", "clean"), value if key == "target" else m.get("target", "streaming"))
+                self.masterSong(character, target)
                 return
-            fresh = se.assist_master(self._master_mix, value if key == "character" else m.get("character", "clean"),
-                                     value if key == "target" else m.get("target", "streaming"), self._p["master"].get("reference"))
-            fresh["on"] = m.get("on", True)
-            self._before()
-            self._p["master"]["mastering"] = fresh
-            self._keep()
+            if "master" in self._busy:
+                return
+            # (four mastering passes over the whole mix: in the background, as Master Song's are. On the window's
+            # own thread they froze it for seconds on a long song.)
+            mix, ref = self._master_mix, self._p["master"].get("reference")
+            self._busy.add("master")
+            self.changed.emit()
+
+            def work():
+                try:
+                    fresh = se.assist_master(mix, character, target, ref)
+                except Exception:                             # noqa: BLE001
+                    fresh = None
+
+                def done():
+                    self._busy.discard("master")
+                    now = ((self._p or {}).get("master") or {}).get("mastering")
+                    if fresh is not None and now is not None:
+                        fresh["on"] = now.get("on", True)
+                        self._before()
+                        self._p["master"]["mastering"] = fresh
+                        self._keep()
+                    self.changed.emit()
+                self._back.emit(done)
+            threading.Thread(target=work, daemon=True).start()
 
     @Slot()
     def removeMastering(self) -> None:
@@ -2619,7 +2835,10 @@ class Tempo(QObject):
     def _tick(self) -> None:
         if self._playing and self._p is not None:
             f = self._player.song_frame()
-            if f >= 0:
+            # (just started again, after an edit: nothing handed to the sound card yet, so it can't say where it is.
+            # Read then, the playhead fell back to the song's start, and a cycle being recorded took that as coming
+            # round, splitting the take.)
+            if f >= 0 and self._player.settled():
                 was = self._pos
                 self._pos = self._tm().beat(f / se.SR)
                 if self._recording and self._pos < was - 0.5 and (self._p.get("cycle") or {}).get("on"):
@@ -2644,6 +2863,13 @@ class Tempo(QObject):
         g = 10 ** (float(t.get("volume", 0)) / 20)
         self._player.play_live(f"aud{pitch}", a * g * 0.9)
 
+    def _now(self) -> float:
+        """Where the song is this moment, in beats: from the sound card's clock while playing (the playhead is only
+        updated thirty times a second, so notes played were placed on that grid), else the playhead."""
+        if self._playing and self._p is not None and self._player.settled():
+            return self._tm().beat(self._player.song_frame() / se.SR)
+        return self._pos
+
     @Slot(int, int)
     def noteOn(self, pitch: int, vel: int) -> None:
         if self._p is None or not 0 <= pitch <= 127:
@@ -2665,19 +2891,21 @@ class Tempo(QObject):
             a = se.live_note(t.get("instrument") or {"id": "grand"}, pitch, vel, 6.0, self._folder)
         g = 10 ** (float(t.get("volume", 0)) / 20)
         self._player.play_live(f"key{pitch}", a * g * 0.9)
-        self._held[pitch] = (self._pos, vel)
+        self._held[pitch] = (self._now(), vel)
+        self._held_at[pitch] = time.monotonic()
 
     @Slot(int)
     def noteOff(self, pitch: int) -> None:
         if self._p is None:                                         # no song is open
             return
         held = self._held.pop(pitch, None)
+        self._held_at.pop(pitch, None)
         t = self._target_track()
         rel = float(se.settings((t or {}).get("instrument") or {}).get("release", 0.3)) if t else 0.3
         self._player.release_live(f"key{pitch}", int(rel * se.SR))
         if held and self._recording and self._rec and self._rec.get("kind") == "notes":
             start, vel = held
-            self._rec["notes"].append({"t": start, "d": max(1 / 32, self._pos - start), "p": pitch, "v": vel})
+            self._rec["notes"].append({"t": start, "d": max(1 / 32, self._now() - start), "p": pitch, "v": vel})
 
     @Slot(str, result=int)
     def keyPitch(self, key: str) -> int:
@@ -2720,9 +2948,23 @@ class Tempo(QObject):
             fmt.setSampleRate(se.SR)
             fmt.setChannelCount(1)
             fmt.setSampleFormat(QAudioFormat.SampleFormat.Float)
+            # (the take is read as 48 kHz mono float: a microphone that won't record that would come out at another
+            # speed, or as noise, so it isn't used, and that's said)
+            if not dev.isFormatSupported(fmt):
+                self.said.emit("The microphone won't record 48 kHz mono, so nothing can be recorded from it. Check the "
+                               "input in Settings > Sound.", True)
+                return
             self._mic = QAudioSource(dev, fmt, self)
             io = self._mic.start()
-            io.readyRead.connect(lambda: self._rec and self._rec["bytes"].extend(bytes(io.readAll())))
+            got = self._mic.format()
+            if io is None or got.sampleRate() != se.SR or got.channelCount() != 1 or got.sampleFormat() != QAudioFormat.SampleFormat.Float:
+                self._mic.stop()
+                self._mic = None
+                self.said.emit("The microphone didn't start.", True)
+                return
+            if self._monitor:
+                self._start_monitor(fmt)
+            io.readyRead.connect(lambda: self._mic_read(io))
         except Exception as e:                               # noqa: BLE001
             self.said.emit(f"Couldn't use the microphone: {e}", True)
 
@@ -2732,11 +2974,14 @@ class Tempo(QObject):
         if self._mic is not None:
             self._mic.stop()
             self._mic = None
+        self._stop_monitor()
         if not rec:
             return
+        end_at = self._now()
         for p in list(self._held):                           # notes still held end where the recording ends
             start, vel = self._held.pop(p)
-            rec["notes"].append({"t": start, "d": max(1 / 32, self._pos - start), "p": p, "v": vel})
+            self._held_at.pop(p, None)
+            rec["notes"].append({"t": start, "d": max(1 / 32, end_at - start), "p": p, "v": vel})
         if rec["kind"] == "sound":                            # the count-in was recorded too: skip it
             data = np.frombuffer(bytes(rec["bytes"])[:len(rec["bytes"]) // 4 * 4], np.float32)
             lead = int(rec.get("countIn", 0) * se.beats_to_s(1, self._tm().tempo_at(float(rec.get("start", 0)))) * se.SR)
@@ -2760,8 +3005,16 @@ class Tempo(QObject):
                 return
             self._add_audio_region(rec["track"], data, rec["start"], "Recording")
 
+    @staticmethod
+    def _unsaved() -> Path:
+        """Where sounds go before there's a song folder: a folder of Tempo's own, private to you (it was the /tmp
+        everyone on the computer shares, where they piled up)."""
+        d = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "tempo" / "unsaved"
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return d
+
     def _add_audio_region(self, tid: str, audio: np.ndarray, start: float, name: str) -> str:
-        folder = (self._folder / "audio") if self._folder else Path("/tmp")
+        folder = (self._folder / "audio") if self._folder else self._unsaved()
         folder.mkdir(parents=True, exist_ok=True)
         fname = f"{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-') or 'sound'}-{uuid.uuid4().hex[:6]}.wav"
         se.write_wav(str(folder / fname), audio, 24)
@@ -2776,8 +3029,16 @@ class Tempo(QObject):
         return r["id"]
 
     def _listen_midi(self) -> None:
-        """Every MIDI keyboard plugged in (raw ALSA MIDI devices), read in the background."""
+        """Every MIDI keyboard plugged in (raw ALSA MIDI devices), read in the background. Looked for again every few
+        seconds (it was only at start: one plugged in later went unheard until Tempo was restarted); one unplugged
+        lets its held notes go (their note-off will never come), and the list the window shows follows."""
+        for path, th in list(self._midi_threads.items()):
+            if not th.is_alive():
+                del self._midi_threads[path]
         for dev in sorted(Path("/dev/snd").glob("midiC*D*")) if Path("/dev/snd").is_dir() else []:
+            if str(dev) in self._midi_threads:
+                continue
+
             def work(path=str(dev)):
                 state = {}
                 try:
@@ -2789,10 +3050,20 @@ class Tempo(QObject):
                             for kind, pitch, vel in parse_midi_bytes(state, data):
                                 self._midi_in.emit(kind, pitch, vel)
                 except OSError:
-                    return
+                    pass
+                self._midi_in.emit("gone", 0, 0)                 # (unplugged: whatever it held is let go)
             th = threading.Thread(target=work, daemon=True)
             th.start()
-            self._midi_threads.append(th)
+            self._midi_threads[str(dev)] = th
+        names = self._midi_list()
+        if names != self._midi_names:
+            self._midi_names = names
+            self.midiChanged.emit()
+        # a note held past a minute with no note-off (a cable pulled mid-note, a byte lost): let go
+        for p, at in list(self._held_at.items()):
+            if time.monotonic() - at > 60 and p in self._held:
+                self._sustained.discard(p)
+                self.noteOff(p)
 
     def _midi_event(self, kind: str, pitch: int, vel: int) -> None:
         """A keyboard's note or pedal. The sustain pedal holds notes let go while it's down (and records them that
@@ -2814,16 +3085,21 @@ class Tempo(QObject):
                 for p in sorted(self._sustained):
                     self.noteOff(p)
                 self._sustained.clear()
-        elif kind == "cc" and pitch in (120, 123):           # all sound off / all notes off
+        elif (kind == "cc" and pitch in (120, 123)) or kind == "gone":   # all sound off / all notes off / unplugged
             self._pedal = False
             self._sustained.clear()
             for p in list(self._held):
                 self.noteOff(p)
 
-    @Property("QVariantList", constant=True)
+    midiChanged = Signal()
+
+    @Property("QVariantList", notify=midiChanged)
     def midiInputs(self):
         if self._demo:
             return ["Arturia KeyStep 37"]
+        return self._midi_list()
+
+    def _midi_list(self) -> list:
         names = []
         for card in sorted(Path("/proc/asound").glob("card*")) if Path("/proc/asound").is_dir() else []:
             if list(card.glob("midi*")):
@@ -3366,6 +3642,7 @@ class Tempo(QObject):
                 else:
                     items.append(dict(sp, tracks=None))
         loops = opt.get("loops") if isinstance(opt.get("loops"), dict) else {}
+        self._game_over = max(0, len(items) - tg.MAX_FILES)       # (past the most one export makes: said, not dropped quietly)
         seen, style, prefix = {}, ("as" if opt.get("names") == "as" else "snake"), str(opt.get("prefix") or "")[:40]
         for it in items[:tg.MAX_FILES]:
             if it.get("of", it["key"]) in loops and not it.get("one"):
@@ -3391,8 +3668,12 @@ class Tempo(QObject):
             return []
         opt = dict(options.toVariant() if hasattr(options, "toVariant") else options)
         ext, tm = tg.FORMATS.get(str(opt.get("format")), tg.FORMATS["wav24"])[1], self._tm()
-        return [{"key": it.get("of", it["key"]), "file": it["stem"] + ext, "seconds": round(tm.seconds(it["end"]) - tm.seconds(it["start"]), 2), "loop": it["loop"], "canLoop": not it.get("one")}
+        plan = [{"key": it.get("of", it["key"]), "file": it["stem"] + ext, "seconds": round(tm.seconds(it["end"]) - tm.seconds(it["start"]), 2), "loop": it["loop"], "canLoop": not it.get("one")}
                 for it in self._game_items(opt)]
+        if getattr(self, "_game_over", 0):
+            plan.append({"key": "", "file": f"…and {self._game_over} more, past the {tg.MAX_FILES} one export writes: export them by section or track",
+                         "seconds": 0, "loop": False, "canLoop": False, "over": True})
+        return plan
 
     @Slot("QVariantMap", result=str)
     def gameExport(self, options) -> str:
@@ -3419,6 +3700,7 @@ class Tempo(QObject):
             target, tail = (-16.0 if how == "lufs" else -1.0), 2.0
         mono = bool(opt.get("mono"))
         items = self._game_items(opt)
+        over = self._game_over
         if not items:
             return "This track has no regions to export." if opt.get("what") == "regions" else "The song has no sections yet: add some (Sections), or export the whole song." if opt.get("what") == "sections" else "There's nothing to export yet."
         tm = self._tm()
@@ -3460,11 +3742,11 @@ class Tempo(QObject):
                     if "of" in it:                                  # layers of one piece share one gain: the mix's, so they still add up to it
                         if it["of"] not in gains:
                             mix = draw(None)
-                            gains[it["of"]] = tg.normalise(shape(mix), how, target)[1]
+                            gains[it["of"]] = tg.normalise(shape(mix), how, target, mono=mono)[1]
                         info = gains[it["of"]]
                         audio = (audio * (10 ** (info["gain"] / 20))).astype(np.float32)
                     else:
-                        audio, info = tg.normalise(audio, how, target)
+                        audio, info = tg.normalise(audio, how, target, mono=mono)
                     if info.get("note") and (it.get("of", it["key"]), info["note"]) not in notes:
                         notes.append((it.get("of", it["key"]), info["note"]))
                     target_file = folder / (it["stem"] + ext)
@@ -3474,6 +3756,8 @@ class Tempo(QObject):
                     self._back.emit(lambda n=k + 1: self._game_step(f"Exporting {n} of {len(items)}…"))
                 kind = tg.project_kind(folder)
                 text = f"Wrote {len(done)} file{'' if len(done) == 1 else 's'} to {folder}." + (f" {len(notes)} couldn't reach the loudness asked for without clipping." if notes else "")
+                if over:
+                    text += f" {over} more weren't written (one export writes {tg.MAX_FILES} at most): export them by section or track."
                 if kind["kind"] and any(it["loop"] for it in items):
                     text += " " + kind["note"]
                 result = (str(folder), text, False)
@@ -3712,6 +3996,49 @@ class Tempo(QObject):
         self._player.stop()
         self._save_timer.stop()
         self._write()
+        try:
+            OPEN_MARK.unlink(missing_ok=True)                 # (closed properly: nothing to say next time)
+        except OSError:
+            pass
+
+    # ---------------------------------------------------------------- after a crash
+    def _watch_crashes(self) -> None:
+        said = last_time()
+        if said:
+            QTimer.singleShot(1500, lambda: self.said.emit(said, True))
+        try:
+            STATE.parent.mkdir(parents=True, exist_ok=True)
+            self._crash_file = open(CRASH_LOG, "w", encoding="utf-8")   # noqa: SIM115  (open for as long as Tempo is)
+            faulthandler.enable(file=self._crash_file, all_threads=True)
+        except OSError:
+            self._crash_file = None
+        self._marked = None
+        self._mark_open()
+
+    def _plugins_in_song(self) -> list:
+        p, names = self._p or {}, []
+        for t in list(p.get("tracks") or []) + [p.get("master") or {}]:
+            inst = t.get("instrument") or {}
+            if inst.get("id") == "plugin":
+                names.append(str(inst.get("name") or inst.get("uri") or "a plugin"))
+            names += [str(fx.get("name") or fx.get("uri") or "a plugin") for fx in t.get("effects") or []
+                      if fx.get("kind") == "plugin" and fx.get("on", True)]
+        return sorted(set(names))
+
+    def _mark_open(self) -> None:
+        """Tempo is open, with these plugins in the song (written again only when they change)."""
+        if self._demo or not hasattr(self, "_marked"):         # (only once Tempo is watching for crashes)
+            return
+        names = self._plugins_in_song()
+        if names == self._marked:
+            return
+        try:
+            tmp = OPEN_MARK.with_suffix(".saving")
+            tmp.write_text(json.dumps({"plugins": names}), encoding="utf-8")
+            os.replace(tmp, OPEN_MARK)
+            self._marked = names
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- the demo
     def _demo_song(self) -> None:

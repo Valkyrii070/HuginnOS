@@ -768,8 +768,22 @@ def instrument_note(inst: dict, pitch: int, vel: int, dur: float, base: Path = N
 _SAMPLES = {}
 
 
+SOUND_FILES = (".wav", ".wave", ".flac", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".aif", ".aiff", ".wma", ".mka",
+               ".webm", ".caf", ".ac3", ".aifc", ".w64", ".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg")   # (a film's sound too)
+
+
 def resolve(path: str, base: Path = None) -> str:
-    return str(base / path) if base is not None and path and not os.path.isabs(path) else path
+    """A sound a song names, as a path to read: inside the song's folder when it's given there ("audio/take.wav"),
+    never out of it by "..": "" for one that would be. One named in full (a sound dropped in from elsewhere) is read
+    only if it's a sound file by its name. (A song from someone else could name any file this account can read, and
+    it was rendered into the mix and any export as noise: a way to carry a file out.)"""
+    if not path:
+        return path
+    if base is not None and not os.path.isabs(path):
+        root = os.path.normpath(str(base))
+        full = os.path.normpath(os.path.join(root, path))
+        return full if full == root or full.startswith(root + os.sep) else ""
+    return path if os.path.splitext(path)[1].lower() in SOUND_FILES else ""
 
 
 def sample_mono(path: str, base: Path = None) -> np.ndarray:
@@ -1819,7 +1833,10 @@ def automation_curve(points: list, beats0: float, beats1: float, n: int, default
 
 class Mixer:
     """The song, a block at a time: each track's regions, its effects, volume, pan and sends; the reverb and echo;
-    the master and its limiter. Effects keep their state from block to block; seeking starts them afresh."""
+    the master and its limiter. Effects keep their state from block to block, and across a seek: a cycle coming round
+    lets the reverb and echo ring on into its start, as a room would, and nothing is built again at the seam. (Seeking
+    used to build every effect, the reverb's impulse included, again: a burst of work exactly at the loop point.) A
+    new place to play from is a new Mixer (the player makes one each time it starts)."""
 
     def __init__(self, project: dict, audio_dir: Path = None):
         self.audio_dir = audio_dir
@@ -1842,7 +1859,7 @@ class Mixer:
         self.frozen = {}
         for t in project.get("tracks", []):                       # frozen tracks still as frozen: from their files
             f = t.get("frozen") or {}
-            if f.get("file") and f.get("key") == freeze_key(project, t):
+            if f.get("file") and f.get("key") == freeze_key(project, t, self.audio_dir):
                 try:
                     a = load_audio(resolve(f["file"], self.audio_dir))
                 except Exception:                                 # noqa: BLE001  (gone: played live)
@@ -1867,9 +1884,11 @@ class Mixer:
             except Exception:                                 # noqa: BLE001  (gone: the song plays)
                 self.ref = None
 
-    def seek(self, sample: int) -> None:
+    def seek(self, sample: int, fresh: bool = False) -> None:
+        """Play from `sample` on; `fresh`: the effects started afresh too (built again from the song)."""
         self.pos = max(0, int(sample))
-        self.load(self.p)
+        if fresh:
+            self.load(self.p)
 
     def _take_audio(self, r: dict, file: str) -> np.ndarray:
         """A take's sound as the region plays it: reversed, transposed and following the tempo, as the region says."""
@@ -1987,18 +2006,36 @@ class Mixer:
             if p != getattr(fx, "p", None):
                 fx.set(p)
 
+    def _run_fxs(self, owner: dict, fxs: list, x: np.ndarray, raw: dict, b0: float, b1: float) -> np.ndarray:
+        """`fxs` over `x`. With knobs drawn over time, a block is run in quarters, each set to where the line is in
+        its middle: set once a block (21 ms), a sweep of a gain or a filter stepped audibly, a zipper."""
+        drawn = any(k.startswith("fx.") and v for k, v in (owner.get("automation") or {}).items())
+        pieces = 4 if drawn and len(x) >= 256 else 1
+        edges = [round(len(x) * i / pieces) for i in range(pieces + 1)]
+        out = []
+        for i in range(pieces):
+            a, b = edges[i], edges[i + 1]
+            if a == b:
+                continue
+            seg = x[a:b]
+            if drawn:
+                self._automate(owner, fxs, b0 + (b1 - b0) * a / len(x), b0 + (b1 - b0) * b / len(x))
+            for _i, _f, fx in fxs:
+                if fx is None:
+                    continue
+                if isinstance(fx, Compressor) and fx.key:
+                    key = raw.get(fx.key)
+                    seg = fx.run(seg, key[a:b] if key is not None and pieces > 1 else key)
+                else:
+                    seg = fx.run(seg)
+            out.append(seg)
+        return out[0] if len(out) == 1 else np.concatenate(out) if out else x
+
     def _strip(self, t: dict, x: np.ndarray, raw: dict, b0: float, b1: float, n: int):
         """A track's channel strip: its effects (a compressor may listen to another track), then volume and pan,
         all as drawn over time. Gives the sound after the fader, and the send amounts."""
         fxs = self.fx.get(t["id"], []) if t["id"] not in getattr(self, "frozen", {}) else []   # frozen: in the file already
-        self._automate(t, fxs, b0, b1)
-        for _i, _f, fx in fxs:
-            if fx is None:
-                continue
-            if isinstance(fx, Compressor) and fx.key:
-                x = fx.run(x, raw.get(fx.key))
-            else:
-                x = fx.run(x)
+        x = self._run_fxs(t, fxs, x, raw, b0, b1)
         auto = t.get("automation") or {}
         vol = automation_curve(auto.get("volume"), b0, b1, n, float(t.get("volume", 0)))
         pan = automation_curve(auto.get("pan"), b0, b1, n, float(t.get("pan", 0)))
@@ -2061,10 +2098,7 @@ class Mixer:
             rev += x * rv[:, None]
             ech += x * ec[:, None]
         mix += self.reverb.run(rev) * 0.9 + self.echo.run(ech) * 0.8
-        self._automate(self.p.get("master") or {}, self.master_fx, b0, b1)
-        for _i, _f, fx in self.master_fx:
-            if fx is not None:
-                mix = fx.run(mix)
+        mix = self._run_fxs(self.p.get("master") or {}, self.master_fx, mix, {}, b0, b1)
         mix *= db(float((self.p.get("master") or {}).get("volume", 0)))
         if self.mastering.on:                          # the assistant's master, its own limiter last
             mix = self.mastering.run(mix)
@@ -2116,16 +2150,42 @@ def render_song(project: dict, audio_dir: Path = None, tracks: list = None, tail
     return out
 
 
-def freeze_key(project: dict, t: dict) -> str:
+def _files_in(thing) -> list:
+    """Every file a region or an instrument names ("file" anywhere in it)."""
+    out = []
+    if isinstance(thing, dict):
+        for k, v in thing.items():
+            if k == "file" and isinstance(v, str) and v:
+                out.append(v)
+            elif isinstance(v, (dict, list)):
+                out += _files_in(v)
+    elif isinstance(thing, list):
+        for v in thing:
+            out += _files_in(v)
+    return out
+
+
+def freeze_key(project: dict, t: dict, audio_dir: Path = None) -> str:
     """What a track's frozen sound depends on: its regions, instrument, effects and their drawn knobs, the song's key
-    (loops follow it) and timing. Its fader, pan and sends aren't in it: they stay live."""
+    (loops follow it) and timing; the tracks its sidechain listens to, whole (their instruments and effects too, not
+    only their regions); and each sound file any of them plays, by its size and when it changed (one edited where it
+    is). Its fader, pan and sends aren't in it: they stay live."""
     regions = [r for r in project.get("regions", []) if r.get("track") == t["id"]]
     auto = {k: v for k, v in (t.get("automation") or {}).items() if k.startswith("fx.")}
     keys = {(f.get("params") or {}).get("key") for f in t.get("effects", [])} - {None, ""}
     others = [r for r in project.get("regions", []) if r.get("track") in keys]       # what its sidechain listens to
+    sources = [{k: v for k, v in x.items() if k in ("instrument", "effects", "midiFx", "kind", "automation")}
+               for x in project.get("tracks", []) if x.get("id") in keys]
+    files = []
+    for f in sorted(set(_files_in([regions, others, t.get("instrument"), sources]))):
+        try:
+            st = os.stat(resolve(f, audio_dir))
+            files.append([f, st.st_size, st.st_mtime_ns])
+        except OSError:
+            files.append([f, None, None])
     return hashlib.sha1(json.dumps([regions, t.get("instrument"), t.get("effects"), auto, t.get("midiFx"), others, project.get("tempo"),
-                                    project.get("tempoChanges"), project.get("key"), project.get("mode"), t.get("kind")],
-                                   sort_keys=True).encode()).hexdigest()
+                                    project.get("tempoChanges"), project.get("key"), project.get("mode"), t.get("kind"), sources, files],
+                                   sort_keys=True, default=str).encode()).hexdigest()
 
 
 def render_track(project: dict, tid: str, audio_dir: Path = None, tail: float = 4.0) -> np.ndarray:
@@ -2403,13 +2463,17 @@ DRUM_STYLES = {
 }
 
 
-def drummer(style: str, complexity: float, loudness: float, bars: int, beats_per_bar: int = 4, fills: float = 0.5, seed: int = 1) -> list:
+def drummer(style: str, complexity: float, loudness: float, bars: int, beats_per_bar: float = 4, fills: float = 0.5, seed: int = 1) -> list:
     """A drum part as notes: the style's groove, busier with complexity (ghost notes, open hats, extra kicks),
-    harder with loudness (ride instead of hats, stronger hits), and a fill at the end of every fourth bar."""
+    harder with loudness (ride instead of hats, stronger hits), and a fill at the end of every fourth bar.
+    `beats_per_bar` in quarter notes, as the song's bars are (3.5 in 7/8): the grid follows it, the groove going on
+    round its sixteen steps in a longer bar, so each bar starts where the song's does (7/8 was played as 4/4, and
+    drifted a half beat a bar)."""
     kick, snare, hat = DRUM_STYLES.get(style, DRUM_STYLES["pop"])
     rng = np.random.default_rng(seed)
     notes = []
-    steps = beats_per_bar * 4
+    beats_per_bar = max(0.25, float(beats_per_bar))
+    steps = max(1, int(round(beats_per_bar * 4)))
     vel = lambda v: int(max(1, min(127, (45 + 70 * loudness) * v + rng.integers(-6, 7))))
     for bar in range(bars):
         base = bar * beats_per_bar
@@ -2463,11 +2527,23 @@ LOOPS = [
 ]
 
 
-def loop_notes(loop_id: str, key: int = 0, mode: str = "major", beats_per_bar: int = 4) -> list:
-    """A loop's notes in the song's key: drum grooves, bass lines and chord parts made from a chord progression."""
+def loop_notes(loop_id: str, key: int = 0, mode: str = "major", beats_per_bar: float = 4) -> list:
+    """A loop's notes in the song's key: drum grooves, bass lines and chord parts made from a chord progression.
+    Their figures are a 4/4 bar's: a longer bar plays them again to its end (it used to fall quiet after the fourth
+    beat), a shorter one cuts them off at its end."""
     lp = next((x for x in LOOPS if x[0] == loop_id), None)
     if lp is None:
         return []
+    beats_per_bar = max(0.25, float(beats_per_bar))
+
+    def across(figure):
+        """(t, d, *rest) of a four-beat figure, again every four beats to the bar's end, none past it."""
+        off = 0.0
+        while off < beats_per_bar - 1e-6:
+            for t, d, *rest in figure:
+                if off + t < beats_per_bar - 1e-6:
+                    yield (off + t, min(d, beats_per_bar - off - t), *rest)
+            off += 4.0
     _, _, fam, _inst, style, bars = lp
     if fam == "Drums":
         return drummer(style, 0.55, 0.6, bars, beats_per_bar, fills=0.4, seed=int(hashlib.sha256(loop_id.encode()).hexdigest()[:4], 16))   # (the same loop every time Tempo starts)
@@ -2480,24 +2556,23 @@ def loop_notes(loop_id: str, key: int = 0, mode: str = "major", beats_per_bar: i
             root = chord_notes(key, mode, deg, 2, 1)[0]
             if style == "walk":
                 sc = SCALES[mode]
-                for b in range(beats_per_bar):
-                    p = root + [0, sc[2], sc[4], sc[5] if b == 3 else sc[4]][b % 4]
-                    notes.append({"t": base + b, "d": 0.9, "p": p, "v": 96})
+                for b in range(int(math.ceil(beats_per_bar - 1e-6))):
+                    p = root + [0, sc[2], sc[4], sc[5] if b % 4 == 3 else sc[4]][b % 4]
+                    notes.append({"t": base + b, "d": min(0.9, beats_per_bar - b), "p": p, "v": 96})
             elif style == "octave":
-                for e in range(beats_per_bar * 2):
+                for e in range(int(math.ceil(beats_per_bar * 2 - 1e-6))):
                     notes.append({"t": base + e / 2, "d": 0.4, "p": root + (12 if e % 2 else 0), "v": 100 if e % 2 == 0 else 84})
             else:
-                for b, (t, d) in enumerate(((0, 1.5), (1.5, 0.5), (2, 1.5), (3.5, 0.5))):
-                    if t < beats_per_bar:
-                        notes.append({"t": base + t, "d": d, "p": root + (7 if b == 3 else 0), "v": 100})
+                for t, d, fifth in across(((0, 1.5, 0), (1.5, 0.5, 0), (2, 1.5, 0), (3.5, 0.5, 7))):
+                    notes.append({"t": base + t, "d": d, "p": root + fifth, "v": 100})
         elif loop_id.startswith("arp"):
             ch = chord_notes(key, mode, deg, 4, 3) + [chord_notes(key, mode, deg, 5, 1)[0]]
-            for s in range(beats_per_bar * 4):
+            for s in range(int(round(beats_per_bar * 4))):
                 notes.append({"t": base + s / 4, "d": 0.24, "p": ch[[0, 1, 2, 3, 2, 1][s % 6]], "v": 88 if s % 4 else 104})
         elif loop_id.startswith("lead"):
             sc = SCALES[mode]
             motif = [(0, 0.5, 4), (0.5, 0.5, 2), (1, 1, 0), (2.5, 0.5, 2), (3, 1, 4)] if bar % 2 == 0 else [(0, 1, 5), (1, 0.5, 4), (1.5, 0.5, 2), (2, 2, 0)]
-            for t, d, s_ in motif:
+            for t, d, s_ in across(motif):
                 notes.append({"t": base + t, "d": d, "p": 12 * 6 + key + sc[(deg + s_) % 7], "v": 100})
         else:                                                   # chords: held (pads, strings) or played in a rhythm (keys)
             ch = chord_notes(key, mode, deg, 4, 3) + ([chord_notes(key, mode, deg, 3, 1)[0]] if fam != "Strings" else [])
@@ -2505,10 +2580,9 @@ def loop_notes(loop_id: str, key: int = 0, mode: str = "major", beats_per_bar: i
                 for p in ch:
                     notes.append({"t": base, "d": beats_per_bar - 0.05, "p": p, "v": 84})
             else:
-                for t, d in ((0, 1.4), (1.5, 0.45), (2, 1.4), (3.5, 0.45)):
-                    if t < beats_per_bar:
-                        for p in ch:
-                            notes.append({"t": base + t, "d": d, "p": p, "v": 90 if t in (0, 2) else 72})
+                for t, d in across(((0, 1.4), (1.5, 0.45), (2, 1.4), (3.5, 0.45))):
+                    for p in ch:
+                        notes.append({"t": base + t, "d": d, "p": p, "v": 90 if t % 4 in (0, 2) else 72})
     return notes
 
 

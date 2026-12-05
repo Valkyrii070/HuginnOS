@@ -47,12 +47,17 @@ FOLD = {"fv": "mbp", "oo": "oh", "oh": "ah", "ee": "eh", "eh": "ah", "mbp": "res
         "half": "open", "open": "half", "closed": "half"}             # (a shape the mouth hasn't got: the nearest it has)
 
 
-def read(path: str):
-    """A sound as 16 kHz mono floats (ffmpeg reads any kind it knows); None if it can't be read."""
+LONGEST_LINE = 20 * 60                                         # seconds of a sound lip sync reads (a scene's dialogue, not a podcast)
+
+
+def read(path: str, most: float = LONGEST_LINE):
+    """A sound as 16 kHz mono floats (ffmpeg reads any kind it knows), its first `most` seconds; None if it can't be
+    read. (An hour of talk was a quarter of a gigabyte before anything was measured.)"""
     if not shutil.which("ffmpeg"):
         return None
     try:
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], capture_output=True, timeout=120).stdout
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-t", f"{float(most):.3f}", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
+                             capture_output=True, timeout=180).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     if not raw:

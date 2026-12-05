@@ -44,8 +44,18 @@ GlassWindow {
                 Column { width: mine.width - 52 - 150 - 22; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Label { text: win.on ? "Your screen is shared" : "Let someone see this screen"; font.pixelSize: 21; font.weight: Font.Bold; width: parent.width; wrapMode: Text.WordWrap }
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                        text: win.on ? "They can see your screen, hear what's playing, use your mouse and keyboard, and copy and paste both ways. Sharing stops when you press Stop or close this window."
-                                     : "They'll see your screen and can use your mouse and keyboard, so only share with people you trust. They can use any Remote Desktop app, on any computer or phone." } } }
+                        text: win.on ? "They can see your screen and hear what's playing" + (Backend.control ? ", and use your mouse and keyboard" : " (they can't use it)")
+                                       + (Backend.clipboard ? ", and copy and paste both ways" : "") + ". The password is for one person, once. Sharing stops when you press Stop or close this window."
+                                     : "They'll see your screen and hear what's playing" + (Backend.control ? " and can use your mouse and keyboard" : "") + ", so only share with people you trust. They can use any Remote Desktop app, on any computer or phone." } } }
+            // chosen before sharing: may they use it, and is the clipboard shared
+            Column { visible: !win.on && Backend.canShare; width: parent.width; spacing: 8
+                Row { spacing: 10
+                    Toggle { objectName: "control"; on: Backend.control; onToggled: function (v) { Backend.setControl(v) } }
+                    Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; text: "Let them use my mouse and keyboard" } }
+                Row { spacing: 10
+                    Toggle { objectName: "clipboard"; on: Backend.clipboard; onToggled: function (v) { Backend.setClipboard(v) } }
+                    Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; width: mine.width - 120; wrapMode: Text.WordWrap
+                        text: "Share the clipboard both ways (what you copy reaches them, and what they copy replaces yours)" } } }
             Item { width: 1; height: 4 }
             Column { visible: win.on; width: parent.width; spacing: 12
                 Repeater { model: [["Address", Backend.addresses.length ? Backend.addresses[0].ip : Backend.hostname], ["Name", Backend.login], ["Password", Backend.password]]

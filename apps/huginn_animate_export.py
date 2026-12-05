@@ -187,8 +187,14 @@ def _godot_res(png: Path) -> str:
     """The sheet's path as Godot finds it: from the project it's in (project.godot further up), or beside the .tres."""
     for up in png.parents:
         if (up / "project.godot").is_file():
-            return "res://" + png.relative_to(up).as_posix()
-    return png.name
+            return _tres_text("res://" + png.relative_to(up).as_posix())
+    return _tres_text(png.name)
+
+
+def _tres_text(s: str) -> str:
+    """A path as it goes inside a .tres's quotes: a quote, backslash or line break in a folder's name would end the
+    string there (and the resource wouldn't load)."""
+    return s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "")
 
 
 def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
@@ -241,7 +247,27 @@ def svg(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
     w, h, k = size_of(doc, opts)
     n = len(frames)
     dur = n / doc["fps"]
-    bodies = []
+    # written to the file a frame at a time (every frame's drawing was held, then joined, then written), through a part
+    # file that takes the name only once it's whole
+    part = out.with_name(f".{out.stem}.part{out.suffix}")
+    fh = open(part, "w", encoding="utf-8")
+    try:
+        fh.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                 f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n<title>{_esc(out.stem)}</title>\n')
+        _svg_frames(doc, fh, frames, opts, w, h, k, dur, step, QSvgGenerator)
+        fh.write("</svg>\n")
+        fh.close()
+        os.replace(part, out)
+    except BaseException:
+        fh.close()
+        part.unlink(missing_ok=True)
+        raise
+    step(1.0)
+    return str(out)
+
+
+def _svg_frames(doc, fh, frames, opts, w, h, k, dur, step, QSvgGenerator) -> None:
+    n = len(frames)
     for i, f in enumerate(frames):
         data = QByteArray()
         buf = QBuffer(data)
@@ -273,12 +299,8 @@ def svg(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
             else:
                 vals, keys = "none;inline;none", f"0;{a:.6f};{b:.6f}"
             anim = f'<animate attributeName="display" values="{vals}" keyTimes="{keys}" dur="{dur:.4f}s" calcMode="discrete" repeatCount="indefinite"/>'
-        bodies.append(f'<g display="{"inline" if i == 0 else "none"}">{anim}{body}</g>')
+        fh.write(f'<g display="{"inline" if i == 0 else "none"}">{anim}{body}</g>\n')
         step((i + 1) / n * 0.95)
-    out.write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-                   f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n<title>{_esc(out.stem)}</title>\n' + "\n".join(bodies) + "\n</svg>\n", encoding="utf-8")
-    step(1.0)
-    return str(out)
 
 
 def _esc(s: str) -> str:
@@ -291,7 +313,10 @@ def waveform(path: str, fps: int, most_frames: int = 200000) -> list:
     if not shutil.which("ffmpeg") or not os.path.isfile(path):
         return []
     try:
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True, timeout=60).stdout
+        # (only as much as the timeline can show: an hour-long recording was read whole into memory for it)
+        most_s = min(4 * 3600, most_frames / max(1, fps))
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-t", f"{most_s:.3f}", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                             capture_output=True, timeout=120).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     import array

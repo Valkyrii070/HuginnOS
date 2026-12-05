@@ -189,6 +189,9 @@ pub struct HuginnState<BackendData: Backend + 'static> {
 
     #[cfg(feature = "xwayland")]
     pub xwm: Option<X11Wm>,
+    /// XWayland's window manager after XWayland went: only for Smithay asking for it (xwm_state) while it winds down
+    #[cfg(feature = "xwayland")]
+    pub xwm_gone: Option<X11Wm>,
     #[cfg(feature = "xwayland")]
     pub xdisplay: Option<u32>,
     /// XWayland's own Wayland client: its scale (displays.rs, sharp X11 apps)
@@ -920,6 +923,8 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
             xwayland_shell_state,
             #[cfg(feature = "xwayland")]
             xwm: None,
+            #[cfg(feature = "xwayland")]
+            xwm_gone: None,
             #[cfg(feature = "xwayland")]
             xdisplay: None,
             #[cfg(feature = "xwayland")]

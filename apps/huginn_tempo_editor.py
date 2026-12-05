@@ -583,7 +583,8 @@ class Editor(QObject):
         if not d.dirty:
             self.close()
             return
-        song_folder = Path(d.path).parent if d.path else Path("/tmp")
+        song_folder = Path(d.path).parent if d.path else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "tempo" / "unsaved"
+        song_folder.mkdir(parents=True, exist_ok=True, mode=0o700)       # (not the /tmp everyone shares)
         stem = Path(d.path).stem if d.path else "sound"
         base = stem.split("-edit")[0]
         target = song_folder / f"{base}-edit-{int(time.time()) % 100000:05d}.wav"
@@ -649,10 +650,13 @@ class Editor(QObject):
             self.setView(at - (b - a) * 0.05, at + (b - a) * 0.95)
 
     # ---------------------------------------------------------------- the selection
-    def _set_sel(self, a: float, b: float, spec=None) -> None:
+    def _set_sel(self, a: float, b: float, spec=None, keep_box: bool = False) -> None:
+        """The selection, a..b; `spec` its box of frequencies (only the Box tool draws one). Any other change of the
+        selection lets the box go (`keep_box`: an edit putting the same selection back), so a spectral effect never
+        works on frequencies the person isn't looking at as a box any more (Shift-click kept the old one)."""
         n = self._doc.length if self._doc else 0
         a, b = int(max(0, min(n, round(min(a, b))))), int(max(0, min(n, round(max(a, b)))))
-        spec = self._spec if spec is None else spec
+        spec = (self._spec if keep_box else (0.0, 0.0)) if spec is None else spec
         if (a, b) != self._sel or spec != self._spec:
             self._sel, self._spec = (a, b), spec
             self._measure = {}
@@ -817,7 +821,7 @@ class Editor(QObject):
         if sel:
             self._set_sel(*sel)
         else:
-            self._set_sel(*self._sel)
+            self._set_sel(*self._sel, keep_box=True)
         self.changed.emit()
         self._check_later()
 
@@ -1098,6 +1102,10 @@ class Editor(QObject):
             return
         params = dict(params or {})
         if fid == "spectral":
+            # (as Apply: with no box drawn there's nothing to hear, and it said nothing)
+            if self._spec[1] <= 0 or self._sel[1] <= self._sel[0]:
+                self.said.emit("Draw a box on the spectrogram first (the Box tool).", True)
+                return
             params.update(low=self._spec[0], high=self._spec[1])
         a, b = self._span(fid)
         if ed.FX[fid].get("make"):
@@ -1118,8 +1126,7 @@ class Editor(QObject):
 
         def ready(x, error):
             if error or x is None or not len(x):
-                if error:
-                    self.said.emit(f"It couldn't be previewed: {error}.", True)
+                self.said.emit(f"It couldn't be previewed: {error}." if error else "There's nothing to hear in that preview.", True)
                 return
             self._preview = (a, x)
             self._play.start(lambda pos, n: x[pos:pos + n], 0, len(x))

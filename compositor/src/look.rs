@@ -816,8 +816,10 @@ fn note(what: &'static str) {
     }
 }
 
-/// GL names to delete, from blur textures whose surfaces have gone (deleted the next time GL is at hand).
-static GARBAGE: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+/// GL names to delete, from blur textures whose surfaces have gone, with the GL context they belong to (deleted the
+/// next time that context blurs: GL names mean something only in their own context, and with two graphics cards
+/// another's same number is something else).
+static GARBAGE: Mutex<Vec<(usize, u32, u32)>> = Mutex::new(Vec::new());
 const PAD: i32 = 48;
 const LEVELS: usize = 4;
 
@@ -835,13 +837,44 @@ struct FrostState {
     /// the capture, in framebuffer pixels (GL)
     rect: [f32; 4],
     ok: bool,
+    /// the GL context the levels were made in
+    ctx: usize,
 }
 
 impl Drop for FrostState {
     fn drop(&mut self) {
         if let Ok(mut g) = GARBAGE.lock() {
-            g.extend(self.levels.iter().map(|l| (l.tex, l.fbo)));
+            g.extend(self.levels.iter().map(|l| (self.ctx, l.tex, l.fbo)));
         }
+    }
+}
+
+/// Copies of the framebuffer (HDR and zoom read what's been drawn through one), kept per GL context by size, a few
+/// at most: they used to be made and freed on every frame, a whole screen's worth (33 MB at 4K) each time.
+type Copies = Rc<RefCell<Vec<Level>>>;
+
+fn copies(frame: &GlesFrame<'_, '_>) -> Copies {
+    let ud = frame.egl_context().user_data();
+    ud.insert_if_missing(Copies::default);
+    ud.get::<Copies>().map(Rc::clone).unwrap_or_default()
+}
+
+/// A copy of `w`×`h` (texture, framebuffer) from `cache`: kept, or made (the oldest let go past four sizes).
+unsafe fn copy_of(gl: &ffi::Gles2, cache: &Copies, w: i32, h: i32) -> (u32, u32) {
+    unsafe {
+        let mut c = cache.borrow_mut();
+        if let Some(l) = c.iter().find(|l| l.w == w && l.h == h) {
+            return (l.tex, l.fbo);
+        }
+        if c.len() >= 4 {
+            let old = c.remove(0);
+            gl.DeleteFramebuffers(1, &old.fbo);
+            gl.DeleteTextures(1, &old.tex);
+        }
+        let l = level(gl, w, h);
+        let made = (l.tex, l.fbo);
+        c.push(l);
+        made
     }
 }
 
@@ -953,14 +986,26 @@ unsafe fn blur_under(
     rect: [f32; 4],
     st: &mut FrostState,
     instancing: bool,
+    ctx: usize,
 ) -> bool {
     unsafe {
         if let Ok(mut g) = GARBAGE.lock() {
-            for (tex, fbo) in g.drain(..) {
-                gl.DeleteFramebuffers(1, &fbo);
-                gl.DeleteTextures(1, &tex);
+            g.retain(|(c, tex, fbo)| {
+                if *c != ctx {
+                    return true;
+                }
+                gl.DeleteFramebuffers(1, fbo);
+                gl.DeleteTextures(1, tex);
+                false
+            });
+        }
+        if st.ctx != ctx && !st.levels.is_empty() {
+            // (made in another context: let go there, made again here)
+            if let Ok(mut g) = GARBAGE.lock() {
+                g.extend(st.levels.drain(..).map(|l| (st.ctx, l.tex, l.fbo)));
             }
         }
+        st.ctx = ctx;
         // the capture: the surface plus room for the blur to reach in, inside the framebuffer
         let x0 = (rect[0] as i32 - PAD).max(0);
         let y0 = (rect[1] as i32 - PAD).max(0);
@@ -986,13 +1031,19 @@ unsafe fn blur_under(
         gl.Disable(ffi::BLEND);
         gl.Disable(ffi::SCISSOR_TEST);
         gl.ActiveTexture(ffi::TEXTURE0);
+        // (what TEXTURE0 had, put back: it was left with nothing, which only worked as long as nobody relied on it)
+        let mut tex0 = 0;
+        gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut tex0);
 
-        // the levels: a half, a quarter, an eighth, a sixteenth (lighter glass: a quarter, an eighth, a sixteenth)
-        let (first, count) = if LIGHT.load(Ordering::Relaxed) { (2, LEVELS - 1) } else { (1, LEVELS) };
+        // the levels: a half, a quarter, an eighth, a sixteenth (lighter glass: a quarter, an eighth, a sixteenth).
+        // A capture over two million pixels (a full screen's glass on a big screen) starts at a quarter too: blur is
+        // soft anyway, and the first, largest level was most of the cost, every damaged frame.
+        let big = i64::from(cw) * i64::from(ch) > 2_000_000;
+        let (first, count) = if LIGHT.load(Ordering::Relaxed) || big { (2, LEVELS - 1) } else { (1, LEVELS) };
         let sizes: Vec<(i32, i32)> = (first..first + count).map(|i| ((cw >> i).max(1), (ch >> i).max(1))).collect();
         if st.levels.len() != count || st.levels.iter().zip(&sizes).any(|(l, s)| (l.w, l.h) != *s) {
             if let Ok(mut g) = GARBAGE.lock() {
-                g.extend(st.levels.drain(..).map(|l| (l.tex, l.fbo)));
+                g.extend(st.levels.drain(..).map(|l| (ctx, l.tex, l.fbo)));
             }
             st.levels = sizes.iter().map(|(w, h)| level(gl, *w, *h)).collect();
         }
@@ -1030,7 +1081,7 @@ unsafe fn blur_under(
         gl.Viewport(vp[0], vp[1], vp[2], vp[3]);
         gl.UseProgram(prog as u32);
         gl.BindBuffer(ffi::ARRAY_BUFFER, abuf as u32);
-        gl.BindTexture(ffi::TEXTURE_2D, 0);
+        gl.BindTexture(ffi::TEXTURE_2D, tex0 as u32);
         gl.ActiveTexture(active as u32);
         if blend {
             gl.Enable(ffi::BLEND);
@@ -1119,8 +1170,9 @@ impl<R: Look, E: RenderElement<R>> RenderElement<R> for Frosted<E> {
         };
         let fb = gles.output_size();
         let instancing = gles.capabilities().contains(&Capability::Instancing);
+        let ctx = gles.egl_context().get_context_handle() as usize;
         st.ok = gles
-            .with_context(|gl| unsafe { blur_under(gl, &k, fb, rect, &mut st, instancing) })
+            .with_context(|gl| unsafe { blur_under(gl, &k, fb, rect, &mut st, instancing, ctx) })
             .map_err(R::gles_error)?;
         note(if st.ok { "captured and blurred" } else { "capture failed" });
         Ok(())
@@ -1295,8 +1347,9 @@ impl<R: Look> RenderElement<R> for Backdrop {
         };
         let fb = gles.output_size();
         let instancing = gles.capabilities().contains(&Capability::Instancing);
+        let ctx = gles.egl_context().get_context_handle() as usize;
         st.ok = gles
-            .with_context(|gl| unsafe { blur_under(gl, &k, fb, rect, &mut st, instancing) })
+            .with_context(|gl| unsafe { blur_under(gl, &k, fb, rect, &mut st, instancing, ctx) })
             .map_err(R::gles_error)?;
         Ok(())
     }
@@ -1468,24 +1521,25 @@ impl<R: Look> RenderElement<R> for ZoomElement {
         let (Some(to), Some(from)) = (to_gl(gles, self.whole.to_f64()), to_gl(gles, self.part)) else {
             return Ok(());
         };
+        let cache = copies(gles);
         gles.with_context(|gl| unsafe {
             let mut fbo = 0;
             gl.GetIntegerv(ffi::FRAMEBUFFER_BINDING, &mut fbo);
+            let mut tex0 = 0;
+            gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut tex0);
             let scissor = gl.IsEnabled(ffi::SCISSOR_TEST) == ffi::TRUE;
             gl.Disable(ffi::SCISSOR_TEST);
             let (fx, fy, fw, fh) = (from[0] as i32, from[1] as i32, from[2].ceil() as i32, from[3].ceil() as i32);
-            let copy = level(gl, fw.max(1), fh.max(1));
+            let (_, copy) = copy_of(gl, &cache, fw.max(1), fh.max(1));
             gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, fbo as u32);
-            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, copy.fbo);
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, copy);
             gl.BlitFramebuffer(fx, fy, fx + fw, fy + fh, 0, 0, fw, fh, ffi::COLOR_BUFFER_BIT, ffi::NEAREST);
-            gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, copy.fbo);
+            gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, copy);
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo as u32);
             let (tx, ty, tw, th) = (to[0] as i32, to[1] as i32, to[2] as i32, to[3] as i32);
             gl.BlitFramebuffer(0, 0, fw, fh, tx, ty, tx + tw, ty + th, ffi::COLOR_BUFFER_BIT, ffi::LINEAR);
             gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo as u32);
-            gl.DeleteFramebuffers(1, &copy.fbo);
-            gl.DeleteTextures(1, &copy.tex);
-            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.BindTexture(ffi::TEXTURE_2D, tex0 as u32);
             if scissor {
                 gl.Enable(ffi::SCISSOR_TEST);
             }
@@ -1672,6 +1726,7 @@ impl<R: Look> RenderElement<R> for HdrElement {
         }
         let instancing = gles.capabilities().contains(&Capability::Instancing);
         let to_hdr = matches!(self.pass, Pass::ToHdr { .. });
+        let cache = copies(gles);
         gles.with_context(|gl| unsafe {
             let (tx, ty, tw, th) = (to[0] as i32, to[1] as i32, to[2] as i32, to[3] as i32);
             let mut fbo = 0;
@@ -1686,17 +1741,19 @@ impl<R: Look> RenderElement<R> for HdrElement {
             let scissor = gl.IsEnabled(ffi::SCISSOR_TEST) == ffi::TRUE;
             gl.Disable(ffi::SCISSOR_TEST);
             gl.ActiveTexture(ffi::TEXTURE0);
+            let mut tex0 = 0;
+            gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut tex0);
             // what's there now, copied (a framebuffer can't be read while drawn to)
-            let copy = level(gl, tw.max(1), th.max(1));
+            let (copy_tex, copy_fbo) = copy_of(gl, &cache, tw.max(1), th.max(1));
             gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, fbo as u32);
-            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, copy.fbo);
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, copy_fbo);
             gl.BlitFramebuffer(tx, ty, tx + tw, ty + th, 0, 0, tw, th, ffi::COLOR_BUFFER_BIT, ffi::NEAREST);
             gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo as u32);
             gl.Viewport(tx, ty, tw, th);
             gl.Disable(ffi::BLEND);
             gl.Enable(ffi::SCISSOR_TEST);
             gl.UseProgram(p.0);
-            gl.BindTexture(ffi::TEXTURE_2D, copy.tex);
+            gl.BindTexture(ffi::TEXTURE_2D, copy_tex);
             gl.Uniform1i(p.1, 0);
             gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
             let pos = p.3 as u32;
@@ -1721,9 +1778,7 @@ impl<R: Look> RenderElement<R> for HdrElement {
                 }
             }
             gl.DisableVertexAttribArray(pos);
-            gl.DeleteFramebuffers(1, &copy.fbo);
-            gl.DeleteTextures(1, &copy.tex);
-            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.BindTexture(ffi::TEXTURE_2D, tex0 as u32);
             gl.Viewport(vp[0], vp[1], vp[2], vp[3]);
             gl.UseProgram(prog as u32);
             gl.BindBuffer(ffi::ARRAY_BUFFER, abuf as u32);

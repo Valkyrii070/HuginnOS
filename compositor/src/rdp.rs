@@ -110,6 +110,41 @@ pub struct Ask {
     pub password: String,
     pub cert: PathBuf,
     pub key: PathBuf,
+    /// the viewer may use it (mouse and keyboard), not only see and hear it
+    pub control: bool,
+    /// the clipboard shared both ways (off: neither side's copies reach the other)
+    pub clipboard: bool,
+}
+
+/// How long the viewer a share's password turned out to be for may come back after leaving (a dropped connection,
+/// their app restarted), before the password is spent and sharing ends.
+const COME_BACK: Duration = Duration::from_secs(120);
+
+/// What a share keeps across its own restarts (the screens changing): its failed attempts, and who it was for.
+///
+/// A password is for one viewer: the first to get past it. While they're connected nobody else can be (IronRDP
+/// serves one connection at a time); once they've left, only they may come back, for two minutes, and then the
+/// password is spent and sharing ends (the app says so: sharing again makes a new one). It used to stay good for
+/// anyone who had it, for as long as the window was open.
+#[derive(Default)]
+pub struct Guard {
+    /// connections that ended in an error before getting in (a wrong password among them)
+    failed: AtomicU32,
+    /// the connection now has got past the password (its picture was asked for)
+    joined: std::sync::atomic::AtomicBool,
+    /// who the password turned out to be for, and when they left (None: still connected)
+    owner: Mutex<Option<(std::net::IpAddr, Option<Instant>)>>,
+}
+
+impl Guard {
+    /// Why no more connections are taken, if none are: "failed" (ten tries), "ended" (its viewer left for good).
+    fn closed(&self) -> Option<&'static str> {
+        if self.failed.load(AtomicOrdering::Relaxed) >= MOST_FAILED {
+            return Some("failed");
+        }
+        let owner = self.owner.lock().ok()?;
+        owner.as_ref().and_then(|(_, left)| *left).is_some_and(|at| at.elapsed() > COME_BACK).then_some("ended")
+    }
 }
 
 /// What the compositor keeps while sharing.
@@ -124,8 +159,7 @@ pub struct Share {
     input: Option<RegistrationToken>,
     /// the viewer's latest pointer position, not yet taken (Input)
     moved: Arc<AtomicU64>,
-    /// connections that ended in an error (a wrong password among them)
-    failed: Arc<AtomicU32>,
+    guard: Arc<Guard>,
 }
 
 impl std::fmt::Debug for Share {
@@ -255,6 +289,7 @@ struct Display {
     size: DesktopSize,
     screens: Vec<(tokio::sync::watch::Receiver<Option<Picture>>, u16, u16, u16, u16)>,
     ping: Arc<tokio::sync::Notify>,
+    guard: Arc<Guard>,
 }
 
 struct Updates {
@@ -270,6 +305,8 @@ impl RdpServerDisplay for Display {
     }
 
     async fn updates(&mut self) -> anyhow::Result<Box<dyn RdpServerDisplayUpdates>> {
+        // (asked for only once the viewer is in: past the password)
+        self.guard.joined.store(true, AtomicOrdering::Relaxed);
         let mut screens = self.screens.clone();
         for s in &mut screens {
             s.0.mark_changed(); // the pictures there are now, at once, for whoever just came
@@ -316,6 +353,8 @@ impl RdpServerDisplayUpdates for Updates {
 }
 
 struct Input {
+    /// the viewer may use the computer (else what they send is dropped: they see and hear it, no more)
+    control: bool,
     to_loop: LoopSender<FromViewer>,
     surrogate: Option<u16>,
     /// The latest pointer position not yet taken (1 << 32 | x << 16 | y; 0: none): a viewer sending moves at network
@@ -361,6 +400,9 @@ fn evdev(code: u8, extended: bool) -> Option<u32> {
 
 impl RdpServerInputHandler for Input {
     fn keyboard(&mut self, event: KeyboardEvent) {
+        if !self.control {
+            return;
+        }
         let ev = match event {
             KeyboardEvent::Pressed { code, extended } => evdev(code, extended).map(|k| Afar::Key(k, true)),
             KeyboardEvent::Released { code, extended } => evdev(code, extended).map(|k| Afar::Key(k, false)),
@@ -383,6 +425,9 @@ impl RdpServerInputHandler for Input {
     }
 
     fn mouse(&mut self, event: MouseEvent) {
+        if !self.control {
+            return;
+        }
         const LEFT: u32 = 0x110;
         const RIGHT: u32 = 0x111;
         const MIDDLE: u32 = 0x112;
@@ -424,8 +469,10 @@ const MOST_FAILED: u32 = 10;
 /// new share has a new password).
 struct Viewers {
     list: Arc<Mutex<Vec<String>>>,
-    failed: Arc<AtomicU32>,
+    guard: Arc<Guard>,
     last_failed: Option<Instant>,
+    /// who is connecting or connected now
+    now: Option<std::net::IpAddr>,
 }
 
 impl ConnectionHandler for Viewers {
@@ -434,9 +481,23 @@ impl ConnectionHandler for Viewers {
             std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(std::net::IpAddr::V4).unwrap_or(std::net::IpAddr::V6(v6)),
             ip => ip,
         };
-        let failed = self.failed.load(AtomicOrdering::Relaxed);
-        if failed >= MOST_FAILED {
-            warn!("Screen Sharing: {ip} turned away ({failed} failed attempts: no more are taken)");
+        let failed = self.guard.failed.load(AtomicOrdering::Relaxed);
+        match self.guard.closed() {
+            Some("failed") => {
+                warn!("Screen Sharing: {ip} turned away ({failed} failed attempts: no more are taken)");
+                return false;
+            }
+            Some(_) => {
+                info!("Screen Sharing: {ip} turned away (the password was spent when its viewer left)");
+                return false;
+            }
+            None => {}
+        }
+        if let Ok(owner) = self.guard.owner.lock()
+            && let Some((first, _)) = *owner
+            && first != ip
+        {
+            warn!("Screen Sharing: {ip} turned away (this password was for {first})");
             return false;
         }
         if let Some(at) = self.last_failed
@@ -446,6 +507,7 @@ impl ConnectionHandler for Viewers {
             return false;
         }
         info!("Screen Sharing: {ip} connecting");
+        self.now = Some(ip);
         if let Ok(mut v) = self.list.lock() {
             v.clear();
             v.push(ip.to_string());
@@ -454,13 +516,21 @@ impl ConnectionHandler for Viewers {
     }
 
     fn on_disconnected(&mut self, peer: SocketAddr, _lasted: Duration, error: Option<&anyhow::Error>) -> PostConnectionAction {
-        if let Some(e) = error {
-            let n = self.failed.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+        let joined = self.guard.joined.swap(false, AtomicOrdering::Relaxed);
+        if joined {
+            // (in, and now gone: the password is theirs, to come back with for a while)
+            if let (Some(ip), Ok(mut owner)) = (self.now, self.guard.owner.lock()) {
+                *owner = Some((ip, Some(Instant::now())));
+            }
+            info!("Screen Sharing: {peer} left{}", error.map(|e| format!(" ({e:#})")).unwrap_or_default());
+        } else if let Some(e) = error {
+            let n = self.guard.failed.fetch_add(1, AtomicOrdering::Relaxed) + 1;
             self.last_failed = Some(Instant::now());
             warn!("Screen Sharing: {peer} failed ({e:#}): {n} of {MOST_FAILED}");
         } else {
-            info!("Screen Sharing: {peer} left");
+            info!("Screen Sharing: {peer} left before getting in");
         }
+        self.now = None;
         if let Ok(mut v) = self.list.lock() {
             v.clear();
         }
@@ -479,17 +549,33 @@ impl std::fmt::Debug for Events {
     }
 }
 
+/// What became of an event handed to the server.
+#[derive(PartialEq)]
+enum Sent {
+    Queued,
+    /// not handed over yet (the server hasn't given its way back)
+    NoWay,
+    /// the server has gone
+    Gone,
+}
+
 impl Events {
-    fn send(&self, ev: ServerEvent) {
-        if let Ok(guard) = self.0.lock()
-            && let Some(tx) = guard.as_ref()
-        {
-            let _ = tx.send(ev);
+    fn send(&self, ev: ServerEvent) -> Sent {
+        let Ok(guard) = self.0.lock() else { return Sent::NoWay };
+        match guard.as_ref() {
+            Some(tx) => {
+                if tx.send(ev).is_ok() {
+                    Sent::Queued
+                } else {
+                    Sent::Gone
+                }
+            }
+            None => Sent::NoWay,
         }
     }
 
     fn clip(&self, msg: ClipboardMessage) {
-        self.send(ServerEvent::Clipboard(msg));
+        let _ = self.send(ServerEvent::Clipboard(msg));
     }
 }
 
@@ -749,11 +835,41 @@ impl RdpsndServerHandler for Sound {
         let piece = (f.n_samples_per_sec as usize * usize::from(f.n_block_align) / 50).max(64);
         let events = self.events.clone();
         std::thread::spawn(move || {
+            // The server's queue has no bound, and a viewer that stops reading (a dead connection not yet timed out,
+            // a very slow one) stops the server taking from it: 176 KB of sound a second would pile up in the
+            // compositor. So the server is asked something small (its own address) alongside the sound; while an
+            // answer is over a second late it's behind, and pieces are dropped instead of queued. Sound can lose a
+            // little; the compositor's memory can't grow without end.
             let began = Instant::now();
             let mut buf = vec![0u8; piece];
+            let mut probe: Option<(tokio::sync::oneshot::Receiver<Option<SocketAddr>>, Instant)> = None;
+            let mut behind = false;
             while out.read_exact(&mut buf).is_ok() {
+                if let Some((rx, at)) = probe.as_mut() {
+                    match rx.try_recv() {
+                        Ok(_) => {
+                            probe = None;
+                            behind = false;
+                        }
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty) => behind = at.elapsed() > Duration::from_secs(1),
+                        Err(tokio::sync::oneshot::error::TryRecvError::Closed) => break, // (the server's gone)
+                    }
+                }
+                if probe.is_none() {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    match events.send(ServerEvent::GetLocalAddr(tx)) {
+                        Sent::Queued => probe = Some((rx, Instant::now())),
+                        Sent::Gone => break,
+                        Sent::NoWay => {}
+                    }
+                }
+                if behind {
+                    continue;
+                }
                 let ts = (began.elapsed().as_millis() & 0xffff_ffff) as u32;
-                events.send(ServerEvent::Rdpsnd(RdpsndServerMessage::Wave(buf.clone(), ts)));
+                if events.send(ServerEvent::Rdpsnd(RdpsndServerMessage::Wave(buf.clone(), ts))) == Sent::Gone {
+                    break;
+                }
             }
         });
         info!("Screen Sharing: sound on");
@@ -805,6 +921,11 @@ impl<B: Backend + 'static> HuginnState<B> {
 
     /// Start sharing (stopping any sharing first): "" when listening, else why not, in words for the person.
     pub fn share_start(&mut self, ask: Ask) -> String {
+        self.share_start_guarded(ask, Arc::new(Guard::default()))
+    }
+
+    /// share_start, with what an earlier start of this same share kept (failed attempts, its viewer).
+    fn share_start_guarded(&mut self, ask: Ask, guard: Arc<Guard>) -> String {
         self.share_stop();
         // (the app makes 12 letters and digits from 31 that don't look alike; any other caller is held to as much)
         let strong = ask.password.chars().filter(|c| c.is_alphanumeric()).count() >= 12
@@ -852,15 +973,16 @@ impl<B: Backend + 'static> HuginnState<B> {
         let viewers = Arc::new(Mutex::new(Vec::new()));
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<String>();
-        let display = Display { size: DesktopSize { width: layout.w, height: layout.h }, screens, ping };
+        let display = Display { size: DesktopSize { width: layout.w, height: layout.h }, screens, ping, guard: guard.clone() };
         let creds = Credentials { username: ask.user.clone(), password: ask.password.clone(), domain: None };
         let port = ask.port;
         let watching = viewers.clone();
         let moved = Arc::new(AtomicU64::new(0));
         let moved_in = moved.clone();
-        let failed = Arc::new(AtomicU32::new(0));
-        let failed_in = failed.clone();
-        let wayland = self.socket_name.clone().map(Wayland);
+        let guard_in = guard.clone();
+        let control = ask.control;
+        // (the clipboard only when asked for: copies here reach the viewer, theirs replace what's copied here)
+        let wayland = self.socket_name.clone().map(Wayland).filter(|_| ask.clipboard);
         let spawned = std::thread::Builder::new().name("screen-sharing".into()).spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(r) => r,
@@ -890,9 +1012,9 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let mut server = RdpServer::builder()
                     .with_addr(addr)
                     .with_hybrid(acceptor, tls.pub_key.clone())
-                    .with_input_handler(Input { to_loop, surrogate: None, moved: moved_in })
+                    .with_input_handler(Input { control, to_loop, surrogate: None, moved: moved_in })
                     .with_display_handler(display)
-                    .with_connection_handler(Some(Box::new(Viewers { list: watching, failed: failed_in, last_failed: None })))
+                    .with_connection_handler(Some(Box::new(Viewers { list: watching, guard: guard_in, last_failed: None, now: None })))
                     .with_sound_factory(Some(Box::new(SoundFactory { events: sound })))
                     .with_cliprdr_factory(wayland.clone().map(|w| Box::new(ClipFactory { events: clip.clone(), wayland: w }) as Box<dyn CliprdrServerFactory>))
                     .build();
@@ -926,7 +1048,15 @@ impl<B: Backend + 'static> HuginnState<B> {
             }
         }
         let names: Vec<String> = outputs.iter().map(|o| o.name()).collect();
-        info!("Screen Sharing: {} on port {} ({}x{})", names.join(", "), ask.port, layout.w, layout.h);
+        info!(
+            "Screen Sharing: {} on port {} ({}x{}){}{}",
+            names.join(", "),
+            ask.port,
+            layout.w,
+            layout.h,
+            if ask.control { "" } else { ", to see only" },
+            if ask.clipboard { ", the clipboard shared" } else { "" }
+        );
         for o in &outputs {
             self.backend_data.reset_buffers(o); // (a first picture, whatever else is going on)
         }
@@ -940,7 +1070,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             stop: Some(stop),
             input,
             moved,
-            failed,
+            guard,
         });
         String::new()
     }
@@ -976,14 +1106,17 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let viewers = share.viewers.lock().map(|v| v.clone()).unwrap_or_default();
                 let viewers: Vec<String> = viewers.iter().map(|v| format!("{v:?}")).collect();
                 format!(
-                    "{{\"on\":true,\"output\":{:?},\"port\":{},\"size\":[{},{}],\"viewers\":[{}],\"failed\":{},\"closed\":{}}}",
+                    "{{\"on\":true,\"output\":{:?},\"port\":{},\"size\":[{},{}],\"viewers\":[{}],\"failed\":{},\"closed\":{},\"why\":{:?},\"control\":{},\"clipboard\":{}}}",
                     share.output,
                     share.port,
                     share.layout.w,
                     share.layout.h,
                     viewers.join(","),
-                    share.failed.load(AtomicOrdering::Relaxed),
-                    share.failed.load(AtomicOrdering::Relaxed) >= MOST_FAILED
+                    share.guard.failed.load(AtomicOrdering::Relaxed),
+                    share.guard.closed().is_some(),
+                    share.guard.closed().unwrap_or(""),
+                    share.ask.control,
+                    share.ask.clipboard
                 )
             }
             None => "{\"on\":false}".into(),
@@ -1003,8 +1136,10 @@ impl<B: Backend + 'static> HuginnState<B> {
         if now.as_ref() != Some(&share.layout) {
             let ask = share.ask.clone();
             let asked = share.asked;
+            let guard = share.guard.clone();
             info!("Screen Sharing: the screens changed, so sharing starts again to match");
-            let why = self.share_start(ask);
+            // (the same share: its failed attempts and its viewer carry over, not a fresh count)
+            let why = self.share_start_guarded(ask, guard);
             if !why.is_empty() {
                 warn!("Screen Sharing couldn't start again: {why}");
             } else if let Some(s) = self.huginn.share.as_mut() {
@@ -1014,6 +1149,13 @@ impl<B: Backend + 'static> HuginnState<B> {
     }
 
     fn from_viewer(&mut self, ev: FromViewer) {
+        // (locked: only the person at the computer unlocks it; a viewer's keys never reach the lock screen)
+        if self.is_locked() {
+            if let Some(share) = self.huginn.share.as_ref() {
+                share.moved.store(0, AtomicOrdering::Relaxed);
+            }
+            return;
+        }
         match ev {
             FromViewer::Move(..) => {
                 let Some(share) = self.huginn.share.as_ref() else { return };
@@ -1036,8 +1178,9 @@ mod tests {
 
     #[test]
     fn failed_attempts_slow_and_then_stop_new_ones() {
-        let failed = Arc::new(AtomicU32::new(0));
-        let mut v = Viewers { list: Arc::new(Mutex::new(Vec::new())), failed: failed.clone(), last_failed: None };
+        let guard = Arc::new(Guard::default());
+        let failed = &guard.failed;
+        let mut v = Viewers { list: Arc::new(Mutex::new(Vec::new())), guard: guard.clone(), last_failed: None, now: None };
         let peer: SocketAddr = "192.168.1.9:50000".parse().unwrap();
         assert!(v.on_accept(peer));
         let wrong = anyhow::anyhow!("CredSSP: wrong password");
@@ -1047,12 +1190,37 @@ mod tests {
         assert!(!v.on_accept(peer));
         v.last_failed = Some(Instant::now() - Duration::from_secs(3));
         assert!(v.on_accept(peer));
-        // a viewer who leaves normally isn't counted
-        v.on_disconnected(peer, Duration::from_secs(60), None);
+        // one who leaves before getting in, without an error, isn't counted
+        v.on_disconnected(peer, Duration::from_secs(1), None);
         assert_eq!(failed.load(AtomicOrdering::Relaxed), 1);
         // ten failures: no more, however long it's been
         failed.store(MOST_FAILED, AtomicOrdering::Relaxed);
         v.last_failed = Some(Instant::now() - Duration::from_secs(3600));
         assert!(!v.on_accept(peer));
+        assert_eq!(guard.closed(), Some("failed"));
+    }
+
+    #[test]
+    fn a_password_is_for_the_first_viewer_in() {
+        let guard = Arc::new(Guard::default());
+        let mut v = Viewers { list: Arc::new(Mutex::new(Vec::new())), guard: guard.clone(), last_failed: None, now: None };
+        let (helper, other): (SocketAddr, SocketAddr) = ("192.168.1.9:50000".parse().unwrap(), "192.168.1.66:50001".parse().unwrap());
+        assert!(v.on_accept(helper));
+        guard.joined.store(true, AtomicOrdering::Relaxed); // (the picture asked for: in)
+        // a dropped connection, once in, isn't a failed attempt
+        let dropped = anyhow::anyhow!("connection reset");
+        v.on_disconnected(helper, Duration::from_secs(600), Some(&dropped));
+        assert_eq!(guard.failed.load(AtomicOrdering::Relaxed), 0);
+        // someone else with the same password: turned away; the helper may come back
+        assert!(!v.on_accept(other));
+        assert!(v.on_accept(helper));
+        v.on_disconnected(helper, Duration::from_secs(1), None);
+        assert_eq!(guard.closed(), None);
+        // two minutes after they've gone: spent
+        if let Ok(mut owner) = guard.owner.lock() {
+            *owner = Some((helper.ip(), Some(Instant::now() - COME_BACK - Duration::from_secs(1))));
+        }
+        assert_eq!(guard.closed(), Some("ended"));
+        assert!(!v.on_accept(helper));
     }
 }

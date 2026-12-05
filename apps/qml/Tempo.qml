@@ -168,17 +168,17 @@ GlassWindow {
                 Row { anchors.centerIn: parent; spacing: 16
                     Column { anchors.verticalCenter: parent.verticalCenter
                         Text { objectName: "lcdBar"; text: Backend.clock; color: win.lcd; font.family: Theme.t.fontMono; font.pixelSize: 19; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
-                        Text { text: "BAR   BEAT"; color: "#8A5A3C"; font.pixelSize: 7; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } }
+                        Text { text: "BAR   BEAT"; color: "#A87454"; font.pixelSize: 9; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } }
                     Column { anchors.verticalCenter: parent.verticalCenter
                         Text { text: Backend.time; color: win.lcd; font.family: Theme.t.fontMono; font.pixelSize: 13; anchors.horizontalCenter: parent.horizontalCenter }
-                        Text { text: "TIME"; color: "#8A5A3C"; font.pixelSize: 7; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } }
+                        Text { text: "TIME"; color: "#A87454"; font.pixelSize: 9; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } }
                     Column { anchors.verticalCenter: parent.verticalCenter
                         Text { objectName: "lcdTempo"; text: Math.round(Backend.tempoNow || 120); color: win.lcd; font.family: Theme.t.fontMono; font.pixelSize: 15; anchors.horizontalCenter: parent.horizontalCenter
                             MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.SizeVerCursor; property real y0: 0; property real t0: 120
                                 onPressed: function (m) { y0 = m.y; t0 = Backend.tempoNow } onPositionChanged: function (m) { Backend.setTempoHere(Math.round(t0 + (y0 - m.y) / 3)) }
                                 onWheel: function (w) { Backend.setTempoHere(Backend.tempoNow + (w.angleDelta.y > 0 ? 1 : -1)) } } }
                         Text { id: tapLabel; objectName: "tapTempo"; text: tapFlash.running ? "TAP · " + tapLabel.taps : "TEMPO · TAP"; color: tapFlash.running ? win.lcd : "#8A5A3C"
-                            font.pixelSize: 7; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter
+                            font.pixelSize: 9; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter
                             property int taps: 0
                             Timer { id: tapFlash; interval: 2200 }
                             Connections { target: Backend; function onTapped(n) { tapLabel.taps = n; tapFlash.restart() } }
@@ -187,11 +187,11 @@ GlassWindow {
                         Text { text: (Backend.sigNow || [4, 4]).join("/"); color: win.lcd; font.family: Theme.t.fontMono; font.pixelSize: 13; anchors.horizontalCenter: parent.horizontalCenter
                             MouseArea { anchors.fill: parent; anchors.margins: -6; onClicked: { var opts = [[4, 4], [3, 4], [6, 8], [2, 4], [5, 4], [7, 8]], cur = (Backend.sigNow || [4, 4]).join("/"), k = 0
                                 for (var i = 0; i < opts.length; i++) if (opts[i].join("/") === cur) k = (i + 1) % opts.length; Backend.setSignatureAt(Backend.position, opts[k][0], opts[k][1]) } } }
-                        Text { text: "TIME SIG"; color: "#8A5A3C"; font.pixelSize: 7; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } }
+                        Text { text: "TIME SIG"; color: "#A87454"; font.pixelSize: 9; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } }
                     Column { anchors.verticalCenter: parent.verticalCenter
                         Text { text: Backend.noteNames[win.song.key || 0].replace(/-?\d+$/, "") + (win.song.mode === "minor" ? " min" : " maj"); color: win.lcd; font.family: Theme.t.fontMono; font.pixelSize: 13; anchors.horizontalCenter: parent.horizontalCenter
                             MouseArea { anchors.fill: parent; anchors.margins: -6; onClicked: win.sheet = "key" } }
-                        Text { text: "KEY"; color: "#8A5A3C"; font.pixelSize: 7; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } } } }
+                        Text { text: "KEY"; color: "#A87454"; font.pixelSize: 9; font.letterSpacing: 1; anchors.horizontalCenter: parent.horizontalCenter } } } }
             Seg { icon: "bell"; tip: "Metronome (K)"; on: !!win.song.metronome; onClicked: Backend.setSong("metronome", !win.song.metronome) }
             Seg { text: "1234"; tip: "Count in a bar before recording"; on: (win.song.countIn || 0) > 0; onClicked: Backend.setSong("countIn", win.song.countIn > 0 ? 0 : 1) }
             Seg { icon: "keyboard"; tip: "Musical typing (Ctrl+K): A–K play notes, Z and X change octave"; on: win.typing; onClicked: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } } } }
@@ -395,8 +395,8 @@ GlassWindow {
             contentWidth: Math.max(width, (Math.max(Backend.length, 32) + 16) * win.ppb); contentHeight: lanesCol.height + 30; boundsBehavior: Flickable.StopAtBounds
             WheelHandler { acceptedModifiers: Qt.ControlModifier; onWheel: function (e) { win.ppb = Math.max(8, Math.min(100, win.ppb * (e.angleDelta.y > 0 ? 1.15 : 1 / 1.15))) } }
             MouseArea { width: lanes.contentWidth; height: Math.max(lanes.height, lanesCol.height); onClicked: function (m) { Backend.selectRegion(""); Backend.seek(m.x / win.ppb) } }
-            // bar lines
-            Repeater { model: { Backend.song; return Backend.bars(0, lanes.contentWidth / win.ppb) }
+            // bar lines: only those in view (as the ruler's), not one for every bar of the song (a long one made thousands)
+            Repeater { model: { Backend.song; return Backend.bars(lanes.contentX / win.ppb, (lanes.contentX + lanes.width) / win.ppb + 1) }
                 Rectangle { required property var modelData; x: modelData[0] * win.ppb; width: 1; height: Math.max(lanes.height, lanesCol.height); color: Theme.t.text; opacity: 0.06 } }
             Column { id: lanesCol; width: lanes.contentWidth; spacing: 4
                 Repeater { model: win.shown
@@ -435,8 +435,8 @@ GlassWindow {
                                         property var k: [rg.modelData.fadeIn, rg.modelData.fadeOut, width]; onKChanged: requestPaint()
                                         onPaint: { var c = getContext("2d"); c.reset(); var bps = win.song.tempo / 60, fi = (rg.modelData.fadeIn || 0) * bps * win.ppb, fo = (rg.modelData.fadeOut || 0) * bps * win.ppb
                                             c.strokeStyle = "#FFFFFF"; c.lineWidth = 1.2; c.beginPath(); c.moveTo(0, height); c.lineTo(fi, 15); c.moveTo(width - fo, 15); c.lineTo(width, height); c.stroke() } }
-                                    Rectangle { visible: rg.modelData.takes > 0; anchors { right: parent.right; rightMargin: 4 } y: 17; z: 2; width: tkL.width + 8; height: 14; radius: 4; color: "#C0000000"
-                                        Text { id: tkL; anchors.centerIn: parent; text: (rg.modelData.comp.length ? "Comp · " : "Take " + (rg.modelData.take + 1) + " / ") + rg.modelData.takes + (rg.modelData.comp.length ? " takes" : ""); font.pixelSize: 8; color: "#FFFFFF" } }
+                                    Rectangle { visible: rg.modelData.takes > 0; anchors { right: parent.right; rightMargin: 4 } y: 17; z: 2; width: tkL.width + 8; height: 16; radius: 4; color: "#C0000000"
+                                        Text { id: tkL; anchors.centerIn: parent; text: (rg.modelData.comp.length ? "Comp · " : "Take " + (rg.modelData.take + 1) + " / ") + rg.modelData.takes + (rg.modelData.comp.length ? " takes" : ""); font.pixelSize: 10; color: "#FFFFFF" } }
                                     Text { visible: !!rg.modelData.reverse || !!rg.modelData.transpose || !!rg.modelData.follow; x: 6; y: 17; z: 2; font.pixelSize: 9; color: "#FFFFFF"
                                         text: (rg.modelData.reverse ? "↺ " : "") + (rg.modelData.transpose ? (rg.modelData.transpose > 0 ? "+" : "") + rg.modelData.transpose + " st " : "") + (rg.modelData.follow ? "♩=" : "") }
                                     // a recording's wave
@@ -536,7 +536,7 @@ GlassWindow {
                     Repeater { model: roll.topPitch - 24
                         Rectangle { required property int index; readonly property int pitch: roll.topPitch - 1 - index; readonly property bool black: [1, 3, 6, 8, 10].indexOf(pitch % 12) >= 0
                             width: 48; height: roll.nh; color: black ? "#1C1C22" : "#ECECEF"; border.width: 1; border.color: "#33000000"
-                            Text { visible: parent.pitch % 12 === 0; anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter } text: Backend.noteNames[parent.pitch]; font.pixelSize: 8; color: "#555" }
+                            Text { visible: parent.pitch % 12 === 0; anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter } text: Backend.noteNames[parent.pitch]; font.pixelSize: 9; color: "#444" }
                             MouseArea { anchors.fill: parent; onPressed: Backend.noteOn(parent.pitch, 100); onReleased: Backend.noteOff(parent.pitch) } } } }
                 // the grid
                 Item { x: 50; width: (win.reg.length || 16) * roll.bpp; height: rollView.contentHeight
@@ -631,7 +631,7 @@ GlassWindow {
                         Repeater { model: Math.max(0, pitchView.hi - pitchView.lo + 1)
                             Rectangle { required property int index; readonly property int pitch: pitchView.lo + index; y: pitchView.yOf(pitch); width: pitchView.width; height: 1; color: Theme.t.text
                                 opacity: pitch % 12 === (win.song.key || 0) ? 0.18 : 0.06
-                                Text { visible: parent.pitch % 12 === (win.song.key || 0); x: 4; y: -11; text: Backend.noteNames[parent.pitch]; font.pixelSize: 8; color: Theme.t.text_secondary } } }
+                                Text { visible: parent.pitch % 12 === (win.song.key || 0); x: 4; y: -11; text: Backend.noteNames[parent.pitch]; font.pixelSize: 9; color: Theme.t.text_secondary } } }
                         // as sung: the line of each note, faint
                         Canvas { id: sungLine; anchors.fill: parent; property var n: pitchView.notes; onNChanged: requestPaint()
                             onPaint: { var c = getContext("2d"); c.reset(); c.lineWidth = 1.5; c.strokeStyle = Theme.t.dark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.35)"
@@ -796,7 +796,7 @@ GlassWindow {
                                     onDropped: function (d) { if (d.hasUrls && win.selTrack) { Backend.setPad(win.selTrack.id, dRow.modelData, d.urls[0]); d.accept() } } } }
                             Item { width: 8; height: 1 }
                             Repeater { model: drumGrid.steps
-                                Rectangle { id: step; required property int index; readonly property bool hit: (win.reg.notes || []).some(function (n) { return n.p === dRow.modelData && Math.abs(n.t - index / 4) < 1e-3 })
+                                Rectangle { id: step; required property int index; readonly property bool hit: (win.reg.notes || []).some(function (n) { return n.p === dRow.modelData && Math.abs(n.t - index / 4) < 0.125 - 1e-6 })   // (on its sixteenth, or within half a step of it)
                                     width: drumGrid.cw - 2; height: 17; radius: 4
                                     activeFocusOnTab: true                              // Tab along a row; Space or Enter toggles the step
                                     Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: hit
@@ -847,6 +847,12 @@ GlassWindow {
             property var fx: win.selTrack ? Backend.effectsOf(win.selTrack.id) : []
             Connections { target: Backend; function onChanged() { if (win.selTrack) { smartPane.controls = Backend.smartControls(win.selTrack.id); smartPane.fx = Backend.effectsOf(win.selTrack.id) } } }
             Row { id: smartRow; spacing: 18; height: parent.height
+                // a microphone's track: hearing yourself as you record (in Smart Controls, where the recording is set up)
+                Column { visible: !!win.selTrack && win.selTrack.kind === "audio"; width: 220; spacing: 8
+                    Label { text: "Recording"; font.pixelSize: 15; font.weight: Font.DemiBold }
+                    Row { height: 30; Seg { objectName: "monitorBtn"; icon: "headphones"; text: "Hear Myself"; tip: "Hear the microphone as you record (use headphones, or it howls)"
+                        on: Backend.monitor; onClicked: Backend.setMonitor(!Backend.monitor) } }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; text: "Use headphones: with speakers it howls." } }
                 Column { visible: !!win.selTrack && win.selTrack.kind !== "audio" && win.selTrack.kind !== "stack"; width: 200; spacing: 8
                     readonly property bool sampler: !!(win.selTrack && win.selTrack.instrument && win.selTrack.instrument.id === "sampler")
                     Label { width: parent.width; elide: Text.ElideRight; text: win.selTrack ? win.selTrack.instName : ""; font.pixelSize: 15; font.weight: Font.DemiBold }
@@ -1048,7 +1054,7 @@ GlassWindow {
                 readonly property real lvl: Backend.levels[strip.t ? strip.t.id : "master"] || 0
                 function pos(db) { return Math.pow((db + 60) / 66, 1.6) }
                 Rectangle { width: parent.width; height: 4; radius: 2; color: strip.t ? strip.t.colour : win.hot }
-                Label { x: 6; y: 10; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: strip.t ? strip.t.name : "Master"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                Label { x: 6; y: 10; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: strip.t ? (strip.t.name || "") : "Master"; font.pixelSize: 11; font.weight: Font.DemiBold }
                 Label { x: 6; y: 26; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 9; secondary: true; font.family: Theme.t.fontMono; elide: Text.ElideRight
                     text: (strip.vol > 0 ? "+" : "") + strip.vol.toFixed(1) + " dB" + (strip.t && strip.t.outputName ? " → " + strip.t.outputName : "") }
                 // the master's loudness as it plays: short-term LUFS (what streaming and consoles measure), and whether it went over
@@ -1323,7 +1329,7 @@ GlassWindow {
                         onClicked: gameDir.text = game.place.sound } }
                 ListView { id: planList; objectName: "gamePlan"; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: gameCol.bottom; topMargin: 8 } clip: true; boundsBehavior: Flickable.StopAtBounds; model: game.plan; spacing: 1
                     delegate: Rectangle { id: planRow; required property var modelData; width: planList.width - 6; height: 30; radius: 8; color: Qt.alpha(Theme.t.text, 0.04)
-                        Label { x: 10; width: parent.width - 220; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.family: Theme.t.fontMono; font.pixelSize: 12; text: planRow.modelData.file }
+                        Label { x: 10; width: parent.width - 220; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.family: planRow.modelData.over ? Theme.t.fontUi : Theme.t.fontMono; font.pixelSize: 12; color: planRow.modelData.over ? Theme.t.danger : Theme.t.text; text: planRow.modelData.file }
                         Label { anchors { right: parent.right; rightMargin: 110; verticalCenter: parent.verticalCenter } font.pixelSize: 11; secondary: true; text: planRow.modelData.seconds.toFixed(1) + " s" }
                         Seg { visible: planRow.modelData.canLoop; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } height: 24; text: planRow.modelData.loop ? "Loops" : "Plays once"; on: planRow.modelData.loop
                             onClicked: { var l = Object.assign({}, game.loops); l[planRow.modelData.key] = !planRow.modelData.loop; game.loops = l } } } }
@@ -1368,7 +1374,8 @@ GlassWindow {
                                     onMoved: function (x) { fx.set(knob.modelData.id, Math.round((knob.modelData.min + x * (knob.modelData.max - knob.modelData.min)) * 100) / 100) } } } } } } }
             Label { visible: win.sheet === "game" && Backend.gameBusy !== ""; anchors { left: parent.left; leftMargin: 24; bottom: parent.bottom; bottomMargin: 24 } font.pixelSize: 12; secondary: true; text: Backend.gameBusy }
             Label { visible: win.sheet === "game" && Backend.gameBusy === "" && game.plan.length > 0; anchors { left: parent.left; leftMargin: 24; bottom: parent.bottom; bottomMargin: 24 } width: parent.width - 300; elide: Text.ElideMiddle; font.pixelSize: 11; secondary: true
-                text: game.plan.length + (game.plan.length === 1 ? " file" : " files") + ". Files of the same name there are replaced." }
+                readonly property int extra: game.plan.length && game.plan[game.plan.length - 1].over ? 1 : 0
+                text: (game.plan.length - extra) + (game.plan.length - extra === 1 ? " file" : " files") + ". Files of the same name there are replaced." }
             Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 16 } spacing: 8
                 Btn { objectName: "sfxAdd"; visible: win.sheet === "sfx"; primary: true; text: "Add to the Song"; onClicked: { if (Backend.sfxAdd(fx.p, fxName.text)) win.sheet = "" } }
                 Btn { objectName: "gameGo"; visible: win.sheet === "game"; primary: true; enabled: Backend.gameBusy === "" && game.plan.length > 0; text: "Export"; onClicked: { var no = Backend.gameExport(game.opts); if (no) toast.say(no, true) } }

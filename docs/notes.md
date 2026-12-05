@@ -5389,10 +5389,52 @@ with a check per finding, named by its number: `tempo_round6_test.py` (64), `cli
   on the shipping numpy 2.3); the store now copies chunks anyway. Clips H-11: audio_sync's sign is consistent; it
   now also says when it isn't sure. Clips M-43: the dark red card was the picture, not the timeline; the timeline
   now matches the help. Easel: ORA hidden groups already hide their insides.
-- **Left.** Tempo: H-8 (LV2 plugins run in-process; isolating them is a bigger job), most mediums (M-5…M-9, M-11,
-  M-12, M-15…M-17, M-27, M-30…M-34, M-42, M-43, M-50, M-52), L-4, L-5, L-8, L-9, L-11, P-1…P-4. Clips: many mediums,
-  lows and polish (CurvePad keyboard, word tiles, renaming markers). Easel: H-14 (focus trap in sheets), H-18, H-20,
-  H-22…H-24, M-16, M-17, part of M-21, M-23, M-24 (overwrite confirm), M-30…M-33. Flipbook: the remaining mediums.
+- **Left at first, done since (the same day; tests `tempo_round7_test.py`, `clips_round8_test.py`,
+  `easel_round15_test.py`, `animate_round3_test.py`).**
+  - Tempo: H-8, honestly: plugins still run inside Tempo, but it leaves a mark while open (`open.json`, the song's
+    plugins) and a faulthandler record (`crash.log`); next time it says it closed suddenly and, when the crash was in
+    `huginn_tempo_lv2`, which plugins were in the song (`last_time()`); the help says so. The mediums: the sink and mic
+    formats checked, cycle seams trimmed, notes timed from the clock, MIDI keyboards found as they're plugged in (and
+    stuck notes let go), caches keyed by an edit counter, region cuts that rebase controllers and comps, quantize kept
+    inside its region, the drum grid's half-step tolerance, mastering on a worker, game loudness for mono. L-4: a game
+    export past 500 files says how many it left (plan and message). L-5: a song's sounds are read only from inside its
+    folder, or by full path if they're sound files (`resolve`); unsaved sounds go to a private cache folder, not /tmp.
+    L-8: any selection change but a box lets the spectral box go. L-9: previewing a spectral effect needs a box too.
+    L-11: Measure the Selection is in the Check pane. P-1: Hear Myself (Smart Controls of a microphone track): its own
+    small output, opt-in, says to use headphones. P-2: empty game variations are skipped. P-3: Alt+arrows move 10 ms.
+    P-4: labels at least 9 px; the spectrogram's frequencies on dark chips.
+  - Clips: set() changes only a clip's own settings, as the kind of value they are (`SETTABLE`), and a drag is one undo
+    step and one save; transitions use the renderer's frame-and-a-half, refuse reversed or ramped neighbours, and go
+    (said) when their clips stop meeting; keyframes a frame apart at 60 fps; trimming a start keeps keys on their
+    footage; fades drawn never longer than the clip (`fades`), ending on the last frame shown; ducking follows solo;
+    overlapping captions start where the last ends (left-out ones counted); missing footage matched by size (`size` on
+    each media item), never guessed between two; ids checked on load (`ID_OK`); saveFrame at the film's size with its
+    name taken at once; scopes drawn in the background; the player survives a bad frame; matching colour through
+    `_bg` with an atomic LUT; a free-space check before export (`export_bytes`); exactly the film's frames exported;
+    multicam refuses sped or reversed cameras; flattening keeps keyframes; Follow says why not; markers named and
+    coloured (double-click); keying for compound clips (colour picked from the picture); a blend list; snapping (N,
+    reach at most half a second); Fit (Shift+Z); a draggable playhead; scrollbars; the words keyboard (Left, Right,
+    Shift, Delete) with the playing word worked out 4 times a second; the film's name kept as typed; debounced edits
+    keep their clip; the speed stretch follows the playhead; track buttons say on or off; Escape closes the mixer and
+    stops playing; a project saved through a unique temp file; folder scans that skip what can't be read.
+  - Easel: Tab stays in an open sheet; text Done gives the canvas the keyboard; Save and Export ask before replacing a
+    file; a fill reaches a soft selection's edge and takes no step for nothing; moves land on whole pixels and a tiny
+    drag puts back what it moved; Free Transform takes the mask along; Quick Selection's reach capped at 600 px and
+    compared in whole numbers; Liquify kept as bytes and let go with the tool; clone offsets on whole pixels (patch by
+    patch); history doesn't wait for the newest step; ragged selections outlined on a coarser grid without OpenCV and
+    each selection outlined once; layer rows' eye, fold, mask, lock and arrows are named buttons, always there, and
+    layers drag up and down the list (`dropLayer`); colour chips and the swap take the keyboard.
+  - Flipbook: undo within 64 MB; symbol pictures pruned to 400; a changed sound file's outline read again; sounds
+    kept by their place from the animation's folder (and re-pointed by Save In Another Folder), an export says which
+    it left out; waveform and lip sync read at most what they use (20 minutes for lip sync, said); the sheet's .tres
+    path quoted; animated SVG written frame by frame through a part file; the bucket's mask fine enough for its gap,
+    its seed the nearest open point; text sized (24–200) and re-worded (Edit Words, or double-click); nested symbols
+    left one level at a time; folders however deep; an empty layer and a zero zoom don't crash; a name a file can't
+    have is said; what a newer Flipbook put in a file is kept, and unknown drawings are said; the pen's double-click
+    drops its doubled point.
+  - Still left: Easel's colour picker, Curves pad and gradient markers by keyboard (M-17's rest); Clips' L-16 (audio
+    transitions unverified), L-21 (meters), L-22 (HDR and multichannel conformed), L-29 (frame ticks), P-13/P-14;
+    Tempo's MIDI channels (all merged, as most keyboards send on one).
 - Tests: every Tempo, Clips, Easel and Flipbook suite, the fuzzers (apps_fuzz on Tempo, Easel and Flipbook; Clips'
   own), Code rounds 5–20, the glass UI, a11y, daily driver, lint and the smoke test (58 of 58) pass.
 
@@ -5448,9 +5490,19 @@ anything but Huginn's own programs.
 - **What the report got wrong.** C-19: posting `unsupported_feature` on the manager for an ICC creator is what the
   protocol says to do when ICC isn't advertised. D-6: IronRDP serves one connection at a time (it accepts the next
   only when one ends), so "one person at a time" holds.
-- **Left.** D-5 (a viewer always has control: no view-only), D-7 (the clipboard is shared both ways while sharing),
-  D-8 (the password lasts the share, not one connection), D-9 (IronRDP's audio queue can't be seen or bounded from
-  here: needs an upstream change), C-7's start-up `expect`s, C-11 (HDR and zoom copy textures per frame), C-12 (blur
-  cost), C-17, the rest of C-18, C-20's dev second screen, C-21 (the sign-in screen goes when the first screen draws),
-  B-L2's ageing out of gestures, B-P1, A-C6's `xwm_state`.
+- **Left at first, done since (the same day).** Screen Sharing: a share can be view only ("Let them use my mouse and
+  keyboard" off: the viewer's input is dropped); the clipboard is shared only when "Share the clipboard both ways" is
+  on (off by default); the password is for the first viewer in, once: when they leave, the share ends ("A password is
+  for one person, once. Share again for a new one"), and failures count only until someone is in (`Guard`, kept
+  across a share restarting). D-9: IronRDP's audio queue still can't be seen, so sound is held back instead: a probe
+  goes through the server's queue and, while it hasn't come back for a second, sound waits rather than piling up
+  (`Sent::Queued/NoWay/Gone`). The bus: `ShareStartWith(output, port, user, password, cert, key, control, clipboard)`;
+  status carries `why`, `control` and `clipboard`. C-7: start-up failures end with a message, not a panic (`or_quit!`).
+  C-11/C-12: HDR, zoom and blur reuse their copy textures per GL context (`Copies`, at most four sizes), restore the
+  texture they borrowed, free garbage only in its own context, and blur captures over 2 MP at the light levels. C-17:
+  the dev winit second screen draws its windows. C-18: Xwayland's state survives its disconnect for callbacks still on
+  their way (`xwm_gone`). C-20: a raise with no X window manager is skipped. C-21: the sign-in screen goes once every
+  window has drawn on its screen (or after 3 s), not when the first screen draws. B-L2: a gesture ages out after 2 s
+  and on its device being unplugged. B-P1: the dead bottom-edge snap is gone. A-C6: `xwm_state` answers after
+  XWayland goes. Unit tests 10; clippy has no new notes.
 - The prebuilt compositor in `prebuilt/` is rebuilt for these sources.

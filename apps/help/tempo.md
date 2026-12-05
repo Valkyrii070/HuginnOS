@@ -8,7 +8,7 @@ Pick a template: Songwriter (piano, bass, drummer), Beat Maker, Band, Voice and 
 Each track is an instrument, a drummer or a recording. Its regions are the pieces of music on it: drag them to move, drag their ends to make them longer or shorter. Ctrl+D copies the picked region; Ctrl+T cuts it at the playhead; Delete takes it away.
 
 ## Playing and recording
-Space plays and stops; Return goes back to the start. R records: notes from the keyboard at the bottom, your computer's keyboard (Ctrl+K, then A to ; are the white keys and W, E, T, Y, U, O, P the black ones), a MIDI keyboard plugged in, or your microphone on an audio track. C turns the cycle on, to go round a part again and again; K turns the metronome on and off.
+Space plays and stops; Return goes back to the start. R records: notes from the keyboard at the bottom, your computer's keyboard (Ctrl+K, then A to ; are the white keys and W, E, T, Y, U, O, P the black ones), a MIDI keyboard plugged in, or your microphone on an audio track. C turns the cycle on, to go round a part again and again; K turns the metronome on and off. Hear Myself (in a microphone track's Smart Controls) lets you hear yourself as you record (use headphones: with speakers it howls). A MIDI keyboard plugged in while Tempo is open is found by itself; every channel it sends plays the picked track.
 
 ## The piano roll
 Double-click a region to open it. Click to add a note, drag to move it, drag its end to change how long it lasts; how hard it's played is the bar underneath. Quantize puts notes on the beat.
@@ -55,6 +55,9 @@ In Smart Controls, the arpeggiator plays held notes one at a time, in time with 
 ## Groove
 Pick a MIDI region and open the region pane: Swing pushes every other eighth (or sixteenth) late, from straight at 50 % to a triplet feel at 66 % and beyond; Humanize moves each note a little off the grid and a little softer or harder, the same way each time. The notes stay where you wrote them; it's how they're played.
 
+## Plugins
+LV2 plugins installed on the computer show up as instruments and effects (Smart Controls). They run inside Tempo, as in most music programs, so a plugin that crashes takes Tempo down with it: the song is saved as you go, and next time Tempo says which plugin it was in, to take off its track. Plugins that crash while Tempo is looking for them are left out of the list.
+
 ## Freezing and bouncing
 A track heavy with plugins can be frozen (Smart Controls): its sound is drawn once and played from the file, light on the computer, with its fader, pan and sends still working. Change anything it depends on and it plays live again until you freeze it again. Bounce in Place puts the same sound on an audio track of its own beside it and mutes the original.
 
@@ -76,7 +79,7 @@ Drop a film on Tempo (or Export › Score a Film…) and it's the song's picture
 
 ## The sound editor
 Tempo also edits one recording on its own, as Audacity does: open a sound file with Open With › Tempo, the wave button in the toolbar or Open a Recording… (Make music), record a new one, or pick a recording in a song and choose Edit the Sound… (Done puts the edited sound back; the song's undo takes it out again).
-Select with the mouse (Shift-click to stretch it, double-click a word to select just it). Space plays the selection, or from the cursor; the loop goes round it. Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste; Delete takes it out; Ctrl+T keeps only the selection; Ctrl+L makes it silent; Ctrl+D copies it straight after itself. Ctrl+= and Ctrl+− zoom (or Ctrl and the mouse wheel), Ctrl+E zooms to the selection and Ctrl+F shows all of it. R records into the cursor.
+Select with the mouse (Shift-click to stretch it, double-click a word to select just it). Space plays the selection, or from the cursor; the loop goes round it. Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste; Delete takes it out; Ctrl+T keeps only the selection; Ctrl+L makes it silent; Ctrl+D copies it straight after itself. Ctrl+= and Ctrl+− zoom (or Ctrl and the mouse wheel), Ctrl+E zooms to the selection and Ctrl+F shows all of it. R records into the cursor. Left and Right move the cursor a fiftieth of what's in view (with something selected, they go to its start or end and the selection lets go); Shift with them stretches the selection instead. Alt with them moves by a fixed 10 ms whatever the zoom, for trimming an edge closely. Measure the Selection (under Check) gives its peak, its average level and its loudness.
 
 ## Check and Clean Up Voice
 As it opens, Tempo listens to the recording and says what it needs for where it's going (a podcast, a video, an audiobook, radio and TV, or music): its loudness, its peaks, background noise, hum, clicks, clipping, a waveform off its centre, long pauses. Each has a Fix. Clean Up Voice does what a spoken recording usually needs in one go: rumble and hum out, the noise lowered as far as it needs, clicks fixed, esses softened and the loudness set. Preview plays it first.

@@ -4,7 +4,7 @@
 ## Drawing
 The tools down the left: Choose and move (V), Brush (B), Paint Bucket (K), Pen (P), Rectangle (R), Ellipse (O), Line (N), Text (T), Eraser (E), Eyedropper (I), Motion Path (M), Camera (C) and Hand (H). A tool's letter works wherever the keyboard is, except while you type a name or a label. Shift draws squares and circles. The two swatches under the tools are the fill and the line: click either to pick a colour (or None). The line's width is in the tool's options at the top. With something chosen, a colour changes it.
 
-The Paint Bucket fills a space closed off by lines (it goes under them); Close gaps, in its options, closes small or large gaps in the lines for it. The Pen clicks corners and drags curves: click the first point to close the shape, or press Enter to leave it open. The Eyedropper takes a colour from the stage. Text is placed at 72 points: click where it goes, type, and press Enter.
+The Paint Bucket fills a space closed off by lines (it goes under them); Close gaps, in its options, closes small or large gaps in the lines for it. The Pen clicks corners and drags curves: click the first point to close the shape, or press Enter (or double-click) to leave it open. The Eyedropper takes a colour from the stage. Text: pick its size in the tool's options (24 to 200 points), click where it goes, type, and press Enter. Chosen afterwards, a text's size changes the same way, and Edit Words (or double-clicking it) lets you type its words again.
 
 ## Choosing, moving, sizing, turning
 With Choose and move, click a drawing to choose it (Shift-click for more), drag it to move it, drag a corner to size it, and drag the knob above it to turn it (Shift: in steps of 15°). The arrow keys nudge it; Delete takes it away; Ctrl+D duplicates it.

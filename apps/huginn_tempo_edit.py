@@ -121,9 +121,10 @@ class Chunk:
 
 class Clip:
     """The sound as it is now: (chunk, offset, frames) pieces in order. Never changed: an edit makes a new Clip."""
-    __slots__ = ("pieces", "starts", "length", "channels")
+    __slots__ = ("pieces", "starts", "length", "channels", "spec")
 
     def __init__(self, pieces, channels: int):
+        self.spec = {}                                       # spectrogram columns worked out already (spectrogram())
         self.pieces = tuple(p for p in pieces if p[2] > 0)
         self.channels = int(channels)
         starts, at = [], 0
@@ -1112,7 +1113,7 @@ FX = {
     # clean up
     "voice": {"name": "Clean Up Voice", "group": "clean", "icon": "sparkle", "doc": "voice",
               "about": "Everything a spoken recording usually needs, in one go: rumble and hum out, the noise lowered, clicks fixed, esses softened, and the loudness set for where it's going.",
-              "params": [P("target", "For", "podcast", choices=[(k, v["name"]) for k, v in USES.items() if k != "music"] + [("keep", "Keep Its Level")]),
+              "params": [P("target", "For", "podcast", choices=[(k, v["name"]) for k, v in USES.items()] + [("keep", "Keep Its Level")]),
                          P("strength", "How much", "normal", choices=(("light", "Light"), ("normal", "Normal"), ("strong", "Strong")))]},
     "noise": {"name": "Reduce Noise", "group": "clean", "icon": "wind", "fn": fx_noise, "prep": _prep_noise, "margin": 0.2, "blend": True,
               "about": "Lowers a steady background (hiss, fans, air conditioning, traffic). It finds the noise in the quietest parts by itself, or select some noise alone and press Learn the Noise first.",
@@ -1877,16 +1878,40 @@ def frac_of(f: float) -> float:
 
 
 def spectrogram(clip: Clip, v0: float, v1: float, width: int, height: int) -> np.ndarray:
-    """Level (0..1) by frequency (rows, the bottom first, on a mel scale) and time (columns) for frames v0..v1."""
+    """Level (0..1) by frequency (rows, the bottom first, on a mel scale) and time (columns) for frames v0..v1.
+    Columns sit on a grid of this zoom and are kept with the sound (it never changes: an edit is a new Clip), so
+    scrolling works out only the columns newly in view: every scroll or zoom step ran every column's FFT again."""
     width, height = max(1, int(width)), max(1, int(height))
-    spp = (v1 - v0) / width
-    centres = v0 + (np.arange(width) + 0.5) * spp
+    spp = max(1e-6, (v1 - v0) / width)
     n = 2048 if spp > 256 else 1024
+    k0 = int(math.floor(v0 / spp))
+    keys = range(k0, k0 + width)
+    spec = getattr(clip, "spec", None)
+    if spec is None:                                        # (a stand-in with no room for it: worked out each time)
+        centres = (np.arange(k0, k0 + width) + 0.5) * spp
+        return _spec_columns(clip, centres, n, height).T
+    if len(spec) > 6:
+        spec.clear()
+    cols = spec.setdefault((round(spp, 6), n, height), {})
+    need = [k for k in keys if k not in cols]
+    if need:
+        if len(cols) + len(need) > 40000:
+            cols.clear()
+            need = list(keys)
+        got = _spec_columns(clip, (np.array(need, np.float64) + 0.5) * spp, n, height)
+        for k, col in zip(need, got):
+            cols[k] = col
+    return np.stack([cols[k] for k in keys], axis=1)
+
+
+def _spec_columns(clip: Clip, centres: np.ndarray, n: int, height: int) -> np.ndarray:
+    """Spectrogram columns at frames `centres`: (columns × height), 0..1."""
+    width = len(centres)
     half = n // 2
     win = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n)).astype(np.float32)
-    lo, hi = int(max(0, centres[0] - half)), int(min(clip.length, centres[-1] + half))
+    lo, hi = int(max(0, centres.min() - half)), int(min(clip.length, centres.max() + half))
     if hi <= lo:
-        return np.zeros((height, width), np.float32)
+        return np.zeros((width, height), np.float32)
     if (hi - lo) <= SR * 120:                                 # read once and take frames from it
         x = clip.read(lo, hi).mean(axis=1)
         xp = np.pad(x, (half, half))
@@ -1903,8 +1928,8 @@ def spectrogram(clip: Clip, v0: float, v1: float, width: int, height: int) -> np
     t = (bins - b0)[None, :]
     img = lv[:, b0] * (1 - t) + lv[:, b1] * t                # width × height
     past = (centres < 0) | (centres >= clip.length)
-    out = np.clip((img + 110.0) / 100.0, 0, 1).T.astype(np.float32)
-    out[:, past] = 0
+    out = np.clip((img + 110.0) / 100.0, 0, 1).astype(np.float32)
+    out[past, :] = 0
     return out
 
 

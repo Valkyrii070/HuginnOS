@@ -9,7 +9,16 @@ GlassWindow {
     dropOpens: true                                     // a file dragged onto the window opens here
     title: "Easel"; glow: "centre"; glowY: 0.5; width: 1320; height: 840; minimumWidth: 980; minimumHeight: 600
     onSheetChanged: { if (sheet !== "filter") Backend.endPreview(); if (sheet !== "range") Backend.endRange()
-        if (sheet === "" && Backend.hasDoc) Qt.callLater(function () { view.forceActiveFocus() }) }   // (the tool keys work again at once)
+        if (sheet === "" && Backend.hasDoc) Qt.callLater(function () { view.forceActiveFocus() })   // (the tool keys work again at once)
+        else if (sheet !== "") Qt.callLater(function () { win.focusInSheet(true, null) }) }          // (and into a sheet as it opens)
+    // the keyboard stays in an open sheet: Tab and Shift+Tab go round its controls, never to the panels behind it
+    function inSheet(it) { for (var p = it; p; p = p.parent) if (p === card) return true; return false }
+    function focusInSheet(forward, from) {
+        var it = from || card, n = 0
+        do { it = it.nextItemInFocusChain(forward); n++ } while (it && !inSheet(it) && n < 400)
+        if (it && inSheet(it)) it.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason) }
+    Shortcut { sequence: "Tab"; enabled: win.sheet !== ""; onActivated: win.focusInSheet(true, win.activeFocusItem) }
+    Shortcut { sequence: "Backtab"; enabled: win.sheet !== ""; onActivated: win.focusInSheet(false, win.activeFocusItem) }
     property string sheet: ""                     // which sheet is open (new, open, save, export, colour, canvas, imagesize, filter, ...)
     property var sheetData: ({})
     property string browseAt: ""
@@ -85,10 +94,18 @@ GlassWindow {
         Component.onCompleted: setPads(win.twoCols ? 112 : 76, 60, 312, 64) }
 
     // ---------------------------------------------------------------- small parts
-    component Chip: Rectangle {        // a colour you can click
+    component Chip: Rectangle {        // a colour you can click (or Tab to, and press Space or Return: the screen reader says which colour)
+        id: chip
         property color c: "transparent"
         property bool none: false
-        width: 26; height: 26; radius: 7; border.width: 1; border.color: Theme.t.islandLine; clip: true; color: "#FFFFFF"
+        property string name: ""
+        width: 26; height: 26; radius: 7; border.width: activeFocus ? 2 : 1; border.color: activeFocus ? Theme.t.accent : Theme.t.islandLine; clip: true; color: "#FFFFFF"
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button; Accessible.focusable: true
+        Accessible.name: (name || "Colour") + ": " + (none ? "none" : String(c))
+        Accessible.onPressAction: press()
+        function press() { for (var i = 0; i < children.length; i++) if (children[i].acceptedButtons !== undefined && children[i].enabled) { children[i].clicked(null); return } }
+        Keys.onPressed: function (e) { if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { press(); e.accepted = true } }
         Image { anchors.fill: parent; source: ""; visible: false }
         Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 6; color: parent.none ? "transparent" : parent.c }
         Rectangle { visible: parent.none; width: parent.width * 1.3; height: 2; color: Theme.t.danger; rotation: -45; anchors.centerIn: parent }
@@ -337,9 +354,10 @@ GlassWindow {
                         Seg { required property var modelData; anchors.verticalCenter: undefined; width: 40; icon: win.glyphs[modelData.id] || "edit"; tip: modelData.name + (modelData.key ? "  (" + modelData.key + ")" : ""); on: Backend.toolName === modelData.id; onClicked: Backend.setTool(modelData.id) } } }
                 Item { width: 1; height: 6 }
                 Item { width: 40; height: 44     // the two colours: click to change, the arrow swaps them
-                    Chip { x: 14; y: 14; c: Backend.bgColour; MouseArea { anchors.fill: parent; onClicked: { win.colourFor = "bg"; win.open("colour") } } }
-                    Chip { x: 0; y: 0; c: Backend.fgColour; border.width: 2; border.color: Theme.t.text; MouseArea { anchors.fill: parent; onClicked: { win.colourFor = "fg"; win.open("colour") } } }
-                    Glyph { x: 28; y: 0; name: "refresh"; size: 11; ink: Theme.t.text_secondary; MouseArea { anchors.fill: parent; anchors.margins: -3; onClicked: Backend.swapColours() } } }
+                    Chip { x: 14; y: 14; name: "Background colour"; c: Backend.bgColour; MouseArea { anchors.fill: parent; onClicked: { win.colourFor = "bg"; win.open("colour") } } }
+                    Chip { x: 0; y: 0; name: "Paint colour"; c: Backend.fgColour; border.width: 2; border.color: Theme.t.text; MouseArea { anchors.fill: parent; onClicked: { win.colourFor = "fg"; win.open("colour") } } }
+                    Pressable { x: 25; y: -3; width: 18; height: 18; radius: 5; name: "Swap the paint and background colours (X)"; onClicked: Backend.swapColours()
+                        Glyph { anchors.centerIn: parent; name: "refresh"; size: 11; ink: Theme.t.text_secondary } } }
             }
         },
         // colour and layers
@@ -462,7 +480,8 @@ GlassWindow {
                         Seg { icon: "flip"; tip: "Turn it round"; onClicked: Backend.gradientColours("swap") } } }
             }
             ListView { id: layerList; x: 8; y: sideTop.y + sideTop.height + 8; width: parent.width - 16; height: parent.height - y - 10; clip: true; spacing: 2
-                boundsBehavior: Flickable.StopAtBounds; model: Backend.layers
+                boundsBehavior: Flickable.StopAtBounds; model: Backend.layers; interactive: dragFrom < 0
+                property int dragFrom: -1; property int dropAt: -1
                 delegate: Pressable { id: row; required property var modelData; required property int index; width: layerList.width; height: modelData.kind === "group" ? 40 : 50; radius: 11
                     readonly property real indent: Math.min(4, modelData.depth || 0) * 14 + (modelData.clip ? 12 : 0)
                     color: modelData.active ? Qt.alpha(Theme.t.accent, 0.2) : (hovered ? Theme.t.hover : "transparent")
@@ -472,8 +491,11 @@ GlassWindow {
                         onClicked: function (m) { Backend.pickLayer(row.modelData.id); var g = mapToItem(win.contentItem, m.x, m.y); win.menuAt(g.x, g.y, "layer", false) } }
                     Rectangle { visible: row.indent > 0 && !modelData.clip; x: row.indent - 4; y: 4; width: 2; height: parent.height - 8; radius: 1; color: Theme.t.islandLine }
                     Text { visible: !!modelData.clip; x: row.indent - 11; anchors.verticalCenter: parent.verticalCenter; text: "↳"; font.pixelSize: 13; color: Theme.t.accent }
-                    Glyph { x: 8 + row.indent; anchors.verticalCenter: parent.verticalCenter; name: "eye"; size: 15; ink: modelData.visible ? Theme.t.icon : Theme.t.text_tertiary; opacity: modelData.visible ? 1 : 0.4
-                        MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: Backend.setLayer(modelData.id, "visible", !modelData.visible) } }
+                    // (real buttons, for the keyboard and the screen reader, saying what they are and whether they're on)
+                    Pressable { x: 3 + row.indent; anchors.verticalCenter: parent.verticalCenter; width: 25; height: 25; radius: 7
+                        name: (modelData.visible ? "Hide " : "Show ") + modelData.name; Accessible.checkable: true; Accessible.checked: !!modelData.visible
+                        onClicked: Backend.setLayer(modelData.id, "visible", !modelData.visible)
+                        Glyph { anchors.centerIn: parent; name: "eye"; size: 15; ink: modelData.visible ? Theme.t.icon : Theme.t.text_tertiary; opacity: modelData.visible ? 1 : 0.4 } }
                     Rectangle { id: thumb; x: 32 + row.indent; width: modelData.kind === "group" ? 36 : 48; height: modelData.kind === "group" ? 28 : 36; radius: 6; anchors.verticalCenter: parent.verticalCenter; clip: true
                         color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
                         Image { anchors.fill: parent; anchors.margins: 1; visible: modelData.kind !== "adjust" && modelData.kind !== "group"; source: "image://easel/layer/" + modelData.id + "/" + modelData.v; fillMode: Image.PreserveAspectCrop; cache: false; asynchronous: true }
@@ -483,11 +505,12 @@ GlassWindow {
                     Rectangle { visible: modelData.hasMask; x: 84 + row.indent; width: 28; height: 36; radius: 6; anchors.verticalCenter: parent.verticalCenter; clip: true; color: "#000000"
                         border.width: Backend.maskEditing && modelData.active ? 2 : 1; border.color: Backend.maskEditing && modelData.active ? Theme.t.accent : Theme.t.islandLine
                         Image { anchors.fill: parent; anchors.margins: 1; source: "image://easel/mask/" + modelData.id + "/" + modelData.v; fillMode: Image.PreserveAspectCrop; cache: false; asynchronous: true }
-                        MouseArea { anchors.fill: parent; onClicked: { Backend.selectLayer(modelData.id); Backend.editMask(true) } } }
+                        Pressable { anchors.fill: parent; color: "transparent"; name: "Paint on the mask of " + modelData.name; onClicked: { Backend.selectLayer(modelData.id); Backend.editMask(true) } } }
                     Column { x: (modelData.hasMask ? 120 : modelData.kind === "group" ? 76 : 88) + row.indent; width: parent.width - x - 44; anchors.verticalCenter: parent.verticalCenter
                         Row { width: parent.width; spacing: 4
-                            Text { visible: modelData.kind === "group"; text: modelData.open ? "▾" : "▸"; color: Theme.t.text_secondary; font.pixelSize: 12
-                                MouseArea { anchors.fill: parent; anchors.margins: -6; onClicked: Backend.toggleOpen(modelData.id) } }
+                            Pressable { visible: modelData.kind === "group"; width: 14; height: 16; radius: 4; name: (modelData.open ? "Fold " : "Unfold ") + modelData.name
+                                onClicked: Backend.toggleOpen(modelData.id)
+                                Text { anchors.centerIn: parent; text: modelData.open ? "▾" : "▸"; color: Theme.t.text_secondary; font.pixelSize: 12 } }
                             Label { width: parent.width - (modelData.fx ? 20 : 0) - (modelData.lockAlpha ? 16 : 0) - (modelData.kind === "group" ? 14 : 0); text: modelData.name; elide: Text.ElideRight; font.pixelSize: 12
                                 font.weight: modelData.active || modelData.kind === "group" ? Font.DemiBold : Font.Normal }
                             Text { visible: modelData.fx; text: "fx"; font.pixelSize: 10; font.italic: true; font.bold: true; color: Theme.t.accent }
@@ -496,10 +519,24 @@ GlassWindow {
                             text: (modelData.kind === "vector" ? modelData.shapes + (modelData.shapes === 1 ? " shape" : " shapes") : modelData.kind === "adjust" ? "Adjustment"
                                    : modelData.kind === "group" ? (modelData.count === 1 ? "1 layer" : modelData.count + " layers") : modelData.kind === "smart" ? "Smart object" + (modelData.filters ? " · " + modelData.filters + (modelData.filters === 1 ? " filter" : " filters") : "") : "Pixels")
                                   + (modelData.blend !== "normal" ? " · " + modelData.blend : "") + (modelData.opacity < 1 ? " · " + Math.round(modelData.opacity * 100) + "%" : "") } }
-                    Column { anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } visible: parent.hovered || modelData.locked
-                        Glyph { name: "up"; size: 12; ink: Theme.t.text_secondary; visible: !modelData.locked && index > 0; MouseArea { anchors.fill: parent; anchors.margins: -3; onClicked: Backend.moveLayer(modelData.id, 1) } }
-                        Glyph { name: "lock"; size: 12; ink: modelData.locked ? Theme.t.accent : Theme.t.text_secondary; MouseArea { anchors.fill: parent; anchors.margins: -3; onClicked: Backend.setLayer(modelData.id, "locked", !modelData.locked) } }
-                        Glyph { name: "down"; size: 12; ink: Theme.t.text_secondary; visible: !modelData.locked && index < layerList.count - 1; MouseArea { anchors.fill: parent; anchors.margins: -3; onClicked: Backend.moveLayer(modelData.id, -1) } } } } }
+                    // up, lock and down: always there (faint until the pointer's over the row), not only on hover
+                    Column { anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter } opacity: parent.hovered || modelData.locked || activeFocus ? 1 : 0.35
+                        Pressable { width: 18; height: modelData.kind === "group" ? 12 : 16; radius: 4; visible: !modelData.locked && index > 0; name: "Move " + modelData.name + " up"; onClicked: Backend.moveLayer(modelData.id, 1)
+                            Glyph { anchors.centerIn: parent; name: "up"; size: 12; ink: Theme.t.text_secondary } }
+                        Pressable { width: 18; height: modelData.kind === "group" ? 12 : 16; radius: 4; name: "Lock " + modelData.name; Accessible.checkable: true; Accessible.checked: !!modelData.locked
+                            onClicked: Backend.setLayer(modelData.id, "locked", !modelData.locked)
+                            Glyph { anchors.centerIn: parent; name: "lock"; size: 12; ink: modelData.locked ? Theme.t.accent : Theme.t.text_secondary } }
+                        Pressable { width: 18; height: modelData.kind === "group" ? 12 : 16; radius: 4; visible: !modelData.locked && index < layerList.count - 1; name: "Move " + modelData.name + " down"; onClicked: Backend.moveLayer(modelData.id, -1)
+                            Glyph { anchors.centerIn: parent; name: "down"; size: 12; ink: Theme.t.text_secondary } } }
+                    // dragged up or down the list: dropped on another layer it takes that one's place, on a group it goes in
+                    DragHandler { id: rowDrag; target: null; xAxis.enabled: false; enabled: !modelData.locked
+                        onActiveChanged: {
+                            if (active) { layerList.dragFrom = row.index; return }
+                            var p = row.mapToItem(layerList.contentItem, 10, centroid.position.y), at = layerList.indexAt(10, p.y)
+                            layerList.dragFrom = -1; layerList.dropAt = -1
+                            if (at >= 0 && at !== row.index) Backend.dropLayer(row.modelData.id, Backend.layers[at].id) }
+                        onCentroidChanged: if (active) { var p = row.mapToItem(layerList.contentItem, 10, centroid.position.y); layerList.dropAt = layerList.indexAt(10, p.y) } }
+                    Rectangle { visible: layerList.dropAt === row.index && layerList.dragFrom !== row.index; anchors.fill: parent; radius: 11; color: "transparent"; border.width: 2; border.color: Theme.t.accent } } }
         },
         // what's where
         Island { visible: Backend.hasDoc; x: rail.x + rail.width + 12; anchors { bottom: parent.bottom; bottomMargin: 14 }
@@ -519,7 +556,7 @@ GlassWindow {
             color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
             Label { x: 16; y: 12; text: "Type here · the text appears on the picture as you type"; secondary: true; font.pixelSize: 11 }
             TextBox { id: textBox; x: 14; y: 34; width: parent.width - 120; lines: 3; onEdited: Backend.setText(many) }
-            Btn { anchors { right: parent.right; rightMargin: 14; bottom: parent.bottom; bottomMargin: 14 } text: "Done"; primary: true; onClicked: { win.textOpen = false; Backend.doneText() } } },
+            Btn { anchors { right: parent.right; rightMargin: 14; bottom: parent.bottom; bottomMargin: 14 } text: "Done"; primary: true; onClicked: { win.textOpen = false; Backend.doneText(); view.forceActiveFocus() } } },   // (the tool keys work again)
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: win.textOpen ? 160 : 70 } },
         // (sheets and the folder veil float above the islands, so nothing behind them can be clicked while they're open)
         // ---------------------------------------------------------------- sheets
@@ -772,7 +809,10 @@ GlassWindow {
                             Label { x: 36; width: parent.width - 50; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12 } } } }
                 Column { visible: card.kind === "save" || card.kind === "export"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
                     Row { spacing: 10
-                        TextBox { id: saveName; width: 240; text: win.sheetData.name || ""; placeholder: "Name"; onAccepted: okBtn.clicked() }
+                        TextBox { id: saveName; width: 240; text: win.sheetData.name || ""; placeholder: "Name"; onAccepted: okBtn.clicked()
+                            onEdited: if (win.sheetData.replacing) win.sheetData = Object.assign({}, win.sheetData, { replacing: "" }) }   // (a new name: asked again)
+                        Label { visible: !!win.sheetData.replacing; width: 300; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.danger
+                            text: "There's already a file called " + (win.sheetData.replacing || "").split("/").pop() + " here. Replace it?" }
                         SetChoice { visible: card.kind === "export"; each: 46; value: win.sheetData.format || "png"
                             options: [["png", "PNG"], ["jpg", "JPEG"], ["webp", "WebP"], ["svg", "SVG"], ["pdf", "PDF"], ["psd", "PSD"], ["ora", "ORA"]]
                             onPicked: function (v) { var d = win.sheetData; d.format = v; win.sheetData = d } } }
@@ -795,9 +835,9 @@ GlassWindow {
                     Btn { text: card.kind === "history" ? "Done" : "Cancel"; visible: card.kind !== "new" || Backend.hasDoc; onClicked: win.sheet = "" }
                     Btn { visible: card.kind === "discard"; text: "Save First"; onClicked: { if (Backend.save()) win.finishSheet(); else { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } } }
                     Btn { id: okBtn; primary: true; visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "save", "export", "range", "gradedit", "keepaction", "merge", "batch", "discard"].indexOf(card.kind) >= 0
-                        danger: card.kind === "discard"
+                        danger: card.kind === "discard" || !!win.sheetData.replacing
                         enabled: card.kind !== "merge" || (win.sheetData.picked || []).length >= 2
-                        text: ({ discard: "Don't Save", keepaction: "Keep", merge: "Merge", batch: "Run on This Folder", custom: "Make", canvas: "Change", imagesize: "Resize", filter: "Apply", feather: "Feather", grow: "Change", strokesel: "Draw", smoothsel: "Smooth", refinesel: "Refine", bordersel: "Select", range: "Select", gradedit: "Keep", rename: "Rename", save: "Save", export: "Export" })[card.kind] || "OK"
+                        text: ({ discard: "Don't Save", keepaction: "Keep", merge: "Merge", batch: "Run on This Folder", custom: "Make", canvas: "Change", imagesize: "Resize", filter: "Apply", feather: "Feather", grow: "Change", strokesel: "Draw", smoothsel: "Smooth", refinesel: "Refine", bordersel: "Select", range: "Select", gradedit: "Keep", rename: "Rename", save: win.sheetData.replacing ? "Replace" : "Save", export: win.sheetData.replacing ? "Replace" : "Export" })[card.kind] || "OK"
                         onClicked: win.finishSheet() }
                     Btn { visible: card.kind === "styles"; text: "Clear All"; onClicked: Backend.clearFx() }
                     Btn { visible: card.kind === "colour" || card.kind === "styles"; text: "Done"; primary: true; onClicked: win.sheet = "" } }
@@ -975,7 +1015,14 @@ GlassWindow {
         else if (k === "keepaction") { sheet = ""; Backend.stopRecording(nameBox.text) }
         else if (k === "merge") { if ((d.picked || []).length < 2) return; sheet = ""; Backend.mergePhotos(d.how || "panorama", d.picked); view.fit() }
         else if (k === "batch") { sheet = ""; Backend.batch(d.action, browseAt) }
-        else if (k === "save") { if (!saveName.text.trim()) return; sheet = ""; Backend.saveAs(browseAt + "/" + saveName.text.trim()) }
-        else if (k === "export") { if (!saveName.text.trim()) return; sheet = ""; var f = d.format || "png"; Backend.exportAs(browseAt + "/" + saveName.text.trim().replace(/\.(png|jpe?g|webp|tiff?|bmp|psd|ora|svg|pdf|gif|easel)$/i, "") + "." + f, 90) }   // (only a picture's own ending comes off: my.photo stays my.photo)
+        else if (k === "save" || k === "export") {
+            if (!saveName.text.trim()) return
+            var f = d.format || "png"
+            var to = k === "save" ? browseAt + "/" + saveName.text.trim().replace(/\.easel$/i, "") + ".easel"
+                                  : browseAt + "/" + saveName.text.trim().replace(/\.(png|jpe?g|webp|tiff?|bmp|psd|ora|svg|pdf|gif|easel)$/i, "") + "." + f
+            // a file of that name there already: asked once, in the sheet, before it's written over (it was, without a word)
+            if (Backend.fileExists(to) && d.replacing !== to) { sheetData = Object.assign({}, d, { replacing: to }); return }
+            sheet = ""
+            if (k === "save") Backend.saveAs(to); else Backend.exportAs(to, 90) }   // (only a picture's own ending comes off: my.photo stays my.photo)
     }
 }

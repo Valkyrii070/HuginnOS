@@ -43,9 +43,12 @@ def _draw_lines(p: QPainter, s: dict, lib: dict, depth: int, k: float) -> None:
     p.restore()
 
 
-def line_mask(doc_w: int, doc_h: int, layers: list, frame: int, lib: dict, origin=(0.0, 0.0), only=None):
-    """The lines as a mask (255 on a line), and the scale it was drawn at."""
+def line_mask(doc_w: int, doc_h: int, layers: list, frame: int, lib: dict, origin=(0.0, 0.0), only=None, gap: float = 0.0):
+    """The lines as a mask (255 on a line), and the scale it was drawn at: fine enough that a gap of `gap` stage
+    units is at least 3 mask pixels across (on an 8K stage the small gap had come to nothing), up to 4800 on a side."""
     k = min(1.0, MOST_PIXELS / max(doc_w, doc_h))
+    if gap > 0:
+        k = min(1.0, max(k, 3.0 / gap), 4800 / max(doc_w, doc_h))
     w, h = max(1, round(doc_w * k)), max(1, round(doc_h * k))
     img = QImage(w, h, QImage.Format.Format_Grayscale8)
     img.fill(0)
@@ -76,11 +79,14 @@ def flood(lines: np.ndarray, seed, gap: float, k: float):
     r = max(0, round(gap * k / 2))
     walls = cv2.dilate(lines, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) if r else lines
     if walls[sy, sx]:
-        # (on a line, or in a gap's closing: try the nearest open point close by)
-        ys, xs = np.nonzero(walls[max(0, sy - 3):sy + 4, max(0, sx - 3):sx + 4] == 0)
+        # (on a line, or in a gap's closing: the nearest open point close by, not the first one found in the square,
+        # which could be on the far side of the line)
+        x0, y0 = max(0, sx - 3), max(0, sy - 3)
+        ys, xs = np.nonzero(walls[y0:sy + 4, x0:sx + 4] == 0)
         if not len(xs):
             return None, False
-        sx, sy = max(0, sx - 3) + int(xs[0]), max(0, sy - 3) + int(ys[0])
+        near = int(np.argmin((xs + x0 - sx) ** 2 + (ys + y0 - sy) ** 2))
+        sx, sy = x0 + int(xs[near]), y0 + int(ys[near])
     room = np.where(walls > 0, 0, 255).astype(np.uint8)
     cv2.floodFill(room, None, (sx, sy), 128)
     region = (room == 128).astype(np.uint8)
@@ -130,7 +136,7 @@ def bucket(doc_w: int, doc_h: int, layers: list, frame: int, lib: dict, x: float
         import cv2  # noqa: F401
     except ImportError:
         return None, "The paint bucket needs OpenCV (python3-opencv), which isn't installed."
-    lines, k = line_mask(doc_w, doc_h, layers, frame, lib, origin, only)
+    lines, k = line_mask(doc_w, doc_h, layers, frame, lib, origin, only, GAPS.get(gap, 4))
     region, edge = flood(lines, ((x + origin[0]) * k, (y + origin[1]) * k), GAPS.get(gap, 4), k)
     if region is None or not region.any():
         return None, "That's on a line: click inside the space to colour."

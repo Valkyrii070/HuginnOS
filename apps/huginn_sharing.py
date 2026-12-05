@@ -184,6 +184,11 @@ class Sharing(QObject):
         self._on = False
         self._password, self._port, self._monitor = "", PORT, -1
         self._print = ""
+        # whether the viewer may use it (not only see and hear it), and whether the clipboard is shared both ways:
+        # chosen before sharing (the clipboard off unless asked for: copies here would reach them, theirs replace
+        # what's copied here)
+        self._control, self._clipboard = True, False
+        self._had = []                                       # who was connected, to name when the session ends
         self._watching, self._why = [], ""
         self._recent = []
         self._kids = []
@@ -244,15 +249,23 @@ class Sharing(QObject):
             self._why = "Sharing stopped."
             self._timer.stop()
         elif self._on and status.get("closed"):
-            # (the compositor takes no more connections after ten that failed: wrong passwords, most likely)
+            # the compositor takes no more connections: ten failed (wrong passwords, most likely), or the viewer the
+            # password was for left two minutes ago (a password is for one viewer, who may come back for a while)
+            who = ", ".join(self._had) or "the viewer"
             self._stop_server()
             self._password = ""
-            self._why = ("Sharing stopped: someone tried to connect and failed ten times. If that wasn't the person "
-                         "you're helping, someone else on this network may be trying to get in. Share again for a new password.")
+            if status.get("why") == "ended":
+                self._why = (f"Sharing stopped: the session with {who} ended. A password is for one person, once. "
+                             "Share again for a new one.")
+            else:
+                self._why = ("Sharing stopped: someone tried to connect and failed ten times. If that wasn't the person "
+                             "you're helping, someone else on this network may be trying to get in. Share again for a new password.")
         now = [str(v) for v in status.get("viewers", [])] if self._on else []
         if now != self._watching:
             new = [w for w in now if w not in self._watching]
             self._watching = now
+            if now:
+                self._had = list(now)
             for w in new:
                 self.said.emit(f"{w} is looking at your screen", False)
         self._tell_island()
@@ -271,7 +284,8 @@ class Sharing(QObject):
             except Exception:
                 return
         if self._on and self._watching:
-            self._live.report("watching", {"kind": "screen", "title": "Your screen is shared", "sub": ", ".join(self._watching) + " can see and use it",
+            can = "can see and use it" if self._control else "can see it"
+            self._live.report("watching", {"kind": "screen", "title": "Your screen is shared", "sub": ", ".join(self._watching) + " " + can,
                                            "glyph": "display", "actions": [{"id": "stop", "label": "Stop", "glyph": "stop", "tone": "danger"}]})
         else:
             self._live.end("watching")
@@ -280,6 +294,20 @@ class Sharing(QObject):
     sharing = Property(bool, lambda self: self._on, notify=changed)
     password = Property(str, lambda self: self._password, notify=changed)
     certPrint = Property(str, lambda self: self._print, notify=changed)
+    control = Property(bool, lambda self: self._control, notify=changed)
+    clipboard = Property(bool, lambda self: self._clipboard, notify=changed)
+
+    @Slot(bool)
+    def setControl(self, on: bool) -> None:
+        """Whether the viewer may use the computer (the next time sharing starts)."""
+        self._control = bool(on)
+        self.changed.emit()
+
+    @Slot(bool)
+    def setClipboard(self, on: bool) -> None:
+        """Whether the clipboard is shared both ways (the next time sharing starts)."""
+        self._clipboard = bool(on)
+        self.changed.emit()
     login = Property(str, lambda self: LOGIN, constant=True)
     port = Property(int, lambda self: self._port, notify=changed)
     watching = Property("QStringList", lambda self: self._watching, notify=changed)
@@ -342,7 +370,8 @@ class Sharing(QObject):
         screens = self._screens()
         output = screens[self._monitor].name() if 0 <= self._monitor < len(screens) else "*" if self._monitor == len(screens) > 1 else ""
         password = one_time_password()
-        got = self._call("ShareStart", "sqssss", (output, self._port, LOGIN, password, str(cert), str(key)))
+        self._had = []
+        got = self._call("ShareStartWith", "sqssssbb", (output, self._port, LOGIN, password, str(cert), str(key), self._control, self._clipboard))
         why = got[0] if got else "The compositor didn't answer."
         if why:
             self._why, self._password = "Sharing didn't start: " + why, ""

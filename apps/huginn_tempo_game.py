@@ -71,14 +71,19 @@ def true_peak(x: np.ndarray) -> float:
     return 20 * math.log10(max(peak, 1e-6))
 
 
-def normalise(audio: np.ndarray, how: str = "peak", target: float = -1.0, ceiling: float = -1.0) -> tuple:
+def normalise(audio: np.ndarray, how: str = "peak", target: float = -1.0, ceiling: float = -1.0, mono: bool = False) -> tuple:
     """(the sound at its new level, {gain, lufs, peak, note}). how: "lufs" brings it to `target` LUFS, "peak" to
     `target` dBTP, "none" leaves it. Never above `ceiling` dBTP: when the loudness asked for would go over, the gain
     stops at the ceiling and the note says by how much it fell short (a limiter would change the sound: this
-    doesn't). A sound too short to measure for loudness (under 0.4 s) is brought to the ceiling instead."""
+    doesn't). A sound too short to measure for loudness (under 0.4 s) is brought to the ceiling instead. `mono`: the
+    file will hold one channel, so it's measured as one (the same sound in both channels measures 3 dB louder, and a
+    mono export came out 3 dB quieter than asked)."""
     audio = stereo(audio)
     peak = true_peak(audio)
-    info = {"gain": 0.0, "lufs": round(se.loudness(audio), 1), "peak": round(peak, 1), "note": ""}
+    lufs = se.loudness(audio)
+    if mono and lufs > -69.9:
+        lufs -= 10 * math.log10(2)
+    info = {"gain": 0.0, "lufs": round(lufs, 1), "peak": round(peak, 1), "note": ""}
     if how == "none" or peak <= -119:
         return audio, info
     if how == "lufs":
@@ -480,6 +485,8 @@ def variations(audio: np.ndarray, count: int, seed: int = 1, pitch: float = 1.0,
         if abs(semis) > 0.01 and len(a) > 16:
             a = se.resample_stereo(a, 2 ** (-semis / 12))
         a = a * (10 ** (db / 20))
+        if not len(a):                                   # (a sound shorter than any start: nothing to vary, so not a copy)
+            continue
         fade = min(64, len(a) // 2)
         if fade:
             a = a.copy()

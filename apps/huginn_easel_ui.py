@@ -686,6 +686,14 @@ class Easel(QObject):
         return self.saveAs(self.doc.path)
 
     @Slot(str, result=bool)
+    def fileExists(self, path: str) -> bool:
+        """Whether there's a file of this name already (the save sheet asks before writing over it)."""
+        try:
+            return Path(str(path).replace("file://", "")).exists()
+        except (OSError, ValueError):
+            return False
+
+    @Slot(str, result=bool)
     def saveAs(self, path: str) -> bool:
         if self.doc is None:
             return False
@@ -852,10 +860,14 @@ class Easel(QObject):
             _HISTORY_POOL = ThreadPoolExecutor(1, thread_name_prefix="easel-history")
         self._compacting.append(_HISTORY_POOL.submit(ez.compact_snapshot, old, newer))
 
-    def _settle_history(self) -> None:
-        """Wait for steps still being made into tiles (before history itself is touched)."""
+    def _settle_history(self, all_of_it: bool = True) -> None:
+        """Wait for steps still being made into tiles (before history itself is touched). Not `all_of_it`: the newest
+        is left to finish in the background (a new stroke waited for it, every time, when it was quick)."""
         pending, self._compacting = self._compacting, []
         for f in pending:
+            if not all_of_it and f is pending[-1] and not f.done():
+                self._compacting.append(f)
+                continue
             try:
                 f.result()
             except Exception:                                       # noqa: BLE001 (a step that couldn't be made smaller stays whole)
@@ -864,10 +876,13 @@ class Easel(QObject):
     def _trim_history(self) -> None:
         """History goes back up to a hundred steps, as far as its budget of memory allows (counted for real: what
         each step keeps of its own, which is only the tiles it changed for all but the last)."""
-        self._settle_history()
+        self._settle_history(all_of_it=False)
         budget = history_budget()
         now = {"layers": self.doc.layers, "selection": self.doc.selection} if self.doc else None
-        sizes = [ez.snapshot_bytes(snap, now if k == len(self._undo) - 1 else None) for k, (_n, snap) in enumerate(self._undo)]
+        # (the step before the newest may still be being made into tiles against it: it isn't read meanwhile, and the
+        # oldest go first anyway)
+        busy = len(self._undo) - 2 if self._compacting else -1
+        sizes = [0 if k == busy else ez.snapshot_bytes(snap, now if k == len(self._undo) - 1 else None) for k, (_n, snap) in enumerate(self._undo)]
         while len(self._undo) > 100 or (len(self._undo) > 8 and sum(sizes) > budget):
             self._undo.pop(0)
             sizes.pop(0)
@@ -1280,7 +1295,12 @@ class Easel(QObject):
         return out
 
     def _selection_changed(self) -> None:
-        self._sel_path = self.doc.selection_path() if self.doc and self.doc.selection is not None else QPainterPath()
+        # (worked out again only when the selection itself is a new picture: the same one asked for again is kept)
+        key = self.doc.selection.cacheKey() if self.doc and self.doc.selection is not None else None
+        if key is not None and key == getattr(self, "_sel_path_key", None):
+            return
+        self._sel_path_key = key
+        self._sel_path = self.doc.selection_path() if key is not None else QPainterPath()
 
     # ------------------------------------------------------------------ settings the bars change
     @Slot(str)
@@ -1293,6 +1313,8 @@ class Easel(QObject):
             self.applyTransform()
         if tool != "nodes":
             self._node_sel = None
+        if tool != "liquify":                                         # (the liquify brush's copy of the layer isn't kept past it)
+            self._lq = None
         self.tool = tool
         self.changed.emit()
         self.painted.emit()
@@ -2117,7 +2139,9 @@ class Easel(QObject):
             return
         d["last"] = (cx, cy)
         h, w = d["sel"].shape
-        reach = int(size * 2.5)                                        # how far one dab may spread from where the brush is
+        # how far one dab may spread from where the brush is: never more than 600 pixels (a 1000-pixel brush made a
+        # 5000-pixel window, and 400 MB of numbers for every dab)
+        reach = int(min(size * 2.5, 600))
         x0, y0, x1, y1 = max(0, cx - reach), max(0, cy - reach), min(w, cx + reach + 1), min(h, cy + reach + 1)
         if x1 <= x0 or y1 <= y0:
             return
@@ -2128,7 +2152,11 @@ class Easel(QObject):
         if not disc.any():
             return
         ref = sub[disc].astype(np.float32).mean(axis=0)                # the colour under the brush
-        alike = np.abs(sub.astype(np.float32) - ref).max(axis=2) <= self.tolerance * 255 + 6
+        # (compared in 16-bit whole numbers, a channel at a time: no float copy of the whole window)
+        near = int(self.tolerance * 255 + 6)
+        alike = np.ones(sub.shape[:2], bool)
+        for ch in range(sub.shape[2]):
+            alike &= np.abs(sub[..., ch].astype(np.int16) - int(round(float(ref[ch])))) <= near
         sx, sy = min(max(cx, x0), x1 - 1) - x0, min(max(cy, y0), y1 - 1) - y0
         region = (ez.flood(alike | disc, sx, sy) | disc) & (far <= reach ** 2)
         d["sel"][y0:y1, x0:x1][region] = 0 if d["take"] else 255
@@ -2562,13 +2590,16 @@ class Easel(QObject):
         if target is None:
             return
         layer, which = target
-        self._push("Fill")
         base = layer[which]
         rgba = ez.image_to_array(base)
         ok = ez.similar(rgba, x, y, self.tolerance)
         region = ez.flood(ok, x, y) if self.contiguous else ok
         if self.doc.selection is not None:
-            region &= self.doc.selection_alpha() > 127
+            # the selection's soft edge too (its fringe was never filled; _merge fades the fill by the selection)
+            region &= self.doc.selection_alpha() > 0
+        if not region.any():                                  # (nothing to fill: no empty undo step)
+            return
+        self._push("Fill")
         paint = ez.new_image(self.doc.w, self.doc.h, "#FFFFFF" if which == "mask" else self.fg)
         p = QPainter(paint)
         p.setCompositionMode(ez.CM.CompositionMode_DestinationIn)
@@ -2748,7 +2779,7 @@ class Easel(QObject):
                 if x["kind"] == "pixel":
                     out = ez.new_image(self.doc.w, self.doc.h)
                     p = QPainter(out)
-                    p.drawImage(QPointF(d["dx"], d["dy"]), o)
+                    p.drawImage(QPointF(round(d["dx"]), round(d["dy"])), o)
                     p.end()
                     x["image"] = out
                 elif x["kind"] == "smart":
@@ -2788,7 +2819,7 @@ class Easel(QObject):
         l = d["layer"]
         out = d["rest"].copy() if "rest" in d else ez.new_image(self.doc.w, self.doc.h)
         p = QPainter(out)
-        p.drawImage(QPointF(d["dx"], d["dy"]), d.get("floating", l["image"]))
+        p.drawImage(QPointF(round(d["dx"]), round(d["dy"])), d.get("floating", l["image"]))   # (whole pixels, as Move always lands)
         p.end()
         return out
 
@@ -2804,7 +2835,7 @@ class Easel(QObject):
         """_shifted, only the window r of it (what the canvas shows at full size)."""
         out = d["rest"].copy(r) if "rest" in d else ez.new_image(r.width(), r.height())
         p = QPainter(out)
-        p.drawImage(QPointF(d["dx"] - r.x(), d["dy"] - r.y()), d.get("floating", d["layer"]["image"]))
+        p.drawImage(QPointF(round(d["dx"]) - r.x(), round(d["dy"]) - r.y()), d.get("floating", d["layer"]["image"]))
         p.end()
         return out
 
@@ -2823,7 +2854,23 @@ class Easel(QObject):
     def _release_move(self, pt: QPointF, mods: int) -> None:
         d = self._drag
         if abs(d["dx"]) < 0.5 and abs(d["dy"]) < 0.5:
+            # (the group's layers and shapes were moved as it was dragged: they go back as they were, or the undo
+            # step taken away would leave a change nothing could undo)
+            for x in d.get("members") or []:
+                o = d["orig"][x["id"]]
+                if x["kind"] == "pixel":
+                    x["image"] = o
+                elif x["kind"] == "smart":
+                    x["place"] = o
+                else:
+                    x["shapes"] = json.loads(json.dumps(o))
+                self.doc.touch(x)
+            if "shapes0" in d:
+                d["layer"]["shapes"] = json.loads(json.dumps(d["shapes0"]))
+                self.doc.touch(d["layer"])
+            self._live = None
             self._unpush()
+            self._refresh()
             return
         if "members" in d:
             for x in d["members"]:
@@ -3992,7 +4039,7 @@ class Easel(QObject):
         else:
             p.fillRect(rest.rect(), Qt.GlobalColor.transparent)
         p.end()
-        self._xform = {"layer": l, "floating": floating.copy(box), "rest": rest, "cx": box.x() + box.width() / 2, "cy": box.y() + box.height() / 2,
+        self._xform = {"layer": l, "floating": floating.copy(box), "rest": rest, "box": box, "cx": box.x() + box.width() / 2, "cy": box.y() + box.height() / 2,
                        "sx": 1.0, "sy": 1.0, "rot": 0.0, "flipx": False, "flipy": False, "sel": QImage(sel).copy(box) if sel is not None else None}
         self._live = (l["id"], lambda img: self._xform_image(), lambda r: self._xform_window(r), lambda k: self._xform_small(k))
         self.changed.emit()
@@ -4023,6 +4070,19 @@ class Easel(QObject):
             self._refresh()
             return
         x["layer"]["image"] = self._xform_image()
+        mask = x["layer"].get("mask")
+        if mask is not None and x["sel"] is None and not mask.isNull():
+            # the whole layer moved: its mask moves with it (it stayed put, and the picture slid under it); where the
+            # mask didn't reach, it's what its edge was
+            moved = QImage(mask.size(), mask.format())
+            moved.fill(QColor(mask.pixel(0, 0)))
+            p = QPainter(moved)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            b = x.get("box") or QRect(0, 0, 0, 0)
+            p.setTransform(QTransform().translate(-b.x(), -b.y()) * self._xform_matrix())   # (the matrix is the cut-out box's)
+            p.drawImage(0, 0, mask)
+            p.end()
+            x["layer"]["mask"] = moved
         if x["sel"] is not None:                                     # the selection keeps its new shape too
             moved = ez.new_image(self.doc.w, self.doc.h)
             p = QPainter(moved)
@@ -4170,6 +4230,9 @@ class Easel(QObject):
             if self._clone_off is None:
                 self._clone_off = (self._clone_src.x() - pt.x(), self._clone_src.y() - pt.y())
             off = self._clone_off
+        # (whole pixels: the source half a pixel away looks the same, and only a whole-pixel offset can be drawn patch
+        # by patch; a fractional one, as an Alt-click nearly always gives, worked out the whole picture every frame)
+        off = (float(round(off[0])), float(round(off[1])))
         stroke = ez.new_image(self.doc.w, self.doc.h)
         painter = QPainter(stroke)
         painter.setOpacity(self.brush["flow"])
@@ -4802,13 +4865,14 @@ class Easel(QObject):
         if layer is None:
             return
         self._push("Liquify")
-        src = more._arr(layer["image"])
+        # (kept as bytes: 4 a pixel, not 16 — a 48-megapixel layer held nearly 2 GB while being liquified)
+        src = more._arr8(layer["image"])
         lq = getattr(self, "_lq", None)
         if not lq or lq["layer"] is not layer or lq["shape"] != src.shape[:2] or lq.get("v") != layer.get("v"):
             lq = {"layer": layer, "src": src, "dx": np.zeros(src.shape[:2], np.float32), "dy": np.zeros(src.shape[:2], np.float32), "shape": src.shape[:2]}
             self._lq = lq                                           # strokes one after another warp the same original: restore can go all the way back
         d = {"kind": "liquify", "layer": layer, "lq": lq, "out": lq.get("out", src.copy()), "last": (pt.x(), pt.y()), "img": layer["image"],
-             "sel": (self.doc.selection_alpha().astype(np.float32) / 255) if self.doc.selection is not None else None}
+             "sel": self.doc.selection_alpha() if self.doc.selection is not None else None}
         d["which"], d["new"] = "image", None
         d["patch"] = lambda r, d=d: more._img(d["out"][r.y():r.y() + r.height(), r.x():r.x() + r.width()])
         self._drag = d
@@ -4829,8 +4893,8 @@ class Easel(QObject):
         more.warp_region(lq["src"], lq["dx"], lq["dy"], box, d["out"])
         if d["sel"] is not None:
             bx0, by0, bx1, by1 = box
-            a = d["sel"][by0:by1, bx0:bx1, None]
-            d["out"][by0:by1, bx0:bx1] = lq["src"][by0:by1, bx0:bx1] * (1 - a) + d["out"][by0:by1, bx0:bx1] * a
+            a = d["sel"][by0:by1, bx0:bx1, None].astype(np.float32) / 255
+            d["out"][by0:by1, bx0:bx1] = np.clip(lq["src"][by0:by1, bx0:bx1] * (1 - a) + d["out"][by0:by1, bx0:bx1] * a + 0.5, 0, 255)
         touched = QRectF(box[0], box[1], box[2] - box[0], box[3] - box[1])
         d["new"] = d["new"].united(touched) if d.get("new") is not None else touched
 

@@ -101,6 +101,33 @@ s._look()
 ok("the compositor stops taking connections after ten failed: the window stops sharing", not s._on and s._password == ""
    and "ShareStop" in calls, calls)
 ok("…and says why, and what to do", "ten times" in s.why and "new password" in s.why, s.why)
+# ---------------------------------------------------------------- choosing control and the clipboard; a password for one viewer
+s = hs.Sharing(demo=False)
+asked = {}
+
+
+def fake_call2(method, sig="", args=(), timeout=10000):
+    asked.setdefault(method, args)
+    if method == "ShareStartWith":
+        return ("",)
+    if method == "ShareStatus":
+        return (asked.get("status", '{"on":true,"viewers":["192.168.1.37"]}'),)
+    return ()
+
+
+s._call = fake_call2
+s._server = True
+ok("by default the viewer may use it and the clipboard isn't shared", s.control and not s.clipboard)
+s.setControl(False)
+s.setClipboard(True)
+s.start()
+args = asked.get("ShareStartWith", ())
+ok("the choices go to the compositor with the password", s.sharing and len(args) == 8 and args[6] is False and args[7] is True, args)
+s._look()
+ok("…whoever connects is named", s.watching == ["192.168.1.37"])
+asked["status"] = '{"on":true,"viewers":[],"closed":true,"why":"ended"}'
+s._look()
+ok("their session over (the password spent): sharing stops, and says why", not s.sharing and "192.168.1.37" in s.why and "one person" in s.why, s.why)
 d = hs.Sharing(demo=True)
 ok("the demo shows a fingerprint too", d.certPrint.count(" ") == 3)
 

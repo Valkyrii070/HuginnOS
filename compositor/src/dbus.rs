@@ -80,7 +80,9 @@ pub enum Request {
     /// Screen Sharing (rdp.rs): start (screen, port, name, password, certificate, key): "" when listening, else why
     /// not; stop; how it's going (JSON), which also keeps it going.
     #[cfg(feature = "rdp")]
-    ShareStart(String, u16, String, String, String, String, mpsc::Sender<String>),
+    /// output, port, user, password, cert, key, control (the viewer may use it, not only see it), clipboard (shared
+    /// both ways)
+    ShareStart(String, u16, String, String, String, String, bool, bool, mpsc::Sender<String>),
     #[cfg(feature = "rdp")]
     ShareStop,
     #[cfg(feature = "rdp")]
@@ -250,6 +252,19 @@ struct Compositor {
     shared: Shared,
 }
 
+impl Compositor {
+    #[cfg(feature = "rdp")]
+    #[allow(clippy::too_many_arguments)]
+    fn share(&self, output: &str, port: u16, user: &str, password: &str, cert: &str, key: &str, control: bool, clipboard: bool) -> String {
+        let (tx, rx) = mpsc::channel();
+        let ask = Request::ShareStart(output.into(), port, user.into(), password.into(), cert.into(), key.into(), control, clipboard, tx);
+        if self.to_loop.send(ask).is_err() {
+            return "The compositor didn't answer.".into();
+        }
+        rx.recv_timeout(Duration::from_secs(8)).unwrap_or_else(|_| "The compositor didn't answer in time.".into())
+    }
+}
+
 #[zbus::interface(name = "org.huginn.Compositor")]
 impl Compositor {
     /// How long since anyone touched the computer, in milliseconds (0 while something keeps it awake).
@@ -294,8 +309,9 @@ impl Compositor {
     }
 
     /// Screen Sharing: this computer's screens over RDP (rdp.rs), only with Network Level Authentication, `user`
-    /// and `password` (8 characters or more), TLS with `cert` and `key` (PEM files). `output` "" is the first
-    /// screen, "*" all of them side by side, else a screen's name (DP-1…).
+    /// and `password` (12 letters and digits or more), TLS with `cert` and `key` (PEM files). `output` "" is the
+    /// first screen, "*" all of them side by side, else a screen's name (DP-1…). The viewer may use it (not only see
+    /// and hear it); the clipboard isn't shared (ShareStartWith chooses both).
     /// "" when listening, else why not, in words for the person. It stops with `share_stop`, or when
     /// `share_status` hasn't been asked for 20 seconds.
     #[cfg(feature = "rdp")]
@@ -313,12 +329,29 @@ impl Compositor {
         if allowed(conn, &hdr, "ShareStart").await.is_err() {
             return "Only Huginn's Screen Sharing can start sharing.".into();
         }
-        let (tx, rx) = mpsc::channel();
-        let ask = Request::ShareStart(output.into(), port, user.into(), password.into(), cert.into(), key.into(), tx);
-        if self.to_loop.send(ask).is_err() {
-            return "The compositor didn't answer.".into();
+        self.share(output, port, user, password, cert, key, true, false)
+    }
+
+    /// ShareStart, choosing whether the viewer may use the computer (`control`; else they only see and hear it) and
+    /// whether the clipboard is shared both ways (`clipboard`).
+    #[cfg(feature = "rdp")]
+    #[allow(clippy::too_many_arguments)]
+    async fn share_start_with(
+        &self,
+        #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection,
+        output: &str,
+        port: u16,
+        user: &str,
+        password: &str,
+        cert: &str,
+        key: &str,
+        control: bool,
+        clipboard: bool,
+    ) -> String {
+        if allowed(conn, &hdr, "ShareStart").await.is_err() {
+            return "Only Huginn's Screen Sharing can start sharing.".into();
         }
-        rx.recv_timeout(Duration::from_secs(8)).unwrap_or_else(|_| "The compositor didn't answer in time.".into())
+        self.share(output, port, user, password, cert, key, control, clipboard)
     }
 
     #[cfg(feature = "rdp")]

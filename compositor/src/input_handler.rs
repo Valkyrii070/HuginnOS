@@ -353,7 +353,21 @@ impl<BackendData: Backend> HuginnState<BackendData> {
         pointer.frame(self);
     }
 
+    /// The compositor's own gesture whose end never came (a touchpad unplugged mid-gesture, an end lost): over, so
+    /// a new gesture starting (or two seconds without a word) gives the touchpad back to the app. Until then every
+    /// later swipe or pinch was swallowed here.
+    fn gesture_stale(&mut self, starting: bool) -> bool {
+        let stale = starting || self.huginn.gesture_at.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(2));
+        if stale {
+            self.huginn.swipe = None;
+            self.huginn.pinch = None;
+        }
+        self.huginn.gesture_at = Some(std::time::Instant::now());
+        stale
+    }
+
     fn on_gesture_swipe_begin<B: InputBackend>(&mut self, evt: B::GestureSwipeBeginEvent) {
+        self.gesture_stale(true);
         if evt.fingers() >= 3 {
             self.huginn.swipe = Some((0.0, 0.0));
             return;
@@ -371,6 +385,9 @@ impl<BackendData: Backend> HuginnState<BackendData> {
     }
 
     fn on_gesture_swipe_update<B: InputBackend>(&mut self, evt: B::GestureSwipeUpdateEvent) {
+        if self.huginn.swipe.is_some() && self.gesture_stale(false) {
+            return;
+        }
         if let Some((x, y)) = self.huginn.swipe.as_mut() {
             *x += evt.delta().x;
             *y += evt.delta().y;
@@ -413,6 +430,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
 
     /// Three fingers or more pinched in: the start menu; spread out: the Overview. Fewer go to the app.
     fn on_gesture_pinch_begin<B: InputBackend>(&mut self, evt: B::GesturePinchBeginEvent) {
+        self.gesture_stale(true);
         if evt.fingers() >= 3 {
             self.huginn.pinch = Some(1.0);
             return;
@@ -430,6 +448,9 @@ impl<BackendData: Backend> HuginnState<BackendData> {
     }
 
     fn on_gesture_pinch_update<B: InputBackend>(&mut self, evt: B::GesturePinchUpdateEvent) {
+        if self.huginn.pinch.is_some() && self.gesture_stale(false) {
+            return;
+        }
         if let Some(s) = self.huginn.pinch.as_mut() {
             *s = evt.scale();
             return;
@@ -535,8 +556,9 @@ impl<BackendData: Backend> HuginnState<BackendData> {
                         window.surface_under(location - output_geo.loc.to_f64(), WindowSurfaceType::ALL)
                 {
                     #[cfg(feature = "xwayland")]
-                    if let Some(surface) = window.0.x11_surface() {
-                        self.xwm.as_mut().unwrap().raise_window(surface).unwrap();
+                    // (XWayland gone, or the window with it: nothing to raise, never a panic)
+                    if let (Some(surface), Some(xwm)) = (window.0.x11_surface(), self.xwm.as_mut()) {
+                        let _ = xwm.raise_window(surface);
                     }
                     keyboard.set_focus(self, Some(window.into()), serial);
                     return;
@@ -562,8 +584,8 @@ impl<BackendData: Backend> HuginnState<BackendData> {
             if let Some((window, _)) = self.space.element_under(location).map(|(w, p)| (w.clone(), p)) {
                 self.space.raise_element(&window, true);
                 #[cfg(feature = "xwayland")]
-                if let Some(surface) = window.0.x11_surface() {
-                    self.xwm.as_mut().unwrap().raise_window(surface).unwrap();
+                if let (Some(surface), Some(xwm)) = (window.0.x11_surface(), self.xwm.as_mut()) {
+                    let _ = xwm.raise_window(surface);
                 }
                 // its dialogs stay over it, and one that waits for an answer takes the click's focus
                 self.raise_dialogs(&window);
@@ -816,6 +838,9 @@ impl<BackendData: Backend> HuginnState<BackendData> {
     }
 
     fn on_device_removed<B: InputBackend>(&mut self, device: B::Device) {
+        // (a touchpad gone mid-gesture: its end won't come)
+        self.huginn.swipe = None;
+        self.huginn.pinch = None;
         if device.has_capability(DeviceCapability::TabletTool) {
             let tablet_seat = self.seat.tablet_seat();
 

@@ -24,6 +24,12 @@ GlassWindow {
     readonly property bool hasClip: !!clip.id
     onTabChanged: inspScroll.contentY = 0
     onClipChanged: { if (clip.segmentHere !== undefined && (clip.segments || []).every(function (s) { return s.k !== win.segment })) win.segment = clip.segmentHere }
+    // (the stretch under the playhead follows it as it moves inside the same clip: it stayed on the first one found)
+    Connections { target: Backend; function onFrameChanged() {
+        if (win.tab !== "speed" || !(win.clip.segments || []).length) return
+        var u = Backend.head - win.clip.at, k = win.segment
+        win.clip.segments.forEach(function (s) { if (s.from - 1e-6 <= u) k = s.k })
+        if (k !== win.segment) win.segment = k } }
     function speedLabel(v) { return v === 0 ? "held" : v < 1 ? Math.round(v * 100) + "%" : (Math.round(v * 100) / 100) + "×" }
     readonly property real z: Backend.zoom
     readonly property int headW: 132
@@ -34,11 +40,18 @@ GlassWindow {
     function rowH(t) { return t.role === "captions" ? 40 : t.kind === "video" ? 66 : 52 }
     function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
     property string libPick: ""          // the library item picked for Insert ( , ) and Overwrite ( . )
+    property string blendFor: ""         // the track whose blend list is open
+    property var marker: null            // the marker being named
+    property point markerAt: Qt.point(0, 0)
+    property point blendAt: Qt.point(0, 0)
     property string focusClip: ""        // the clip the keyboard is on (an edit draws the timeline again: it stays on it)
     function editIn(how) {
         if (!win.libPick) { toast.say("Click something in the library first, then " + (how === "insert" ? "Insert" : "Overwrite") + " puts it in at the playhead", true); return }
         var why = Backend.edit(win.libPick, how, ""); if (why) toast.say(why, true)
     }
+    readonly property string trimNo: "It can't end there: it would be too short, run into the next clip, or the track is locked."
+    // a title at the playhead, and its tab (only when it was made: a failure said why and went to the tab anyway)
+    function newTitle() { if (Backend.addTitle("lower", -1)) win.tab = "title"; else toast.say("A title couldn't go in here", true) }
     function nextBlend(t) { var l = Backend.blends, k = 0; for (var i = 0; i < l.length; i++) if (l[i].key === (t.blend || "normal")) k = i; return l[(k + 1) % l.length] }
     function blendName(t) { var l = Backend.blends; for (var i = 0; i < l.length; i++) if (l[i].key === t.blend) return l[i].name; return "" }
     function tracksTop() { var y = 0, out = []; for (var i = 0; i < Backend.tracks.length; i++) { out.push(y); y += rowH(Backend.tracks[i]) + 4 } return out }
@@ -51,7 +64,7 @@ GlassWindow {
         var p = lanes.mapFromItem(win.contentItem, px, py)
         if (p.x < 0 || p.y < 0 || p.x > lanes.width || p.y > lanes.height) return
         var t = trackAt(p.y + lanes.contentY), at = (p.x + lanes.contentX) / win.z
-        var why = Backend.place(d.id, t ? t.id : "", at); if (why) toast.say(why, true)
+        var why = Backend.place(d.id, t ? t.id : "", at); if (why) toast.say(why, true); else win.libPick = ""
     }
     Connections { target: Backend; function onSaid(msg, wrong) { toast.say(msg, wrong) } }
     DropArea { anchors.fill: parent; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
@@ -80,17 +93,22 @@ GlassWindow {
     Shortcut { sequence: "O"; enabled: win.keysFree; onActivated: Backend.markRange("out") }
     Shortcut { sequence: "Alt+X"; enabled: win.keysFree; onActivated: Backend.markRange("clear") }
     Shortcut { sequences: ["S", "Ctrl+B"]; enabled: win.keysFree; onActivated: { var n = Backend.cut(); if (!n) toast.say("Nothing under the playhead to cut", true) } }
-    Shortcut { sequences: ["Delete", "Backspace"]; enabled: win.keysFree; onActivated: Backend.removePicked(win.ripple) }
+    Shortcut { sequences: ["Delete", "Backspace"]; enabled: win.keysFree; onActivated: { if (Backend.picked.length) Backend.removePicked(win.ripple); else toast.say("Pick a clip first", true) } }
     Shortcut { sequence: "Shift+Delete"; enabled: win.keysFree; onActivated: Backend.removePicked(true) }
     Shortcut { sequence: "M"; enabled: win.keysFree; onActivated: Backend.addMarker("") }
-    Shortcut { sequence: "T"; enabled: win.keysFree; onActivated: { Backend.addTitle("lower", -1); win.tab = "title" } }
+    Shortcut { sequence: "Shift+Z"; enabled: win.keysFree; onActivated: Backend.setZoom(Math.max(4, Math.min(400, (lanes.width - 40) / Math.max(5, Backend.length)))) }
+    Shortcut { sequence: "N"; enabled: win.keysFree; onActivated: { Backend.setSnapping(!Backend.snapping); toast.say(Backend.snapping ? "Snapping on" : "Snapping off", false) } }
+    Shortcut { sequence: "T"; enabled: win.keysFree; onActivated: win.newTitle() }
     Shortcut { sequence: "Ctrl+D"; enabled: win.keysFree; onActivated: Backend.duplicatePicked() }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: Backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: Backend.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: { if (Backend.canUndo) Backend.undo(); else toast.say("Nothing to undo", false) } }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: { if (Backend.canRedo) Backend.redo(); else toast.say("Nothing to redo", false) } }
     Shortcut { sequences: ["=", "+"]; enabled: win.keysFree; onActivated: Backend.setZoom(win.z * 1.4) }
     Shortcut { sequence: "-"; enabled: win.keysFree; onActivated: Backend.setZoom(win.z / 1.4) }
     Shortcut { sequence: "Ctrl+E"; enabled: win.keysFree; onActivated: win.ask("export", { preset: "h264", quality: "high", size: "" }) }
-    Shortcut { sequence: "Escape"; onActivated: { if (win.boxing) win.boxing = false; else if (win.picking) win.picking = false; else if (win.sheet) win.sheet = null
+    Shortcut { sequence: "Escape"; onActivated: { if (win.marker) win.marker = null; else if (win.blendFor) win.blendFor = ""; else if (win.boxing) win.boxing = false; else if (win.picking) win.picking = false; else if (win.sheet) win.sheet = null
+                                                   else if (win.libPick) win.libPick = ""
+                                                   else if (win.mixer) win.mixer = false
+                                                   else if (Backend.playing) Backend.pause()
                                                    else if (!win.hasClip && Backend.inside) Backend.closeCompound(); else Backend.pick("", false) } }
     Shortcut { sequence: "Alt+G"; enabled: win.keysFree; onActivated: { var why = Backend.makeCompound(); if (why) toast.say(why, true) } }
     Shortcut { sequence: "Return"; enabled: win.keysFree && win.hasClip && win.clip.kind === "compound"; onActivated: Backend.openCompound(win.clip.id) }
@@ -267,7 +285,7 @@ GlassWindow {
             Seg { icon: "forward"; tip: "Redo"; enabled: Backend.canRedo; opacity: Backend.canRedo ? 1 : 0.4; onClicked: Backend.redo() }
             IslandGap {}
             Seg { icon: "plus"; text: "Import"; onClicked: win.ask("import", { list: Backend.mediaChoices() }) }
-            Seg { icon: "edit"; text: "Title"; onClicked: { Backend.addTitle("lower", -1); win.tab = "title" } }
+            Seg { icon: "edit"; text: "Title"; onClicked: win.newTitle() }
             Seg { objectName: "adjustBtn"; icon: "contrast"; text: "Adjustment"; tip: "A layer whose colour and effects change everything under it"
                 onClicked: { Backend.addAdjustment(-1); win.tab = "colour" } }
             Seg { objectName: "multicamBtn"; visible: Backend.picked.length >= 2 && Backend.picked.length <= 4; icon: "split"; text: "Multicam"
@@ -279,6 +297,32 @@ GlassWindow {
             Seg { icon: "download"; text: Backend.exporting ? Math.round(Backend.exportShare * 100) + "%" : "Export"; on: Backend.exporting
                 onClicked: win.ask("export", { preset: "h264", quality: "high", size: "" }) } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 } },
+        // a marker: its name (the chapter's, exported), its colour, or gone
+        MouseArea { visible: !!win.marker; anchors.fill: parent; z: 60; onClicked: { Backend.setMarker(win.marker.t, markName.text, ""); win.marker = null } },
+        Rectangle { objectName: "markerCard"; visible: !!win.marker; z: 61; x: Math.min(win.markerAt.x, win.width - width - 10); y: win.markerAt.y + 6
+            width: 260; height: 124; radius: 12; color: Theme.t.dark ? "#F01C1C22" : "#F8FFFFFF"; border.width: 1; border.color: win.glassLine
+            TextBox { id: markName; objectName: "markerName"; x: 10; y: 10; width: parent.width - 20; height: 34; name: "Marker name"; placeholder: "Its name (the chapter's)"
+                onAccepted: { Backend.setMarker(win.marker.t, text, ""); win.marker = null } }
+            Row { x: 10; y: 52; spacing: 6
+                Repeater { model: Backend.markerColours
+                    Pressable { required property var modelData; width: 26; height: 26; radius: 13; color: modelData; border.width: win.marker && win.marker.colour === modelData ? 3 : 1
+                        border.color: win.marker && win.marker.colour === modelData ? Theme.t.accent : win.glassLine; Accessible.name: "Colour " + modelData
+                        onClicked: { Backend.setMarker(win.marker.t, markName.text, modelData); win.marker = null } } } }
+            Btn { x: 10; y: 86; text: "Delete Marker"; onClicked: { Backend.removeMarker(win.marker.t); win.marker = null } }
+            Btn { anchors { right: parent.right; rightMargin: 10 } y: 86; primary: true; text: "Done"; onClicked: { Backend.setMarker(win.marker.t, markName.text, ""); win.marker = null } } },
+        // a layer's blends, all of them, the one in use ticked (it was a 9 px word clicked through ten in turn)
+        MouseArea { visible: win.blendFor !== ""; anchors.fill: parent; z: 60; onClicked: win.blendFor = "" },
+        Rectangle { objectName: "blendList"; visible: win.blendFor !== ""; z: 61; x: win.blendAt.x; y: Math.min(win.blendAt.y + 4, win.height - height - 10)
+            width: 190; height: blendCol.height + 12; radius: 12; color: Theme.t.dark ? "#F01C1C22" : "#F8FFFFFF"; border.width: 1; border.color: win.glassLine
+            readonly property var track: (Backend.tracks || []).find(function (x) { return x.id === win.blendFor }) || ({})
+            Column { id: blendCol; x: 6; y: 6; width: parent.width - 12
+                Repeater { model: Backend.blends
+                    Pressable { required property var modelData; width: blendCol.width; height: 28; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                        readonly property bool here: (parent.parent.track.blend || "normal") === modelData.key
+                        Accessible.name: modelData.name + (here ? ", in use" : "")
+                        onClicked: { Backend.setTrack(win.blendFor, "blend", modelData.key); win.blendFor = "" }
+                        Glyph { visible: parent.here; name: "check"; size: 14; ink: Theme.t.accent; x: 8; anchors.verticalCenter: parent.verticalCenter }
+                        Label { x: 28; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12 } } } } },
         // a library item being dragged to the timeline
         Rectangle { visible: !!win.dragMedia; z: 40; x: win.dragMedia ? win.dragMedia.x - 60 : 0; y: win.dragMedia ? win.dragMedia.y - 18 : 0; width: 120; height: 36; radius: 10; opacity: 0.85
             color: Theme.t.accent; Label { anchors.centerIn: parent; width: 108; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; text: win.dragMedia ? win.dragMedia.name : ""; color: Theme.t.onAccent; font.pixelSize: 11 } },
@@ -323,6 +367,8 @@ GlassWindow {
                     Label { text: "BRING IN CAPTIONS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 4 }
                     Label { visible: capFiles.count === 0; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: "No .srt or .vtt files in Videos, Downloads, Documents or the Desktop." }
                     Column { width: parent.width; spacing: 0
+                        Label { visible: card.kind === "captions" && win.sheet && win.sheet.files.length > 6; font.pixelSize: 11; secondary: true
+                            text: win.sheet && win.sheet.files ? "The newest 6 of " + win.sheet.files.length + ". Or drop any .srt or .vtt on the window." : "" }
                         Repeater { id: capFiles; model: card.kind === "captions" && win.sheet ? win.sheet.files.slice(0, 6) : []
                             Pressable { required property var modelData; width: parent.width; height: 36; radius: 9; color: hovered ? Theme.t.hover : "transparent"
                                 onClicked: { var why = Backend.importCaptions(modelData.path, true); if (why) toast.say(why, true); else win.sheet = null }
@@ -383,6 +429,7 @@ GlassWindow {
         Flow { id: binRow; x: 10; y: 10; width: parent.width - 20; spacing: 4
             Seg { anchors.verticalCenter: undefined; text: "All"; on: win.bin === ""; onClicked: win.bin = "" }
             Repeater { model: Backend.bins; Seg { required property string modelData; anchors.verticalCenter: undefined; text: modelData; on: win.bin === modelData; onClicked: win.bin = modelData } } }
+        ScrollRail { flick: mediaGrid }
         GridView { id: mediaGrid; objectName: "mediaGrid"; x: 8; y: binRow.height + 18; width: parent.width - 16; height: parent.height - y - 44; clip: true; cellWidth: width / 2; cellHeight: 112
             boundsBehavior: Flickable.StopAtBounds
             model: Backend.media.filter(function (m) { return !win.bin || m.bin === win.bin })
@@ -405,9 +452,9 @@ GlassWindow {
                     Rectangle { anchors { right: parent.right; bottom: parent.bottom; margins: 4 } width: durL.width + 8; height: 16; radius: 5; color: "#B0000000"
                         Label { id: durL; anchors.centerIn: parent; text: tile.modelData.kind === "image" ? "still" : tile.modelData.length; font.pixelSize: 9; color: "#FFFFFF" } }
                     Row { anchors { left: parent.left; top: parent.top; margins: 4 } spacing: 3
-                        Rectangle { visible: tile.modelData.big; width: 22; height: 14; radius: 4; color: "#B0000000"; Label { anchors.centerIn: parent; text: "4K"; font.pixelSize: 8; font.bold: true; color: "#FFFFFF" } }
-                        Rectangle { visible: tile.modelData.proxy || tile.modelData.proxying; width: 34; height: 14; radius: 4; color: tile.modelData.proxy ? "#10B981" : "#B0000000"
-                            Label { anchors.centerIn: parent; text: tile.modelData.proxy ? "proxy" : "…"; font.pixelSize: 8; color: "#FFFFFF" } } }
+                        Rectangle { visible: tile.modelData.big; width: 26; height: 16; radius: 4; color: "#B0000000"; Label { anchors.centerIn: parent; text: "4K"; font.pixelSize: 10; font.bold: true; color: "#FFFFFF" } }
+                        Rectangle { visible: tile.modelData.proxy || tile.modelData.proxying; width: 40; height: 16; radius: 4; color: tile.modelData.proxy ? "#0E8F63" : "#B0000000"
+                            Label { anchors.centerIn: parent; text: tile.modelData.proxy ? "proxy" : "…"; font.pixelSize: 10; color: "#FFFFFF" } } }
                     Rectangle { visible: tile.modelData.used; anchors { left: parent.left; bottom: parent.bottom; margins: 4 } width: 8; height: 8; radius: 4; color: Theme.t.accent } }
                 Label { x: 6; y: 80; width: parent.width - 12; elide: Text.ElideMiddle; text: tile.modelData.name; font.pixelSize: 11 }
                 MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton
@@ -425,8 +472,9 @@ GlassWindow {
             Seg { objectName: "insertBtn"; visible: !!win.libPick; text: "Insert"; tip: "( , ) Put it in at the playhead; everything after moves along, on every track"; onClicked: win.editIn("insert") }
             Seg { objectName: "overwriteBtn"; visible: !!win.libPick; text: "Overwrite"; tip: "( . ) Put it in at the playhead, over what's there. With In and Out marked, it fills just that stretch"; onClicked: win.editIn("overwrite") }
             Seg { visible: !!win.libPick; icon: "x"; tip: "Done picking"; onClicked: win.libPick = "" }
-            Seg { objectName: "findMissingBtn"; visible: Backend.missingCount > 0 && !win.libPick; text: "Find " + Backend.missingCount + " Missing"; on: true
-                tip: "Look for footage whose files have moved, by name, in your folders and drives. Or drop the files on the window"; onClicked: Backend.findMissing() } } }
+            // (there with something picked too, shorter: it went whenever a tile was clicked)
+            Seg { objectName: "findMissingBtn"; visible: Backend.missingCount > 0; text: win.libPick ? "Find " + Backend.missingCount : "Find " + Backend.missingCount + " Missing"; on: true
+                tip: "Look for footage whose files have moved, by name and size, in your folders and drives. Or drop the files on the window"; onClicked: Backend.findMissing() } } }
 
     // ================================================================ the viewer
     Item { id: viewer; objectName: "viewer"; x: lib.x + lib.width + 12; y: 64; width: insp.x - x - 12; height: win.topH
@@ -447,6 +495,8 @@ GlassWindow {
                     width: capT.width + 28; height: capT.height + 14; radius: 4; color: "#A6000000"
                     Label { id: capT; anchors.centerIn: parent; text: parent.cap ? parent.cap.text : ""; color: "#FFFFFF"; font.pixelSize: Math.max(11, parent.parent.height * 0.045); font.weight: Font.DemiBold } } }
             Label { visible: !demo && Backend.length === 0; anchors.centerIn: parent; color: "#9AA3AF"; text: "Drag footage from the library onto the timeline" }
+            Label { objectName: "timelineHint"; visible: !demo && Backend.length === 0 && Backend.media.length > 0; parent: lanes; anchors.centerIn: parent; z: 5; secondary: true; font.pixelSize: 13
+                text: "Drag footage here from the library (or pick it, then , to put it in at the playhead)" }
             Label { visible: !Backend.live; anchors { left: parent.left; bottom: parent.bottom; margins: 12 } color: "#9AA3AF"; font.pixelSize: 10; text: "Still frames only: install python3-mlt to play" }
             // where the picture sits on the screen, for following things in it
             Item { id: frameArea; objectName: "frameArea"; anchors.centerIn: parent; width: Math.min(parent.width - 12, (parent.height - 12) * Backend.aspect); height: width / Backend.aspect
@@ -538,12 +588,15 @@ GlassWindow {
             Seg { text: "Break Apart"; tip: "Back into its clips"; onClicked: Backend.breakApart(win.clip.id) } }
         Flow { id: inspTabs; x: 12; y: 58; width: parent.width - 24; spacing: 2; visible: win.hasClip
             Repeater { model: insp.tabs; Seg { required property var modelData; anchors.verticalCenter: undefined; text: modelData[1]; on: win.tab === modelData[0]; onClicked: win.tab = modelData[0] } } }
+        ScrollRail { flick: inspScroll }                   // (scrollbars: nothing said that these scroll at all)
         Flickable { id: inspScroll; x: 16; y: win.hasClip ? inspTabs.y + inspTabs.height + 10 : 50; width: parent.width - 32; height: parent.height - y - 10; clip: true; contentHeight: inspCol.height + 20
             boundsBehavior: Flickable.StopAtBounds
             Column { id: inspCol; width: parent.width; spacing: 10
                 // ---- nothing picked: the project
                 Column { visible: !win.hasClip; width: parent.width; spacing: 10
-                    TextBox { width: parent.width; text: Backend.name; placeholder: "The film's name"; onAccepted: Backend.setProject("name", text) }
+                    // (kept as it's typed, as a title is: it was kept only on Enter, and clicking away lost it)
+                    TextBox { id: filmName; width: parent.width; text: Backend.name; placeholder: "The film's name"; onAccepted: Backend.setProject("name", text); onEdited: nameSave.restart() }
+                    Timer { id: nameSave; interval: 600; onTriggered: if (filmName.text.trim() !== "") Backend.setProject("name", filmName.text) }
                     Label { text: "SHAPE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Chips { items: Backend.sizes.map(function (s) { return [s.id, s.name] }); current: Backend.size; onChosen: function (id) { Backend.setProject("size", id) } }
                     Label { text: "FRAMES A SECOND"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
@@ -588,7 +641,7 @@ GlassWindow {
                             onChosen: function (id) { Backend.set(win.clip.id, "ease", id) } } }
                     Label { visible: (win.clip.followable || []).length > 0; text: "FOLLOW"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 4 }
                     Chips { visible: (win.clip.followable || []).length > 0; items: (win.clip.followable || []).map(function (f) { return [f.id, "What was followed in " + f.name] })
-                        onChosen: function (id) { Backend.follow(win.clip.id, id); toast.say("It moves with it now: keyframes for left–right and up–down.", false) } } }
+                        onChosen: function (id) { var why = Backend.follow(win.clip.id, id); toast.say(why || "It moves with it now: keyframes for left–right and up–down.", !!why) } } }
 
 
                 // ---- multicam: the angles
@@ -635,7 +688,9 @@ GlassWindow {
                                 GradientStop { position: 0.5; color: "#30FFFF" } GradientStop { position: 0.6667; color: "#3030FF" } GradientStop { position: 0.8333; color: "#FF30FF" } GradientStop { position: 1; color: "#FF3030" } }
                             Rectangle { x: Math.max(0, Math.min(parent.width - width, rangeBox.r.hue / 360 * parent.width - width / 2)); width: Math.max(6, rangeBox.r.width / 360 * parent.width); height: parent.height + 6; y: -3
                                 radius: 5; color: "transparent"; border.width: 2; border.color: Theme.t.dark ? "#FFFFFF" : "#111111" }
-                            MouseArea { anchors.fill: parent; onClicked: function (m) { Backend.set(win.clip.id, "colour.range.hue", Math.round(m.x / width * 360)) } } }
+                            MouseArea { anchors.fill: parent; preventStealing: true
+                                function put(m) { Backend.set(win.clip.id, "colour.range.hue", Math.round(Math.max(0, Math.min(1, m.x / width)) * 360)) }
+                                onPressed: function (m) { put(m) } onPositionChanged: function (m) { if (pressed) put(m) } } }
                         Chips { visible: !!rangeBox.r.on; width: parent.width; current: String(rangeBox.r.hue)
                             items: [[0, "Reds"], [30, "Oranges"], [55, "Yellows"], [120, "Greens"], [185, "Cyans"], [220, "Blues"], [275, "Purples"], [320, "Pinks"]]
                             onChosen: function (id) { Backend.set(win.clip.id, "colour.range.hue", parseFloat(id)) } }
@@ -677,32 +732,32 @@ GlassWindow {
                             MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: Backend.set(win.clip.id, "colour.curves", ({})) } } }
                     Label { text: "SCOPES"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Row { spacing: 4
-                        Seg { text: "Waveform"; onClicked: scopeImg.source = Backend.scope("waveform") }
-                        Seg { text: "Vectorscope"; onClicked: scopeImg.source = Backend.scope("vectorscope") }
-                        Seg { text: "Histogram"; onClicked: scopeImg.source = Backend.scope("histogram") } }
-                    Image { id: scopeImg; width: parent.width; height: source != "" ? width * sourceSize.height / Math.max(1, sourceSize.width) : 0; cache: false; fillMode: Image.PreserveAspectFit } }
+                        Seg { text: "Waveform"; onClicked: Backend.scope("waveform") }
+                        Seg { text: "Vectorscope"; onClicked: Backend.scope("vectorscope") }
+                        Seg { text: "Histogram"; onClicked: Backend.scope("histogram") } }
+                    Image { id: scopeImg; source: Backend.scopeUrl; width: parent.width; height: source != "" ? width * sourceSize.height / Math.max(1, sourceSize.width) : 0; cache: false; fillMode: Image.PreserveAspectFit } }
 
                 // ---- mask: green screen and shapes
                 Column { objectName: "maskTab"; visible: win.hasClip && win.tab === "mask"; width: parent.width; spacing: 6
                     readonly property var key: win.clip.key || ({ on: false, colour: "#1EC828", strength: 0.35, soft: 0.2, spill: 0.5 })
                     readonly property var shape: win.clip.shape || ({ on: false, kind: "oval", x: 0.5, y: 0.5, w: 0.5, h: 0.6, soft: 0.15, use: "cut" })
-                    Label { visible: win.clip.kind !== "compound"; text: "GREEN OR BLUE SCREEN"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
-                    Row { visible: win.clip.kind !== "compound"; spacing: 10; height: 34
+                    Label { text: "GREEN OR BLUE SCREEN"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                    Row { spacing: 10; height: 34
                         Toggle { objectName: "keyToggle"; anchors.verticalCenter: parent.verticalCenter; on: !!parent.parent.key.on
-                            onToggled: function (v) { if (v && !parent.parent.key.colour) Backend.findKey(win.clip.id); else Backend.set(win.clip.id, "key.on", v) } }
+                            onToggled: function (v) { if (v && !parent.parent.key.colour && win.clip.kind !== "compound") Backend.findKey(win.clip.id); else Backend.set(win.clip.id, "key.on", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Key out the screen behind them"; font.pixelSize: 12 } }
-                    Row { visible: win.clip.kind !== "compound"; spacing: 6; height: 34
+                    Row { spacing: 6; height: 34
                         Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 28; height: 28; radius: 8; color: parent.parent.key.colour || "#1EC828"; border.width: 1; border.color: Theme.t.islandLine }
-                        Btn { objectName: "findKeyBtn"; text: "Find It"; onClicked: Backend.findKey(win.clip.id) }
+                        Btn { objectName: "findKeyBtn"; visible: win.clip.kind !== "compound"; text: "Find It"; onClicked: Backend.findKey(win.clip.id) }
                         Btn { objectName: "pickKeyBtn"; text: win.picking ? "Click the screen…" : "Pick in the Picture"; primary: win.picking
                             onClicked: { win.picking = !win.picking; if (win.picking) toast.say("Click the screen's colour in the picture", false) } } }
-                    Knob { visible: win.clip.kind !== "compound" && !!parent.key.on; label: "How much is keyed"; value: parent.key.strength; from: 0; to: 1; zero: 0.35
+                    Knob { visible: !!parent.key.on; label: "How much is keyed"; value: parent.key.strength; from: 0; to: 1; zero: 0.35
                         onMoved: function (v) { Backend.set(win.clip.id, "key.strength", Math.round(v * 100) / 100) } }
-                    Knob { visible: win.clip.kind !== "compound" && !!parent.key.on; label: "Soft edge"; value: parent.key.soft; from: 0; to: 1; zero: 0.2
+                    Knob { visible: !!parent.key.on; label: "Soft edge"; value: parent.key.soft; from: 0; to: 1; zero: 0.2
                         onMoved: function (v) { Backend.set(win.clip.id, "key.soft", Math.round(v * 100) / 100) } }
-                    Knob { visible: win.clip.kind !== "compound" && !!parent.key.on; label: "Take away the screen's glow on them"; value: parent.key.spill; from: 0; to: 1; zero: 0.5
+                    Knob { visible: !!parent.key.on; label: "Take away the screen's glow on them"; value: parent.key.spill; from: 0; to: 1; zero: 0.5
                         onMoved: function (v) { Backend.set(win.clip.id, "key.spill", Math.round(v * 100) / 100) } }
-                    Row { visible: win.clip.kind !== "compound" && !!parent.key.on; spacing: 10; height: 34
+                    Row { visible: !!parent.key.on; spacing: 10; height: 34
                         Toggle { objectName: "matteToggle"; anchors.verticalCenter: parent.verticalCenter; on: Backend.matte === win.clip.id; onToggled: function (v) { Backend.showMatte(win.clip.id, v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; width: 230; wrapMode: Text.WordWrap; text: "Show the matte: white stays, black goes"; font.pixelSize: 12 } }
                     Label { text: "SHAPE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 6 }
@@ -733,8 +788,9 @@ GlassWindow {
                         text: "These change everything under the layer, from where it starts to where it ends." }
                     Knob { id: steadyKnob; objectName: "steadyKnob"; visible: win.clip.kind !== "adjust"; label: "Steady shaky footage"; value: win.clip.effects ? (win.clip.effects.stabilise || 0) : 0; from: 0; to: 1; zero: 0
                         property real want: -1
-                        onMoved: function (v) { want = Math.round(v * 20) / 20; steadyCommit.restart() }
-                        Timer { id: steadyCommit; interval: 500; onTriggered: { Backend.stabilise(win.clip.id, steadyKnob.want); steadyKnob.want = -1 } } }
+                        property string forClip: ""          // (the clip it was dragged on: picking another meanwhile doesn't move it there)
+                        onMoved: function (v) { want = Math.round(v * 20) / 20; forClip = win.clip.id; steadyCommit.restart() }
+                        Timer { id: steadyCommit; interval: 500; onTriggered: { Backend.stabilise(steadyKnob.forClip, steadyKnob.want); steadyKnob.want = -1 } } }
                     Row { visible: win.hasClip && (win.clip.effects && win.clip.effects.stabilise > 0); spacing: 8; width: parent.width
                         readonly property var share: Backend.steadying[win.clip.id]
                         Meter { visible: parent.share !== undefined; width: 90; value: parent.share || 0; anchors.verticalCenter: parent.verticalCenter }
@@ -848,21 +904,46 @@ GlassWindow {
                     readonly property int fillers: { var n = 0; for (var i = 0; i < list.length; i++) if (list[i].filler) n++; return n }
                     property var sel: ({})
                     property int anchor: -1
+                    property int cursor: -1                // the word the keyboard is on
                     readonly property int picked: Object.keys(sel).length
-                    Connections { target: win; function onClipChanged() { wordsTab.sel = ({}); wordsTab.anchor = -1 } }
+                    Connections { target: win; function onClipChanged() { wordsTab.sel = ({}); wordsTab.anchor = -1; wordsTab.cursor = -1 } }
+                    // the word being said, worked out four times a second by halving (each tile watched the playhead
+                    // itself, every frame: thousands of bindings a frame on a long talk)
+                    property int nowIdx: -1
+                    Timer { interval: 250; repeat: true; running: wordsTab.visible && wordsTab.list.length > 0; triggeredOnStart: true
+                        onTriggered: { var l = wordsTab.list, h = Backend.head, lo = 0, hi = l.length - 1, k = -1
+                            while (lo <= hi) { var mid = (lo + hi) >> 1; if (l[mid].at <= h) { k = mid; lo = mid + 1 } else hi = mid - 1 }
+                            wordsTab.nowIdx = k >= 0 && h < l[k].end ? k : -1 } }
+                    function pickWord(index, shift) {
+                        var s = shift && wordsTab.anchor >= 0 ? Object.assign({}, wordsTab.sel) : ({})
+                        if (shift && wordsTab.anchor >= 0) { var a = Math.min(wordsTab.anchor, index), b = Math.max(wordsTab.anchor, index); for (var k = a; k <= b; k++) s[wordsTab.list[k].i] = true }
+                        else { s[wordsTab.list[index].i] = true; wordsTab.anchor = index; Backend.seek(wordsTab.list[index].at) }
+                        wordsTab.sel = s; wordsTab.cursor = index }
                     Label { text: "WHAT'S SAID"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Label { visible: !win.clip.heard; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
                         text: win.clip.hearing ? "Listening, word by word…" : "Write down what's said in this footage, every word with its time. Then cut words out by clicking them, like editing text. It's all done on this computer." }
                     Btn { objectName: "listenBtn"; visible: !win.clip.heard; enabled: !win.clip.hearing; primary: true; text: win.clip.hearing ? "Listening…" : "Write Down What's Said"
                         onClicked: Backend.listenWords(win.clip.id) }
-                    Flow { objectName: "wordFlow"; visible: !!win.clip.heard; width: parent.width; spacing: 3
+                    // the keyboard: Left and Right go word by word (Shift picks as it goes), Delete cuts what's picked
+                    Flow { id: wordFlow; objectName: "wordFlow"; visible: !!win.clip.heard; width: parent.width; spacing: 3; activeFocusOnTab: true
+                        Accessible.role: Accessible.List; Accessible.name: "What's said, word by word"
+                        Keys.onPressed: function (e) {
+                            var n = wordsTab.list.length
+                            if (!n) return
+                            if (e.key === Qt.Key_Right || e.key === Qt.Key_Left) {
+                                var to = Math.max(0, Math.min(n - 1, (wordsTab.cursor < 0 ? 0 : wordsTab.cursor + (e.key === Qt.Key_Right ? 1 : -1))))
+                                wordsTab.pickWord(to, (e.modifiers & Qt.ShiftModifier) !== 0); e.accepted = true
+                            } else if ((e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace) && wordsTab.picked > 0) {
+                                Backend.cutWords(win.clip.id, Object.keys(wordsTab.sel).map(Number)); wordsTab.sel = ({}); e.accepted = true
+                            } }
                         Repeater { model: wordsTab.list
                             Rectangle { required property var modelData; required property int index
                                 readonly property bool on: wordsTab.sel[modelData.i] === true
-                                readonly property bool now: Backend.head >= modelData.at && Backend.head < modelData.end
+                                readonly property bool now: index === wordsTab.nowIdx
                                 width: wt.implicitWidth + 8; height: 22; radius: 5
                                 color: on ? Qt.alpha("#EF4444", 0.35) : modelData.filler ? Qt.alpha("#F59E0B", 0.22) : now ? Qt.alpha(Theme.t.accent, 0.25) : "transparent"
-                                border.width: now ? 1 : 0; border.color: Theme.t.accent
+                                border.width: now || (wordFlow.activeFocus && index === wordsTab.cursor) ? 1 : 0; border.color: Theme.t.accent
+                                Accessible.role: Accessible.ListItem; Accessible.name: modelData.w + (on ? ", picked" : "") + (modelData.filler ? ", filler" : "")
                                 Text { id: wt; anchors.centerIn: parent; text: modelData.w; font.pixelSize: 13; color: Theme.t.text; font.strikeout: parent.on }
                                 MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton
                                     onClicked: function (m) {
@@ -879,7 +960,7 @@ GlassWindow {
                                         }
                                         wordsTab.sel = s } } } } }
                     Label { visible: !!win.clip.heard; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 10; secondary: true
-                        text: "Click a word to go to it; Shift-click to pick up to it, Ctrl-click to pick more. Filler words are marked in amber." }
+                        text: "Click a word to go to it; Shift-click to pick up to it, Ctrl-click to pick more. Or Tab to the words: Left and Right go word by word, Shift picks, Delete cuts. Filler words are marked in amber." }
                     Row { visible: !!win.clip.heard; spacing: 6
                         Btn { objectName: "cutWordsBtn"; enabled: wordsTab.picked > 0; danger: true; text: wordsTab.picked > 0 ? "Cut " + wordsTab.picked + (wordsTab.picked === 1 ? " Word" : " Words") : "Cut Words"
                             onClicked: { Backend.cutWords(win.clip.id, Object.keys(wordsTab.sel).map(Number)); wordsTab.sel = ({}) } }
@@ -888,18 +969,22 @@ GlassWindow {
 
                 // ---- title
                 Column { visible: win.hasClip && win.tab === "title"; width: parent.width; spacing: 8
-                    TextBox { id: titleText; width: parent.width; lines: 3; many: win.clip.text || ""; onEdited: titleSave.restart() }
-                    Timer { id: titleSave; interval: 400; onTriggered: Backend.set(win.clip.id, "text", titleText.many) }
-                    Chips { items: Backend.titleStyles.map(function (s) { return [s.id, s.name] }); current: ""
-                        onChosen: function (id) { var st = Object.assign({}, win.clip.style, { place: { lower: "lower", centre: "centre", top: "top", caption: "bottom" }[id], size: { lower: 54, centre: 110, top: 72, caption: 46 }[id], box: id === "lower" || id === "caption", align: id === "lower" ? "left" : "centre" }); Backend.set(win.clip.id, "style", st) } }
+                    TextBox { id: titleText; width: parent.width; lines: 3; many: win.clip.text || ""; onEdited: { titleSave.forClip = win.clip.id; titleSave.words = many; titleSave.restart() } }
+                    // (the title and words as typed, kept with it: picking another clip within the moment wrote them there)
+                    Timer { id: titleSave; interval: 400; property string forClip: ""; property string words: ""; onTriggered: Backend.set(forClip, "text", words) }
+                    // (the style in use is marked, from where the title sits; choosing it again leaves your size and the rest alone)
+                    Chips { items: Backend.titleStyles.map(function (s) { return [s.id, s.name] })
+                        current: win.clip.style ? ({ lower: "lower", centre: "centre", top: "top", bottom: "caption" })[win.clip.style.place] || "" : ""
+                        onChosen: function (id) { if (id === current) return; var st = Object.assign({}, win.clip.style, { place: { lower: "lower", centre: "centre", top: "top", caption: "bottom" }[id], size: { lower: 54, centre: 110, top: 72, caption: 46 }[id], box: id === "lower" || id === "caption", align: id === "lower" ? "left" : "centre" }); Backend.set(win.clip.id, "style", st) } }
                     Knob { label: "Letter size"; value: win.clip.style ? win.clip.style.size : 54; from: 16; to: 200; zero: 54; decimals: 0; onMoved: function (v) { Backend.set(win.clip.id, "style.size", Math.round(v)) } }
                     Knob { label: "On screen for"; value: win.clip.length || 4; from: 0.5; to: 20; zero: 4; unit: " s"; decimals: 1; onMoved: function (v) { Backend.set(win.clip.id, "length", Math.round(v * 10) / 10) } }
                     Chips { items: [["left", "Left"], ["centre", "Centre"], ["right", "Right"]]; current: win.clip.style ? win.clip.style.align : ""; onChosen: function (id) { Backend.set(win.clip.id, "style.align", id) } }
                     Chips { items: [["top", "Top"], ["centre", "Middle"], ["lower", "Lower third"], ["bottom", "Bottom"]]; current: win.clip.style ? win.clip.style.place : ""; onChosen: function (id) { Backend.set(win.clip.id, "style.place", id) } }
                     Row { spacing: 6
                         Repeater { model: ["#FFFFFF", "#111111", "#F5C542", "#FF5A36", "#43D9B8", "#7C9CFF"]
-                            Rectangle { required property string modelData; width: 26; height: 26; radius: 13; color: modelData; border.width: win.clip.style && win.clip.style.colour === modelData ? 3 : 1; border.color: win.clip.style && win.clip.style.colour === modelData ? Theme.t.accent : Theme.t.islandLine
-                                MouseArea { anchors.fill: parent; onClicked: Backend.set(win.clip.id, "style.colour", modelData) } } } }
+                            Pressable { required property string modelData; width: 26; height: 26; radius: 13; color: modelData; border.width: win.clip.style && win.clip.style.colour === modelData ? 3 : 1; border.color: win.clip.style && win.clip.style.colour === modelData ? Theme.t.accent : Theme.t.islandLine
+                                Accessible.name: "Letters in " + modelData + (win.clip.style && win.clip.style.colour === modelData ? ", in use" : "")
+                                onClicked: Backend.set(win.clip.id, "style.colour", modelData) } } }
                     Row { spacing: 10; height: 34
                         Toggle { anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.box : false; onToggled: function (v) { Backend.set(win.clip.id, "style.box", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Band behind the words"; font.pixelSize: 12 } }
@@ -908,7 +993,8 @@ GlassWindow {
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Shadow"; font.pixelSize: 12 } } }
 
                 // ---- into the next clip
-                Column { visible: win.hasClip && win.clip.kind !== "title" && win.tab !== "speed"; width: parent.width; spacing: 6; topPadding: 8
+                Column { visible: win.hasClip && win.clip.kind !== "title" && win.tab === "video";   // (with the clip's place: it sat under every tab)
+                        width: parent.width; spacing: 6; topPadding: 8
                     Label { text: "INTO THE NEXT CLIP"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Chips { items: [["", "Cut"]].concat(Backend.transitions.map(function (t) { return [t.id, t.name] })); current: win.clip.transition ? win.clip.transition.kind : ""
                         onChosen: function (id) { var why = Backend.setTransition(win.clip.id, id, win.clip.transition ? win.clip.transition.length : 1.0); if (why) toast.say(why, true) } }
@@ -925,6 +1011,8 @@ GlassWindow {
             Seg { text: "Ripple"; tip: "Deleting and trimming close the gaps"; on: win.ripple; onClicked: win.ripple = !win.ripple }
             Seg { text: "Cut Here"; tip: "S: cut at the playhead"; onClicked: { if (!Backend.cut()) toast.say("Nothing under the playhead to cut", true) } }
             Seg { text: "Marker"; tip: "M"; onClicked: Backend.addMarker("") }
+            Seg { objectName: "snapBtn"; visible: win.width >= 1240; text: "Snap"; on: Backend.snapping;   // (N does it at any width) tip: Backend.snapping ? "Snapping (N): drags land on clip edges, markers, beats and the playhead, within 8 pixels" : "Snapping is off (N)"
+                onClicked: Backend.setSnapping(!Backend.snapping) }
             Seg { objectName: "shotsBtn"; visible: win.hasClip && win.clip.kind === "media" && win.clip.mediaKind === "video"; text: "Find Shots"
                 tip: "Cut the picked clip wherever its footage cuts to another shot"; onClicked: Backend.cutAtShots(win.clip.id) }
             Seg { objectName: "pausesBtn"; visible: win.hasClip && win.clip.kind === "media" && !!win.clip.hasAudio; text: "Cut Pauses"
@@ -939,28 +1027,37 @@ GlassWindow {
         Item { width: 4; height: 1 }
         Glyph { name: "search"; size: 13; anchors.verticalCenter: parent.verticalCenter }
         Meter { objectName: "zoomMeter"; width: Math.max(56, Math.min(160, win.width - (tools.x + tools.width + 12) - 12 - 46)); anchors.verticalCenter: parent.verticalCenter; interactive: true
+            name: "Zoom"; valueText: Math.round(win.z / 60 * 100) + " %"
             value: Math.log(win.z / 4) / Math.log(100); onMoved: function (v) { Backend.setZoom(4 * Math.pow(100, v)) } }
+        // the whole film in view (and back to the usual zoom): there was no way back once zoomed
+        Seg { objectName: "zoomFit"; visible: win.width >= 1240; text: "Fit";   // (Shift+Z at any width) tip: "The whole film in view (" + Math.round(win.z / 60 * 100) + " % now). Double-click: back to 100 %"
+            onClicked: Backend.setZoom(Math.max(4, Math.min(400, (lanes.width - 40) / Math.max(5, Backend.length))))
+            onDoubleClicked: Backend.setZoom(60) }
         Item { width: 6; height: 1 } }                 // (the length is under the picture, beside the playhead's time)
     // ================================================================ the timeline
     Rectangle { id: tl; objectName: "timeline"; x: 12; y: win.toolsY + 52; width: parent.width - 24; height: parent.height - y - 12; radius: 16; color: win.cutBg; border.width: 1; border.color: win.glassLine; clip: true
         // track names down the left
-        Flickable { id: heads; x: 0; y: 38; width: win.headW; height: parent.height - y - 8; contentHeight: lanesCol.height; contentY: lanes.contentY; interactive: false; clip: true
+        Flickable { id: heads; x: 0; y: 38; width: win.headW; height: parent.height - y - 8; contentHeight: lanesCol.height + 20; contentY: lanes.contentY; interactive: false; clip: true
             Column { width: parent.width; spacing: 4
                 Repeater { model: Backend.tracks
                     Rectangle { required property var modelData; width: win.headW - 10; x: 8; height: win.rowH(modelData); radius: 10; color: win.glass; border.width: 1; border.color: win.glassLine
                         Label { x: 10; y: 8; text: modelData.name; font.pixelSize: 12; font.weight: Font.DemiBold }
-                        Label { x: 10; y: 26; visible: !blendBtn.visible; text: modelData.role === "captions" ? "captions" : modelData.kind === "video" ? (modelData.id === "v1" ? "main" : "layer") : (modelData.role || "sound"); font.pixelSize: 9; secondary: true }
+                        Label { x: 10; y: 26; visible: !blendBtn.visible; text: modelData.role === "captions" ? "captions" : modelData.kind === "video" ? (modelData.id === "v1" ? "main" : "layer") : (modelData.role || "sound"); font.pixelSize: 10; secondary: true }
                         // a layer's way of meeting what's under it: click to go through them
                         Pressable { id: blendBtn; objectName: "blend_" + modelData.id; visible: modelData.kind === "video" && modelData.role !== "captions" && modelData.id !== "v1"
                             x: 6; y: 22; width: blendL.width + 10; height: 18; radius: 5
                             color: (modelData.blend && modelData.blend !== "normal") ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"
-                            onClicked: Backend.setTrack(modelData.id, "blend", win.nextBlend(modelData).key)
-                            Label { id: blendL; anchors.centerIn: parent; font.pixelSize: 9; text: (modelData.blend && modelData.blend !== "normal") ? win.blendName(modelData) : "layer"
+                            Accessible.name: "How " + modelData.name + " meets what's under it: " + (win.blendName(modelData) || "Normal")
+                            onClicked: { var p = mapToItem(win.contentItem, 0, height); win.blendAt = p; win.blendFor = modelData.id }
+                            Label { id: blendL; anchors.centerIn: parent; font.pixelSize: 10; text: (modelData.blend && modelData.blend !== "normal") ? win.blendName(modelData) : "layer"
                                 color: (modelData.blend && modelData.blend !== "normal") ? Theme.t.onAccent : Theme.t.text_secondary } }
                         Row { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } spacing: 2
                             Pressable { width: 24; height: 24; radius: 6; onClicked: Backend.setTrack(modelData.id, modelData.kind === "video" ? "hidden" : "muted", !(modelData.hidden || modelData.muted))
+                                // (its state said, not only drawn: on or off reached the screen reader as nothing)
+                                Accessible.name: (modelData.kind === "video" ? "Hide " : "Mute ") + modelData.name; Accessible.checkable: true; Accessible.checked: !!(modelData.hidden || modelData.muted)
                                 Glyph { anchors.centerIn: parent; size: 13; name: modelData.kind === "video" ? "eye" : "volume"; ink: (modelData.hidden || modelData.muted) ? Theme.t.danger : Theme.t.icon; opacity: (modelData.hidden || modelData.muted) ? 0.6 : 1 } }
                             Pressable { width: 24; height: 24; radius: 6; onClicked: Backend.setTrack(modelData.id, "locked", !modelData.locked)
+                                Accessible.name: "Lock " + modelData.name; Accessible.checkable: true; Accessible.checked: !!modelData.locked
                                 Glyph { anchors.centerIn: parent; size: 13; name: "lock"; ink: modelData.locked ? Theme.t.accent : Theme.t.icon; opacity: modelData.locked ? 1 : 0.35 } } } } } } }
 
         // inside a compound clip: the way back out, where the track names start
@@ -975,18 +1072,23 @@ GlassWindow {
             Repeater { model: Math.ceil((ruler.width + lanes.contentX) / (win.z * ruler.stepS)) + 1
                 Item { required property int index; readonly property real s: index * ruler.stepS; x: s * win.z - lanes.contentX; width: 1; height: ruler.height
                     Rectangle { width: 1; height: 8; y: ruler.height - 8; color: Theme.t.text_secondary }
-                    Label { x: 3; y: 2; text: Math.floor(parent.s / 60) + ":" + ("0" + Math.floor(parent.s % 60)).slice(-2); font.pixelSize: 9; secondary: true } } }
+                    Label { x: 3; y: 2; text: Math.floor(parent.s / 60) + ":" + ("0" + Math.floor(parent.s % 60)).slice(-2); font.pixelSize: 10; secondary: true } } }
             Rectangle { objectName: "rangeBand"; visible: Backend.markedRange.length === 2; x: (Backend.markedRange[0] || 0) * win.z - lanes.contentX; y: ruler.height - 7
                 width: Math.max(2, ((Backend.markedRange[1] || 0) - (Backend.markedRange[0] || 0)) * win.z); height: 7; radius: 2; color: Qt.alpha(Theme.t.accent, 0.55)
                 Rectangle { width: 2; height: ruler.height; y: -ruler.height + 7; color: Theme.t.accent }
                 Rectangle { anchors.right: parent.right; width: 2; height: ruler.height; y: -ruler.height + 7; color: Theme.t.accent }
-                MouseArea { anchors.fill: parent; onDoubleClicked: Backend.markRange("clear") } }
+                MouseArea { id: rangeArea; anchors.fill: parent; hoverEnabled: true; onDoubleClicked: Backend.markRange("clear") }
+                Label { visible: rangeArea.containsMouse; y: -26; anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 11; text: "Double-click or Alt+X to clear" } }
             Repeater { model: Backend.markers
                 Rectangle { required property var modelData; x: modelData.t * win.z - lanes.contentX - 5; y: 2; width: 10; height: 10; radius: 2; rotation: 45; color: modelData.colour
-                    MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: Backend.seek(modelData.t); onDoubleClicked: Backend.removeMarker(modelData.t) } } }
+                    Accessible.role: Accessible.Button; Accessible.name: "Marker " + modelData.name
+                    MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: Backend.seek(modelData.t)
+                        // (double-click: its name, which is the chapter's name when the film is exported, its colour, or delete it)
+                        onDoubleClicked: { var p = mapToItem(win.contentItem, 0, height); win.markerAt = p; win.marker = modelData; markName.text = modelData.name; markName.focusIn() } } } }
             MouseArea { anchors.fill: parent; z: -1; onPressed: function (m) { Backend.seek((m.x + lanes.contentX) / win.z) } onPositionChanged: function (m) { Backend.seek((m.x + lanes.contentX) / win.z) } } }
 
         // the lanes
+        ScrollRail { flick: lanes }
         Flickable { id: lanes; objectName: "lanes"; x: win.headW; y: 38; width: parent.width - win.headW - 8; height: parent.height - y - 8; clip: true
             contentWidth: Math.max(width, (Backend.length + 30) * win.z); contentHeight: lanesCol.height + 20; boundsBehavior: Flickable.StopAtBounds
             WheelHandler { acceptedModifiers: Qt.ControlModifier; onWheel: function (e) { Backend.setZoom(win.z * (e.angleDelta.y > 0 ? 1.15 : 1 / 1.15)) } }
@@ -1092,16 +1194,17 @@ GlassWindow {
                                         if (cl.slipping) { cl.slipping = false; if (Math.abs(cl.slipX) > 2) { var why = Backend.slip(cl.modelData.id, cl.slipX / win.z); if (why) toast.say(why, true) } cl.slipX = 0; return }
                                         if (moved) { var t = win.trackAt(lane.y + 3 + cl.dy + height / 2); var ok = Backend.move(cl.modelData.id, t ? t.id : cl.modelData.track, cl.modelData.at + cl.dx / win.z); if (!ok) toast.say("It doesn't fit there", true) }
                                         cl.dx = 0; cl.dy = 0 } }
-                                MouseArea { width: 8; height: parent.height; cursorShape: Qt.SizeHorCursor; preventStealing: true
+                                // (wider on a clip with room, at least a third of a short one left to grab in the middle)
+                                MouseArea { width: Math.max(4, Math.min(14, parent.width / 3)); height: parent.height; cursorShape: Qt.SizeHorCursor; preventStealing: true
                                     property real fromX
                                     onPressed: function (m) { fromX = mapToItem(lanes.contentItem, m.x, 0).x; Backend.pick(cl.modelData.id, false) }
                                     onPositionChanged: function (m) { cl.trimL = mapToItem(lanes.contentItem, m.x, 0).x - fromX }
-                                    onReleased: { Backend.trim(cl.modelData.id, "in", cl.modelData.at + cl.trimL / win.z, win.ripple); cl.trimL = 0 } }
-                                MouseArea { anchors.right: parent.right; width: 8; height: parent.height; cursorShape: Qt.SizeHorCursor; preventStealing: true
+                                    onReleased: { if (Math.abs(cl.trimL) > 1 && !Backend.trim(cl.modelData.id, "in", cl.modelData.at + cl.trimL / win.z, win.ripple)) toast.say(win.trimNo, true); cl.trimL = 0 } }
+                                MouseArea { anchors.right: parent.right; width: Math.max(4, Math.min(14, parent.width / 3)); height: parent.height; cursorShape: Qt.SizeHorCursor; preventStealing: true
                                     property real fromX
                                     onPressed: function (m) { fromX = mapToItem(lanes.contentItem, m.x, 0).x; Backend.pick(cl.modelData.id, false) }
                                     onPositionChanged: function (m) { cl.trimR = mapToItem(lanes.contentItem, m.x, 0).x - fromX }
-                                    onReleased: { Backend.trim(cl.modelData.id, "out", cl.modelData.end + cl.trimR / win.z, win.ripple); cl.trimR = 0 } } }
+                                    onReleased: { if (Math.abs(cl.trimR) > 1 && !Backend.trim(cl.modelData.id, "out", cl.modelData.end + cl.trimR / win.z, win.ripple)) toast.say(win.trimNo, true); cl.trimR = 0 } } }
                         }
                         // transitions sit on the cut, as a bow tie
                         Repeater { model: lane.modelData.clips.filter(function (c) { return !!c.transition })
@@ -1111,6 +1214,9 @@ GlassWindow {
                                 MouseArea { anchors.fill: parent; onClicked: { Backend.pick(modelData.id, false); win.tab = "video" } } } } } } }
             // the playhead
             Rectangle { objectName: "playhead"; x: Backend.head * win.z - 1; y: 0; width: 2; height: Math.max(lanes.height, lanesCol.height); color: "#FF3B30"; z: 20 } }
-        Rectangle { x: win.headW + Backend.head * win.z - lanes.contentX - 6; y: 26; width: 12; height: 12; radius: 3; rotation: 45; color: "#FF3B30"; visible: x > win.headW - 8 && x < tl.width }
+        // the playhead's head can be dragged to scrub (it was only drawn)
+        Rectangle { x: win.headW + Backend.head * win.z - lanes.contentX - 6; y: 26; width: 12; height: 12; radius: 3; rotation: 45; color: "#FF3B30"; visible: x > win.headW - 8 && x < tl.width
+            MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.SizeHorCursor; preventStealing: true
+                onPositionChanged: function (m) { if (pressed) { var p = mapToItem(lanes, m.x, 0); Backend.seek(Math.max(0, (p.x + lanes.contentX) / win.z)) } } } }
     }
 }

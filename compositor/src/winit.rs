@@ -94,8 +94,14 @@ impl Backend for WinitData {
 }
 
 pub fn run_winit() {
-    let mut event_loop = EventLoop::try_new().unwrap();
-    let display = Display::new().unwrap();
+    // (as run_udev: what can't start is logged, and it returns, rather than a panic)
+    let (mut event_loop, display) = match (EventLoop::try_new(), Display::new()) {
+        (Ok(l), Ok(d)) => (l, d),
+        (l, d) => {
+            error!(loop_err = ?l.err(), display_err = ?d.err(), "The event loop or the Wayland display couldn't be made");
+            return;
+        }
+    };
     let mut display_handle = display.handle();
 
     #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
@@ -151,10 +157,7 @@ pub fn run_winit() {
     let dmabuf_default_feedback = match render_node {
         Ok(Some(node)) => {
             let dmabuf_formats = backend.renderer().dmabuf_formats();
-            let dmabuf_default_feedback = DmabufFeedbackBuilder::new(node.dev_id(), dmabuf_formats)
-                .build()
-                .unwrap();
-            Some(dmabuf_default_feedback)
+            DmabufFeedbackBuilder::new(node.dev_id(), dmabuf_formats).build().ok()
         }
         Ok(None) => {
             warn!("failed to query render node, dmabuf will use v3");
@@ -207,8 +210,9 @@ pub fn run_winit() {
     state.space.map_output(&output, (0, 0));
     // HUGINN_DEV=1 HUGINN_DEV_SECOND_SCREEN=1280x800 (only here, in a window): a second screen to the right of the
     // first, not drawn, to try what more than one screen does (wm.rs: windows moving between them, screens going
-    // away and coming back, the dock moving).
-    let _second = (std::env::var("HUGINN_DEV").as_deref() == Ok("1"))
+    // away and coming back, the dock moving). Its windows are told to draw as the first screen's are (their frame
+    // callbacks, below), so they don't stall waiting for one, though nothing shows them.
+    let second = (std::env::var("HUGINN_DEV").as_deref() == Ok("1"))
         .then(|| std::env::var("HUGINN_DEV_SECOND_SCREEN").ok())
         .flatten()
         .and_then(|v| {
@@ -509,6 +513,18 @@ pub fn run_winit() {
 
                     // Send frame events so that client start drawing their next frame
                     state.post_repaint(&output, frame_target, None, &states);
+                    if let Some((other, _)) = second.as_ref() {
+                        let time: Duration = frame_target.into();
+                        let on = |_: &wl_surface::WlSurface, _: &smithay::wayland::compositor::SurfaceData| Some(other.clone());
+                        for window in state.space.elements() {
+                            if state.space.outputs_for_element(window).contains(other) {
+                                window.send_frame(other, time, Some(Duration::ZERO), on);
+                            }
+                        }
+                        for layer in smithay::desktop::layer_map_for_output(other).layers() {
+                            layer.send_frame(other, time, Some(Duration::ZERO), on);
+                        }
+                    }
                 }
                 Err(SwapBuffersError::ContextLost(err)) => {
                     #[cfg(feature = "debug")]

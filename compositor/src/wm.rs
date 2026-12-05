@@ -700,7 +700,8 @@ impl<B: Backend + 'static> HuginnState<B> {
         let left = x <= geo.loc.x + 4;
         let right = x >= geo.loc.x + geo.size.w - 5;
         let top = y <= a.loc.y + 4;
-        let bottom = y >= a.loc.y + a.size.h - 5;
+        // (no snap at the bottom edge: that's where the dock is, and a window dragged down to it is being moved,
+        // as other desktops treat it; halves top and bottom are in Layouts and on the keyboard)
         let near_top = y <= a.loc.y + 90;
         let near_bottom = y >= a.loc.y + a.size.h - 90;
         let snap = if left && near_top {
@@ -718,7 +719,6 @@ impl<B: Backend + 'static> HuginnState<B> {
         } else if top {
             Some(Snap::Max)
         } else {
-            let _ = bottom;
             None
         };
         if snap != self.huginn.wm.snap {

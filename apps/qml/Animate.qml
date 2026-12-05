@@ -33,6 +33,9 @@ GlassWindow {
     property real textX: 0
     property real textY: 0
     property real textSX: 0
+    property real textSize: 72                     // the text tool's size (and what a chosen text is set to)
+    property bool rewording: false                 // the text field is changing a chosen text's words, not making one
+    Connections { target: Backend; function onTextAsked(was) { win.rewording = true; win.textX = stage.x + stage.width / 2 - 160; win.textY = stage.y + 60; win.typing = true; words.text = was; words.input.forceActiveFocus() } }
     property real textSY: 0
     property bool typing: false
     property int dragRow: -1                            // keyframes being dragged along the timeline: the row, and by how many frames
@@ -194,8 +197,8 @@ GlassWindow {
         onTextWanted: function (vx, vy, sx, sy) { win.textX = vx + stage.x; win.textY = vy + stage.y; win.textSX = sx; win.textSY = sy; win.typing = true; words.text = ""; words.input.forceActiveFocus() } }
     TextBox { id: words; objectName: "words"; visible: win.typing; z: 30; x: Math.min(win.textX, parent.width - width - 10); y: win.textY - height / 2; width: 320; height: 34
         placeholder: "Type, then Enter"
-        onAccepted: { var t = text; win.typing = false; Backend.addText(win.textSX, win.textSY, t, 72) }
-        Keys.onEscapePressed: win.typing = false }
+        onAccepted: { var t = text; win.typing = false; if (win.rewording) Backend.setChosenText("text", t); else Backend.addText(win.textSX, win.textSY, t, win.textSize); win.rewording = false }
+        Keys.onEscapePressed: { win.typing = false; win.rewording = false } }
 
     // the view: zoom, fit, see through the camera
     Island { objectName: "viewIsland"; z: 5; anchors { right: parent.right; rightMargin: 12 } y: timeline.y - height - 12
@@ -224,6 +227,13 @@ GlassWindow {
                 Label { visible: Backend.tool === "bucket"; text: "Close gaps"; font.pixelSize: 11; secondary: true; anchors.verticalCenter: parent.verticalCenter; leftPadding: 6 }
                 Repeater { model: Backend.tool === "bucket" ? [["none", "None"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]] : []
                     Seg { required property var modelData; objectName: "gap-" + modelData[0]; text: modelData[1]; on: Backend.gap === modelData[0]; onClicked: Backend.setGap(modelData[0]) } }
+                // text: its size, for new text and for a chosen one; and a chosen text's words, typed again in place
+                Label { visible: Backend.tool === "text" || (Backend.tool === "select" && win.chosen.kind === "text"); text: "Size"; font.pixelSize: 11; secondary: true; anchors.verticalCenter: parent.verticalCenter; leftPadding: 6 }
+                Repeater { model: Backend.tool === "text" || (Backend.tool === "select" && win.chosen.kind === "text") ? [24, 48, 72, 120, 200] : []
+                    Seg { required property var modelData; text: String(modelData); on: (win.chosen.kind === "text" && Backend.tool === "select" ? win.chosen.size : win.textSize) === modelData
+                        onClicked: { win.textSize = modelData; if (Backend.tool === "select" && win.chosen.kind === "text") Backend.setChosenText("size", modelData) } } }
+                Seg { visible: Backend.tool === "select" && win.chosen.kind === "text"; text: "Edit Words"; tip: "Type its words again"
+                    onClicked: { win.rewording = true; win.textX = stage.x + stage.width / 2 - 160; win.textY = stage.y + 60; win.typing = true; words.text = win.chosen.text || ""; words.input.forceActiveFocus() } }
                 Seg { visible: Backend.tool === "bucket"; text: "Lines on Every Layer"; on: Backend.fillAll; tip: "Off: only this layer's lines close a space"; onClicked: Backend.setFillAll(!Backend.fillAll) }
                 // what's chosen
                 Seg { visible: Backend.tool === "select" && win.chosen.count > 0; icon: "flip"; text: "Flip ↔"; tip: "Mirror it side to side"; onClicked: Backend.flip("h") }

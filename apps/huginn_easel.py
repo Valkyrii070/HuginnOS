@@ -1975,10 +1975,32 @@ class Document:
         mono.setColorTable([0xFFFFFFFF, 0xFF000000])                 # a bitmap's "set" bits are its dark ones: the selected pixels
         region = QRegion(QBitmap.fromImage(mono.copy()))              # (the other way round this was the part NOT selected: the outline
                                                                       #  also ran round the canvas, and Select All had none at all)
-        if cv2 is None or region.rectCount() <= 2500:                # a plain shape: its exact outline, along the pixels' edges
+        if region.rectCount() <= 2500:                                # a plain shape: its exact outline, along the pixels' edges
             path = QPainterPath()
             path.addRegion(region)
             return path.simplified()
+        if cv2 is None:
+            # ragged, and nothing to trace it with: outlined on a coarser grid (2, 4, 8… pixels a square) until it's a
+            # shape that can be joined up quickly, then drawn back at full size. Only the line is rougher; what's
+            # selected is untouched. (Joined up exactly, it took seconds to minutes and the window stood still.)
+            f = 2
+            while f <= 64:
+                hh, ww = -(-self.h // f), -(-self.w // f)
+                pad = np.zeros((hh * f, ww * f), bool)
+                pad[:self.h, :self.w] = a
+                small = pad.reshape(hh, f, ww, f).any(axis=(1, 3))
+                packed = np.packbits(small, axis=1, bitorder="little")
+                stride = (packed.shape[1] + 3) // 4 * 4
+                buf = np.zeros((hh, stride), np.uint8)
+                buf[:, :packed.shape[1]] = packed
+                mono = QImage(buf.tobytes(), ww, hh, stride, QImage.Format.Format_MonoLSB)
+                mono.setColorTable([0xFFFFFFFF, 0xFF000000])
+                region = QRegion(QBitmap.fromImage(mono.copy()))
+                if region.rectCount() <= 2500 or f == 64:
+                    path = QPainterPath()
+                    path.addRegion(region)
+                    return QTransform.fromScale(f, f).map(path.simplified())
+                f *= 2
         # A ragged selection (the magic wand on a photograph is thousands of specks): joining its rows up exactly took
         # 13 seconds for a 12-megapixel picture, and minutes for worse. Its edges are traced instead, on a grid twice
         # as fine so one-pixel specks and gaps keep their shape; the line runs a quarter of a pixel inside the edge.

@@ -459,9 +459,23 @@ impl UdevData {
     }
 }
 
+/// A start-up step that has to work: when it doesn't, why is logged and run_udev returns (the sign-in service sees
+/// the session end, and says so), as a session or udev that can't start already did, rather than a panic.
+macro_rules! or_quit {
+    ($e:expr, $what:literal) => {
+        match $e {
+            Ok(v) => v,
+            Err(err) => {
+                error!(?err, $what);
+                return;
+            }
+        }
+    };
+}
+
 pub fn run_udev() {
-    let mut event_loop = EventLoop::try_new().unwrap();
-    let display = Display::new().unwrap();
+    let mut event_loop = or_quit!(EventLoop::try_new(), "The event loop couldn't be made");
+    let display = or_quit!(Display::new(), "The Wayland display couldn't be made");
     let mut display_handle = display.handle();
 
     /*
@@ -479,18 +493,20 @@ pub fn run_udev() {
      * Initialize the compositor
      */
     let primary_gpu = if let Ok(var) = std::env::var("HUGINN_DRM_DEVICE") {
-        DrmNode::from_path(var).expect("Invalid drm device path")
+        or_quit!(DrmNode::from_path(var), "HUGINN_DRM_DEVICE isn't a graphics card")
     } else {
-        primary_gpu(session.seat())
-            .unwrap()
+        let found = primary_gpu(session.seat())
+            .ok()
+            .flatten()
             .and_then(|x| DrmNode::from_path(x).ok()?.node_with_type(NodeType::Render)?.ok())
-            .unwrap_or_else(|| {
-                all_gpus(session.seat())
-                    .unwrap()
-                    .into_iter()
-                    .find_map(|x| DrmNode::from_path(x).ok())
-                    .expect("No GPU!")
-            })
+            .or_else(|| all_gpus(session.seat()).ok()?.into_iter().find_map(|x| DrmNode::from_path(x).ok()));
+        match found {
+            Some(gpu) => gpu,
+            None => {
+                error!("No graphics card to draw with");
+                return;
+            }
+        }
     };
     info!("Using {} as primary gpu.", primary_gpu);
 
@@ -501,8 +517,8 @@ pub fn run_udev() {
             capabilities.retain(|capability| *capability != Capability::Instancing);
         }
         Ok(unsafe { GlesRenderer::with_capabilities(context, capabilities)? })
-    }))
-    .unwrap();
+    }));
+    let gpus = or_quit!(gpus, "The graphics cards couldn't be set up");
 
     let data = UdevData {
         dh: display_handle.clone(),
@@ -543,7 +559,7 @@ pub fn run_udev() {
     let mut libinput_context = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(
         state.backend_data.session.clone().into(),
     );
-    libinput_context.udev_assign_seat(&state.seat_name).unwrap();
+    or_quit!(libinput_context.udev_assign_seat(&state.seat_name), "The keyboard and pointer couldn't be found for this seat");
     // Started behind the sign-in screen (Huginn's sign-in starts a session on its own terminal and switches to it
     // once it's ready): the keyboard and pointer can't be opened yet, and libinput doesn't try them again by itself
     // (resume() does nothing unless it was suspended), so the desktop came up with no keyboard or pointer. Suspended
@@ -557,7 +573,7 @@ pub fn run_udev() {
     /*
      * Bind all our objects that get driven by the event loop
      */
-    event_loop
+    let input_source = event_loop
         .handle()
         .insert_source(libinput_backend, move |mut event, _, data| {
             let dh = data.backend_data.dh.clone();
@@ -580,9 +596,10 @@ pub fn run_udev() {
             data.backend_data.wake_wanted = true;
             data.process_input_event(&dh, event)
         })
-        .unwrap();
+        .map_err(|e| e.error);
+    or_quit!(input_source, "Input couldn't be listened to");
 
-    event_loop
+    let session_events = event_loop
         .handle()
         .insert_source(notifier, move |event, &mut (), data| match event {
             SessionEvent::PauseSession => {
@@ -644,7 +661,8 @@ pub fn run_udev() {
                 data.touched();
             }
         })
-        .unwrap();
+        .map_err(|e| e.error);
+    or_quit!(session_events, "The session's events couldn't be listened to");
 
     // We try to initialize the primary node before others to make sure
     // any display only node can fall back to the primary node for rendering
@@ -659,17 +677,15 @@ pub fn run_udev() {
     });
 
     if let Some((device_id, path)) = primary_device {
-        let node = DrmNode::from_dev_id(device_id).expect("failed to get primary node");
-        state
-            .device_added(node, path)
-            .expect("failed to initialize primary node");
+        let node = or_quit!(DrmNode::from_dev_id(device_id), "The main graphics card couldn't be named");
+        or_quit!(state.device_added(node, path), "The main graphics card couldn't be set up");
     }
 
     let primary_device_id = primary_device.map(|(device_id, _)| device_id);
     // Started behind the sign-in screen: nothing is drawn until the session is in front, but apps are told to carry
     // on drawing (their frame callbacks, twenty times a second), so the desktop is drawn in full by the time it's
     // shown, rather than stopping at its first picture.
-    event_loop
+    let hidden_frames = event_loop
         .handle()
         .insert_source(Timer::from_duration(Duration::from_millis(50)), |_, _, data| {
             if data.backend_data.session.is_active() || data.backend_data.backends.values().all(|b| b.waiting.is_empty()) {
@@ -678,7 +694,8 @@ pub fn run_udev() {
             data.frames_while_hidden();
             TimeoutAction::ToDuration(Duration::from_millis(50))
         })
-        .expect("failed to schedule frames while hidden");
+        .map_err(|e| e.error);
+    or_quit!(hidden_frames, "Frames while hidden couldn't be scheduled");
     for (device_id, path) in udev_backend.device_list() {
         if Some(device_id) == primary_device_id {
             continue;
@@ -691,17 +708,11 @@ pub fn run_udev() {
             error!("Skipping device {device_id}: {err}");
         }
     }
-    state.shm_state.update_formats(
-        state
-            .backend_data
-            .gpus
-            .single_renderer(&primary_gpu)
-            .unwrap()
-            .shm_formats(),
-    );
+    let shm_formats = or_quit!(state.backend_data.gpus.single_renderer(&primary_gpu), "The main graphics card can't draw").shm_formats();
+    state.shm_state.update_formats(shm_formats);
 
     #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
-    let mut renderer = state.backend_data.gpus.single_renderer(&primary_gpu).unwrap();
+    let mut renderer = or_quit!(state.backend_data.gpus.single_renderer(&primary_gpu), "The main graphics card can't draw");
 
     #[cfg(feature = "debug")]
     {
@@ -738,9 +749,7 @@ pub fn run_udev() {
 
     // init dmabuf support with format list from our primary gpu
     let dmabuf_formats = renderer.dmabuf_formats();
-    let default_feedback = DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats)
-        .build()
-        .unwrap();
+    let default_feedback = or_quit!(DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats).build(), "The graphics buffers' formats couldn't be described");
     let mut dmabuf_state = DmabufState::new();
     let global = dmabuf_state
         .create_global_with_default_feedback::<HuginnState<UdevData>>(&display_handle, &default_feedback);
@@ -783,7 +792,7 @@ pub fn run_udev() {
         }
     }
 
-    event_loop
+    let udev_events = event_loop
         .handle()
         .insert_source(udev_backend, move |event, _, data| match event {
             UdevEvent::Added { device_id, path } => {
@@ -805,7 +814,8 @@ pub fn run_udev() {
                 }
             }
         })
-        .unwrap();
+        .map_err(|e| e.error);
+    or_quit!(udev_events, "Graphics cards coming and going couldn't be listened to");
 
     /*
      * Start XWayland if supported
@@ -2069,7 +2079,7 @@ impl HuginnState<UdevData> {
                 let dmabuf_feedback = surface.dmabuf_feedback.clone();
                 self.post_repaint(&output, frame_target, dmabuf_feedback, &states);
                 if has_rendered {
-                    say_drawn();
+                    self.drawn_on(&output);
                 }
                 !has_rendered
             }
@@ -2164,6 +2174,43 @@ impl HuginnState<UdevData> {
         }
 
         profiling::finish_frame!();
+    }
+}
+
+thread_local! {
+    /// The screens that have drawn a frame (until every one has, and the desktop is said to be drawn).
+    static DRAWN_ON: std::cell::RefCell<Option<std::collections::HashSet<String>>> = std::cell::RefCell::new(Some(std::collections::HashSet::new()));
+}
+
+impl HuginnState<UdevData> {
+    /// A frame drawn on `output`. The desktop is drawn once every screen set up has drawn one (it used to be the
+    /// first screen's: the sign-in screen could go while a second screen, slow to set its mode, showed nothing, and
+    /// its arrival fade was over before it began), or three seconds after the first, so a screen that never draws
+    /// can't keep the sign-in screen up.
+    fn drawn_on(&mut self, output: &Output) {
+        let all: Vec<String> = self.backend_data.backends.values().flat_map(|b| b.surfaces.values().map(|s| s.output.name())).collect();
+        let done = DRAWN_ON.with(|d| {
+            let mut d = d.borrow_mut();
+            let Some(seen) = d.as_mut() else { return false };
+            let first = seen.is_empty();
+            seen.insert(output.name());
+            if first {
+                let _ = self.handle.insert_source(Timer::from_duration(Duration::from_secs(3)), |_, _, _| {
+                    DRAWN_ON.with(|d| d.borrow_mut().take());
+                    say_drawn();
+                    TimeoutAction::Drop
+                });
+            }
+            if all.iter().all(|name| seen.contains(name)) {
+                d.take();
+                true
+            } else {
+                false
+            }
+        });
+        if done {
+            say_drawn();
+        }
     }
 }
 
