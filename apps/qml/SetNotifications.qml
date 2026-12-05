@@ -29,7 +29,7 @@ Column {
         Repeater { model: pg.n.apps || []
             SetRow { required property var modelData; title: modelData.name; picture: modelData.icon; glyph: "bell"; tile: "#D6336C"
                 Row { spacing: 18
-                    Toggle { on: modelData.allow; onToggled: function (v) { Backend.setAppNotify(modelData.id, "allow", v) } }
-                    Toggle { on: modelData.banner; enabled: modelData.allow; opacity: modelData.allow ? 1 : 0.4; onToggled: function (v) { Backend.setAppNotify(modelData.id, "banner", v) } }
-                    Toggle { on: modelData.sound; enabled: modelData.allow; opacity: modelData.allow ? 1 : 0.4; onToggled: function (v) { Backend.setAppNotify(modelData.id, "sound", v) } } } } } }
+                    Toggle { name: modelData.name + ": allow"; on: modelData.allow; onToggled: function (v) { Backend.setAppNotify(modelData.id, "allow", v) } }
+                    Toggle { name: modelData.name + ": banners"; on: modelData.banner; enabled: modelData.allow; opacity: modelData.allow ? 1 : 0.4; onToggled: function (v) { Backend.setAppNotify(modelData.id, "banner", v) } }
+                    Toggle { name: modelData.name + ": sound"; on: modelData.sound; enabled: modelData.allow; opacity: modelData.allow ? 1 : 0.4; onToggled: function (v) { Backend.setAppNotify(modelData.id, "sound", v) } } } } } }
 }

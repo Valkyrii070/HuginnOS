@@ -4970,3 +4970,24 @@ they'd be clutter and confusion. Settings › Desktop › Game testing tools (`g
 - Checked on the way: gamescope is in the image (Ubuntu puts it in /usr/games, which the session's PATH has), and
   the options Huginn gives it all exist in its 3.16.20. It can't run here without a real graphics card.
 - Tested: `game_testing_test.py` (105).
+
+## The keyboard and the screen reader (2026-12-04, night)
+
+Every control in Huginn's own apps and in the shell is now something Orca can name and press, and something Tab
+reaches, with a ring round it, and Space or Return works.
+
+- Shared controls: `Pressable` (apps and shell) is a focusable button named by its `name`, else the first words
+  inside it, else its icon (`x` → Close, `back` → Back and so on). `Toggle` is a check box named by the words
+  beside it, `SetChoice` options are radio buttons, `Seg` says whether it's chosen, `TextBox` is named by its
+  placeholder. `SetRow` names the switch or choice on it (also one inside a Row) after its title, and a row that
+  opens a page is a button.
+- Words where there were none: Tempo's transport and track buttons, Camera's shutter, Recorder's button,
+  Shortcuts' colours, Settings' pointer sizes, the per-app notification switches.
+- The dock: each app says its name, what it is (for Forge and the like) and whether it's open; Menu or Shift+F10
+  opens its menu. Stacks and the Apps button too.
+- The control centre was all bare mouse areas: its header buttons, Wi-Fi and Bluetooth switches (and their
+  Settings links), quick tiles, sliders (with a value Orca reads and arrow keys), app volumes, devices, media
+  keys, background apps, looks, menu style and the history buttons now all speak.
+- Still to do: Photos, Documents, Lens and Archives draw their own grids with bare mouse areas.
+- Tested: `a11y_test.py` (55): 21 apps, every Settings page, the desktop, start menu, control centre, game bar
+  and layouts walked as Orca walks them, none unnamed; Tab, the ring and Space on a switch.

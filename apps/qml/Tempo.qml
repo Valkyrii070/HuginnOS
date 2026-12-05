@@ -150,9 +150,9 @@ GlassWindow {
         color: win.topGlass; border.width: 1; border.color: win.topGlassLine
         Row { id: tRow; x: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 3
             Seg { icon: "prev"; tip: "To the start (Return)"; onClicked: Backend.toStart() }
-            Pressable { objectName: "playBtn"; width: 40; height: 34; radius: 12; color: Backend.playing ? win.hot : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.toggle()
+            Pressable { objectName: "playBtn"; name: Backend.playing ? "Stop" : "Play"; width: 40; height: 34; radius: 12; color: Backend.playing ? win.hot : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.toggle()
                 Glyph { anchors.centerIn: parent; name: Backend.playing ? "pause" : "play"; size: 16; ink: Backend.playing ? Theme.t.onAccent : Theme.t.icon } }
-            Pressable { objectName: "recBtn"; width: 40; height: 34; radius: 12; color: Backend.recording ? "#E5484D" : (hovered ? Theme.t.hover : "transparent")
+            Pressable { objectName: "recBtn"; name: Backend.recording ? "Stop Recording" : "Record"; width: 40; height: 34; radius: 12; color: Backend.recording ? "#E5484D" : (hovered ? Theme.t.hover : "transparent")
                 onClicked: Backend.recording ? Backend.stop() : Backend.record()
                 Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: Backend.recording ? "#FFFFFF" : "#E5484D" } }
             Seg { icon: "refresh"; tip: "Cycle (C)"; on: !!(win.song.cycle && win.song.cycle.on); onClicked: Backend.setSong("cycle", Object.assign({}, win.song.cycle, { on: !win.song.cycle.on })) }
@@ -348,11 +348,11 @@ GlassWindow {
                             Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 10; secondary: true
                                 text: (head.modelData.frozenState === "on" ? "❄ " : "") + (head.stack ? (head.modelData.open ? "▾ " : "▸ ") + head.modelData.instName : head.modelData.kind === "audio" ? "Recording" : head.modelData.instName) } }
                         Row { anchors { right: parent.right; rightMargin: 8 } y: 10; spacing: 2
-                            Pressable { width: 24; height: 22; radius: 6; color: head.modelData.mute ? Theme.t.danger : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "mute", !head.modelData.mute)
+                            Pressable { name: "Mute " + head.modelData.name; width: 24; height: 22; radius: 6; color: head.modelData.mute ? Theme.t.danger : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "mute", !head.modelData.mute)
                                 Text { anchors.centerIn: parent; text: "M"; font.pixelSize: 10; font.weight: Font.Bold; color: head.modelData.mute ? "#FFFFFF" : Theme.t.text } }
-                            Pressable { width: 24; height: 22; radius: 6; color: head.modelData.solo ? "#F5C542" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "solo", !head.modelData.solo)
+                            Pressable { name: "Solo " + head.modelData.name; width: 24; height: 22; radius: 6; color: head.modelData.solo ? "#F5C542" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "solo", !head.modelData.solo)
                                 Text { anchors.centerIn: parent; text: "S"; font.pixelSize: 10; font.weight: Font.Bold; color: head.modelData.solo ? "#111111" : Theme.t.text } }
-                            Pressable { visible: !head.stack; width: 24; height: 22; radius: 6; color: head.modelData.arm ? "#E5484D" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "arm", !head.modelData.arm)
+                            Pressable { visible: !head.stack; name: "Arm " + head.modelData.name + " for Recording"; width: 24; height: 22; radius: 6; color: head.modelData.arm ? "#E5484D" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "arm", !head.modelData.arm)
                                 Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: head.modelData.arm ? "#FFFFFF" : "#E5484D" } } }
                         // the track's level: a small fader with its meter underneath
                         Item { x: 56; y: 46; width: parent.width - 56 - 12; height: 10
@@ -999,9 +999,9 @@ GlassWindow {
                         onPressed: function (m) { put(m) } onPositionChanged: function (m) { put(m) }
                         onDoubleClicked: strip.t ? Backend.setTrack(strip.t.id, "volume", 0) : Backend.setMaster("volume", 0) } }
                 Row { visible: !!strip.t; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 8 } spacing: 4
-                    Pressable { width: 26; height: 24; radius: 6; color: strip.t && strip.t.mute ? Theme.t.danger : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(strip.t.id, "mute", !strip.t.mute)
+                    Pressable { name: "Mute " + (strip.t ? strip.t.name : ""); width: 26; height: 24; radius: 6; color: strip.t && strip.t.mute ? Theme.t.danger : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(strip.t.id, "mute", !strip.t.mute)
                         Text { anchors.centerIn: parent; text: "M"; font.pixelSize: 11; font.weight: Font.Bold; color: strip.t && strip.t.mute ? "#FFFFFF" : Theme.t.text } }
-                    Pressable { width: 26; height: 24; radius: 6; color: strip.t && strip.t.solo ? "#F5C542" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(strip.t.id, "solo", !strip.t.solo)
+                    Pressable { name: "Solo " + (strip.t ? strip.t.name : ""); width: 26; height: 24; radius: 6; color: strip.t && strip.t.solo ? "#F5C542" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(strip.t.id, "solo", !strip.t.solo)
                         Text { anchors.centerIn: parent; text: "S"; font.pixelSize: 11; font.weight: Font.Bold; color: strip.t && strip.t.solo ? "#111" : Theme.t.text } } } } }
 
         // ---- the keyboard

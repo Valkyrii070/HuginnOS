@@ -8,6 +8,7 @@ GlassWindow {
     title: "Shortcuts"; width: 1120; height: 760; minimumWidth: 880; minimumHeight: 560; glow: "right"
     readonly property bool editing: !!Backend.current.id
     readonly property var cur: Backend.current
+    readonly property var swatchNames: ["pink", "red", "orange", "yellow", "green", "emerald", "cyan", "blue", "periwinkle", "purple", "rose", "grey"]
     readonly property var swatches: ["#FF4FC3", "#FF5A36", "#FF9F1C", "#FFC53D", "#3DDC6E", "#10B981", "#22B8CF", "#3D7BFF", "#7C9CFF", "#A855F7", "#FB7185", "#94A3B8"]
     readonly property var glyphs: ["play", "sun", "moon", "home", "image", "phone", "wifi", "bell", "music", "doc", "edit", "star", "clock", "download", "shield", "gamepad"]
     property bool addingStep: false
@@ -44,7 +45,7 @@ GlassWindow {
                         Rectangle { x: 16; y: 16; width: 40; height: 40; radius: 13; color: "#33FFFFFF"; Glyph { anchors.centerIn: parent; name: tile.modelData.glyph; size: 20; ink: "#FFFFFF" } }
                         Pressable { visible: !tile.modelData.auto; anchors { right: parent.right; top: parent.top; margins: 14 } width: 38; height: 38; radius: 19; color: hovered ? "#FFFFFF" : "#40FFFFFF"
                             onClicked: Backend.runNow(tile.modelData.id); Glyph { anchors.centerIn: parent; name: "play"; size: 15; ink: parent.hovered ? tile.modelData.colour : "#FFFFFF" } }
-                        Toggle { visible: tile.modelData.auto; anchors { right: parent.right; top: parent.top; margins: 18 } on: tile.modelData.on; onToggled: function (v) { Backend.set(tile.modelData.id, "on", v) } }
+                        Toggle { visible: tile.modelData.auto; name: tile.modelData.name; anchors { right: parent.right; top: parent.top; margins: 18 } on: tile.modelData.on; onToggled: function (v) { Backend.set(tile.modelData.id, "on", v) } }
                         Label { x: 16; y: 74; width: parent.width - 32; elide: Text.ElideRight; text: tile.modelData.name; color: "#FFFFFF"; font.pixelSize: 16; font.weight: Font.Bold }
                         Label { x: 16; y: 96; width: parent.width - 32; elide: Text.ElideRight; text: tile.modelData.when; color: "#E6FFFFFF"; font.pixelSize: 11 }
                         Label { x: 16; y: 116; width: parent.width - 32; elide: Text.ElideRight; font.pixelSize: 10; color: tile.modelData.lastOk ? "#B3FFFFFF" : "#FFFFFF"; font.weight: tile.modelData.lastOk ? Font.Normal : Font.Bold
@@ -69,9 +70,9 @@ GlassWindow {
         Pressable { anchors { right: parent.right; top: parent.top; margins: 12 } z: 3; width: 28; height: 28; radius: 14; onClicked: Backend.choose(""); Glyph { anchors.centerIn: parent; name: "x"; size: 13 } }
         Flickable { anchors { fill: parent; margins: 18; bottomMargin: 66 } contentHeight: recipe.height + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
             Column { id: recipe; width: parent.width; spacing: 10
-                TextBox { id: nameBox; objectName: "nameBox"; width: parent.width - 40; text: win.cur.name || ""; onEdited: Backend.set(win.cur.id, "name", text) }
+                TextBox { id: nameBox; objectName: "nameBox"; name: "The shortcut's name"; width: parent.width - 40; text: win.cur.name || ""; onEdited: Backend.set(win.cur.id, "name", text) }
                 Flow { width: parent.width; spacing: 6
-                    Repeater { model: win.swatches; Pressable { required property string modelData; width: 22; height: 22; radius: 11; color: modelData; border.width: win.cur.colour === modelData ? 2 : 0; border.color: Theme.t.text
+                    Repeater { model: win.swatches; Pressable { required property string modelData; required property int index; name: "Colour: " + win.swatchNames[index]; width: 22; height: 22; radius: 11; color: modelData; border.width: win.cur.colour === modelData ? 2 : 0; border.color: Theme.t.text
                         onClicked: Backend.set(win.cur.id, "colour", modelData) } } }
                 Flow { width: parent.width; spacing: 4
                     Repeater { model: win.glyphs; Pressable { required property string modelData; width: 28; height: 28; radius: 9; color: win.cur.glyph === modelData ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"
@@ -87,7 +88,7 @@ GlassWindow {
                                     onClicked: Backend.setWhen(win.cur.id, { kind: modelData.id, at: "08:00", below: 20 })
                                     Label { id: trig; anchors.centerIn: parent; text: modelData.name; font.pixelSize: 11; color: parent.on ? "#141414" : "#FFFFFF" } } } }
                         Row { visible: win.cur.kind === "time"; spacing: 6
-                            TextBox { id: atBox; objectName: "atBox"; width: 80; text: win.cur.whenData ? (win.cur.whenData.at || "08:00") : ""; onAccepted: win.setWhen({ at: text }); onEdited: if (/^\d{1,2}[:.]\d\d$/.test(text)) win.setWhen({ at: text }) }
+                            TextBox { id: atBox; objectName: "atBox"; name: "At what time"; width: 80; text: win.cur.whenData ? (win.cur.whenData.at || "08:00") : ""; onAccepted: win.setWhen({ at: text }); onEdited: if (/^\d{1,2}[:.]\d\d$/.test(text)) win.setWhen({ at: text }) }
                             Repeater { model: Backend.days
                                 Pressable { required property string modelData; readonly property bool on: !win.cur.whenData || !win.cur.whenData.days || win.cur.whenData.days.indexOf(modelData) >= 0
                                     width: 30; height: 30; radius: 15; y: 3; color: on ? "#FFFFFF" : "#33FFFFFF"
@@ -158,5 +159,5 @@ GlassWindow {
             Btn { danger: true; text: "Delete"; onClicked: Backend.remove(win.cur.id) } }
         Row { visible: !win.cur.auto; anchors { right: parent.right; rightMargin: 18; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
             Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; text: "In the apps menu" }
-            Toggle { on: !!win.cur.menu; onToggled: function (v) { Backend.set(win.cur.id, "menu", v) } } } }
+            Toggle { name: "In the apps menu"; on: !!win.cur.menu; onToggled: function (v) { Backend.set(win.cur.id, "menu", v) } } } }
 }

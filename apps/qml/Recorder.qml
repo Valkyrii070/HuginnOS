@@ -49,7 +49,7 @@ GlassWindow {
             Item { width: 200; height: 120; anchors.horizontalCenter: parent.horizontalCenter
                 Rectangle { anchors.centerIn: parent; width: 112; height: 112; radius: 56; color: "transparent"; border.width: 2; border.color: Theme.t.accent; opacity: win.recording && !win.paused ? 0.5 : 0
                     SequentialAnimation on scale { running: win.recording && !win.paused; loops: Animation.Infinite; NumberAnimation { from: 0.86; to: 1.12; duration: 900; easing.type: Easing.InOutSine } NumberAnimation { from: 1.12; to: 0.86; duration: 900; easing.type: Easing.InOutSine } } }
-                Pressable { id: big; objectName: "big"; anchors.centerIn: parent; width: 88; height: 88; radius: 44; color: Theme.t.island; border.width: 2; border.color: Theme.t.islandLine; opacity: win.noMic ? 0.4 : 1
+                Pressable { id: big; objectName: "big"; name: win.recording ? (win.paused ? "Carry On Recording" : "Pause") : "Record"; anchors.centerIn: parent; width: 88; height: 88; radius: 44; color: Theme.t.island; border.width: 2; border.color: Theme.t.islandLine; opacity: win.noMic ? 0.4 : 1
                     onClicked: if (!win.noMic) { if (win.recording) rec.stop(); else win.start() }
                     Rectangle { anchors.centerIn: parent; width: win.recording ? 30 : 56; height: width; radius: win.recording ? 7 : 28; color: "#E5484D"
                         Behavior on width { NumberAnimation { duration: 140 } } Behavior on radius { NumberAnimation { duration: 140 } } } } }

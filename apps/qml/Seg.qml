@@ -13,6 +13,9 @@ Pressable {
     property bool tipRight: false              // in a rail down the left: the tip beside it, not over the next one
     property bool primary: false               // the one main action in its island (Code's Run): the app's colour, always
     readonly property bool lit: on || primary
+    name: text !== "" ? "" : tip
+    Accessible.checkable: on                    // (a chosen one reads as checked; an action doesn't read as a switch)
+    Accessible.checked: on
     width: fill && parent ? parent.width : (text !== "" ? row.width + 22 : 30); height: 30; radius: 11
     anchors.verticalCenter: fill || !parent || parent.flow !== undefined ? undefined : parent.verticalCenter    // (a Flow or Grid places it itself)
     color: lit ? (primary && hovered && !on ? Qt.lighter(Theme.t.accent, 1.12) : Theme.t.accent) : (hovered ? Theme.t.hover : "transparent")
@@ -20,7 +23,7 @@ Pressable {
         Glyph { visible: s.icon !== ""; name: s.icon; size: 15; ink: s.lit ? Theme.t.onAccent : s.danger ? Theme.t.danger : Theme.t.icon; anchors.verticalCenter: parent.verticalCenter }
         Label { visible: s.text !== ""; text: s.text; font.pixelSize: 12; font.weight: s.lit ? Font.DemiBold : Font.Medium
             color: s.lit ? Theme.t.onAccent : s.danger ? Theme.t.danger : Theme.t.text; anchors.verticalCenter: parent.verticalCenter } }
-    Rectangle { visible: s.hovered && s.tip !== "" && s.text === ""; z: 9; color: Theme.t.tooltip_bg; border.width: 1; border.color: Theme.t.menu_border; radius: 6
+    Rectangle { visible: (s.hovered || s.activeFocus) && s.tip !== "" && s.text === ""; z: 9; color: Theme.t.tooltip_bg; border.width: 1; border.color: Theme.t.menu_border; radius: 6
         width: t.width + 14; height: 24; x: s.tipRight ? s.width + 12 : (s.width - width) / 2; y: s.tipRight ? (s.height - height) / 2 : s.tipAbove ? -34 : s.height + 10
         Label { id: t; anchors.centerIn: parent; text: s.tip; font.pixelSize: 11 } }
 }

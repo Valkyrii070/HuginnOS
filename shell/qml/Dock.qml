@@ -155,6 +155,17 @@ Row {
         width: dock.tile; height: dock.tile
         scale: hit.pressed ? Theme.t.pressScale : 1
         Behavior on scale { NumberAnimation { duration: 100 } }
+        // to the screen reader: the app, what it is when it has a name of its own (Forge, code), and whether it's open
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: slot.app.name + (slot.app.job ? ", " + slot.app.job : "") + (slot.open ? ", open" : "")
+        Accessible.focusable: true
+        Accessible.onPressAction: dock.clickApp(slot, slot.app)
+        Keys.onPressed: function (e) {
+            if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { dock.clickApp(slot, slot.app); e.accepted = true }
+            else if (e.key === Qt.Key_Menu || (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier))) { dock.islandWanted(slot.app, slot.mapToItem(dock, slot.width / 2, 0).x); e.accepted = true }
+        }
+        Rectangle { visible: slot.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 16; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
         AppIcon { size: dock.tile; name: slot.app.name; glyph: slot.app.glyph; image: slot.app.image; own: slot.app.own || ""; web: slot.app.web }
         // Open: a bar for each window (three at most), a soft glow behind; all hidden: one dim bar.
         Rectangle { visible: slot.open && !slot.allHidden; width: 34; height: 9; radius: 5; color: Theme.t.accent; opacity: 0.22; anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 1 } }
@@ -245,6 +256,15 @@ Row {
         readonly property var top3: stack ? stack.items.slice(0, 3) : []
         width: dock.tile; height: dock.tile
         function land() { if (Theme.t.openMs > 0) bounce.restart() }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: st.stack ? st.stack.name + " (a stack of files)" : ""
+        Accessible.focusable: true
+        Accessible.onPressAction: dock.stackWanted(st.stack.folder, st.mapToItem(dock, st.width / 2, 0).x, false)
+        Keys.onPressed: function (e) {
+            if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { dock.stackWanted(st.stack.folder, st.mapToItem(dock, st.width / 2, 0).x, false); e.accepted = true }
+        }
+        Rectangle { visible: st.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 16; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
         Item {
             id: pile
             anchors.fill: parent
@@ -299,7 +319,7 @@ Row {
         id: orbIsland
         width: dock.tile + 20
         Pressable {
-            anchors.centerIn: parent; width: dock.tile; height: dock.tile; radius: 13; onClicked: dock.launcher()
+            anchors.centerIn: parent; width: dock.tile; height: dock.tile; radius: 13; name: "Apps"; onClicked: dock.launcher()
             Rectangle {   // while the start menu is open the orb glows, as the menu's light comes from it
                 anchors.centerIn: parent; width: dock.tile - 4; height: dock.tile - 4; radius: 20; color: Theme.t.glowA
                 opacity: dock.menuOpen ? 0.35 : 0

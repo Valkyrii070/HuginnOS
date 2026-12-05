@@ -39,7 +39,7 @@ GlassWindow {
             Seg { text: "Photo"; on: !win.video; onClicked: if (!win.recording) win.video = false }
             Seg { text: "Video"; on: win.video; onClicked: win.video = true }
             Item { width: 86; height: 72
-                Pressable { id: shutter; objectName: "shutter"; anchors.centerIn: parent; width: 58; height: 58; radius: 29; color: "transparent"; border.width: 3; border.color: "#FFFFFF"; opacity: win.none ? 0.4 : 1
+                Pressable { id: shutter; objectName: "shutter"; name: win.video ? "Record" : "Take a Photo"; anchors.centerIn: parent; width: 58; height: 58; radius: 29; color: "transparent"; border.width: 3; border.color: "#FFFFFF"; opacity: win.none ? 0.4 : 1
                     onClicked: win.press()
                     Rectangle { anchors.centerIn: parent; width: win.recording ? 22 : 46; height: width; radius: win.recording ? 5 : 23; color: win.video ? "#E5484D" : "#FFFFFF"
                         Behavior on width { NumberAnimation { duration: 140 } } Behavior on radius { NumberAnimation { duration: 140 } } } } }

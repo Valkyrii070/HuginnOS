@@ -133,6 +133,7 @@ Item {
         property string label: ""
         property bool on: false
         signal flip()
+        Accessible.checkable: true; Accessible.checked: on
         width: swRow.width + 28; height: 40; radius: 12
         color: on ? Theme.t.accent : (hovered ? Theme.t.hover : Qt.rgba(Theme.t.hover.r, Theme.t.hover.g, Theme.t.hover.b, Theme.t.hover.a * 0.6))
         onClicked: sw.flip()
