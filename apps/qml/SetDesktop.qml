@@ -209,6 +209,8 @@ Column {
             Toggle { objectName: "gameMode"; on: Settings.gameMode; onToggled: function (v) { pg.sw("gameMode")(v) } } }
         SetRow { title: "Game stats"; sub: "A game's frame rate, and how hot and busy the graphics card and processor are, over the game. Super+Alt+G shows and hides it."
             Toggle { objectName: "gameStats"; on: Settings.gameStats; onToggled: function (v) { pg.sw("gameStats")(v) } } }
+        SetRow { title: "Game testing tools"; sub: "For making games: test runs of frame times (Super+Alt+R), bug reports (Super+Alt+B), the last 30 seconds kept, and Valhalla's Testing page. Automatic shows them once Godot or Unreal is here, or you've used them."
+            SetChoice { objectName: "gameTesting"; each: 100; options: [["auto", "Automatic"], ["on", "On"], ["off", "Off"]]; value: Settings.gameTesting; onPicked: function (v) { Settings.set("gameTesting", v) } } }
         SetRow { title: "Let games tear"; sub: "A game with V-Sync off shows each frame at once, for the lowest delay (where the graphics card can)."; Toggle { on: Settings.allowTearing; onToggled: function (v) { pg.sw("allowTearing")(v) } } }
     }
     // ---------------------------------------------------------------- where apps open (window rules)

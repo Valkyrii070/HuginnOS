@@ -68,8 +68,9 @@ Item {
                 Label { visible: parent.graph.length <= 4; x: 14; y: 40; width: parent.width - 28; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.text_secondary
                     text: root.win && root.win.app ? "Waiting for " + root.win.app + " to draw…" : "Frame times show for the game in front, on Huginn's own desktop." }
             }
-            // testing a game
+            // testing a game: for those who make them (Settings › Desktop › Game testing tools)
             Row {
+                visible: GameTest.toolsOn || GameTest.recording || GameTest.replay
                 spacing: 10
                 Switch { objectName: "gbRecord"; glyph: GameTest.recording ? "stop" : "record"; on: GameTest.recording
                     label: GameTest.recording ? "Stop Recording  " + Math.floor(GameTest.recordSeconds / 60) + ":" + ("0" + GameTest.recordSeconds % 60).slice(-2) : "Record a Test Run"
@@ -81,7 +82,7 @@ Item {
                     label: GameTest.replayStarting ? "Starting…" : "Keep the Last 30 Seconds"
                     onFlip: GameTest.setReplay(!(GameTest.replay || GameTest.replayStarting)) }
             }
-            Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: Theme.t.text_secondary
+            Label { visible: GameTest.toolsOn || GameTest.recording || GameTest.replay; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: Theme.t.text_secondary
                 text: "Super+Alt+R records a test run, Super+Alt+B captures a bug, even with this bar closed. "
                       + (GameTest.replay ? "The screen's last 30 seconds go in each bug report. " : "With the last 30 seconds kept, a bug report has a clip of them; keeping them costs the game a little. ")
                       + "Runs and reports are in Valhalla › Testing." }

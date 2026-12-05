@@ -879,6 +879,21 @@ class Games(QObject):
 
     testing = Property(QObject, _get_testing, constant=True)
 
+    def _testing_on(self) -> bool:
+        """Whether Valhalla shows its Testing page: Settings › Desktop › Game testing tools (automatic: for someone
+        who makes games here; huginn_frametimes.testing_on). A player who doesn't sees only their games."""
+        if self._demo:
+            return True
+        try:
+            conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn-shell/settings.json"
+            setting = str(json.loads(conf.read_text(encoding="utf-8")).get("gameTesting", "auto"))
+        except (OSError, ValueError, AttributeError):
+            setting = "auto"
+        import huginn_frametimes
+        return huginn_frametimes.testing_on(setting)
+
+    testingOn = Property(bool, _testing_on, notify=changed)
+
     # ---- what's kept
     def _load(self) -> None:
         try:

@@ -327,7 +327,7 @@ QtObject {
             else if (what === "frames") Settings.set("frameTimes", Settings.frameTimes ? "false" : "true")
             else if (what === "gamestats") Settings.set("gameStats", Settings.gameStats ? "false" : "true")
             else if (what === "gamebar") {      // on the screen the game fills: read where that is first
-                if (shell.open !== "gamebar") { GameTest.sample(); shell.gameBarOn = shell.gameScreen() }
+                if (shell.open !== "gamebar") { GameTest.sample(); GameTest.lookAgain(); shell.gameBarOn = shell.gameScreen() }
                 shell.open = shell.open === "gamebar" ? "" : "gamebar" }
             else if (what === "gamerecord") GameTest.toggleRecording()
             else if (what === "bugcapture") GameTest.captureBug()

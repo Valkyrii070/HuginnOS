@@ -346,7 +346,7 @@ class Settings(QObject):
                 "dockSize": "44", "hideStyle": "drop", "dockClickHides": "true", "overviewOpen": "glide", "hotCorner": "false",
                 "spacesAllScreens": "true", "inAppMotion": "grow", "fillButtonLayouts": "true", "snapGaps": "true", "keepSnapped": "true",
                 # windows and screens on Huginn's own compositor
-                "reopenApps": "true", "rememberPlaces": "true", "adaptiveSync": "auto", "sharpX11": "true", "allowTearing": "true", "gameMode": "true",
+                "reopenApps": "true", "rememberPlaces": "true", "adaptiveSync": "auto", "gameTesting": "auto", "sharpX11": "true", "allowTearing": "true", "gameMode": "true",
                 # Settings › Appearance › Wallpaper: a picture of your own (its path), or a live wallpaper someone made
                 # (its wallpaper.json), instead of the realm's scene; the stamp changes when that one is edited
                 "wallpaper": "", "wallpaperStamp": "0",
@@ -389,7 +389,7 @@ class Settings(QObject):
         self._path, self._persist, self._values = path, persist, dict(self.DEFAULTS)
         self._choices = {"menuStyle": ("one", "row", "dropdown", "inline"), "barStyle": ("islands", "plain"), "liveAt": ("top", "dock"), "dark": ("true", "false"), "realm": tuple(realms), "uiScale": self.SCALES,
                          "dockSize": ("36", "40", "44", "52", "60"), "hideStyle": ("drop", "line", "comet"), "overviewOpen": ("glide", "light"),
-                         "inAppMotion": ("grow", "slide"), "adaptiveSync": ("auto", "off"), "glass": ("full", "light", "off"),
+                         "inAppMotion": ("grow", "slide"), "adaptiveSync": ("auto", "off"), "gameTesting": ("auto", "on", "off"), "glass": ("full", "light", "off"),
                          **{k: self.CORNERS for k in ("cornerTL", "cornerTR", "cornerBL", "cornerBR")},
                          "saver": self.SAVERS, "saverAfter": ("1", "2", "5", "10", "15", "30"),
                          "accentFrom": ("realm", "wallpaper"), "captionsSize": ("small", "medium", "large"), "captionsModel": ("", "base", "small", "large-v3-turbo-q5_0"),
@@ -510,6 +510,7 @@ class Settings(QObject):
     reopenApps = Property(bool, lambda self: self._values["reopenApps"] == "true", notify=changed)
     rememberPlaces = Property(bool, lambda self: self._values["rememberPlaces"] == "true", notify=changed)
     adaptiveSync = Property(str, lambda self: self._values["adaptiveSync"], notify=changed)
+    gameTesting = Property(str, lambda self: self._values["gameTesting"], notify=changed)        # the game testing tools: auto (for game makers), on, off
     sharpX11 = Property(bool, lambda self: self._values["sharpX11"] == "true", notify=changed)
     allowTearing = Property(bool, lambda self: self._values["allowTearing"] == "true", notify=changed)
     gameMode = Property(bool, lambda self: self._values["gameMode"] == "true", notify=changed)        # GameMode for games, by itself
@@ -1711,7 +1712,7 @@ def main() -> int:
     apps.changed.connect(status._name_windows)                  # an app just installed: its open windows are its now
     ctx.setContextProperty("Status", status)
     from huginn_gametest import GameTest
-    gametest = GameTest(status, demo=bool(args.preview))          # test runs, bug reports, the last 30 seconds (Super+Alt+R, Super+Alt+B)
+    gametest = GameTest(status, demo=bool(args.preview), settings=settings)   # test runs, bug reports, the last 30 seconds (Super+Alt+R, Super+Alt+B)
     ctx.setContextProperty("GameTest", gametest)
     from huginn_stacks import Stacks
     stacks = Stacks(demo=args.preview, icon=own_icon)               # the dock's stacks: Downloads, and folders put there

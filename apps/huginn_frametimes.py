@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import math
 import os
 import platform
@@ -32,6 +33,46 @@ COLUMNS = ["fps", "frametime", "cpu_load", "gpu_load", "cpu_temp", "gpu_temp", "
            "gpu_vram_used", "gpu_power", "ram_used", "swap_used", "process_rss", "elapsed"]
 SYSTEM = ["os", "cpu", "gpu", "ram", "kernel", "driver", "cpuscheduler"]
 BREAK_MS = 2000.0              # a longer gap is the game paused or hidden, not a frame: it isn't counted
+
+
+def testing_on(setting: str = "auto", home: Path = None) -> bool:
+    """Whether the game testing tools show (the game bar's Record a Test Run, Capture a Bug and Keep the Last 30
+    Seconds, Valhalla's Testing page): Settings › Desktop › Game testing tools says on or off; automatic (the
+    default) means on for someone who makes games here, and off for everyone else, so players aren't shown studio
+    tools. Making games: Godot from Godot Manager, Godot's own project list (made the first time Godot is opened, so
+    a Godot that's merely installed says nothing), Unreal found by Forge, a game project among Forge's recent ones,
+    or anything these tools have already made. The keys work regardless, unless it's Off."""
+    if setting in ("on", "true"):
+        return True
+    if setting in ("off", "false"):
+        return False
+    if home is not None:                                  # (someone else's home: its own folders, not this session's)
+        home = Path(home)
+        data, conf, docs = home / ".local/share", home / ".config", home / "Documents"
+    else:
+        home = Path.home()
+        data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+        conf = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+        docs = documents()
+    try:
+        if any((data / "huginn/godot").glob("*/")) or (conf / "godot/projects.cfg").is_file():
+            return True
+        try:
+            if json.loads((conf / "huginn/code-build.json").read_text(encoding="utf-8")).get("unreal"):
+                return True
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            for r in (json.loads((data / "huginn/code.json").read_text(encoding="utf-8")).get("recent") or [])[:20]:
+                d = Path(r)
+                if (d / "project.godot").is_file() or (d / ".huginn-ship.json").is_file() or any(d.glob("*.uproject")):
+                    return True
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+        made = [docs / "Game Tests", docs / "Bug Reports", data / "huginn/proton-tests", data / "huginn/deck"]
+        return any(d.is_dir() and any(d.iterdir()) for d in made)
+    except OSError:
+        return False
 
 
 def runs_dir() -> Path:

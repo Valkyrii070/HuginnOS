@@ -12,6 +12,10 @@ Both are in the game bar (Super+G) too. The game's frames are asked for once a s
 them (a game playing, a run, the overlay or the game bar showing) and kept for the last minute; the compositor's
 report carries the last three seconds of them and a running count, so none are missed between two asks.
 
+They're studio tools, so they show (the game bar's row, Valhalla's Testing page) when Settings › Desktop › Game testing
+tools says so: automatically for someone who makes games here (huginn_frametimes.testing_on), never for a player who
+doesn't. The keys work whatever it says, unless it's Off.
+
 Keeping the last 30 seconds records the screen (huginn_screencast.py --ring: the desktop's screen sharing, so with
 more than one screen it asks which) into a few short pieces in memory, the oldest thrown away as new ones come. It
 costs the game a little, so it's off until turned on and stays on only until you sign out; the overlay says so
@@ -115,9 +119,12 @@ class GameTest(QObject):
     changed = Signal()
     statsChanged = Signal()
 
-    def __init__(self, status, demo: bool = False, parent=None):
+    def __init__(self, status, demo: bool = False, parent=None, settings=None):
         super().__init__(parent)
-        self._status, self._demo = status, demo
+        self._status, self._demo, self._settings = status, demo, settings
+        self._tools_on = True if demo else ft.testing_on(self._setting())
+        if settings is not None and hasattr(settings, "changed"):
+            settings.changed.connect(self.lookAgain)
         self._keep = FrameKeeper()
         self._stats = {"windows": [], "gpu": {}, "cpu": {}}
         self._last = 0.0
@@ -134,6 +141,28 @@ class GameTest(QObject):
         if not demo and hasattr(status, "gamePlayingChanged"):
             status.gamePlayingChanged.connect(self._want)
         self._want()
+
+    # ------------------------------------------------------------------ shown or not
+    def _setting(self) -> str:
+        return str(getattr(self._settings, "gameTesting", "auto") or "auto") if self._settings is not None else "auto"
+
+    @Slot()
+    def lookAgain(self) -> None:
+        """Whether the tools show, worked out again (the setting changed, or the game bar is opening)."""
+        if self._demo:
+            return
+        on = ft.testing_on(self._setting())
+        if on != self._tools_on:
+            self._tools_on = on
+            self.changed.emit()
+
+    toolsOn = Property(bool, lambda self: self._tools_on, notify=changed)
+
+    def _refused(self) -> bool:
+        if self._setting() == "off":
+            self._notify("Game testing tools are off", "Turn them on in Settings › Desktop › Game testing tools.", [])
+            return True
+        return False
 
     # ------------------------------------------------------------------ the frames
     def _want(self) -> None:
@@ -210,7 +239,7 @@ class GameTest(QObject):
             self._demo_rec = 42
             self.changed.emit()
             return
-        if self._rec:
+        if self._rec or self._refused():
             return
         data = json.loads(self.sample())
         row = pick_row(data.get("windows") or [])
@@ -264,6 +293,7 @@ class GameTest(QObject):
             self._notify("Nothing was recorded", "The game didn't draw a frame while it was recording." + (f" {why}" if why else ""), [])
             return
         s = ft.summary(rec["writer"].ms)
+        self.lookAgain()
         self._notify(f"Test run of {rec['app']} saved", ft.describe(s) + ". In Documents › Game Tests." + (f" {why}" if why else ""),
                      [("show", "Open in Valhalla", lambda: self._open_valhalla(f"testing:runs:{path}")),
                       ("folder", "Show in Files", lambda: self._open_files(path.parent))])
@@ -281,6 +311,8 @@ class GameTest(QObject):
         if self._demo:
             self._ring_state = "on" if on else ""
             self.changed.emit()
+            return
+        if on and not self._ring and self._refused():
             return
         if on and not self._ring:
             d = self.ring_dir()
@@ -332,9 +364,7 @@ class GameTest(QObject):
 
     @Slot()
     def captureBug(self) -> None:
-        if self._capture is not None:
-            return
-        if self._demo:
+        if self._capture is not None or self._demo or self._refused():
             return
         data = json.loads(self.sample())
         row = pick_row(data.get("windows") or [], self._rec["screen"] if self._rec else "") or {}
@@ -379,6 +409,7 @@ class GameTest(QObject):
             self._notify("The bug report wasn't saved", why, [])
             return
         folder = Path(got["folder"])
+        self.lookAgain()
         bits = []
         if got.get("clip"):
             bits.append(f"the last {got.get('seconds', REPLAY_SECONDS)} seconds")

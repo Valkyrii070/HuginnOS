@@ -78,6 +78,7 @@ if UI:
         def evp(code):                                 # inside GameTesting.qml, where its own ids are
             return ev(code, inner)
         settle(1500)                                   # (the runs are summed up on a thread)
+        ok("Valhalla's Testing button, for someone who makes games here", ev("Backend.testingOn") is True)
         ok("the Testing page shows, the shelf doesn't", ev("win.testing && testingPage.visible && !stage.visible") is True, (ev("win.testing"), ev("testingPage.visible"), ev("stage.visible")))
         ok("both runs listed, newest first", ev("Backend.testing.runs.length") == 2 and ev("Backend.testing.runs[0].name") == "Hollow Fjord", ev("JSON.stringify(Backend.testing.runs.map(function(r){return r.name}))"))
         ok("the newest picked, with its frame times to draw", ev("Backend.testing.run.path === Backend.testing.runs[0].path && Backend.testing.run.graph.length > 100"), ev("Backend.testing.run.path"))
@@ -191,6 +192,25 @@ try:
     ok("a csv that isn't frame times is refused", False)
 except ValueError:
     ok("a csv that isn't frame times is refused", True)
+player = Path(home) / "player"
+player.mkdir()
+ok("testing tools: on and off as set; automatic, not for a player", ft.testing_on("on", player) and not ft.testing_on("off", player) and not ft.testing_on("auto", player))
+(player / ".local/share/huginn/godot/4.5-stable").mkdir(parents=True)
+maker1 = ft.testing_on("auto", player)
+for d in ((player / ".local/share/huginn/godot/4.5-stable"), (player / ".local/share/huginn/godot")):
+    d.rmdir()
+(player / ".config/huginn").mkdir(parents=True)
+(player / ".config/huginn/code-build.json").write_text('{"unreal": "/opt/UnrealEngine"}')
+maker2 = ft.testing_on("auto", player)
+(player / ".config/huginn/code-build.json").write_text("{}")
+(player / "Projects/Fjord").mkdir(parents=True)
+(player / "Projects/Fjord/project.godot").write_text("")
+(player / ".local/share/huginn/code.json").write_text(json.dumps({"recent": [str(player / "Projects/Fjord")]}))
+maker3 = ft.testing_on("auto", player)
+(player / ".local/share/huginn/code.json").write_text("{}")
+(player / "Documents/Bug Reports/x").mkdir(parents=True)
+maker4 = ft.testing_on("auto", player)
+ok("…automatic: on with Godot from Godot Manager, Unreal in Forge, a Godot project, or a bug report made", maker1 and maker2 and maker3 and maker4, (maker1, maker2, maker3, maker4))
 ok("a run in a line", ft.describe(ft.summary([16.7] * 3600)) == "1 min · 59.9 fps on average · 1% low 59.9", ft.describe(ft.summary([16.7] * 3600)))
 
 # =============================================================================== the frames, kept as they come (huginn_gametest)
@@ -261,6 +281,16 @@ ok("the game closing ends the run", not t.recording and len(sorted(runs.glob("Ho
 status.on = False
 t.startRecording()
 ok("nothing to record without a game", not t.recording)
+
+
+class Off:
+    gameTesting = "off"
+
+
+status.on = True
+off = gt.GameTest(status, settings=Off())
+off.startRecording()
+ok("the tools turned off: hidden, and the keys don't record", off.toolsOn is False and not off.recording)
 
 # =============================================================================== the screen's last seconds (the real pipeline)
 import huginn_screencast as sc  # noqa: E402

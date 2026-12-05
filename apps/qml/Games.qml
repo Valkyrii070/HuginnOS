@@ -102,7 +102,7 @@ GlassWindow {
             Seg { icon: "user"; tip: "Steam accounts"; onClicked: win.sheet = "accounts" }
             Seg { objectName: "gameModeButton"; visible: Backend.gameModeReady || win.demoGameMode; icon: "gamepad"; text: "Game Mode"; tip: "Steam's big-screen interface, as on SteamOS"; onClicked: win.sheet = "gamemode" }
             Seg { objectName: "geButton"; text: "Proton-GE"; tip: "GE-Proton for Steam: fixes many Windows games"; onClicked: { win.sheet = "ge"; if (!Backend.ge.latest) Backend.geCheck() } }
-            Seg { objectName: "testingButton"; icon: "bug"; text: "Testing"; on: win.testing; tip: "Test runs, bug reports and Windows builds through Proton"
+            Seg { objectName: "testingButton"; icon: "bug"; text: "Testing"; on: win.testing; visible: Backend.testingOn || win.testing; tip: "Test runs, bug reports and Windows builds through Proton"
                   onClicked: { win.testing = !win.testing; win.profile = false; if (win.testing) Backend.testing.refresh() } }
             Seg { icon: "history"; tip: "Look again"; onClicked: win.testing ? Backend.testing.refresh() : Backend.refresh() }
             Seg { icon: "plus"; text: "Add a Game"; onClicked: win.openAdd() } },

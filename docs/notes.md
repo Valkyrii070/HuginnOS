@@ -4954,3 +4954,19 @@ side, `ShipSheet.qml` the sheet.
   itch.io through its Build panel and signing in through its terminal. Not tried: the real butler or steamcmd, or
   itch.io's and Steam's servers (none can be reached from here); butler's exact words for a new build number are
   matched loosely.
+
+## Game testing tools only for game makers (2026-12-04, late)
+
+The test runs, bug capture, the last 30 seconds and Valhalla's Testing page are studio tools; shown to every player
+they'd be clutter and confusion. Settings › Desktop › Game testing tools (`gameTesting`: auto, on, off) decides.
+
+- *Automatic* (the default, `huginn_frametimes.testing_on`): on for someone who makes games here: Godot from Godot
+  Manager, Godot's project list (made the first time Godot is opened), Unreal found by Forge, a Godot, Unreal or
+  shipping project among Forge's recent ones, or anything the tools have made (runs, bug reports, Proton or Deck
+  runs). Not a Godot that's merely installed. Off for everyone else.
+- What it hides: the game bar's testing row and its hint (the frame-time graph stays: it's for everyone), and
+  Valhalla's Testing button (a banner's Open in Valhalla still opens the page). The keys still work in Automatic,
+  and using them turns it on; with Off they say the tools are off and where to turn them on.
+- Checked on the way: gamescope is in the image (Ubuntu puts it in /usr/games, which the session's PATH has), and
+  the options Huginn gives it all exist in its 3.16.20. It can't run here without a real graphics card.
+- Tested: `game_testing_test.py` (105).
