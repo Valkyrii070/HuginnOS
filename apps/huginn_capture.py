@@ -60,10 +60,11 @@ def raw_image(raw: str):
     return "the picture couldn't be read" if image.isNull() else image
 
 
-def own_grab(out_png: str, screen: str = "") -> str | None:
+def own_grab(out_png: str, screen: str = "", area: tuple = None) -> str | None:
     """Every screen from Huginn's own compositor, as one PNG: None when it isn't running, '' when out_png was
     written, else why not. It answers with a raw picture per screen and where each screen is on the desktop (and its
-    name: `screen` keeps just that one, when it's there)."""
+    name: `screen` keeps just that one, when it's there). `area` (x, y, w, h on the desktop, as the window list gives a
+    window's place) keeps just that part, at the screen's own pixels."""
     try:
         from gi.repository import Gio
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -100,6 +101,10 @@ def own_grab(out_png: str, screen: str = "") -> str | None:
                 continue
             painter.drawImage(QRectF((p["x"] - x0) * k, (p["y"] - y0) * k, p["lw"] * k, p["lh"] * k), image)
         painter.end()
+        if area:
+            from PySide6.QtCore import QRect
+            ax, ay, aw, ah = area
+            canvas = canvas.copy(QRect(round((ax - x0) * k), round((ay - y0) * k), round(aw * k), round(ah * k)))
         if not why and not canvas.save(out_png, "PNG"):
             why = "the picture couldn't be saved"
     finally:

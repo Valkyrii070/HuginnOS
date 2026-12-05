@@ -16,6 +16,8 @@ home = sys.argv[3] if UI else tempfile.mkdtemp(prefix="gametest-")
 os.environ.update(HOME=home, XDG_CONFIG_HOME=home + "/config", XDG_CACHE_HOME=home + "/cache", XDG_DATA_HOME=home + "/data",
                   XDG_RUNTIME_DIR=home + "/run", QT_QPA_PLATFORM="offscreen", HUGINN_SHOT_DELAY="900000", USER="astrid", LOGNAME="astrid")
 os.makedirs(home + "/run", mode=0o700, exist_ok=True)
+os.makedirs(home + "/bin", exist_ok=True)
+os.environ["PATH"] = home + "/bin:" + os.environ.get("PATH", "/usr/bin:/bin")       # (the stand-in gamescope)
 SRC = sys.argv[1] if len(sys.argv) > 1 else "/src"
 sys.path[:0] = [SRC + "/apps", SRC + "/shell"]
 passed = failed = 0
@@ -112,6 +114,31 @@ if UI:
                 break
         ok("…and ends: passed, in a fresh prefix", ev("testingPage.build.runs[0].outcome") == "passed" and ev("testingPage.build.runs[0].fresh") is True,
            ev("JSON.stringify(testingPage.build.runs[0])"))
+        # the Steam Deck page
+        ev("testingPage.tab = 'deck'")
+        settle(300)
+        names = ev("JSON.stringify(Backend.testing.deckBuilds.map(function(b){return b.name}))")
+        ok("Steam Deck: the Windows build and the Linux one run as a Deck", "Atelier" in str(names) and "Tidewalk" in str(names), names)
+        ev("testingPage.deckPicked = Backend.testing.deckBuilds.filter(function(b){return b.name === 'Tidewalk'})[0].id")
+        settle(200)
+        ok("…the Linux build needs no Proton, and its fit is worked out", evp("deckPage.b.groups[3].checks[0].value") == "yes"
+           and evp("deckPage.b.groups[1].checks[0].value") == "yes", evp("JSON.stringify(deckPage.b.groups)")[:500])
+        evp("tt.setAnswer(deckPage.b.id, 'input.glyphs', 'no')")
+        settle(200)
+        ok("an answer kept, and the verdict follows it", evp("deckPage.b.verdict.kind") == "playable" and evp("deckPage.b.groups[0].checks[1].mine") is True,
+           evp("JSON.stringify(deckPage.b.verdict)"))
+        evp("tt.copyChecklist(deckPage.b.id)")
+        clip = QGuiApplication.clipboard().text()
+        ok("Copy the Checklist: Markdown to paste", clip.startswith("# Steam Deck checklist: Tidewalk") and "- [ ] ✗ On-screen buttons are the controller's" in clip, clip[:300])
+        evp("tt.deckRun(deckPage.b.id, 'oled', 45, true, false)")
+        settle(500)
+        ok("Run as a Steam Deck from here: running", evp("deckPage.busy") is True)
+        for _ in range(40):
+            settle(300)
+            if not evp("deckPage.busy"):
+                break
+        ok("…and its run kept: the OLED at 45, with FSR", evp("deckPage.b.runs[0].model") == "oled" and evp("deckPage.b.runs[0].fps") == 45
+           and evp("deckPage.b.runs[0].fsr") is True and evp("deckPage.b.runs[0].outcome") == "closed", evp("JSON.stringify(deckPage.b.runs[0])"))
         QGuiApplication.instance().quit()
 
     ha.QQmlApplicationEngine = Engine
@@ -464,6 +491,112 @@ ok("Forge: Test in Proton for the exported build", "huginn_protontest.py" in cmd
 ok("…export first for the one not exported yet", "Export and Test in Proton: Windows Demo" in tasks and "--export-release" in tasks["Export and Test in Proton: Windows Demo"]["command"]
    and tasks["Export and Test in Proton: Windows Demo"]["command"].index("--export-release") < tasks["Export and Test in Proton: Windows Demo"]["command"].index("huginn_protontest"))
 ok("…and in every Proton", "Test in Every Proton (1 min each)" in tasks and tasks["Test in Every Proton (1 min each)"]["group"] == "test")
+
+# =============================================================================== the Steam Deck
+import huginn_deck as deck  # noqa: E402
+dcmd = deck.deck_command(["/g/game", "--x"], {"A": "1"})
+ok("as a Deck: 1280×800 at 60, filling gamescope, SteamDeck=1", dcmd["argv"][:14] == ["gamescope", "-W", "1280", "-H", "800", "-w", "1280", "-h", "800", "-r", "60", "-S", "fit",
+                                                                                     "--force-windows-fullscreen"] and dcmd["argv"][-3:] == ["--", "/g/game", "--x"]
+   and dcmd["env"] == {"A": "1", "SteamDeck": "1"}, dcmd)
+dcmd = deck.deck_command(["g"], model="oled", fps=45, fsr=True, window=(612, 382))
+ok("…the OLED at 45, drawn at 960×600 with FSR, at its real size", dcmd["argv"][1:11] == ["-W", "612", "-H", "382", "-w", "960", "-h", "600", "-r", "45"]
+   and "-F" in dcmd["argv"] and dcmd["argv"][dcmd["argv"].index("-F") + 1] == "fsr", dcmd["argv"])
+ok("…a frame rate the Deck doesn't have: its own", deck.deck_command(["g"], model="lcd", fps=90)["fps"] == 60)
+
+
+def screen(w, h, mmw, mmh, scale=1.0, rotation=1):
+    return {"outputs": [{"enabled": True, "priority": 1, "sizeMM": {"width": mmw, "height": mmh}, "currentModeId": "m", "scale": scale, "rotation": rotation,
+                         "modes": [{"id": "m", "size": {"width": w, "height": h}}]}]}
+
+
+ok("real size on a 27-inch 1440p screen", deck.true_size("lcd", screen(2560, 1440, 597, 336)) == (647, 404), deck.true_size("lcd", screen(2560, 1440, 597, 336)))
+ok("…at 125%, and turned on its side", deck.true_size("lcd", screen(2560, 1440, 597, 336, 1.25)) == (517, 323)
+   and deck.true_size("oled", screen(2560, 1440, 597, 336, 1.0, 2)) == (684, 427), (deck.true_size("lcd", screen(2560, 1440, 597, 336, 1.25)), deck.true_size("oled", screen(2560, 1440, 597, 336, 1.0, 2))))
+ok("…a screen that doesn't say, or says nonsense: none", deck.true_size("lcd", screen(1920, 1080, 0, 0)) is None and deck.true_size("lcd", screen(1920, 1080, 16, 9)) is None)
+from PySide6.QtGui import QImage, QPainter, QColor  # noqa: E402
+
+
+def picture(path, w, h, inner):
+    img = QImage(w, h, QImage.Format.Format_RGB32)
+    img.fill(QColor(0, 0, 0))
+    if inner:
+        p_ = QPainter(img)
+        x, y, iw, ih = inner
+        p_.fillRect(x, y, iw, ih, QColor(90, 140, 200))
+        p_.fillRect(x + iw // 3, y + ih // 3, iw // 4, ih // 4, QColor(10, 10, 10))          # a dark patch inside doesn't count
+        p_.end()
+    img.save(str(path))
+    return str(path)
+
+
+pics = Path(home) / "pics"
+pics.mkdir()
+f1 = deck.fit_of(picture(pics / "full.png", 1280, 800, (0, 0, 1280, 800)))
+f2 = deck.fit_of(picture(pics / "wide.png", 1280, 800, (0, 40, 1280, 720)))
+f3 = deck.fit_of(picture(pics / "narrow.png", 640, 400, (80, 0, 480, 400)))
+f4 = deck.fit_of(picture(pics / "dark.png", 1280, 800, None))
+ok("the fit: fills, 16:9 with bars, narrower, not drawn yet", f1["fits"] == "fills" and f2["fits"] == "letterbox" and f2["top"] == 40 and f2["contentH"] == 720
+   and f3["fits"] == "other" and f3["left"] == 160 and f4["fits"] == "unknown", (f1.get("fits"), f2, f3.get("fits"), f3.get("left"), f4.get("fits")))
+dhome = Path(home) / "deckstate"
+st = {"kind": "windows", "runs": [{"fit": f2}], "answers": {"input.controller": {"v": "yes"}}}
+rows = deck.checklist(st, [{"outcome": "crashed", "started": 5, "proton": "Proton 9.0-4", "findings": [{"kind": "crash", "text": "It crashed: x"}]},
+                           {"outcome": "passed", "started": 1, "findings": [{"kind": "anticheat", "text": "Easy Anti-Cheat didn't start"}]}])
+by = {r["id"]: r for r in rows}
+ok("worked out: the last Proton run, anti-cheat, the fit; yours kept", by["system.proton"]["value"] == "no" and "crashed" in by["system.proton"]["why"].lower()
+   and by["system.middleware"]["value"] == "no" and by["display.resolution"]["value"] == "yes" and by["input.controller"]["mine"] and by["perf.default"]["value"] == "", by)
+ok("…which comes to Unsupported", deck.verdict(rows)["kind"] == "unsupported")
+allyes = [dict(r, value="yes") for r in rows]
+ok("every check passing: ready for Valve", deck.verdict(allyes)["kind"] == "verified" and deck.verdict([dict(r, value="") for r in rows])["kind"] == "open")
+md = deck.markdown("Atelier", rows, 1764850000)
+ok("as Markdown, by Valve's groups", md.startswith("# Steam Deck checklist: Atelier") and md.index("## Input") < md.index("## Display") < md.index("## System support")
+   and "- [x] Everything works with the Deck's controls" in md and "- [ ] ✗ It runs on the Deck's system — " in md, md[:600])
+# a run, through a stand-in gamescope that writes down what it was asked and runs the game
+(Path(home) / "bin/gamescope").write_text("""#!/bin/sh
+printf '%s\n' "$@" > "$HOME/gamescope-args.txt"
+echo "SteamDeck=$SteamDeck PROTON_LOG_DIR=$PROTON_LOG_DIR" > "$HOME/gamescope-env.txt"
+while [ "$1" != "--" ]; do shift; done
+shift
+exec "$@"
+""")
+(Path(home) / "bin/gamescope").chmod(0o755)
+game = Path(home) / "Projects/Tidewalk/build/linux/Tidewalk.x86_64"
+game.parent.mkdir(parents=True)
+game.write_text("#!/bin/sh\necho \"Tidewalk: up\"\nsleep ${TIDE_SECONDS:-2}\n")
+game.chmod(0o755)
+
+
+def fake_grab(pid, png):
+    picture(png, 1280, 800, (0, 40, 1280, 720))
+    return True
+
+
+lines = []
+e = deck.run(str(game), say=lines.append, shot_after=0, grab=fake_grab, model="lcd", fps=40, real_size=True,
+             displays=screen(2560, 1440, 597, 336))
+args = (Path(home) / "gamescope-args.txt").read_text().split("\n")
+ok("a Linux build run as a Deck: its frame rate, real size, the game itself", e["outcome"] == "closed" and args[:10] == ["-W", "647", "-H", "404", "-w", "1280", "-h", "800", "-r", "40"]
+   and args[args.index("--") + 1] == str(game) and "SteamDeck=1" in (Path(home) / "gamescope-env.txt").read_text() and any("Tidewalk: up" in x for x in lines), (e, args, lines[-4:]))
+st = deck.load(e["build"])
+ok("…kept: the run, its picture and its fit", st["kind"] == "linux" and st["runs"][-1]["fit"]["fits"] == "letterbox" and Path(st["runs"][-1]["picture"]).is_file()
+   and st["runs"][-1]["realSize"] is True, st)
+os.chdir(proj)
+e2 = deck.run("", ["/bin/sh", "-c", "echo engine; sleep 30"], name="Atelier", seconds=2, say=lambda x: None, shot_after=60)
+st2 = deck.load(e2["build"])
+ok("a game from its engine: closed after its time, and how to run it again kept", e2["outcome"] == "passed" and st2["command"][0] == "/bin/sh" and st2["cwd"] == str(proj), (e2, st2))
+os.chdir(home)
+e3 = deck.run(str(exe), say=lambda x: None, shot_after=60, seconds=2)
+args3 = (Path(home) / "gamescope-args.txt").read_text().split("\n")
+env3 = (Path(home) / "gamescope-env.txt").read_text()
+ok("a Windows build: Proton inside gamescope, its log beside the run", e3["outcome"] == "passed" and args3[args3.index("--") + 1].endswith("/proton") and "run" in args3
+   and f"PROTON_LOG_DIR={deck.DECK_HOME}/{e3['build']}/runs/" in env3, (e3, args3, env3))
+for i in range(12):
+    (deck.DECK_HOME / e3["build"] / "runs" / f"2026010{i % 10}-0{i:05d}").mkdir(parents=True, exist_ok=True)
+deck.run(str(exe), say=lambda x: None, shot_after=60, seconds=1)
+ok("only the last ten Deck runs keep their folders", len(list((deck.DECK_HOME / e3["build"] / "runs").iterdir())) == 10 and len(deck.load(e3["build"])["runs"]) <= 10)
+tasks = {t["name"]: t for t in hb.tasks(proj, {"godot": "/usr/bin/true"})}
+ok("Forge: Run as a Steam Deck, for the build and from Godot", "Run as a Steam Deck: Windows Desktop" in tasks and "huginn_deck.py" in tasks["Run as a Steam Deck: Windows Desktop"]["command"]
+   and "Run the Game as a Steam Deck" in tasks and tasks["Run the Game as a Steam Deck"]["command"].endswith("-- /usr/bin/true --path ."), [t for t in tasks if "Deck" in t])
+(Path(home) / "Projects/Tidewalk/build/linux/Tidewalk.x86_64").write_text("#!/bin/sh\necho up\nsleep 1\n")
 
 # =============================================================================== Valhalla's Testing page (its own run)
 Path(home, "Documents/Game Tests").mkdir(parents=True, exist_ok=True)

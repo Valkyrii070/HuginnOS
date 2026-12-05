@@ -275,6 +275,7 @@ impl<B: Backend + 'static> HuginnState<B> {
                 json!({
                     "id": i + 1, "name": o.name(), "connected": true, "enabled": on,
                     "make": if p.make == "Unknown" { "" } else { p.make.as_str() }, "model": if p.model == "Unknown" { "" } else { p.model.as_str() },
+                    "sizeMM": {"width": p.size.w, "height": p.size.h},
                     "key": key(o),
                     "mirror": mirror_of(o).and_then(|k| self.space.outputs().find(|x| key(x) == k || x.name() == k).map(|x| x.name())).unwrap_or_default(),
                     "priority": if main.as_ref().map_or(i == 0, |m| *m == o.name()) { 1 } else { 2 },

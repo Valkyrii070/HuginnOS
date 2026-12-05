@@ -7,6 +7,9 @@
     Windows Builds   .exe builds tested through Proton (huginn_protontest.py, from here or Forge's Build menu): run
                      one in a Proton, from a fresh prefix or not, closed after a minute or not, or in every Proton;
                      each run's outcome and what its logs say went wrong
+    Steam Deck       a build run as a Deck shows it (huginn_deck.py: 1280×800, its frame rates, FSR, the Deck's real
+                     size), a picture of it with 9- and 12-pixel guides, and Valve's Verified checklist: your answers
+                     and the worked-out ones, what they'd come to, and a copy to share
 
 Runs are summed up on a thread and the figures kept (~/.cache/huginn/game-tests.json, by path, size and time), so
 long runs are read once.
@@ -24,6 +27,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QProcess, QTimer, QUrl, Signal, Slot
 
+import huginn_deck as deck
 import huginn_frametimes as ft
 import huginn_protontest as pt
 
@@ -105,9 +109,11 @@ class Testing(QObject):
     said = Signal(str, bool)
     _ran = Signal(object)
 
-    def __init__(self, demo: bool = False, parent=None, runs: Path = None, bugs: Path = None, home: Path = None):
+    def __init__(self, demo: bool = False, parent=None, runs: Path = None, bugs: Path = None, home: Path = None, deck_home: Path = None):
         super().__init__(parent)
         self._demo = demo
+        self._deck_home = Path(deck_home) if deck_home else deck.DECK_HOME
+        self._deck = []
         self._runs_dir = Path(runs) if runs else ft.runs_dir()
         self._bugs_dir = Path(bugs) if bugs else ft.documents() / "Bug Reports"
         self._home = Path(home) if home else pt.HOME
@@ -131,6 +137,7 @@ class Testing(QObject):
             return
         self._bugs = bug_rows(self._bugs_dir)
         self._builds = self._build_rows()
+        self._deck = self._deck_rows()
         try:
             self._protons = [{"id": p["id"], "name": p["name"]} for p in pt.protons()]
         except Exception:                                # noqa: BLE001  (no Steam: no Protons)
@@ -337,6 +344,7 @@ class Testing(QObject):
             self.said.emit(f"Couldn't keep it: {err.strerror or err}", True)
             return
         self._builds = self._build_rows()
+        self._deck = self._deck_rows()
         self.changed.emit()
 
     @Slot(str, str, bool, int)
@@ -348,9 +356,17 @@ class Testing(QObject):
     def testEvery(self, exe: str, seconds: int) -> None:
         self._start(exe, ["every", exe, "--seconds", str(max(10, seconds or 60))], "every Proton")
 
-    def _start(self, exe: str, argv: list, proton: str) -> None:
+    def _start(self, exe: str, argv: list, proton: str, script: str = "huginn_protontest.py", what: str = "proton", key: str = "", cwd: str = "") -> None:
+        if self._demo and what == "deck":
+            self._test = {"proc": None, "exe": exe, "proton": proton, "what": what, "key": key, "started": time.time() - 9,
+                          "lines": ["Hollow Fjord as a Steam Deck LCD: 1280×800, 40 frames a second, drawn at 960×600 and scaled up with FSR.",
+                                    "[gamescope] [Info]  vulkan: selecting physical device 'AMD Radeon RX 7800 XT (RADV NAVI32)'",
+                                    "[gamescope] [Info]  wlserver: Running compositor on wayland display 'gamescope-0'"]}
+            self._tick.start()
+            self.changed.emit()
+            return
         if self._demo:
-            self._test = {"proc": None, "exe": exe, "proton": proton, "started": time.time() - 23,
+            self._test = {"proc": None, "exe": exe, "proton": proton, "what": what, "key": key, "started": time.time() - 23,
                           "lines": ["Testing Atelier.exe in Proton 9.0-4, in its own prefix (kept between runs).", "It will be closed after 60 s; it passes if it's still running then.",
                                     "fsync: up and running.", "info: Game: Atelier.exe", "info: DXVK: v2.5", "info: Found device: AMD Radeon RX 7800 XT (RADV NAVI32)"]}
             self._tick.start()
@@ -359,15 +375,17 @@ class Testing(QObject):
         if self._test:
             self.said.emit("A test is running already. Stop it first.", True)
             return
-        if not self._protons:
+        if not self._protons and (what == "proton" or exe.lower().endswith(".exe")):
             self.said.emit("Proton isn't installed. It comes with Steam, or get GE-Proton (the Proton-GE button above).", True)
             return
         p = QProcess(self)
         p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._test = {"proc": p, "exe": exe, "proton": proton, "started": time.time(), "lines": []}
+        if cwd:
+            p.setWorkingDirectory(cwd)
+        self._test = {"proc": p, "exe": exe, "proton": proton, "what": what, "key": key, "started": time.time(), "lines": []}
         p.readyRead.connect(lambda: self._read(p))
         p.finished.connect(lambda *_: self._finished(p))
-        p.start(sys.executable, [str(HERE / "huginn_protontest.py")] + argv)
+        p.start(sys.executable, [str(HERE / script)] + argv)
         self._tick.start()
         self.changed.emit()
 
@@ -388,6 +406,7 @@ class Testing(QObject):
         self._tick.stop()
         p.deleteLater()
         self._builds = self._build_rows()
+        self._deck = self._deck_rows()
         self.changed.emit()
         if last:
             self.said.emit(last, False)
@@ -402,8 +421,124 @@ class Testing(QObject):
             self.changed.emit()
 
     testing = Property("QVariantMap", lambda self: {} if not self._test else
-                       {"exe": self._test["exe"], "proton": self._test["proton"], "seconds": int(time.time() - self._test["started"]),
-                        "lines": self._test["lines"][-14:]}, notify=changed)
+                       {"exe": self._test["exe"], "proton": self._test["proton"], "what": self._test.get("what", "proton"), "key": self._test.get("key", ""),
+                        "seconds": int(time.time() - self._test["started"]), "lines": self._test["lines"][-14:]}, notify=changed)
+
+    # ------------------------------------------------------------------ Steam Deck
+    def _deck_rows(self) -> list:
+        """Every build to check for the Deck: the Windows builds, and whatever has been run as a Deck (a Linux build,
+        a game run from its engine), each with its runs, its checklist and what it comes to."""
+        states = {}
+        try:
+            for f in self._deck_home.glob("*.json"):
+                st = deck.load(f.stem, self._deck_home)
+                if st:
+                    states[f.stem] = st
+        except OSError:
+            pass
+        rows, seen = [], set()
+        history = pt.history(self._home)
+        for b in self._builds:
+            seen.add(b["id"])
+            st = states.get(b["id"]) or {"name": b["name"], "target": b["exe"], "kind": "windows"}
+            rows.append(self._deck_row(b["id"], st, [h for h in history if (h.get("build") or pt.build_id(h.get("exe", ""))) == b["id"]], b["there"]))
+        for bid, st in states.items():
+            if bid not in seen:
+                there = os.path.isfile(st.get("target", "")) if st.get("target") else bool(st.get("command"))
+                rows.append(self._deck_row(bid, st, [h for h in history if h.get("build") == bid], there))
+        rows.sort(key=lambda r: -r["sortKey"])
+        return rows
+
+    def _deck_row(self, bid: str, st: dict, proton_runs: list, there: bool) -> dict:
+        checks = deck.checklist(st, proton_runs)
+        runs = []
+        for r in reversed(st.get("runs") or []):
+            d = deck.DECKS.get(r.get("model"), deck.DECKS["lcd"])
+            runs.append(dict(r, whenWords=when_words(r.get("when") or 0), deckName=d["name"],
+                             pictureUrl=QUrl.fromLocalFile(r["picture"]).toString() if r.get("picture") and (self._demo or os.path.isfile(r["picture"])) else ""))
+        groups = [{"name": g, "checks": [c for c in checks if c["group"] == g]} for g in deck.GROUP_ORDER]
+        last_pic = next((r for r in runs if r["pictureUrl"]), None)
+        return {"id": bid, "name": st.get("name") or "Game", "target": st.get("target") or " ".join(st.get("command") or []), "kind": st.get("kind", "windows"),
+                "there": there, "runs": runs, "picture": last_pic or {}, "groups": groups, "verdict": deck.verdict(checks),
+                "sortKey": max([int(r.get("when") or 0) for r in runs] + [int(p.get("started") or 0) for p in proton_runs] + [0])}
+
+    deckBuilds = Property("QVariantList", lambda self: self._deck, notify=changed)
+    deckModels = Property("QVariantList", lambda self: [{"id": k, "name": v["name"], "hz": v["hz"], "fps": v["fps"]} for k, v in deck.DECKS.items()], constant=True)
+
+    @Slot(str, str, int, bool, bool)
+    def deckRun(self, bid: str, model: str, fps: int, fsr: bool, real: bool) -> None:
+        row = next((r for r in self._deck if r["id"] == bid), None)
+        if not row:
+            return
+        st = deck.load(bid, self._deck_home) if not self._demo else {}
+        opts = ["--model", model] + (["--fps", str(fps)] if fps else []) + (["--fsr"] if fsr else []) + (["--true-size"] if real else [])
+        if st.get("command") and not st.get("target"):
+            self._start("", ["run", "--name", row["name"]] + opts + ["--"] + list(st["command"]), "", "huginn_deck.py", "deck", bid, st.get("cwd", ""))
+        else:
+            self._start(row["target"], ["run", row["target"]] + opts, "", "huginn_deck.py", "deck", bid)
+
+    @Slot(str, str, str)
+    def setAnswer(self, bid: str, check: str, value: str) -> None:
+        """Your answer to one check: "yes", "no", or "" to leave it to what's worked out."""
+        if value not in ("yes", "no", "") or check not in {c[0] for c in deck.CHECKS}:
+            return
+        if self._demo:
+            for row in self._deck:
+                if row["id"] == bid:
+                    for g in row["groups"]:
+                        for c in g["checks"]:
+                            if c["id"] == check:
+                                c["value"], c["mine"] = value or c["value"], bool(value)
+                    row["verdict"] = deck.verdict([c for g in row["groups"] for c in g["checks"]])
+            self.changed.emit()
+            return
+        row = next((r for r in self._deck if r["id"] == bid), None)
+        st = deck.load(bid, self._deck_home) or ({"name": row["name"], "target": row["target"], "kind": row["kind"]} if row else {})
+        answers = st.setdefault("answers", {})
+        if value:
+            answers[check] = dict(answers.get(check) or {}, v=value)
+        else:
+            answers.pop(check, None)
+        try:
+            deck.save(bid, st, self._deck_home)
+        except OSError as err:
+            self.said.emit(f"Couldn't keep that: {err.strerror or err}", True)
+            return
+        self._deck = self._deck_rows()
+        self.changed.emit()
+
+    @Slot(str, result=str)
+    def checklistText(self, bid: str) -> str:
+        row = next((r for r in self._deck if r["id"] == bid), None)
+        return deck.markdown(row["name"], [c for g in row["groups"] for c in g["checks"]]) if row else ""
+
+    @Slot(str)
+    def copyChecklist(self, bid: str) -> None:
+        text = self.checklistText(bid)
+        if not text:
+            return
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(text)
+        self.said.emit("The checklist is copied, as Markdown: paste it in your tracker or chat.", False)
+
+    @Slot(str)
+    def addDeckBuild(self, url: str) -> None:
+        """A build to check for the Deck: a Windows .exe (it joins Windows Builds too) or a Linux program."""
+        path = QUrl(url).toLocalFile() if url.startswith("file:") else url
+        if not os.path.isfile(path):
+            return
+        if path.lower().endswith(".exe"):
+            self.addBuild(path)
+        else:
+            bid = pt.build_id(path)
+            if not deck.load(bid, self._deck_home):
+                try:
+                    deck.save(bid, {"name": Path(path).stem, "target": path, "kind": "linux"}, self._deck_home)
+                except OSError as err:
+                    self.said.emit(f"Couldn't keep it: {err.strerror or err}", True)
+                    return
+        self._deck = self._deck_rows()
+        self.changed.emit()
 
     # ------------------------------------------------------------------ pictures and previews
     def _demo_graph(self, r: dict) -> list:
@@ -455,3 +590,10 @@ class Testing(QObject):
                         {"id": "fjord", "exe": "/home/astrid/Projects/HollowFjord/Saved/StagedBuilds/Windows/HollowFjord.exe", "name": "HollowFjord",
                          "folder": "/home/astrid/Projects/HollowFjord/Saved/StagedBuilds/Windows", "there": True, "runs": [], "last": "", "lastWords": "Not tested yet", "lastWhen": "", "sortKey": 0}]
         self._protons = [{"id": "proton:/p/9", "name": "Proton 9.0-4"}, {"id": "proton:/p/exp", "name": "Proton - Experimental"}, {"id": "proton:/p/ge", "name": "GE-Proton10-25"}]
+        fit = {"fits": "letterbox", "words": "16:9 (1280×720) with bars above and below. That's allowed; 16:10 fills the Deck's screen.", "contentW": 1280, "contentH": 720}
+        atelier = {"name": "Atelier", "target": self._builds[0]["exe"], "kind": "windows",
+                   "answers": {"input.controller": {"v": "yes"}, "input.glyphs": {"v": "no"}, "input.text": {"v": "yes"}, "seamless.warnings": {"v": "yes"}, "seamless.launcher": {"v": "yes"}},
+                   "runs": [{"when": start + 900, "model": "lcd", "fps": 40, "fsr": True, "realSize": True, "outcome": "closed", "seconds": 312,
+                             "picture": str(still) if still else "", "fit": fit}]}
+        fjord = {"name": "HollowFjord", "target": "", "kind": "linux", "command": ["godot", "--path", "."], "answers": {}, "runs": []}
+        self._deck = [self._deck_row("atelier", atelier, runs, True), self._deck_row("fjord-godot", fjord, [], True)]

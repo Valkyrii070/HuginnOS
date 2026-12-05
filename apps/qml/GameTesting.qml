@@ -4,7 +4,8 @@ import QtQuick
 // times recorded with Super+Alt+R: the figures, the frame times over the run, one run against another), Bug Reports
 // (Super+Alt+B: the picture, the clip, the logs, a note), Windows Builds (an .exe run through Proton: in one Proton
 // or all of them, from a fresh prefix or not, and what the logs say went wrong). A list on the left, the one picked
-// on the right.
+// on the right. And Steam Deck: a build run as a Deck shows it, its picture against 9- and 12-pixel guides, and
+// Valve's Deck Verified checklist (huginn_deck.py).
 Item {
     id: tp
     property var tt: Backend.testing
@@ -14,6 +15,12 @@ Item {
     property int smoke: 60                     // Windows Builds: close the game after this long (0: when you do)
     property bool fresh: false
     property string proton: ""
+    property string deckPicked: ""
+    property string deckModel: "lcd"
+    property int deckFps: 60
+    property bool deckFsr: false
+    property bool deckReal: true
+    readonly property var deckBuild: (tt.deckBuilds || []).filter(function (b) { return b.id === tp.deckPicked })[0] || (tt.deckBuilds || [])[0] || null
     signal close()
     readonly property color good: "#34C17B"
     readonly property color hitch: "#E0A33A"
@@ -28,10 +35,11 @@ Item {
     // previews and banners: "testing", "testing:runs:<path>", "testing:bugs:<folder>", "testing:builds"
     function go(page) {
         var bits = page.split(":"), what = bits[1] || "runs", rest = bits.slice(2).join(":")
-        tab = what === "bugs" || what === "builds" ? what : "runs"
+        tab = what === "bugs" || what === "builds" || what === "deck" ? what : "runs"
         if (tab === "runs" && rest) tt.pick(rest)
         if (tab === "bugs" && rest) bugPicked = rest
         if (tab === "builds" && rest) buildPicked = rest
+        if (tab === "deck" && rest) deckPicked = rest
     }
 
     component Card: Rectangle { radius: 16; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine }
@@ -68,7 +76,7 @@ Item {
     // ---------------- the three pages, as one island of tabs
     Row {
         id: tabs; anchors.horizontalCenter: parent.horizontalCenter; y: 0; spacing: 4; z: 2
-        Repeater { model: [["runs", "Test Runs", "gauge"], ["bugs", "Bug Reports", "bug"], ["builds", "Windows Builds", "window"]]
+        Repeater { model: [["runs", "Test Runs", "gauge"], ["bugs", "Bug Reports", "bug"], ["builds", "Windows Builds", "window"], ["deck", "Steam Deck", "gamepad"]]
             Pressable { id: tb; required property var modelData; readonly property bool on: tp.tab === modelData[0]; objectName: "tab_" + modelData[0]
                 width: tbRow.width + 26; height: 34; radius: 12; color: on ? Theme.t.accent : hovered ? Theme.t.hover : Theme.t.island
                 border.width: on ? 0 : 1; border.color: Theme.t.islandLine; onClicked: tp.tab = modelData[0]
@@ -238,7 +246,7 @@ Item {
     Item {
         id: buildsPage; objectName: "buildsPage"; visible: tp.tab === "builds"; anchors { fill: parent; topMargin: 48 }
         readonly property var t: tp.tt.testing || ({})
-        readonly property bool busy: !!t.exe
+        readonly property bool busy: !!t.what && t.what !== "deck"
         Empty { visible: !(tp.tt.builds || []).length; title: "No Windows builds yet"
             body: "Most Linux and Steam Deck players run the Windows build of a game, through Proton. Test yours the way they will: add its .exe here, "
                   + "or use Test in Proton in Forge's Build menu for a Godot or Unreal project's Windows build."
@@ -289,9 +297,9 @@ Item {
                                 text: tp.smoke > 0 ? "It passes if it's still running after " + (tp.smoke >= 60 ? tp.smoke / 60 + (tp.smoke === 60 ? " minute" : " minutes") : tp.smoke + " seconds") + ": it started, loaded and didn't fall over."
                                                    : "It runs until you close it; the run is kept with what Proton's log says." }
                             Row { spacing: 8
-                                Btn { objectName: "testBtn"; primary: true; visible: !buildsPage.busy; text: "Test in Proton"; enabled: !!tp.build && tp.build.there
+                                Btn { objectName: "testBtn"; primary: true; visible: !buildsPage.busy; text: "Test in Proton"; enabled: !!tp.build && tp.build.there && !buildsPage.t.what
                                     onClicked: tp.tt.test(tp.build.exe, tp.proton, tp.fresh, tp.smoke) }
-                                Btn { visible: !buildsPage.busy && (tp.tt.protons || []).length > 1; text: "Test in Every Proton"; enabled: !!tp.build && tp.build.there
+                                Btn { visible: !buildsPage.busy && (tp.tt.protons || []).length > 1; text: "Test in Every Proton"; enabled: !!tp.build && tp.build.there && !buildsPage.t.what
                                     onClicked: tp.tt.testEvery(tp.build.exe, tp.smoke || 60) }
                                 Btn { visible: buildsPage.busy; danger: true; text: "Stop"; onClicked: tp.tt.stopTest() }
                                 Label { visible: buildsPage.busy; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12
@@ -316,5 +324,120 @@ Item {
                                     Column { required property var modelData; width: runCol.width; spacing: 2
                                         Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; font.weight: Font.Medium; text: "•  " + modelData.text }
                                         Label { visible: modelData.hint !== ""; width: parent.width; leftPadding: 14; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: modelData.hint } } } } } } } } }
+    }
+
+    // ======================================================================= Steam Deck
+    Item {
+        id: deckPage; objectName: "deckPage"; visible: tp.tab === "deck"; anchors { fill: parent; topMargin: 48 }
+        readonly property var t: tp.tt.testing || ({})
+        readonly property bool busy: t.what === "deck"
+        readonly property var b: tp.deckBuild
+        readonly property var model: (tp.tt.deckModels || []).filter(function (m) { return m.id === tp.deckModel })[0] || ({ fps: [60, 40, 30], hz: 60 })
+        function addBuild() { Picker.open("A build of your game", [["Games", "*.exe *.EXE *.x86_64 *.x86 *.sh *"]], function (p) { if (p.length) tp.tt.addDeckBuild(p[0]) }) }
+        component Pill: Pressable {
+            id: pl
+            property string text: ""
+            property bool on: false
+            width: plLabel.width + 22; height: 30; radius: 10; color: on ? Theme.t.accent : hovered ? Theme.t.island : "transparent"; border.width: on ? 0 : 1; border.color: Theme.t.islandLine
+            Label { id: plLabel; anchors.centerIn: parent; text: pl.text; font.pixelSize: 12; color: pl.on ? Theme.t.onAccent : Theme.t.text }
+        }
+        Empty { visible: !(tp.tt.deckBuilds || []).length; title: "Nothing to check for the Steam Deck yet"
+            body: "Add a build of your game (a Windows .exe, or a Linux one), or use Run as a Steam Deck in Forge's Build menu. It runs at the Deck's 1280×800 and frame rates, "
+                  + "as big as a Deck's screen, and Valve's Deck Verified checklist keeps your answers."
+            Btn { primary: true; text: "Add a Build…"; onClicked: deckPage.addBuild() } }
+        Card { id: deckList; visible: (tp.tt.deckBuilds || []).length > 0; width: 280; anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            ListView { id: dl; objectName: "deckList"; anchors { fill: parent; margins: 8; bottomMargin: 48 } clip: true; spacing: 4; model: tp.tt.deckBuilds || []; boundsBehavior: Flickable.StopAtBounds
+                delegate: Pressable { id: dr; required property var modelData; readonly property bool on: !!deckPage.b && deckPage.b.id === modelData.id
+                    readonly property color ink: modelData.verdict.kind === "verified" ? tp.good : modelData.verdict.kind === "open" ? Theme.t.text_secondary : modelData.verdict.kind === "playable" ? tp.hitch : Theme.t.danger
+                    width: dl.width; height: 58; radius: 12; color: on ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"; onClicked: tp.deckPicked = modelData.id
+                    Rectangle { x: 12; y: 13; width: 8; height: 8; radius: 4; color: dr.on ? Theme.t.onAccent : dr.ink }
+                    Label { x: 28; y: 8; width: parent.width - 40; elide: Text.ElideRight; text: dr.modelData.name; font.weight: Font.DemiBold; color: dr.on ? Theme.t.onAccent : Theme.t.text }
+                    Label { x: 28; y: 30; width: parent.width - 40; elide: Text.ElideRight; font.pixelSize: 11; color: dr.on ? Theme.t.onAccent : Theme.t.text_secondary
+                        text: (dr.modelData.kind === "windows" ? "Windows, through Proton" : "Linux") + "  ·  " + dr.modelData.verdict.done + " of " + dr.modelData.verdict.of + " checked" } } }
+            Btn { anchors { left: parent.left; leftMargin: 10; bottom: parent.bottom; bottomMargin: 10 } text: "Add a Build…"; onClicked: deckPage.addBuild() } }
+        Card { objectName: "deckDetail"; visible: deckList.visible && !!deckPage.b; anchors { left: deckList.right; leftMargin: 12; right: parent.right; top: parent.top; bottom: parent.bottom }
+            Flickable { objectName: "deckFlick"; anchors.fill: parent; contentHeight: dc.height + 40; clip: true; boundsBehavior: Flickable.StopAtBounds
+                Column { id: dc; x: 20; y: 18; width: parent.width - 40; spacing: 14
+                    Item { width: parent.width; height: 46
+                        Label { text: deckPage.b ? deckPage.b.name : ""; font.pixelSize: 19; font.weight: Font.DemiBold; width: parent.width - copyBtn.width - 12; elide: Text.ElideRight }
+                        Label { y: 26; width: parent.width - copyBtn.width - 12; elide: Text.ElideMiddle; secondary: true; font.pixelSize: 11; text: deckPage.b ? deckPage.b.target : "" }
+                        Btn { id: copyBtn; objectName: "copyChecklist"; anchors.right: parent.right; text: "Copy the Checklist"; onClicked: tp.tt.copyChecklist(deckPage.b.id) } }
+                    // what the answers come to
+                    Rectangle { objectName: "deckVerdict"; width: parent.width; height: vLabel.height + 24; radius: 12
+                        readonly property string kind: deckPage.b ? deckPage.b.verdict.kind : "open"
+                        readonly property color ink: kind === "verified" ? tp.good : kind === "playable" ? tp.hitch : kind === "unsupported" ? Theme.t.danger : Theme.t.text_secondary
+                        color: Qt.rgba(ink.r, ink.g, ink.b, 0.13)
+                        Glyph { x: 14; anchors.verticalCenter: parent.verticalCenter; name: parent.kind === "verified" ? "okcircle" : parent.kind === "open" ? "info" : "warning"; size: 18; ink: parent.ink }
+                        Label { id: vLabel; x: 42; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 56; wrapMode: Text.WordWrap; font.pixelSize: 13; font.weight: Font.Medium
+                            text: deckPage.b ? deckPage.b.verdict.words : "" } }
+                    // how to run it
+                    Rectangle { width: parent.width; height: runCol.height + 28; radius: 12; color: Theme.t.hover
+                        Column { id: runCol; x: 14; y: 14; width: parent.width - 28; spacing: 12
+                            Row { spacing: 10
+                                Label { width: 110; anchors.verticalCenter: parent.verticalCenter; text: "Deck" }
+                                Repeater { model: tp.tt.deckModels || []
+                                    Pill { required property var modelData; text: modelData.name.replace("Steam Deck ", "") + " · " + modelData.hz + " Hz"; on: tp.deckModel === modelData.id
+                                        onClicked: { tp.deckModel = modelData.id; if (modelData.fps.indexOf(tp.deckFps) < 0) tp.deckFps = modelData.hz } } } }
+                            Row { spacing: 10
+                                Label { width: 110; anchors.verticalCenter: parent.verticalCenter; text: "Frame rate" }
+                                Repeater { model: deckPage.model.fps
+                                    Pill { required property var modelData; text: modelData + " a second"; on: tp.deckFps === modelData; onClicked: tp.deckFps = modelData } } }
+                            Row { spacing: 10
+                                Label { width: 110; anchors.verticalCenter: parent.verticalCenter; text: "FSR" }
+                                Toggle { on: tp.deckFsr; onToggled: function (v) { tp.deckFsr = v }; anchors.verticalCenter: parent.verticalCenter }
+                                Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 11; width: runCol.width - 180; wrapMode: Text.WordWrap
+                                    text: "Drawn at 960×600 and scaled up, as many players choose for battery life." } }
+                            Row { spacing: 10
+                                Label { width: 110; anchors.verticalCenter: parent.verticalCenter; text: "Real size" }
+                                Toggle { on: tp.deckReal; onToggled: function (v) { tp.deckReal = v }; anchors.verticalCenter: parent.verticalCenter }
+                                Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 11; width: runCol.width - 180; wrapMode: Text.WordWrap
+                                    text: "As big as a Deck's screen on this monitor, so text looks as big as it will in the hand." } }
+                            Row { spacing: 8
+                                Btn { objectName: "deckRunBtn"; primary: true; visible: !deckPage.busy; enabled: !!deckPage.b && deckPage.b.there && !deckPage.t.what; text: "Run as a Steam Deck"
+                                    onClicked: tp.tt.deckRun(deckPage.b.id, tp.deckModel, tp.deckFps, tp.deckFsr, tp.deckReal) }
+                                Btn { visible: deckPage.busy; danger: true; text: "Stop"; onClicked: tp.tt.stopTest() }
+                                Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; secondary: !deckPage.busy
+                                    text: deckPage.busy ? "Running as a Deck  " + tp.clock(deckPage.t.seconds || 0) : "It shows how the game looks and reads on a Deck, not how fast it runs on one." } } } }
+                    Rectangle { visible: deckPage.busy; width: parent.width; height: dOut.height + 20; radius: 12; color: "#14181E"
+                        Column { id: dOut; x: 12; y: 10; width: parent.width - 24; spacing: 2
+                            Repeater { model: deckPage.t.lines || []
+                                Text { required property var modelData; width: dOut.width; elide: Text.ElideRight; text: modelData; color: "#C9D1DA"; font.family: Theme.t.fontMono; font.pixelSize: 11 } } } }
+                    // the last picture of it, with text-size guides drawn to its scale
+                    Item { objectName: "deckPicture"; visible: !!deckPage.b && !!deckPage.b.picture.pictureUrl; width: parent.width; height: shot.height + 48
+                        readonly property var r: deckPage.b ? deckPage.b.picture : ({})
+                        Rectangle { id: shot; width: Math.min(parent.width - 96, 520); height: Math.round(width * 10 / 16); radius: 10; color: "#0B0D10"; clip: true
+                            Image { id: shotImg; anchors.fill: parent; source: parent.parent.r.pictureUrl || ""; fillMode: Image.PreserveAspectFit; asynchronous: true; smooth: true } }
+                        Column { anchors { left: shot.right; leftMargin: 14; top: shot.top } spacing: 10
+                            readonly property real k: shot.width / 1280                 // the picture's pixels per Deck pixel
+                            Label { text: "Text guides"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                            Repeater { model: [9, 12]
+                                Row { required property var modelData; spacing: 6
+                                    Rectangle { width: 3; height: Math.max(2, modelData * parent.parent.k); color: modelData === 9 ? Theme.t.danger : tp.good; anchors.verticalCenter: parent.verticalCenter }
+                                    Label { text: modelData + " px"; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter } } }
+                            Label { width: 70; wrapMode: Text.WordWrap; font.pixelSize: 10; secondary: true; text: "Letters smaller than the red line fail." } }
+                        Label { y: shot.height + 8; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                            text: (parent.r.fit && parent.r.fit.words ? parent.r.fit.words + "  " : "") + (parent.r.deckName || "") + ", " + (parent.r.fps || 0) + " a second"
+                                  + (parent.r.fsr ? ", FSR" : "") + "  ·  " + (parent.r.whenWords || "") }
+                        Btn { anchors { right: parent.right; bottom: parent.bottom } text: "Open the Picture"; onClicked: tp.tt.open(parent.r.picture) } }
+                    // Valve's checklist
+                    Repeater { model: deckPage.b ? deckPage.b.groups : []
+                        Column { id: grp; required property var modelData; width: dc.width; spacing: 6
+                            Label { text: grp.modelData.name; font.weight: Font.DemiBold; topPadding: 4 }
+                            Repeater { model: grp.modelData.checks
+                                Rectangle { id: ck; required property var modelData; objectName: "check_" + modelData.id; width: grp.width; height: ckCol.height + 20; radius: 12; color: Theme.t.hover
+                                    readonly property color ink: modelData.value === "yes" ? tp.good : modelData.value === "no" ? Theme.t.danger : Theme.t.text_secondary
+                                    Rectangle { x: 14; y: 15; width: 10; height: 10; radius: 5; color: ck.modelData.value ? ck.ink : "transparent"; border.width: 1.5; border.color: ck.ink }
+                                    Column { id: ckCol; x: 36; y: 10; width: parent.width - 36 - 160; spacing: 3
+                                        Label { width: parent.width; wrapMode: Text.WordWrap; text: ck.modelData.title; font.pixelSize: 13; font.weight: Font.Medium }
+                                        Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; text: ck.modelData.hint }
+                                        Label { visible: ck.modelData.why !== ""; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: ck.ink
+                                            text: (ck.modelData.mine ? "Worked out: " : "") + ck.modelData.why } }
+                                    Row { anchors { right: parent.right; rightMargin: 12; top: parent.top; topMargin: 10 } spacing: 6
+                                        Pill { text: "Passes"; on: ck.modelData.mine && ck.modelData.value === "yes"
+                                            onClicked: tp.tt.setAnswer(deckPage.b.id, ck.modelData.id, on ? "" : "yes") }
+                                        Pill { text: "Doesn't"; on: ck.modelData.mine && ck.modelData.value === "no"
+                                            onClicked: tp.tt.setAnswer(deckPage.b.id, ck.modelData.id, on ? "" : "no") } } } } } }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                        text: "Valve's Deck Verified criteria, as published for developers. Answers you give win over the worked-out ones; click an answer again to take it back." } } } }
     }
 }

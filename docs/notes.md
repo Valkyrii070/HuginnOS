@@ -4883,3 +4883,36 @@ page keeps all three.
   own process, Proton runs that pass, crash, close, stop and fail, Forge's tasks, Valhalla's page with real files,
   the game bar drawn in the shell's preview); and code rounds 7, 8, 10, 13 and 14, Godot Manager, Game Mode, sound,
   named apps, desk, devices, sign-in, smoke and a real open.
+
+## Steam Deck readiness (2026-12-04, evening)
+
+A build run the way a Steam Deck shows it, and Valve's Deck Verified checklist kept for each build, in Valhalla ›
+Testing › Steam Deck and Forge's Build menu (`huginn_deck.py`). From Valve's partner documentation
+(partner.steamgames.com/doc/steamhardware/compat), which now covers the Steam Machine too.
+
+- *As a Deck.* The game runs inside gamescope at 1280×800, at one of the Deck's frame rates (LCD: 60, 40, 30; OLED:
+  90, 60, 45, 30) with gamescope's nested refresh, `--force-windows-fullscreen`, optionally drawn at 960×600 and
+  scaled up with FSR, and with `SteamDeck=1` as Steam sets on a Deck (Valve doesn't document it, but games check it).
+  Windows builds go through the same Proton plan as Testing › Windows Builds (their Proton log in the run's folder);
+  Linux builds and games run from their engine (Forge: Godot's Run the Game, Unreal's Play with -ResX/-ResY) run
+  as they are. It says plainly that it shows the look, not the speed.
+- *Real size.* The compositor's screens report now has each screen's size in millimetres (`sizeMM`, from the
+  monitor's EDID), so the window can be as big as a Deck's screen on this monitor (7.0" LCD 150.8×94.2 mm, 7.4"
+  OLED 159.4×99.6 mm), the game still drawn at 1280×800 and scaled to fit. A screen that reports no size, or an
+  unlikely one, gets 1280×800 pixels and is told so.
+- *The picture.* A while after it starts, a picture of gamescope's window (found by its process in the window list,
+  cut out of the compositor's Capture: `own_grab` takes an area now). `fit_of` finds black bars: fills 16:10,
+  16:9 with bars above and below (allowed), or narrower (fails). The page shows it beside 9- and 12-pixel guides drawn
+  to the picture's scale, for Valve's text-size rule.
+- *The checklist.* Valve's ten criteria in five groups, said plainly with what to do (Steam Input's glyphs,
+  ShowFloatingGamepadTextInput / ShowGamepadTextInput, no unsupported-hardware warnings, launchers). Worked out where
+  it can be: system support from the last Proton run (or a Linux build), anti-cheat from Proton's findings, the
+  resolution from the last picture. Your answers win; clicking one again takes it back. The verdict follows Valve's
+  categories: a System support failure is Unsupported, any other Playable, all passing ready for review. Copy the
+  Checklist gives Markdown.
+- Kept in ~/.local/share/huginn/deck/<build>.json, with each build's last ten runs' folders.
+- Tested: `game_testing_test.py` (101: the gamescope command, real size on scaled and turned screens, the fit of
+  pictures, the worked-out answers and verdicts, Markdown, runs of a Linux build, an engine command and a Windows
+  build through a stand-in gamescope and Proton, Forge's tasks, and the page with real files: answers, the copy, a
+  run started there). The compositor's tests. Not tried: real gamescope (the test copy of the image hasn't got it),
+  a real Deck, or a monitor's real EDID size.

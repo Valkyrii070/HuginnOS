@@ -351,6 +351,18 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
             if export:
                 out.append(_task(f"proton:{rel}", f"Export and Test in Proton: {b['name']}", f"{export} && {tester} run {q(b['exe'])}", "run",
                                  f"exports {rel}, then runs it through Proton"))
+    # the same builds, and the game from its engine, as a Steam Deck shows them (huginn_deck.py)
+    deck = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_deck.py'))} run"
+    for b in [b for b in huginn_protontest.windows_builds(root)[:6] if b["ready"]]:
+        rel = os.path.relpath(b["exe"], root) if b["exe"].startswith(str(root)) else b["exe"]
+        out.append(_task(f"deck:{rel}", f"Run as a Steam Deck: {b['name']}", f"{deck} {q(b['exe'])}", "run", f"{rel} through Proton, at 1280×800 and 60 a second"))
+    godot_cmd = next((t["command"] for t in out if t["id"] == "godot:run"), "")
+    if godot_cmd:
+        out.append(_task("deck:godot", "Run the Game as a Steam Deck", f"{deck} --name {q(root.name)} -- {godot_cmd}", "run", "Godot, at the Deck's 1280×800 and 60 a second"))
+    ue_play = next((t["command"] for t in out if t["id"] == "ue:play"), "")
+    if ue_play:
+        out.append(_task("deck:unreal", "Play as a Steam Deck", f"{deck} --name {q(root.name)} -- {ue_play.replace(' -windowed', '')} -ResX=1280 -ResY=800",
+                         "run", "Unreal, at the Deck's 1280×800 and 60 a second"))
     if first:
         out.append(_task("proton:every", "Test in Every Proton (1 min each)", f"{tester} every {q(first)} --seconds 60", "test",
                          f"{os.path.basename(first)}: starts in each Proton installed and passes if it's still running a minute later"))
