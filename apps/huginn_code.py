@@ -24,6 +24,7 @@ from PySide6.QtQuick import QQuickImageProvider
 import huginn_build as hb
 import huginn_code_ai as hca
 import huginn_code_more as more
+import huginn_code_tests as ct
 import huginn_container as hc
 import huginn_debug as hd
 import huginn_emmet as emmet
@@ -61,7 +62,7 @@ LANGS = {
     "Java": ((".java",), "//", ("/*", "*/"), "abstract boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long new package private protected public return short static super switch this throw throws try void volatile while true false null var record",
              "java", [["jdtls"]]),
     "C#": ((".cs",), "//", ("/*", "*/"), "abstract as base bool break case catch class const continue decimal default do double else enum event false finally float for foreach if in int interface internal is namespace new null object out override private protected public readonly ref return sealed static string struct switch this throw true try using var virtual void while async await",
-           "csharp", [["omnisharp", "-lsp"]]),
+           "csharp", [["csharp-ls"], ["omnisharp", "-lsp"]]),
     "Shell": ((".sh", ".bash", ".zsh", ".bashrc", ".profile", ".zshrc"), "#", None, "if then else elif fi for while until do done case esac in function return exit export local readonly set unset echo cd source shift",
               "shellscript", [["bash-language-server", "start"]]),
     "JSON": ((".json", ".jsonc", ".hsheet", ".hslides", ".code-workspace", ".uproject", ".uplugin", ".ipynb"), "", None, "true false null", "json", [["vscode-json-languageserver", "--stdio"]]),
@@ -139,7 +140,7 @@ LANG_PACKS = {
     "Lua": {"apt": ["lua5.4"], "tools": ["lua5.4"]},
     "SQL": {"apt": ["sqlite3"], "tools": ["sqlite3"]},
     "CMake": {"apt": ["cmake", "ninja-build", "build-essential"], "tools": ["cmake"]},
-    "C#": {"apt": ["dotnet-sdk-10.0"], "tools": ["dotnet"]},
+    "C#": {"apt": ["dotnet-sdk-10.0"], "dotnet": ["csharp-ls"], "tools": ["dotnet"]},     # (csharp-ls: .NET's own tool, into Code's tools folder)
     "GDScript": {"flatpak": ["org.godotengine.Godot"], "tools": []},       # (its helper and its runner are the Godot editor)
     "GLSL": {"apt": ["glslang-tools"], "tools": ["glslangValidator"]},
 }
@@ -226,6 +227,34 @@ def fuzzy(query: str, text: str) -> int:
     if q in base:
         score += 25 + (15 if base.startswith(q) else 0)
     return score - len(t) // 12
+
+
+BORROWED = re.compile(r"(^|/)(addons|ThirdParty|third_party|vendor|external|node_modules)/")    # other people's code, after the project's own
+
+
+def rank_symbols(query: str, items: list, cap: int = 200) -> list:
+    """Symbols that fit what's typed, best first: the name itself, then names starting with it, then names with it
+    inside, then its letters in order (pp → physicsProcess). A space or # in the query is ignored."""
+    q = query.replace("#", "").strip().replace(" ", "")
+    if not q:
+        return sorted(items, key=lambda it: (bool(BORROWED.search(it["rel"])), it["name"].lower(), it["rel"]))[:cap]
+    ql, scored = q.lower(), []
+    for it in items:
+        n = it["name"].lower()
+        if n == ql:
+            s = 1000
+        elif n.startswith(ql) or n.lstrip("_").startswith(ql):
+            s = 800 - len(n)
+        elif ql in n:
+            s = 600 - n.index(ql) - len(n) // 4
+        else:
+            f = fuzzy(q, it["name"])
+            if f < 0:
+                continue
+            s = min(f, 400)
+        scored.append((s, it))
+    scored.sort(key=lambda x: (-x[0], bool(BORROWED.search(x[1]["rel"])), x[1]["name"].lower(), x[1]["rel"], x[1]["line"]))
+    return [it for _s, it in scored[:cap]]
 
 
 # ============================================================================================ colouring
@@ -852,17 +881,47 @@ def show_rows(text: str) -> list:
 
 
 # ------------------------------------------------------------------------------------------- tests
-def test_framework(root: Path) -> str:
+def test_frameworks(root: Path) -> list:
+    """Every kind of test the project has that can be run here, in the order they're shown."""
     if root is None:
-        return ""
+        return []
+    kinds = []
+    if (root / "project.godot").is_file() and hb.godot_command(root):
+        if (root / "addons/gut/gut_cmdln.gd").is_file():
+            kinds.append("gut")
+        if (root / "addons/gdUnit4/bin/GdUnitCmdTool.gd").is_file():
+            kinds.append("gdunit")
+    if shutil.which("dotnet") and ct.dotnet_projects(root):
+        kinds.append("dotnet")
     if (root / "Cargo.toml").exists() and shutil.which("cargo"):
-        return "cargo"
+        kinds.append("cargo")
     if (root / "go.mod").exists() and shutil.which("go"):
-        return "go"
+        kinds.append("go")
     py_tests = any(root.glob("test_*.py")) or any(root.glob("tests/**/test_*.py")) or any(root.glob("**/*_test.py"))
     if py_tests or (root / "pytest.ini").exists() or "[tool.pytest" in _read(root / "pyproject.toml"):
-        return "pytest"
-    return ""
+        kinds.append("pytest")
+    if shutil.which("ctest") and ct.uses_ctest(root):
+        kinds.append("ctest")
+    return kinds
+
+
+def test_framework(root: Path) -> str:
+    kinds = test_frameworks(root)
+    return kinds[0] if kinds else ""
+
+
+def test_wants(root: Path) -> list:
+    """Tests the project has that can't be run yet, and what they need."""
+    if root is None:
+        return []
+    out = []
+    godot = (root / "project.godot").is_file() and bool(hb.godot_command(root))
+    for addon, name in (("addons/gut/gut_cmdln.gd", "GUT"), ("addons/gdUnit4/bin/GdUnitCmdTool.gd", "gdUnit4")):
+        if (root / addon).is_file() and not godot:
+            out.append(f"{name} tests need Godot: add it under Build.")
+    if not shutil.which("dotnet") and (any(root.glob("*.sln")) or any(root.glob("*.csproj")) or any(root.glob("*/*.csproj"))) and ct.dotnet_projects(root):
+        out.append("C# tests need .NET: Languages › C# adds it.")
+    return out
 
 
 def _read(p: Path) -> str:
@@ -1095,7 +1154,7 @@ class Code(QObject):
         self._results, self._searching, self._query = [], False, ""
         self._branch, self._changes, self._git = "", [], False
         self._servers, self._server_note = {}, {}
-        self._term, self._busy = None, ""
+        self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
         self._results_title = ""
         self._remote_poll = QTimer(self, interval=1000)
         self._remote_poll.timeout.connect(self._remote_check)
@@ -2324,6 +2383,20 @@ def advice(sky: Sky) -> str:
                             why = "The helper wasn't fetched" + (f" ({tail[-1][:120]})" if tail else "") + "."
                     except (OSError, subprocess.TimeoutExpired) as e:
                         why = f"The helper wasn't fetched ({e})."
+            if not why and pack.get("dotnet"):              # .NET tools (csharp-ls) into Code's own tools folder, no password
+                dotnet = shutil.which("dotnet")
+                if not dotnet:
+                    why = ".NET isn't there, so the helper couldn't be fetched."
+                for tool in pack.get("dotnet", []) if dotnet else []:
+                    try:
+                        (TOOLS_HOME / "bin").mkdir(parents=True, exist_ok=True)
+                        done = subprocess.run([dotnet, "tool", "install", "--tool-path", str(TOOLS_HOME / "bin"), tool], capture_output=True, text=True,
+                                              encoding="utf-8", errors="replace", timeout=1800, env=dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1"))
+                        if done.returncode != 0 and "already installed" not in (done.stdout + done.stderr):
+                            tail = (done.stderr or done.stdout).strip().splitlines()
+                            why = "The helper wasn't fetched" + (f" ({tail[-1][:120]})" if tail else "") + "."
+                    except (OSError, subprocess.TimeoutExpired) as e:
+                        why = f"The helper wasn't fetched ({e})."
             self._lang_done.emit(lang, why)
         threading.Thread(target=work, daemon=True).start()
 
@@ -3434,7 +3507,17 @@ def advice(sky: Sky) -> str:
     SYMBOL_SHAPES = {"Python": r"^\s*(?:async\s+)?(def|class)\s+(\w+)", "JavaScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class)\s+(\w+)",
                      "TypeScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class|interface|type|enum)\s+(\w+)", "Go": r"^(func|type)\s+(?:\([^)]*\)\s*)?(\w+)",
                      "Rust": r"^\s*(?:pub\s+)?(fn|struct|enum|trait|impl|mod)\s+(\w+)", "C": r"^(\w[\w\s\*]*?)\s+\**(\w+)\s*\([^;]*$", "C++": r"^(\w[\w\s\*:<>]*?)\s+\**([\w:~]+)\s*\([^;]*$",
-                     "Shell": r"^\s*(function\s+)?(\w+)\s*\(\)", "Markdown": r"^(#{1,6})\s+(.+)", "QML": r"^\s*(function|property\s+\w+|signal)\s+(\w+)", "Java": r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(class|interface|enum|void|\w+)\s+(\w+)\s*[({]"}
+                     "Shell": r"^\s*(function\s+)?(\w+)\s*\(\)", "Markdown": r"^(#{1,6})\s+(.+)", "QML": r"^\s*(function|property\s+\w+|signal)\s+(\w+)", "Java": r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(class|interface|enum|void|\w+)\s+(\w+)\s*[({]",
+                     # the game engines' languages: Godot's scripts and shaders, C# (Godot .NET, and any), GLSL and HLSL, Lua
+                     "GDScript": r"^\s*(?:static\s+)?(func|class|class_name|signal|enum)\s+(\w+)",
+                     "C#": r"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|override|virtual|abstract|sealed|partial|async|readonly|unsafe|new|extern)\s+)*"
+                           r"(?!return\b|new\b|else\b|if\b|while\b|for\b|foreach\b|switch\b|using\b|throw\b|await\b|yield\b|var\b|case\b|lock\b|catch\b)"
+                           r"(class|struct|interface|enum|record|[\w<>\[\],.?]+)\s+(\w+)\s*(?:<[^>]*>)?\s*[({:]",
+                     "Godot Shader": r"^\s*(?!return\b|else\b|if\b|while\b|for\b|switch\b)(\w+)\s+(\w+)\s*\([^;]*$",
+                     "GLSL": r"^\s*(?!return\b|else\b|if\b|while\b|for\b|switch\b|layout\b)(\w+)\s+(\w+)\s*\([^;]*$",
+                     "HLSL": r"^\s*(?!return\b|else\b|if\b|while\b|for\b|switch\b)(\w+)\s+(\w+)\s*\([^;]*$",
+                     "Lua": r"^\s*(?:local\s+)?(function)\s+([\w.:]+)"}
+    TYPE_WORDS = {"class", "struct", "interface", "enum", "record", "func", "class_name", "signal", "function", "def", "fn", "trait", "impl", "mod", "type", "heading"}
 
     @Slot(int, result="QVariantList")
     def symbols(self, i: int) -> list:
@@ -3442,6 +3525,77 @@ def advice(sky: Sky) -> str:
         if not 0 <= i < len(self._docs):
             return []
         return self._symbols_of(self._docs[i].text, self._docs[i].lang)[:500]
+
+    # ---------------------------------------------------------------- Go to Symbol in the Project (Ctrl+T)
+    projectSymbolsReady = Signal()
+    SYMBOL_FILES = 8000                                       # files read for it, at most
+    SYMBOL_BYTES = 2 * 1024 * 1024                            # a file bigger than this is left out (generated, or data)
+
+    @Slot(str, result="QVariantList")
+    def projectSymbols(self, query: str) -> list:
+        """Functions, classes, signals and the rest across the project's files, matched as you type. The list is made
+        in the background the first time (and again after a minute, when asked), keeping each file's symbols until
+        the file changes; the files open here count as they are now, saved or not."""
+        if self._root is None:
+            return []
+        if getattr(self, "_psyms", None) is None or time.monotonic() - getattr(self, "_psyms_at", 0) > 60:
+            self._index_symbols()
+        items = list(getattr(self, "_psyms", None) or [])
+        opened = {d.path: d for d in self._docs}
+        if opened:
+            items = [it for it in items if it["path"] not in opened]
+            for d in self._docs:
+                if d.path and self._root and d.lang in self.SYMBOL_SHAPES:
+                    rel = self._name_of(d.path)
+                    items += [{"name": x["name"], "kind": x["kind"], "rel": rel, "path": d.path, "line": x["line"]} for x in self._symbols_of(d.text, d.lang)]
+        return rank_symbols(query, items)
+
+    symbolsBusy = Property(bool, lambda self: bool(getattr(self, "_psyms_busy", False)), notify=projectSymbolsReady)
+
+    def _index_symbols(self) -> None:
+        if getattr(self, "_psyms_busy", False):
+            return
+        self._psyms_busy, self._psyms_at = True, time.monotonic()
+        cache = dict(getattr(self, "_psyms_cache", {}))
+        tops = self._root_names() if len(self._roots) >= 2 else {"": self._root}
+
+        def work():
+            absolute = {}
+            for name, top in tops.items():
+                for f in list_files(Path(top)):
+                    absolute[f"{name}/{f}" if name else f] = str(Path(top) / f)
+            out, keep, seen = [], {}, 0
+            for rel in absolute:
+                lang = language_of(rel)
+                if lang not in self.SYMBOL_SHAPES or lang == "Markdown":
+                    continue
+                path = absolute[rel]
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if st.st_size > self.SYMBOL_BYTES:
+                    continue
+                seen += 1
+                if seen > self.SYMBOL_FILES:
+                    break
+                key = (path, st.st_mtime_ns, st.st_size)
+                got = cache.get(key)
+                if got is None:
+                    try:
+                        with open(path, encoding="utf-8", errors="replace") as f:
+                            text = f.read()
+                    except OSError:
+                        continue
+                    got = [(x["name"], x["kind"], x["line"]) for x in self._symbols_of(text, language_of(path, text[:4000]))]
+                keep[key] = got
+                out += [{"name": n, "kind": k, "rel": rel, "path": path, "line": ln} for n, k, ln in got]
+
+            def land():
+                self._psyms, self._psyms_cache, self._psyms_busy = out, keep, False
+                self.projectSymbolsReady.emit()
+            self._back.emit(land)
+        threading.Thread(target=work, daemon=True).start()
 
     @classmethod
     def _symbols_of(cls, text: str, lang: str) -> list:
@@ -3453,6 +3607,8 @@ def advice(sky: Sky) -> str:
             m = rx.match(line)
             if m:
                 kind = m.group(1).strip()
+                if lang in ("C#", "Godot Shader", "GLSL", "HLSL") and kind not in cls.TYPE_WORDS:
+                    kind = "property" if lang == "C#" and "(" not in m.group(0) else "function"   # (before the name: the type it gives)
                 out.append({"name": m.group(2).strip(), "kind": "heading" if lang == "Markdown" else kind.split()[0], "line": n, "depth": (len(line) - len(line.lstrip())) // 4 if lang != "Markdown" else len(kind) - 1})
         return out                                            # (all of them: breadcrumbs and sticky lines need the 501st too)
 
@@ -4316,12 +4472,65 @@ def advice(sky: Sky) -> str:
         threading.Thread(target=go, daemon=True).start()
 
     # ---------------------------------------------------------------- terminal and Run
+    terminalsChanged = Signal()
+    lastTerminalClosed = Signal()
+
     def _get_term(self):
-        if self._term is None and self._shell_class is not None and self._settings is not None and not self._demo:
-            self._term = self._shell_class(self._settings, self._root)
-        return self._term
+        if not self._terms:                                 # (asked for by the panel's own binding: told about after it)
+            self._add_term(quiet=True)
+        return self._terms[self._term_at] if self._terms else None
+
+    def _add_term(self, quiet: bool = False):
+        if self._shell_class is None or self._settings is None or self._demo:
+            return None
+        t = self._shell_class(self._settings, self._root)
+        if hasattr(t, "closed"):                            # `exit` typed in it: its tab goes
+            t.closed.connect(lambda t=t: self._drop_term(t, stop=False))
+        self._terms.append(t)
+        self._term_at = len(self._terms) - 1
+        if quiet:
+            QTimer.singleShot(0, self.terminalsChanged.emit)
+        else:
+            self.terminalsChanged.emit()
+            self.changed.emit()
+        return t
+
+    def _drop_term(self, t, stop: bool = True) -> None:
+        if t not in self._terms:
+            return
+        i = self._terms.index(t)
+        self._terms.pop(i)
+        if stop:
+            t.stop()
+        if self._term_at > i or self._term_at >= len(self._terms):
+            self._term_at = max(0, self._term_at - 1)
+        if not self._terms:                                 # first, so the panel closes before anything asks for a terminal again
+            self.lastTerminalClosed.emit()
+        self.terminalsChanged.emit()
+        self.changed.emit()
+
+    @Slot()
+    def newTerminal(self) -> None:
+        """Another terminal, in the project's folder (or where the project is: the other computer, the container)."""
+        t = self._add_term()
+        if t is None:
+            self.said.emit("Would open another terminal", False)
+
+    @Slot(int)
+    def pickTerminal(self, i: int) -> None:
+        if 0 <= i < len(self._terms) and i != self._term_at:
+            self._term_at = i
+            self.terminalsChanged.emit()
+            self.changed.emit()
+
+    @Slot(int)
+    def closeTerminal(self, i: int) -> None:
+        if 0 <= i < len(self._terms):
+            self._drop_term(self._terms[i])
 
     terminal = Property(QObject, _get_term, notify=changed)
+    terminals = Property("QVariantList", lambda self: list(self._terms), notify=terminalsChanged)
+    terminalIndex = Property(int, lambda self: self._term_at, notify=terminalsChanged)
 
     @Slot(result=str)
     def runCommand(self) -> str:
@@ -5007,12 +5216,14 @@ def advice(sky: Sky) -> str:
 
     @Slot()
     def discoverTests(self) -> None:
-        """Find the project's tests (pytest, cargo test, go test) in the background."""
+        """Find the project's tests, of every kind it has (GUT, gdUnit4, dotnet test, cargo, go, pytest, CTest), in the
+        background."""
         self._tests_init()
         root = self._root
-        kind = test_framework(root)
-        self._test_kind = kind
-        if not kind:
+        kinds = test_frameworks(root)
+        self._test_kind = kinds[0] if kinds else ""
+        self._test_kinds, self._test_notes = kinds, test_wants(root)
+        if not kinds:
             self._tests = []
             self.testsChanged.emit()
             return
@@ -5020,102 +5231,199 @@ def advice(sky: Sky) -> str:
         self.testsChanged.emit()
 
         def work():
-            found = []
-            try:
-                if kind == "pytest":
-                    r = subprocess.run([sys.executable if self._python_has_pytest() else "python3", "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
-                                       cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-                    found = parse_pytest_collect(r.stdout, root)
-                elif kind == "cargo":
-                    r = subprocess.run(["cargo", "test", "--", "--list", "--format", "terse"], cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
-                    for line in r.stdout.splitlines():
-                        if line.endswith(": test"):
-                            name = line[:-6]
-                            found.append({"id": name, "name": name.split("::")[-1], "file": "", "line": 0, "group": "::".join(name.split("::")[:-1]) or "crate"})
-                elif kind == "go":
-                    r = subprocess.run(["go", "test", "-list", ".", "./..."], cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
-                    pkg = ""
-                    for line in r.stdout.splitlines():
-                        if line.startswith(("ok ", "?   ")):
-                            continue
-                        if re.fullmatch(r"(Test|Example|Benchmark)\w*", line.strip()):
-                            found.append({"id": line.strip(), "name": line.strip(), "file": "", "line": 0, "group": pkg or "package"})
-            except (OSError, subprocess.SubprocessError):
-                found = []
-            self._back.emit(lambda: self._found_tests(found))
+            found, notes = [], []
+            for kind in kinds:
+                try:
+                    found += self._find_tests(kind, root, notes)
+                except (OSError, subprocess.SubprocessError) as err:
+                    notes.append(f"{ct.NAMES[kind]}: couldn't list the tests ({err.__class__.__name__}).")
+            self._back.emit(lambda: self._found_tests(found, notes))
         threading.Thread(target=work, daemon=True).start()
+
+    def _find_tests(self, kind: str, root: Path, notes: list) -> list:
+        """One kind's tests (in the background thread)."""
+        found = []
+        if kind == "gut":
+            return ct.find_gut(root)
+        if kind == "gdunit":
+            return ct.find_gdunit(root)
+        if kind == "dotnet":
+            for proj in ct.dotnet_projects(root):
+                r = ct.run_quietly(["dotnet", "test", ct.rel(root, proj), "--list-tests", "--nologo"], root, 900)
+                listed = ct.parse_dotnet_list(r.stdout)
+                if not listed and r.returncode:
+                    notes.append(f"{proj.name}: dotnet test couldn't list its tests. Does it build? (Build shows why.)")
+                found += ct.find_dotnet(root, proj, listed)
+            return found
+        if kind == "ctest":
+            build = ct.ctest_build_dir(root)
+            if build is None:
+                notes.append("CTest: build the project first (Build), then look again.")
+                return []
+            r = ct.run_quietly(["ctest", "--test-dir", str(build), "--show-only=json-v1"], root, 120)
+            return ct.parse_ctest_json(r.stdout, root)
+        if kind == "pytest":
+            r = subprocess.run([sys.executable if self._python_has_pytest() else "python3", "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+                               cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            found = parse_pytest_collect(r.stdout, root)
+        elif kind == "cargo":
+            r = subprocess.run(["cargo", "test", "--", "--list", "--format", "terse"], cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+            for line in r.stdout.splitlines():
+                if line.endswith(": test"):
+                    name = line[:-6]
+                    found.append({"id": name, "name": name.split("::")[-1], "file": "", "line": 0, "group": "::".join(name.split("::")[:-1]) or "crate"})
+        elif kind == "go":
+            r = subprocess.run(["go", "test", "-list", ".", "./..."], cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+            for line in r.stdout.splitlines():
+                if re.fullmatch(r"(Test|Example|Benchmark)\w*", line.strip()):
+                    found.append({"id": line.strip(), "name": line.strip(), "file": "", "line": 0, "group": "package"})
+        for t in found:
+            t["kind"] = kind
+            if kind in ("cargo", "go"):                     # where each one is, for Rust and Go
+                for f in list(root.rglob("*.rs" if kind == "cargo" else "*_test.go"))[:400]:
+                    ln = test_line(root, str(f.relative_to(root)), t["name"])
+                    if ln or re.search(rf"\b(fn|func)\s+{re.escape(t['name'])}\b", _read(f)):
+                        t["file"], t["line"] = str(f.relative_to(root)), ln
+                        if kind == "go":
+                            t["group"] = str(f.relative_to(root))
+                        break
+        return found
 
     def _python_has_pytest(self) -> bool:
         import importlib.util
         return importlib.util.find_spec("pytest") is not None
 
-    def _found_tests(self, found: list) -> None:
+    def _found_tests(self, found: list, notes: list = ()) -> None:
         self._tests, self._test_busy = found, ""
-        if self._root and self._test_kind != "pytest":
-            for t in self._tests:                             # where each one is, for Rust and Go
-                for f in list(self._root.rglob("*.rs" if self._test_kind == "cargo" else "*_test.go"))[:400]:
-                    ln = test_line(self._root, str(f.relative_to(self._root)), t["name"])
-                    if ln or re.search(rf"\b(fn|func)\s+{re.escape(t['name'])}\b", _read(f)):
-                        t["file"], t["line"] = str(f.relative_to(self._root)), ln
-                        if self._test_kind == "go":
-                            t["group"] = str(f.relative_to(self._root))
-                        break
+        self._test_notes = list(getattr(self, "_test_notes", [])) + [n for n in notes if n not in getattr(self, "_test_notes", [])]
+        ids = {t["id"] for t in found}
+        self._test_status = {k: v for k, v in self._test_status.items() if k in ids}
         self.testsChanged.emit()
+
+    def _test_runs(self, chosen: list, tmp: Path) -> list:
+        """What running these tests ([] = all) takes: [{kind, argv, targets, read(code, output) -> {id: result}}],
+        a run for each kind (and for each .NET test project)."""
+        root, runs = self._root, []
+        kinds = list(dict.fromkeys(t["kind"] for t in (chosen or self._tests)))
+        for kind in kinds:
+            mine = [t for t in chosen if t["kind"] == kind]
+            every = [t for t in self._tests if t["kind"] == kind]
+            targets = mine or every
+            report = str(tmp / f"{kind}.xml")
+            if kind == "gut":
+                godot = ct.godot_argv(hb.godot_command(root))
+                for argv in ct.gut_runs(godot, hb.godot_major(root), root, mine, report):
+                    runs.append({"kind": kind, "argv": argv, "targets": targets,
+                                 "read": lambda code, out, rp=report, tg=targets: {t["id"]: r for t in tg if (r := ct.gut_result(ct.read_junit(_read(Path(rp))), t))}})
+            elif kind == "gdunit":
+                godot, rd = ct.godot_argv(hb.godot_command(root)), tmp / "gdunit"
+                for argv in ct.gdunit_runs(godot, root, mine, every, str(rd)):
+                    runs.append({"kind": kind, "argv": argv, "targets": targets,
+                                 "read": lambda code, out, rd=rd, tg=targets: {t["id"]: r for t in tg if (r := ct.gdunit_result(ct.read_junit(ct.gdunit_report(rd)), t))}})
+            elif kind == "dotnet":
+                for argv, proj, rp in ct.dotnet_runs(root, mine, every, lambda p: str(tmp / (p.replace("/", "_") + ".trx"))):
+                    tg = [t for t in targets if t["project"] == proj]
+                    runs.append({"kind": kind, "argv": argv, "targets": tg,
+                                 "read": lambda code, out, rp=rp, tg=tg: {t["id"]: r for t in tg if (r := ct.dotnet_result(ct.read_trx(_read(Path(rp))), t))}})
+            elif kind == "ctest":
+                build = ct.ctest_build_dir(root)
+                if build is not None:
+                    runs.append({"kind": kind, "argv": ct.ctest_runs(build, mine, report)[0], "targets": targets,
+                                 "read": lambda code, out, rp=report, tg=targets: {t["id"]: r for t in tg if (r := ct.ctest_result(ct.read_junit(_read(Path(rp))), t))}})
+            elif kind == "pytest":
+                argv = [sys.executable if self._python_has_pytest() else "python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}"] + [t["id"] for t in mine]
+                runs.append({"kind": kind, "argv": argv, "targets": targets,
+                             "read": lambda code, out, rp=report, tg=targets: {t["id"]: r for t in tg if (r := junit_for(parse_junit(_read(Path(rp))), t["id"]))}})
+            elif kind == "cargo":
+                argv = ["cargo", "test"] + ([mine[0]["id"], "--", "--exact"] if len(mine) == 1 else ["--"]) + ["--test-threads=1"]
+                runs.append({"kind": kind, "argv": argv, "targets": targets, "read": lambda code, out: parse_cargo(out)})
+            elif kind == "go":
+                argv = ["go", "test", "-v", "./..."] + (["-run", "^(" + "|".join(re.escape(t["id"]) for t in mine) + ")$"] if mine else [])
+                runs.append({"kind": kind, "argv": argv, "targets": targets, "read": lambda code, out: parse_go(out)})
+        return runs
 
     @Slot("QVariantList")
     def runTests(self, ids) -> None:
-        """Run some tests (or all, with an empty list); results come in when they're done."""
+        """Run some tests (or all, with an empty list): each kind in turn; results come in as each finishes."""
         self._tests_init()
         ids = ids.toVariant() if hasattr(ids, "toVariant") else list(ids)
-        if self._test_busy or not self._test_kind or not self._root:
+        if self._test_busy or not self._tests or not self._root:
             return
         self.saveAll()
-        kind, root = self._test_kind, self._root
-        report = Path(tempfile.gettempdir()) / f"huginn-code-tests-{os.getpid()}.xml"
-        if kind == "pytest":
-            argv = [sys.executable if self._python_has_pytest() else "python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}"] + list(ids)
-        elif kind == "cargo":
-            argv = ["cargo", "test"] + ([ids[0], "--", "--exact"] if len(ids) == 1 else ["--"]) + ["--test-threads=1"]
-        else:
-            argv = ["go", "test", "-v", "./..."] + (["-run", "^(" + "|".join(re.escape(i) for i in ids) + ")$"] if ids else [])
-        for t in self._tests:
-            if not ids or t["id"] in ids:
+        chosen = [t for t in self._tests if t["id"] in ids] if ids else []
+        tmp = Path(tempfile.mkdtemp(prefix="huginn-tests-"))
+        self._test_queue, self._test_tmp, self._test_stopped = self._test_runs(chosen, tmp), tmp, False
+        for run in self._test_queue:
+            for t in run["targets"]:
                 self._test_status[t["id"]] = {"status": "running", "message": "", "seconds": 0}
         self._test_busy, self._test_out = "Running tests…", ""
         self.testsChanged.emit()
-        proc = QProcess(self)
-        proc.setWorkingDirectory(str(root))
-        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._test_proc = proc
+        self._next_test_run()
 
-        def read():
-            self._test_out = (self._test_out + bytes(proc.readAll()).decode(errors="replace"))[-60000:]
-
-        def done(code, _st):
-            read()
-            if kind == "pytest":
-                res = parse_junit(_read(report))
-                for t in self._tests:
-                    if not ids or t["id"] in ids:
-                        self._test_status[t["id"]] = junit_for(res, t["id"]) or {"status": "failed" if code else "passed", "message": "", "seconds": 0}
-                report.unlink(missing_ok=True)
-            else:
-                res = parse_cargo(self._test_out) if kind == "cargo" else parse_go(self._test_out)
-                for t in self._tests:
-                    if not ids or t["id"] in ids:
-                        self._test_status[t["id"]] = res.get(t["id"]) or {"status": "skipped", "message": "", "seconds": 0}
+    def _next_test_run(self) -> None:
+        if not getattr(self, "_test_queue", None):
             self._test_busy, self._test_proc = "", None
+            if getattr(self, "_test_tmp", None):
+                shutil.rmtree(self._test_tmp, ignore_errors=True)
+            for k, v in self._test_status.items():          # (a run that was stopped: what it hadn't reached)
+                if v.get("status") == "running":
+                    self._test_status[k] = {"status": "", "message": "", "seconds": 0}
             failed = sum(1 for v in self._test_status.values() if v.get("status") == "failed")
             passed = sum(1 for v in self._test_status.values() if v.get("status") == "passed")
             self.said.emit(f"{passed} passed" + (f", {failed} failed" if failed else ""), bool(failed))
             self.testsChanged.emit()
+            return
+        run = self._test_queue.pop(0)
+        proc = QProcess(self)
+        proc.setWorkingDirectory(str(self._root))
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self._test_proc = proc
+        self._test_out = (self._test_out + ("\n" if self._test_out else "") + "$ " + shlex.join(run["argv"]) + "\n")[-60000:]
+        buf = []                                            # this run's own output
+
+        def read():
+            chunk = bytes(proc.readAll()).decode(errors="replace")
+            buf.append(chunk)
+            self._test_out = (self._test_out + chunk)[-60000:]
+
+        def done(code, _st):
+            read()
+            if getattr(self, "_test_proc", None) is not proc:
+                return
+            if getattr(self, "_test_stopped", False):
+                self._test_stopped = False
+                for t in run["targets"]:
+                    self._test_status[t["id"]] = {"status": "", "message": "", "seconds": 0}
+                self._next_test_run()
+                return
+            out = "".join(buf)[-200000:]
+            try:
+                got = run["read"](code, out)
+            except Exception:                              # noqa: BLE001  (a report that couldn't be read: as if there were none)
+                got = {}
+            for t in run["targets"]:
+                r = got.get(t["id"])
+                if r is None:                               # not in the report: a run that broke before it, or a test it didn't reach
+                    r = {"status": "failed", "message": "The run stopped before it reported this test:\n" + "\n".join(out.strip().splitlines()[-12:]),
+                         "seconds": 0} if code and not got else {"status": "skipped", "message": "", "seconds": 0}
+                self._test_status[t["id"]] = r
+            self.testsChanged.emit()
+            self._next_test_run()
+
+        def failed_to_start(err):
+            if err == QProcess.ProcessError.FailedToStart and getattr(self, "_test_proc", None) is proc:
+                self._test_out += f"{run['argv'][0]} couldn't be started.\n"
+                done(127, None)
         proc.readyRead.connect(read)
         proc.finished.connect(done)
-        proc.start(argv[0], argv[1:])
+        proc.errorOccurred.connect(failed_to_start)
+        proc.start(run["argv"][0], run["argv"][1:])
 
     @Slot()
     def stopTests(self) -> None:
+        self._test_queue = []                               # what's left doesn't start
         if getattr(self, "_test_proc", None) is not None:
+            self._test_stopped = True                       # (what it was running goes back to not run, not failed)
             self._test_proc.kill()
 
     def _tests_view(self) -> list:
@@ -5124,6 +5432,8 @@ def advice(sky: Sky) -> str:
 
     tests = Property("QVariantList", _tests_view, notify=testsChanged)
     testKind = Property(str, lambda self: getattr(self, "_test_kind", ""), notify=testsChanged)
+    testKinds = Property(str, lambda self: ", ".join(ct.NAMES.get(k, k) for k in getattr(self, "_test_kinds", [])), notify=testsChanged)
+    testNotes = Property("QVariantList", lambda self: list(getattr(self, "_test_notes", [])), notify=testsChanged)
     testBusy = Property(str, lambda self: getattr(self, "_test_busy", ""), notify=testsChanged)
     testOutput = Property(str, lambda self: getattr(self, "_test_out", ""), notify=testsChanged)
 
@@ -5896,8 +6206,8 @@ def advice(sky: Sky) -> str:
         for s in self._servers.values():
             if s:
                 s.stop()
-        if self._term is not None:
-            self._term.stop()
+        for t in list(self._terms):
+            t.stop()
 
 
 class MinimapProvider(QQuickImageProvider):

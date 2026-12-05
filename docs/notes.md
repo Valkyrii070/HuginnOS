@@ -4991,3 +4991,32 @@ reaches, with a ring round it, and Space or Return works.
 - Still to do: Photos, Documents, Lens and Archives draw their own grids with bare mouse areas.
 - Tested: `a11y_test.py` (55): 21 apps, every Settings page, the desktop, start menu, control centre, game bar
   and layouts walked as Orca walks them, none unnamed; Tab, the ring and Space on a switch.
+
+## Forge, round fifteen: the studio's tests, several terminals, symbols across the project (2026-12-05)
+
+- Tests panel (`apps/huginn_code_tests.py`, new): every kind the project has, at once, each test tagged with its kind.
+  - GUT: tests from `.gutconfig.json`'s dirs (or res://test, res://tests), inner `Test…` classes too; run as
+    `godot --headless -d -s --path … addons/gut/gut_cmdln.gd -gexit -gjunit_xml_file=…` (`--no-window` on Godot 3);
+    one test: `-gdir= -gtest=<script> -gunit_test_name= [-ginner_class=]`.
+  - gdUnit4: suites anywhere outside addons; `GdUnitCmdTool.gd --ignoreHeadlessMode -rd <tmp> -a <folder or suite>`,
+    one test by leaving its suite's others out with `-i Suite:test` (the suite is its class_name, else the file's).
+  - dotnet test: projects that reference a test SDK (not Godot's own .csproj); `--list-tests`, then a TRX report;
+    one test by `--filter FullyQualifiedName=…` (Name= for a bare name, ~ before arguments).
+  - CTest: the newest build folder with CTestTestfile.cmake; `--show-only=json-v1` gives each test's add_test line and
+    label; `--output-junit`; what a failing test printed shows with it. Before a build it says to build first.
+  - Run All goes kind by kind; Stop stops the queue and puts what was running back to not run; a run that dies
+    before its report (Godot crashing) fails its tests with the last lines it printed.
+- Several terminals: tabs at the top of the panel (named from the shell's title, else Terminal 1, 2…), + and
+  Ctrl+Shift+`, Ctrl+PgUp/PgDn, × or `exit` closes one, closing the last hides the panel. Run uses the one in front.
+  (The first one is made while the panel's binding asks, and told about after, which was a binding loop.)
+- Go to Symbol in the Project (Ctrl+T, # in the palette): an index made in a background thread (files listed there
+  too, so new ones count), kept per file until it changes, at most 8000 files of up to 2 MB; open files count as
+  typed. Ranked name, starts-with, contains, then letters in order; add-ons, ThirdParty, vendor after the project's own.
+- Symbol shapes for GDScript (func, class, class_name, signal, enum), C# (types, methods, properties), Godot shaders,
+  GLSL, HLSL and Lua: Go to Symbol, the outline and the breadcrumbs had nothing for them without Godot's editor open.
+- C#: csharp-ls first (OmniSharp after); Languages › C# fetches it with `dotnet tool install --tool-path` into
+  Forge's tools folder, no password.
+- VS Code's command names map to the new commands (showAllSymbols, terminal.new/kill/focusNext/focusPrevious).
+- Tested: `code_round15_test.py` (54): stand-ins for Godot (GUT's and gdUnit4's command lines and reports) and dotnet
+  (list, TRX, tool install); CTest and pytest are the real ones; the window: the panel, Ctrl+T, real terminals.
+- Not yet: debugging C# (netcoredbg isn't in Ubuntu's archive).

@@ -169,6 +169,7 @@ GlassWindow {
         { name: (Backend.options.guides ? "Hide Indent Guides" : "Show Indent Guides"), key: "", run: function () { Backend.setOption("guides", !Backend.options.guides) } },
         { name: (Backend.options.occurrences ? "Stop Highlighting the Word Under the Cursor" : "Highlight the Word Under the Cursor"), key: "", run: function () { Backend.setOption("occurrences", !Backend.options.occurrences) } },
         { name: "Go to Symbol…", key: "Ctrl+Shift+O", run: function () { win.openPalette("@") } },
+        { name: "Go to Symbol in the Project…", key: "Ctrl+T", run: function () { win.openPalette("#") } },
         { name: "Go to Definition", key: "F12", run: function () { var v = win.view(); if (v) v.definition() } },
         { name: "Show Information Here", key: "Ctrl+I", run: function () { var v = win.view(); if (v) v.hover() } },
         { name: "Suggest", key: "Ctrl+Space", run: function () { var v = win.view(); if (v) v.suggest() } },
@@ -185,6 +186,10 @@ GlassWindow {
         { name: "Git: This File's History", key: "", run: function () { var v = win.view(); if (v) { win.showPanel("git"); win.gitView = "history"; win.historyRows = Backend.history(Backend.relOf ? Backend.relOf(Backend.current) : "") } } },
         { name: "Toggle the Side Panel", key: "Ctrl+B", run: function () { win.side = !win.side } },
         { name: "Toggle the Terminal", key: "Ctrl+`", run: function () { win.toggleTerm() } },
+        { name: "Terminal: New", key: "Ctrl+Shift+`", run: function () { win.newTerm() } },
+        { name: "Terminal: Close This One", key: "", run: function () { if (Backend.terminals.length) Backend.closeTerminal(Backend.terminalIndex) } },
+        { name: "Terminal: Next", key: "Ctrl+PgDown", run: function () { win.nextTerm(1) } },
+        { name: "Terminal: Previous", key: "Ctrl+PgUp", run: function () { win.nextTerm(-1) } },
         { name: "Start Debugging / Continue", key: "F5", run: function () { win.debugIt() } },
         { name: "Run Without Debugging", key: "Ctrl+F5", run: function () { win.runIt() } },
         { name: "Stop Debugging", key: "Shift+F5", run: function () { win.dbg.stop() } },
@@ -297,6 +302,12 @@ GlassWindow {
         { name: "Git: Pull, Then Push", key: "", run: function () { Backend.sync("sync") } },
         { name: "Git: Make This Folder a Repository", key: "", run: function () { Backend.initRepo() } }
     ]
+    // several terminals: tabs at the top of the panel; a new one starts in the project's folder
+    function newTerm() { var had = Backend.terminals.length; bottom = "terminal"; term = true; if (had > 0) Backend.newTerminal(); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
+    function nextTerm(d) { var n = Backend.terminals.length; if (n > 1) Backend.pickTerminal((Backend.terminalIndex + d + n) % n); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
+    function termName(t) { var s = t && t.title && t.title !== "Terminal" ? t.title : "", c = s.lastIndexOf(":"); if (c >= 0 && c < s.length - 1) s = s.slice(c + 1).trim()
+        var sl = s.lastIndexOf("/"); return sl >= 0 && sl < s.length - 1 ? s.slice(sl + 1) : s }    // "" until the shell names itself
+    Connections { target: Backend; function onLastTerminalClosed() { win.term = false; var v = win.view(); if (v) v.focusEditor() } }
     function toggleTerm() { term = !term; if (term) Qt.callLater(function () { termKeys.forceActiveFocus() }); else { var v = view(); if (v) v.focusEditor() } }
     readonly property var bld: Backend.build
     // ---- shortcuts you chose (Settings › Keyboard Shortcuts), and VS Code's when that keymap is on. A command's own
@@ -423,6 +434,12 @@ GlassWindow {
             var n = parseInt(text.substring(1))
             return [{ label: isNaN(n) ? "Type a line number" : "Go to line " + n, detail: win.view() ? (win.view().lines() === 1 ? "1 line" : win.view().lines() + " lines") : "", act: "line", n: isNaN(n) ? -1 : n }]
         }
+        if (text.charAt(0) === "#") {
+            var ps = Backend.projectSymbols(text.substring(1))
+            for (i = 0; i < ps.length; i++) out.push({ label: ps[i].name, detail: ps[i].kind + " · " + ps[i].rel + ":" + (ps[i].line + 1), act: "psym", path: ps[i].path, n: ps[i].line })
+            if (!out.length) out.push({ label: Backend.symbolsBusy ? "Looking through the project…" : "No symbol called that", detail: "", act: "" })
+            return out
+        }
         if (text.charAt(0) === "@") {
             q = q.substring(1).trim()
             var syms = Backend.symbols(Backend.current)
@@ -443,6 +460,7 @@ GlassWindow {
         else if (row.act === "file") Backend.openRel(row.rel, -1, 0)
         else if (row.act === "line" && row.n > 0) { var v = view(); if (v) v.goTo(row.n - 1, 0) }
         else if (row.act === "sym") { var w = view(); if (w) w.goTo(row.n, 0) }
+        else if (row.act === "psym") Backend.openRel(row.path, row.n, 0)
         if (row.act !== "cmd") Qt.callLater(function () { var x = win.view(); if (x) x.focusEditor() })
     }
     function searchRows(results) {
@@ -488,7 +506,10 @@ GlassWindow {
     Shortcut { sequence: "Alt+Left"; enabled: win.free("Alt+Left"); onActivated: win.travel(-1) }
     Shortcut { sequence: "Alt+Right"; enabled: win.free("Alt+Right"); onActivated: win.travel(1) }
     Shortcut { sequence: "Ctrl+Alt+W"; enabled: win.free("Ctrl+Alt+W"); onActivated: Backend.reopenClosed() }
+    Shortcut { sequence: "Ctrl+Shift+`"; enabled: win.free("Ctrl+Shift+`"); onActivated: win.newTerm() }
+    Shortcut { sequence: "Ctrl+~"; enabled: win.free("Ctrl+~"); onActivated: win.newTerm() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: win.free("Ctrl+Shift+O"); onActivated: win.openPalette("@") }
+    Shortcut { sequence: "Ctrl+T"; enabled: win.free("Ctrl+T"); onActivated: win.openPalette("#") }
     Shortcut { sequence: "Ctrl+F"; enabled: win.free("Ctrl+F"); onActivated: win.startFind(false) }
     Shortcut { sequence: "Ctrl+H"; enabled: win.free("Ctrl+H"); onActivated: win.startFind(true) }
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free("Ctrl+Shift+F"); onActivated: win.showPanel("search") }
@@ -578,7 +599,8 @@ GlassWindow {
                         else if (e.key === Qt.Key_Up) { palList.currentIndex = Math.max(0, palList.currentIndex - 1); e.accepted = true }
                         else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { win.choose(palList.model[palList.currentIndex]); e.accepted = true }
                         else if (e.key === Qt.Key_Escape) { win.closeOverlays(); e.accepted = true } }
-                    Text { visible: !palBox.text; text: "Type a file's name · > for commands · : for a line · @ for a symbol"; font: palBox.font; color: Theme.t.text_secondary } }
+                    Text { visible: !palBox.text; width: parent.width; elide: Text.ElideRight; text: "Type a file's name · > commands · : a line · @ a symbol here · # in the project"; font: palBox.font; color: Theme.t.text_secondary } }
+                Connections { target: Backend; function onProjectSymbolsReady() { if (win.palOpen && palBox.text.charAt(0) === "#") { palList.model = win.paletteRows(palBox.text); palList.currentIndex = 0 } } }
                 ListView { id: palList; x: 8; y: 54; width: parent.width - 16; height: parent.height - 62; clip: true; boundsBehavior: Flickable.StopAtBounds; highlightMoveDuration: 0
                     delegate: Pressable { required property var modelData; required property int index; width: palList.width; height: 40; radius: 10
                         color: index === palList.currentIndex ? Qt.alpha(Theme.t.accent, 0.22) : hovered ? Theme.t.hover : "transparent"
@@ -1175,10 +1197,12 @@ GlassWindow {
                 Seg { visible: Backend.testBusy === "Running tests…"; icon: "stop"; tip: "Stop"; onClicked: Backend.stopTests() }
                 Seg { icon: "refresh"; tip: "Find the tests again"; onClicked: Backend.discoverTests() }
                 Seg { visible: Backend.testOutput !== ""; icon: "list"; tip: "What the last run printed"; onClicked: win.ask("diff", { rel: "", staged: false, rows: Backend.testOutput.split("\n").map(function (l) { return { text: l, kind: "same", old: "", new: "" } }) }) } }
-            Label { y: 36; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
-                text: Backend.testBusy !== "" ? Backend.testBusy : !Backend.testKind ? "No tests found. Forge runs pytest, cargo test and go test." :
-                      (Backend.tests.length + " tests (" + ({ pytest: "pytest", cargo: "cargo test", go: "go test" })[Backend.testKind] + ")" + (testPanel.passed + testPanel.failed ? "  ·  " + testPanel.passed + " passed" + (testPanel.failed ? ", " + testPanel.failed + " failed" : "") : "")) }
-            ListView { id: testList; objectName: "testList"; y: 60; width: parent.width; height: parent.height - 60; clip: true; model: Backend.tests; boundsBehavior: Flickable.StopAtBounds
+            Label { id: testSays; objectName: "testSays"; y: 36; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                text: Backend.testBusy !== "" ? Backend.testBusy
+                      : !Backend.testKind ? (Backend.testNotes.length ? Backend.testNotes.join("\n") : "No tests found. Forge runs GUT and gdUnit4 (Godot), dotnet test, CTest, pytest, cargo test and go test.")
+                      : (Backend.tests.length + (Backend.tests.length === 1 ? " test (" : " tests (") + Backend.testKinds + ")" + (testPanel.passed + testPanel.failed ? "  ·  " + testPanel.passed + " passed" + (testPanel.failed ? ", " + testPanel.failed + " failed" : "") : "")
+                         + (Backend.testNotes.length ? "\n" + Backend.testNotes.join("\n") : "")) }
+            ListView { id: testList; objectName: "testList"; y: testSays.y + testSays.height + 8; width: parent.width; height: parent.height - y; clip: true; model: Backend.tests; boundsBehavior: Flickable.StopAtBounds
                 section.property: "group"
                 section.delegate: Label { required property string section; width: testList.width; elide: Text.ElideLeft; text: section; font.pixelSize: 10; font.weight: Font.Bold; secondary: true; topPadding: 8; leftPadding: 4 }
                 delegate: Pressable { id: tc; required property var modelData; width: testList.width; height: msg.visible ? 30 + msg.height + 6 : 28; radius: 8; color: hovered ? Theme.t.hover : "transparent"
@@ -2212,12 +2236,32 @@ GlassWindow {
         Item { id: termKeys; focus: false
             Keys.onPressed: function (e) {
                 if (!termBox.sh) return
+                if ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_QuoteLeft || e.key === Qt.Key_AsciiTilde) && (e.modifiers & Qt.ShiftModifier)) { win.newTerm(); e.accepted = true; return }
                 if ((e.modifiers & Qt.ControlModifier) && e.key === Qt.Key_QuoteLeft) { win.toggleTerm(); e.accepted = true; return }
+                if ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp)) { win.nextTerm(e.key === Qt.Key_PageDown ? 1 : -1); e.accepted = true; return }
                 if ((e.modifiers & Qt.ControlModifier) && (e.modifiers & Qt.ShiftModifier)) { if (e.key === Qt.Key_V) termBox.sh.paste(); else if (e.key === Qt.Key_C) termBox.sh.copyAll(); e.accepted = true; return }
                 termBox.sh.key(e.key, e.modifiers, e.text); e.accepted = true } }
-        Rectangle { anchors { right: parent.right; top: parent.top; margins: 8 } width: 26; height: 26; radius: 13; color: closeTerm.containsMouse ? Theme.t.hover : "transparent"
-            Glyph { anchors.centerIn: parent; name: "x"; size: 11 }
-            MouseArea { id: closeTerm; anchors.fill: parent; hoverEnabled: true; onClicked: win.toggleTerm() } } }
+        // the terminals: a tab each (its folder, from the shell's title), × closes one, + opens another
+        Row { id: termTabs; objectName: "termTabs"; visible: win.bottom === "terminal" && Backend.terminals.length > 0; z: 3; spacing: 2
+            anchors { right: parent.right; rightMargin: 40; top: parent.top; topMargin: 6 }
+            Repeater { model: Backend.terminals
+                Pressable { id: tt; required property var modelData; required property int index; objectName: "termTab" + index
+                    readonly property bool front: index === Backend.terminalIndex
+                    width: Math.min(150, ttLabel.implicitWidth + (ttX.visible ? 40 : 22)); height: 26; radius: 8
+                    name: "Terminal " + (index + 1) + (win.termName(modelData) ? ": " + win.termName(modelData) : "")
+                    Accessible.checkable: true; Accessible.checked: front
+                    color: front ? Qt.alpha(Theme.t.accent, 0.18) : hovered ? Theme.t.hover : "transparent"
+                    onClicked: { Backend.pickTerminal(index); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
+                    Label { id: ttLabel; x: 10; width: parent.width - (ttX.visible ? 34 : 18); elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11
+                        text: win.termName(tt.modelData) ? (tt.index + 1) + "  " + win.termName(tt.modelData) : "Terminal " + (tt.index + 1); font.weight: tt.front ? Font.DemiBold : Font.Normal }
+                    Pressable { id: ttX; visible: tt.hovered || tt.front; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } width: 18; height: 18; radius: 9
+                        name: "Close terminal " + (tt.index + 1); color: hovered ? Theme.t.hover : "transparent"; onClicked: Backend.closeTerminal(tt.index)
+                        Glyph { anchors.centerIn: parent; name: "x"; size: 9 } } } }
+            Pressable { objectName: "termNew"; width: 26; height: 26; radius: 8; name: "New terminal"; color: hovered ? Theme.t.hover : "transparent"; onClicked: win.newTerm()
+                Glyph { anchors.centerIn: parent; name: "plus"; size: 12 } } }
+        Pressable { anchors { right: parent.right; top: parent.top; margins: 8 } width: 26; height: 26; radius: 13; name: "Hide the panel"; color: hovered ? Theme.t.hover : "transparent"
+            onClicked: win.toggleTerm()
+            Glyph { anchors.centerIn: parent; name: "x"; size: 11 } } }
 
     // ================================================================ the status line: a row of small islands
     // The branch, the problems and whatever is going on at the left; where the cursor is, wrapping and the language

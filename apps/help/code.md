@@ -5,7 +5,7 @@ Huginn's code editor: your project's files, tabs, Git, a terminal and the langua
 Press Open Folder… (Ctrl+O) and pick the folder. Code remembers which files you had open and opens them again next time. Recent projects are on the start page.
 
 ## Get anywhere fast
-Ctrl+P finds a file as you type part of its name. Start with > for every command, : for a line number, or @ for a function or class in this file. Ctrl+Shift+P goes straight to the commands.
+Ctrl+P finds a file as you type part of its name. Start with > for every command, : for a line number, @ for a function or class in this file, or # for one anywhere in the project. Ctrl+Shift+P goes straight to the commands, Ctrl+T to the project's functions, classes and signals (GDScript, C#, C++, shaders and the rest; add-ons' come after your own). Letters in order are enough: pp finds _physics_process.
 
 ## Editing helpers
 Enter keeps the indent (and adds one after a colon or an opening bracket). Brackets and quotes close themselves. Tab and Shift+Tab indent and outdent the lines you've selected. Ctrl+/ comments lines out and back in. Ctrl+= and Ctrl+- change the letter size; Alt+Z wraps long lines.
@@ -20,7 +20,7 @@ If Code closes with changes you hadn't saved (you quit, the power went, somethin
 Ctrl+F finds in this file, Ctrl+H replaces. Ctrl+Shift+F searches the whole project, and can replace everywhere it found. Aa matches case, W whole words, .* a pattern.
 
 ## Completions, problems and definitions
-For Python, Code speaks to a language server: suggestions appear as you type (Ctrl+Space asks for them), mistakes are underlined and listed under Problems, Ctrl+I shows what something is, and F12 or Ctrl+click goes to where it's defined. Other languages work the same way once their server is installed (clangd for C and C++, rust-analyzer, gopls, typescript-language-server). Without one, Code still suggests words from the file and checks Python and JSON.
+For Python, Code speaks to a language server: suggestions appear as you type (Ctrl+Space asks for them), mistakes are underlined and listed under Problems, Ctrl+I shows what something is, and F12 or Ctrl+click goes to where it's defined. Other languages work the same way once their server is installed (clangd for C and C++, rust-analyzer, gopls, typescript-language-server; for C#, Languages › C# adds .NET and csharp-ls, a light helper that suits Godot .NET projects, and OmniSharp is used if that's what you have). GDScript's helper is the Godot editor itself, while the project is open in it. Without one, Code still suggests words from the file and checks Python and JSON.
 
 ## Git
 The branch icon on the left shows what changed. Click a file to see its changes, stage it with +, or throw the changes away. Write what changed and press Commit (if nothing is staged, everything is). The arrows pull and push. If the server wants a password, run the same command in the terminal once.
@@ -39,7 +39,7 @@ Files stay read-only until they're checked out, as Perforce leaves them. Startin
 F2 renames the thing under the cursor everywhere it's used, across the project (the language server knows where; open files change but aren't saved until you save them). Shift+F12 lists every place it's used in the Search panel. Without a language server, rename changes whole words in the file and the list is found by name.
 
 ## Run and the terminal
-Ctrl+` opens a terminal under the code, in the project's folder. Run (Ctrl+F5) saves everything and runs the project its usual way (make, cargo run, npm run dev, go run…) or the file in front. Set the Run command… keeps your own in a file called .huginn-run.
+Ctrl+` opens a terminal under the code, in the project's folder. Ctrl+Shift+` (or + at the top of the panel) opens another, each in a tab of its own: the game's server in one, Git in another. Ctrl+PgUp and Ctrl+PgDn go between them, × closes one, and typing exit closes it too. Run (Ctrl+F5) saves everything and runs the project its usual way (make, cargo run, npm run dev, go run…) or the file in front, in the terminal in front. Set the Run command… keeps your own in a file called .huginn-run.
 
 ## Test a Windows build in Proton
 For a game, the Build menu has Test in Proton for each Windows build the project has: a Godot export preset for Windows (Export and Test in Proton when it hasn't been exported yet), an Unreal staged or packaged Windows build, or an .exe in the build folders. It runs the build through Proton, as Linux and Steam Deck players will, with Proton's log on, and at the end says how it went and what the log found (a missing DLL, a crash, graphics or Steamworks that wouldn't start). Test in Every Proton runs it for a minute in each Proton installed. The runs are listed in Valhalla › Testing › Windows Builds.
@@ -69,7 +69,7 @@ Ctrl+Alt+B shows, by every line, who last changed it, when and why; the line you
 The history of the folder, or of the file you're in, with the branches drawn as lines: click a change to see what it did, file by file.
 
 ## Tests
-The Tests panel finds the project's tests (pytest, Go and Rust) and runs them all, a file, or one. Failures show what was expected and what came instead; click to go to the test. Ctrl+Shift+T runs them again.
+The Tests panel finds the project's tests and runs them all, a file, or one: GUT and gdUnit4 in a Godot project (run by the project's own Godot, without a window), C#'s through dotnet test (xUnit, NUnit, MSTest, gdUnit4Net), CTest for CMake (build the project once first), pytest, Go and Rust. A project with several kinds runs each in turn. Stop leaves what it hadn't finished as not run. Failures show what was expected and what came instead; click to go to the test. Ctrl+Shift+T runs them again.
 
 ## Back and forward
 Alt+Left goes back to where you were before a jump (go to definition, a search result, a click far away) and
