@@ -1,4 +1,5 @@
 # The sign-in screen itself, as the huginn-greeter account: no password, a session of its own kind (greeter).
+# pam_permit: only ever started by huginn-signind, and only for huginn-greeter (a nologin account with no password).
 auth    required        pam_permit.so
 @include common-account
 session optional        pam_keyinit.so force revoke

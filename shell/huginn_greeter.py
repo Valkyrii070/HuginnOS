@@ -84,7 +84,9 @@ def clean_look(raw, walls: str = WALLS) -> dict:
     return {"greet": raw.get("greet") is True, "clock": "left" if raw.get("clock") == "left" else "centre",
             "wake": "fade" if raw.get("wake") == "fade" else "full",
             "realm": raw.get("realm") if raw.get("realm") in REALMS else "", "dark": raw.get("dark") is not False,
-            "picture": QUrl.fromLocalFile(pic).toString() if pic else ""}
+            "picture": QUrl.fromLocalFile(pic).toString() if pic else "",
+            "scale": max(1.0, min(2.0, float(raw.get("scale")))) if isinstance(raw.get("scale"), (int, float)) and raw.get("scale") == raw.get("scale") else 1.0,
+            "contrast": raw.get("contrast") is True}
 
 
 def battery() -> int:
@@ -101,6 +103,7 @@ class Greeter(QObject):
     changed = Signal()
     screensChanged = Signal()
     answered = Signal(bool, str, int)        # a sign-in try: right?, what to say, seconds to wait
+    renew = Signal(str)                      # right, but the password has expired: a new one is asked for
     _heard = Signal(object)
 
     def __init__(self, app: QGuiApplication):
@@ -183,7 +186,8 @@ class Greeter(QObject):
                     self._sock = None
             self._up = False
             self.changed.emit()
-            self.answered.emit(False, "", 0)
+            # (said, if a try was waiting for its answer: it was a shake with no words)
+            self.answered.emit(False, "The sign-in service stopped. Try again in a moment.", 0)
             self._again.start()
             return
         if msg.get("op") == "people":
@@ -200,6 +204,9 @@ class Greeter(QObject):
             self._last, self._last_session, self._host = str(msg.get("last") or ""), str(msg.get("lastSession") or "huginn"), str(msg.get("host") or "")
             self.changed.emit()
         elif msg.get("op") == "signin":
+            if msg.get("expired") is True and not msg.get("ok"):
+                self.renew.emit(str(msg.get("why") or "Your password has expired. Choose a new one."))
+                return
             self.answered.emit(bool(msg.get("ok")), str(msg.get("why") or ""), int(msg.get("wait") or 0))
 
     @staticmethod
@@ -233,6 +240,15 @@ class Greeter(QObject):
         """arrival: how the desktop should carry on from this screen's last picture (the dock, or the dock in the light
         look, or plainly after a fade): the session is told (HUGINN_ARRIVAL)."""
         msg = {"op": "signin", "user": user, "password": password, "session": session}
+        if arrival in ("dock", "dock-light", "plain"):
+            msg["arrival"] = arrival
+        if not self._send(msg):
+            self.answered.emit(False, "The sign-in service isn't answering.", 0)
+
+    @Slot(str, str, str, str, str)
+    def renewPassword(self, user: str, old: str, new: str, session: str, arrival: str = "dock") -> None:
+        """An expired password: the current one and the new one, together (the service changes it, then signs in)."""
+        msg = {"op": "signin", "user": user, "password": old, "new": new, "session": session}
         if arrival in ("dock", "dock-light", "plain"):
             msg["arrival"] = arrival
         if not self._send(msg):

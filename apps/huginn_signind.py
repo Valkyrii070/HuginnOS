@@ -38,6 +38,7 @@ import fcntl
 import json
 import os
 import pwd
+import re
 import selectors
 import signal
 import socket
@@ -179,7 +180,11 @@ def save_state(root: Path, **changes) -> None:
     try:
         where.mkdir(parents=True, exist_ok=True)
         tmp = where / ".state.json.new"
-        tmp.write_text(json.dumps(d), encoding="utf-8")
+        # (root's alone: who signed in last is told to the sign-in screen over its socket, not read by anyone)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(d))
+        os.chmod(tmp, 0o600)
         os.replace(tmp, where / "state.json")
     except OSError as err:
         say("can't remember who signed in:", err)
@@ -374,24 +379,61 @@ class Misses:
     """Wrong passwords per name: after TRIES_BEFORE_WAITING in a row, a wait that doubles each time (30 s … 10 min).
     Kept in memory: it starts fresh when the computer does, as a person at the keyboard would expect."""
 
+    MOST = 500
+
     def __init__(self, now=time.monotonic):
-        self.now, self.count, self.until = now, {}, {}
+        self.now, self.count, self.until, self.seen = now, {}, {}, {}
 
     def wait(self, user: str) -> int:
         """Seconds until this name may be tried again (0: now)."""
         return max(0, int(self.until.get(user, 0) - self.now() + 0.999))
 
     def missed(self, user: str) -> None:
-        if len(self.count) > 500 and user not in self.count:        # names nobody has: don't keep them for ever
-            self.count.clear()
-            self.until.clear()
+        # names nobody has aren't kept for ever: when there are too many, the oldest that aren't waiting go (it used
+        # to forget them all, so 500 made-up names wiped a real person's ten-minute wait)
+        if len(self.count) >= self.MOST and user not in self.count:
+            t = self.now()
+            free = sorted((k for k in self.count if self.until.get(k, 0) <= t), key=lambda k: self.seen.get(k, 0))
+            for k in free[:max(1, len(self.count) - self.MOST + 1)]:
+                self.count.pop(k, None)
+                self.until.pop(k, None)
+                self.seen.pop(k, None)
+            if len(self.count) >= self.MOST:
+                return
         n = self.count[user] = self.count.get(user, 0) + 1
+        self.seen[user] = self.now()
         if n >= TRIES_BEFORE_WAITING:
             self.until[user] = self.now() + min(LONGEST_WAIT, FIRST_WAIT * 2 ** (n - TRIES_BEFORE_WAITING))
 
     def right(self, user: str) -> None:
         self.count.pop(user, None)
         self.until.pop(user, None)
+        self.seen.pop(user, None)
+
+
+def no_dump() -> None:
+    """No core file with a password in it from this process (it's root, and holds them for a moment). Only this
+    process: a person's session, started from it as them, dumps as usual (the flag goes when the user changes)."""
+    try:
+        import ctypes
+        import ctypes.util
+        ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6").prctl(4, 0, 0, 0, 0)   # PR_SET_DUMPABLE, 0
+    except (OSError, AttributeError):
+        pass
+
+
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+CHECK_MOST = 30.0                    # seconds a password check may take before it's stopped (and is a no)
+EXPIRED = "Your password has expired. Choose a new one."
+
+
+def _text(s: str) -> bool:
+    """Text that can be written as UTF-8 (a lone surrogate, from a JSON escape, can't)."""
+    try:
+        s.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
 
 
 def wait_words(seconds: int) -> str:
@@ -539,6 +581,11 @@ class Service:
         self.server.listen(4)
         self.server.setblocking(False)
         self.sel.register(self.server, selectors.EVENT_READ, "server")
+        if self.root == Path("/"):                                     # started properly: the fallback isn't wanted now
+            try:
+                Path("/run/huginn-signin.failed").unlink()
+            except OSError:
+                pass
 
     def _allowed(self, conn: socket.socket) -> bool:
         """Only the greeter's account (or root) may talk to the service, whatever the file's permissions say."""
@@ -630,8 +677,14 @@ class Service:
 
     def _signin(self, client: Line, msg: dict) -> None:
         user, password, session = msg.get("user"), msg.get("password"), msg.get("session") or "huginn"
+        new = msg.get("new")                                             # an expired password's replacement, with the old
         if not isinstance(user, str) or not isinstance(password, str) or not user or len(user) > 256 or len(password) > 4096 \
-                or "\n" in user or "\x00" in user or "\x00" in password:
+                or CONTROL.search(user) or "\x00" in password or not _text(password) or not _text(user) \
+                or (new is not None and (not isinstance(new, str) or not new or len(new) > 4096 or "\x00" in new or not _text(new))):
+            # (a name with control characters in it would have gone into the journal as it was; a lone surrogate
+            # from a JSON escape killed the worker, and wasn't counted)
+            if isinstance(user, str) and _text(user) and not CONTROL.search(user) and 0 < len(user) <= 256:
+                self.misses.missed(user)
             client.send({"op": "signin", "ok": False, "why": WRONG})
             return
         if self.checking or self.pending or self.session:
@@ -646,10 +699,14 @@ class Service:
         # how the desktop carries on from the sign-in screen's last picture (its dock, light or not, or plainly after
         # the fade): the shell's arrival (huginn_shell.py) reads it
         arrival = msg.get("arrival") if msg.get("arrival") in ("dock", "dock-light", "plain") else "dock"
-        self.checking = self._spawn({"class": "user", "service": "huginn-signin", "user": user, "password": password,
-                                     "command": SESSIONS[session][1], "session": session, "vt": VT, "go": False,
-                                     "env": {"HUGINN_ARRIVAL": arrival, "HUGINN_ARRIVAL_FRAMES": str(self.run_dir / "frame")}})
+        job = {"class": "user", "service": "huginn-signin", "user": user, "password": password,
+               "command": SESSIONS[session][1], "session": session, "vt": VT, "go": False,
+               "env": {"HUGINN_ARRIVAL": arrival, "HUGINN_ARRIVAL_FRAMES": str(self.run_dir / "frame")}}
+        if new is not None:
+            job["new"] = new
+        self.checking = self._spawn(job)
         self.checking.asked_by = client
+        self.checking.checking_since = self.now()
 
     def _warm(self, user: str) -> None:
         """A right password: the person's own service manager (systemd --user) is started now, while the sign-in
@@ -666,7 +723,20 @@ class Service:
         subprocess.Popen(["systemctl", verb], stdin=subprocess.DEVNULL)
 
     def on_client(self, client: Line) -> None:
+        try:
+            self._on_client(client)
+        except Exception as err:                                       # noqa: BLE001
+            # whatever a message did, it ends that connection, not the service (which, failing three times in a
+            # minute, would leave the machine on the fallback sign-in)
+            say("a message from the sign-in screen couldn't be handled:", type(err).__name__)
+            client.gone = True
+        if client.gone:
+            self.drop(client)
+
+    def _on_client(self, client: Line) -> None:
         for msg in client.read():
+            if not isinstance(msg, dict):
+                continue
             op = msg.get("op")
             if op == "people":
                 client.send(self._people())
@@ -676,12 +746,11 @@ class Service:
                 self.greeter_leaving = True
                 self.maybe_switch()
             elif op == "power" and msg.get("what") in ("sleep", "restart", "off"):
-                # (only from the sign-in screen, where nobody's work is open: a session asks logind itself)
-                if not self.session:
+                # (only from the sign-in screen, where nobody's work is open: a session asks logind itself; and not
+                # while a password is being checked or a desktop is starting behind it)
+                if not self.session and not self.pending and not self.checking:
                     say("the sign-in screen asked to", msg["what"])
                     self.power(msg["what"])
-        if client.gone:
-            self.drop(client)
 
     def drop(self, line: Line) -> None:
         try:
@@ -706,6 +775,10 @@ class Service:
                     if asker and not asker.gone:
                         asker.send({"op": "signin", "ok": True})
                     self.maybe_switch()
+                elif msg.get("expired") is True:                           # right, but it has to be changed first
+                    self.misses.right(w.user)
+                    if asker and not asker.gone:
+                        asker.send({"op": "signin", "ok": False, "why": msg.get("why") or EXPIRED, "wait": 0, "expired": True})
                 else:
                     self.misses.missed(w.user)
                     wait = self.misses.wait(w.user)
@@ -791,6 +864,7 @@ class Service:
             w.kill()
         if w is self.checking:                                         # died while checking: say no, never yes
             self.checking = None
+            self.misses.missed(w.user)                                 # (and it counts: crashing it isn't a free try)
             if w.asked_by and not w.asked_by.gone:
                 w.asked_by.send({"op": "signin", "ok": False, "why": "The password can't be checked right now."})
         elif w is self.pending:
@@ -838,7 +912,11 @@ class Service:
     autologin_broken = False
 
     def tick(self) -> None:
-        """Things that depend on time passing: a desktop slow to be ready, a greeter slow to finish its wake."""
+        """Things that depend on time passing: a desktop slow to be ready, a greeter slow to finish its wake, a
+        password check that has hung (an LDAP server gone quiet, a wedged helper): stopped after CHECK_MOST, a no."""
+        if self.checking is not None and self.now() - getattr(self.checking, "checking_since", self.now()) > CHECK_MOST:
+            say("a password check took too long: stopped")
+            self.checking.kill()
         if self.pending:
             self.maybe_switch()
         if self.letting_go is not None and self.now() - self.letting_go > GREETER_AFTER_GO:
@@ -1028,6 +1106,7 @@ def become(pw, tty: int, env: dict, command: list, kind: str) -> None:
 def worker(fd: int) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import huginn_pam
+    no_dump()
     chan = socket.socket(fileno=fd)
     rfile = chan.makefile("rb")
 
@@ -1061,8 +1140,12 @@ def worker(fd: int) -> int:
         send({"auth": False, "why": f"There's no {user} account."})
         return 0
     pam = huginn_pam.Session(job["service"], user)
-    ok, why = pam.authenticate(password or "")
-    password = job["password"] = None
+    ok, why = pam.authenticate(password or "", job.get("new"))
+    password = job["password"] = job["new"] = None
+    if not ok and pam.expired:                                         # right, but it has to be changed: said, no session
+        send({"auth": False, "why": why if job.get("new") is not None and why else huginn_pam.EXPIRED, "expired": True})
+        pam.close()
+        return 0
     # A sign-in from the sign-in screen starts at once, on a terminal of its own behind the sign-in screen, while the
     # wake plays: the desktop gets ready unseen, and the screen is handed over (told "go") once it is. Signing in by
     # itself, and a computer with no spare terminal, start on the first one when told, as before.
@@ -1178,11 +1261,15 @@ def main(argv: list) -> int:
     if len(argv) >= 2 and argv[0] == "--worker":
         return worker(int(argv[1]))
     if argv[:1] == ["--people"]:
-        print(json.dumps({"people": people(), "conf": read_conf(), "sessions": sessions()}, indent=1))
+        out = {"people": people(), "sessions": sessions()}
+        if os.geteuid() == 0:                                           # (who signs in with no password: root's to know)
+            out["conf"] = read_conf()
+        print(json.dumps(out, indent=1))
         return 0
     if os.geteuid() != 0:
         print("huginn-signind: the sign-in service runs as root (systemctl start huginn-signin)", file=sys.stderr)
         return 2
+    no_dump()
     svc = Service()
     signal.signal(signal.SIGTERM, lambda *_: setattr(svc, "ending", True))
     signal.signal(signal.SIGINT, lambda *_: setattr(svc, "ending", True))

@@ -254,30 +254,56 @@ class Compositor(QObject):
 
     @Slot(str)
     def unlock(self, password: str) -> None:
-        """Checks the password through PAM away from the screen's thread (a wrong one takes PAM a couple of seconds)."""
+        """Checks the password through PAM away from the screen's thread (a wrong one takes PAM a couple of seconds),
+        in a short-lived process with a time limit (a crashing or hung PAM module is a no, and never takes this
+        session down), with the same waits after wrong passwords as the lock screen and the sign-in screen (there
+        were none here: guesses were limited only by PAM's own pause)."""
         if self._checking:
             return
-        self._checking = True
+        import huginn_pam
+        if self._misses is None:
+            self._misses = huginn_pam.Misses()
         user = os.environ.get("USER") or Path.home().name
+        wait = self._misses.wait(user)
+        if wait:
+            self.unlockAnswer.emit(False, huginn_pam.wait_words(wait))
+            return
+        self._checking = True
 
         def check():
             try:
-                import huginn_pam
-                ok, message = huginn_pam.check(user, password)
+                ok, message, expired = huginn_pam.check_isolated(user, password)
+                if expired:
+                    ok, message = False, "Your password has expired: sign out, and the sign-in screen asks for a new one."
             except Exception as err:                                   # noqa: BLE001 - a broken PAM must not lock you out silently
                 ok, message = False, f"Can't check the password: {err}"
             self._checked.emit(ok, message)
         threading.Thread(target=check, daemon=True).start()
 
+    _misses = None
+    _passed = False
+
     def _answer(self, ok: bool, message: str) -> None:
         self._checking = False
+        user = os.environ.get("USER") or Path.home().name
+        if ok:
+            self._misses.right(user)
+            self._passed = True
+        else:
+            import huginn_pam
+            self._misses.missed(user)
+            wait = self._misses.wait(user)
+            message = huginn_pam.wait_words(wait) if wait else message
         self.unlockAnswer.emit(ok, "" if ok else message)
         if ok:                                       # the lock's fade ends it; a real timer makes sure it does
             QTimer.singleShot(2000, lambda: self.unlocked() if self._locked else None)
 
     @Slot()
     def unlocked(self) -> None:
-        """The lock has faded away."""
+        """The lock has faded away: only ever after a right password (a call before one changes nothing)."""
+        if self._locked and not self._passed:
+            return
+        self._passed = False
         self._locked = False
         self._last = time.monotonic()
         self.lockedChanged.emit()

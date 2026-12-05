@@ -42,7 +42,8 @@ from pathlib import Path
 # The widgets there are. `before`: whether a new one may show before sign-in (off for anything about your day).
 CATALOG = {
     "today": {"name": "Today", "about": "Your next events, from Calendar", "sizes": ["small", "wide", "tall"], "size": "wide", "before": False},
-    "weather": {"name": "Weather", "about": "Your first place in Weather", "sizes": ["small", "wide"], "size": "small", "before": True},
+    "weather": {"name": "Weather", "about": "Your first place in Weather (its name shows before you sign in, if you allow it: roughly where you are)",
+                "sizes": ["small", "wide"], "size": "small", "before": True},
     "pc": {"name": "This PC", "about": "Updates, finished downloads and the battery", "sizes": ["small", "wide"], "size": "small", "before": True},
     "music": {"name": "Now Playing", "about": "What last played", "sizes": ["small", "wide"], "size": "wide", "before": False},
 }
@@ -404,8 +405,13 @@ def look_of(layout_text: str, settings_text: str = "") -> dict:
     realm = settings.get("realm") if settings.get("realm") in REALMS else "aurora"
     wall = settings.get("wallpaper") if isinstance(settings.get("wallpaper"), str) else ""
     wall = wall if wall.startswith("/") and len(wall) < 1024 and "\x00" not in wall and (wall.lower().endswith(PICTURE_ENDS) or wall.endswith("/wallpaper.json")) else ""
+    try:                                                    # (their own text size and contrast, before they're signed in)
+        scale = max(1.0, min(2.0, float(settings.get("uiScale", 1) or 1)))
+    except (TypeError, ValueError):
+        scale = 1.0
     return {"greet": opts["greet"], "clock": opts["clock"], "wake": "full" if opts["wake"] and not still else "fade",
-            "realm": realm, "dark": str(settings.get("dark", "true")).lower() != "false", "wallpaper": wall}
+            "realm": realm, "dark": str(settings.get("dark", "true")).lower() != "false", "wallpaper": wall,
+            "scale": scale, "contrast": str(settings.get("contrast", "")).lower() == "true"}
 
 
 def made_picture(spec_text: str, folder: str) -> tuple:

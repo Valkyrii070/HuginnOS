@@ -68,7 +68,8 @@ class Locker(QObject):
     changed = Signal()
     screensChanged = Signal()
     answered = Signal(bool, str, int)                  # a try: right?, what to say, seconds to wait
-    _checked = Signal(bool, str)
+    renew = Signal(str)                                # right, but the password has expired: a new one is asked for
+    _checked = Signal(bool, str, bool)
 
     def __init__(self, app: QGuiApplication):
         super().__init__()
@@ -79,11 +80,10 @@ class Locker(QObject):
         self._look = {"greet": False, "clock": "centre", "wake": "full"}
         self._light = False
         self._battery = battery()
-        try:
-            import huginn_signind
-            self._misses, self._words = huginn_signind.Misses(), huginn_signind.wait_words
-        except Exception:                                  # noqa: BLE001  (without the sign-in service's rules: no waits)
-            self._misses, self._words = None, None
+        # the waits after wrong passwords, from the PAM bridge itself: without it nothing can be checked at all, so
+        # there's no way round them (they were dropped, quietly, when the sign-in service's module couldn't load)
+        import huginn_pam
+        self._misses, self._words = huginn_pam.Misses(), huginn_pam.wait_words
         self._checked.connect(self._answer)
         app.screenAdded.connect(lambda *_: self.screensChanged.emit())
         app.screenRemoved.connect(lambda *_: self.screensChanged.emit())
@@ -128,35 +128,51 @@ class Locker(QObject):
 
     @Slot(str, str, str, str)
     def signIn(self, user: str, password: str, session: str, wake: str = "") -> None:
-        """Checks the password away from the screen's thread (a wrong one takes PAM a couple of seconds)."""
+        """Checks the password away from the screen's thread (a wrong one takes PAM a couple of seconds), in a
+        short-lived process with a time limit: a PAM module that crashes or hangs takes that, not this screen, and
+        it's a no (huginn_pam.check_isolated)."""
+        self._try(lambda pam, login: pam.check_isolated(login, password))
+
+    @Slot(str, str, str, str, str)
+    def renewPassword(self, user: str, old: str, new: str, session: str, wake: str = "") -> None:
+        """An expired password changed (the account's own rules on what a password may be apply), then unlocked."""
+        self._try(lambda pam, login: (*pam.change_isolated(login, old, new), False), changing=True)
+
+    def _try(self, work, changing: bool = False) -> None:
         if self._checking:
             return
         login = self._me["login"]
-        wait = self._misses.wait(login) if self._misses else 0
+        wait = self._misses.wait(login)
         if wait:
             self.answered.emit(False, self._words(wait), wait)
             return
-        self._checking = True
+        self._checking, self._changing = True, changing
 
         def check():
             try:
                 import huginn_pam
-                ok, message = huginn_pam.check(login, password)
+                ok, message, expired = work(huginn_pam, login)
             except Exception as err:                       # noqa: BLE001 - say what's wrong rather than hang
-                ok, message = False, f"Can't check the password: {err}"
-            self._checked.emit(ok, message)
+                ok, message, expired = False, f"Can't check the password: {err}", False
+            self._checked.emit(ok, message, expired)
         threading.Thread(target=check, daemon=True).start()
 
-    def _answer(self, ok: bool, message: str) -> None:
+    def _answer(self, ok: bool, message: str, expired: bool) -> None:
         self._checking = False
         login = self._me["login"]
+        if expired:                                        # right, but it has to be changed: no miss counted
+            self._misses.right(login)
+            self.renew.emit(message)
+            return
+        if not ok and getattr(self, "_changing", False) and message and message not in ("Wrong password.",):
+            self.renew.emit(message)                       # a new password refused (too short…): still changing it
+            return
         wait = 0
-        if self._misses:
-            if ok:
-                self._misses.right(login)
-            else:
-                self._misses.missed(login)
-                wait = self._misses.wait(login)
+        if ok:
+            self._misses.right(login)
+        else:
+            self._misses.missed(login)
+            wait = self._misses.wait(login)
         self.answered.emit(ok, "" if ok else (self._words(wait) if wait else message or "Wrong password."), wait)
         if ok:                                             # the wake ends it; a timer makes sure it does
             QTimer.singleShot(4000, self.done)

@@ -299,7 +299,11 @@ view.setProperty("message", "")
 # power
 for b in find(lambda i: i.property("mark") == "restart"):
     QMetaObject.invokeMethod(b, "pressed")
-check("Restart asks the service", settle(1500, lambda: powered == ["restart"]), powered)
+check("Restart pressed once only asks to be sure (one stray click doesn't restart the computer)",
+      settle(600, lambda: False) is False and powered == [] and "again" in view.property("message"), (powered, view.property("message")))
+for b in find(lambda i: i.property("mark") == "restart"):
+    QMetaObject.invokeMethod(b, "pressed")
+check("Restart pressed again asks the service", settle(1500, lambda: powered == ["restart"]), powered)
 
 # the session
 view.setProperty("session", "game")

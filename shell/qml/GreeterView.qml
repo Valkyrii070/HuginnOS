@@ -45,8 +45,8 @@ FocusScope {
     // light by day (everyone's choice): dark ink on frosted white over the realm's day sky
     readonly property bool light: Host.light === true
     readonly property color ink: view.light ? "#15171E" : "#F5F7FA"
-    readonly property color soft: view.light ? Qt.rgba(0.08, 0.09, 0.12, 0.74) : Qt.rgba(0.96, 0.97, 0.98, 0.80)
-    readonly property color hint: view.light ? Qt.rgba(0.08, 0.09, 0.12, 0.50) : Qt.rgba(0.96, 0.96, 0.99, 0.62)
+    readonly property color soft: view.strong ? view.ink : view.light ? Qt.rgba(0.08, 0.09, 0.12, 0.74) : Qt.rgba(0.96, 0.97, 0.98, 0.80)
+    readonly property color hint: view.strong ? (view.light ? Qt.rgba(0.08, 0.09, 0.12, 0.85) : Qt.rgba(0.96, 0.96, 0.99, 0.9)) : view.light ? Qt.rgba(0.08, 0.09, 0.12, 0.50) : Qt.rgba(0.96, 0.96, 0.99, 0.62)
     readonly property color tipFill: view.light ? Qt.rgba(1, 1, 1, 0.94) : Qt.rgba(0.05, 0.05, 0.09, 0.9)
     // a faint fill or line on the glass: white on the dark look, dark on the light one
     function veil(a) { return view.light ? Qt.rgba(0.05, 0.06, 0.10, a * 0.5) : Qt.rgba(1, 1, 1, a) }
@@ -59,11 +59,21 @@ FocusScope {
     readonly property var who: people.length && !typing ? people[Math.min(sel, people.length - 1)] : null
     readonly property var ways: who && who.look ? who.look : ({ greet: false, clock: "centre", wake: "full" })
     property string session: "huginn"
-    property string phase: "idle"            // idle | checking | wake
+    property string phase: "idle"            // idle | checking | wake | new | again (an expired password: a new one, twice)
     property string message: ""
     property int waitLeft: 0
     property date now: new Date()
-    readonly property bool busy: phase !== "idle"
+    readonly property bool busy: phase === "checking" || phase === "wake"
+    readonly property bool renewing: phase === "new" || phase === "again"
+    readonly property bool typingPassword: phase === "idle" || renewing
+    property string oldPw: ""                // (an expired password, held only while a new one is typed)
+    property string newPw: ""
+    property bool caps: false                // Caps Lock, as the last letter typed showed it
+    property string confirming: ""           // "restart" | "off": pressed once, waiting for the second press
+    // their own text size and contrast (Settings › Accessibility), before they're signed in
+    readonly property real t: Math.min(1.6, Math.max(1, ways.scale || 1))
+    readonly property bool strong: ways.contrast === true
+    onMessageChanged: if (message !== "" && main && typeof Accessible.announce === "function") Accessible.announce(message)
     // their sign-in widgets (Settings › Sign-In Screen): with any, the time moves left and the widgets take the right
     readonly property var tiles: who && who.widgets ? who.widgets : []
     readonly property real k: Math.max(0.8, Math.min(1.5, Math.min(width / 1440, height / 900)))
@@ -102,7 +112,7 @@ FocusScope {
     }
     function choose(i) {
         if (busy || (i === sel && !typing)) return
-        sel = i; typing = false; pw.text = ""; message = ""; waitLeft = 0
+        sel = i; typing = false; pw.text = ""; message = ""; waitLeft = 0; view.leaveRenew()
         pw.forceActiveFocus()
     }
     function someoneElse(on) {
@@ -116,9 +126,30 @@ FocusScope {
         if (busy || waitLeft > 0 || !Host.up) return
         var name = who ? who.name : nameBox.text.trim()
         if (name === "") { nameBox.forceActiveFocus(); return }
+        var arrive = view.fades ? "plain" : view.light ? "dock-light" : "dock"
+        if (phase === "new") {                           // an expired password: the new one, then once more
+            if (pw.text === "") return
+            newPw = pw.text; pw.text = ""; phase = "again"; message = "Type the new password again."; return
+        }
+        if (phase === "again") {
+            if (pw.text !== newPw) { pw.text = ""; newPw = ""; phase = "new"; message = "Those weren't the same. Type the new password again."; shake.restart(); return }
+            var o = oldPw, n = newPw
+            oldPw = ""; newPw = ""; pw.text = ""
+            phase = "checking"; message = ""
+            Host.renewPassword(name, o, n, session, arrive)
+            return
+        }
+        oldPw = pw.text                                  // (kept only if it turns out to have expired)
         phase = "checking"; message = ""
-        Host.signIn(name, pw.text, session, view.fades ? "plain" : view.light ? "dock-light" : "dock")
+        Host.signIn(name, pw.text, session, arrive)
     }
+    function powerTwice(what) {
+        if (confirming === what) { confirming = ""; Host.power(what); return }
+        confirming = what; confirmTimer.restart()
+        message = what === "restart" ? "Press Restart again to restart." : "Press Shut Down again to shut down."
+    }
+    Timer { id: confirmTimer; interval: 4000; onTriggered: { if (view.message.indexOf("again to") >= 0) view.message = ""; view.confirming = "" } }
+    function leaveRenew() { oldPw = ""; newPw = ""; if (renewing) phase = "idle" }
     onPeopleChanged: {
         for (var i = 0; i < people.length; i++) if (people[i].name === Host.last) { sel = i; break }
         if (sel >= people.length) sel = 0
@@ -127,10 +158,17 @@ FocusScope {
         function onChanged() { if (view.phase === "idle") view.session = Host.lastSession || "huginn" }
         function onAnswered(ok, why, wait) {
             if (view.phase !== "checking") return
-            pw.text = ""
+            pw.text = ""; view.oldPw = ""; view.newPw = ""
             if (ok) { view.phase = "wake"; (view.fades ? fade : wake).start(); return }
             view.phase = "idle"; view.message = why; view.waitLeft = wait
             if (why !== "") shake.restart()
+            pw.forceActiveFocus()
+        }
+        // the password was right but has expired (or the new one wasn't taken): a new one, typed twice
+        function onRenew(why) {
+            if (view.phase !== "checking") return
+            pw.text = ""; view.newPw = ""
+            view.phase = "new"; view.message = why
             pw.forceActiveFocus()
         } }
     Timer { interval: 1000; running: true; repeat: true; onTriggered: {
@@ -213,12 +251,16 @@ FocusScope {
         signal pressed()
         width: 48; height: 48; radius: 16
         color: area.pressed ? view.veil(0.24) : area.containsMouse ? view.veil(0.18) : view.veil(0.11)
-        Accessible.role: Accessible.Button; Accessible.name: say
+        border.width: activeFocus ? 2 : 0; border.color: view.own.accent
+        activeFocusOnTab: visible
+        Accessible.role: Accessible.Button; Accessible.name: say; Accessible.focusable: true
+        Accessible.onPressAction: if (!view.busy) rb.pressed()
+        Keys.onPressed: function (e) { if ((e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !view.busy) { rb.pressed(); e.accepted = true } }
         Mark { anchors.centerIn: parent; name: rb.mark }
         MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; enabled: !view.busy; onClicked: rb.pressed() }
-        Rectangle { visible: area.containsMouse; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 10 }
+        Rectangle { visible: area.containsMouse || rb.activeFocus || view.confirming === rb.mark; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 10 }
             width: tip.width + 20; height: 28; radius: 9; color: view.tipFill; border.width: 1; border.color: view.veil(0.14)
-            Text { id: tip; anchors.centerIn: parent; text: rb.say; color: view.ink; font { family: view.face; pixelSize: 12; weight: Font.Medium } } }
+            Text { id: tip; anchors.centerIn: parent; text: view.confirming === rb.mark ? "Press again to " + rb.say.toLowerCase() : rb.say; color: view.ink; font { family: view.face; pixelSize: 12 * view.t; weight: Font.Medium } } }
     }
 
     // --------------------------------------------------------------------------------------------------- the top bar
@@ -233,7 +275,11 @@ FocusScope {
                 text: { if (view.session === "huginn") return "Desktop"
                     for (var i = 0; i < Host.sessions.length; i++) if (Host.sessions[i].id === view.session) return Host.sessions[i].name; return "Desktop" }
                 MouseArea { id: sessArea; anchors { fill: parent; margins: -12 } hoverEnabled: true; cursorShape: Qt.PointingHandCursor; enabled: !view.busy
-                    onClicked: { var ids = Host.sessions.map(function (s) { return s.id }); view.session = ids[(ids.indexOf(view.session) + 1) % ids.length] } } }
+                    onClicked: parent.next() }
+                function next() { var ids = Host.sessions.map(function (s) { return s.id }); view.session = ids[(ids.indexOf(view.session) + 1) % ids.length] }
+                activeFocusOnTab: visible; Accessible.role: Accessible.Button; Accessible.name: "Session: " + text + ". Press to change"
+                Accessible.focusable: true; Accessible.onPressAction: next()
+                Keys.onPressed: function (e) { if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { next(); e.accepted = true } } }
             Text { visible: Host.battery >= 0; anchors.verticalCenter: parent.verticalCenter; text: Host.battery + "%"; color: view.ink; font { family: view.face; pixelSize: 13; weight: Font.Medium } }
             Text { anchors.verticalCenter: parent.verticalCenter; color: view.ink; font { family: view.face; pixelSize: 13; weight: Font.Medium }
                 text: view.now.toLocaleDateString(Qt.locale(), "ddd d MMM") + "   " + view.clockText(false) } } }
@@ -292,7 +338,8 @@ FocusScope {
     // -------------------------------------------------------------------------------------------- what the service said
     Glass { visible: view.main && (view.message !== "" || !Host.up); anchors { horizontalCenter: dock.horizontalCenter; bottom: dock.top; bottomMargin: 14 }
         height: 36; radius: 18; width: said.width + 36
-        Text { id: said; anchors.centerIn: parent; color: view.ink; font { family: view.face; pixelSize: 13; weight: Font.Medium }
+        Accessible.role: Accessible.StatusBar; Accessible.name: said.text
+        Text { id: said; anchors.centerIn: parent; color: view.ink; font { family: view.face; pixelSize: 13 * view.t; weight: Font.Medium }
             text: !Host.up ? "Starting up…" : view.message } }
 
     // ------------------------------------------------------------------------------------------------------- the dock
@@ -311,7 +358,11 @@ FocusScope {
                     Item { required property var modelData; required property int index; visible: (index !== view.sel || view.typing) && shown < 4; width: visible ? 52 : 0; height: 52
                         readonly property int shown: index - (index > view.sel ? 1 : 0)          // the first four others fit
                         Face { anchors.fill: parent; person: modelData }
-                        Accessible.role: Accessible.Button; Accessible.name: "Sign in as " + modelData.full
+                        Accessible.role: Accessible.Button; Accessible.name: "Sign in as " + modelData.full; Accessible.focusable: true
+                        Accessible.onPressAction: view.choose(index)
+                        activeFocusOnTab: visible
+                        Keys.onPressed: function (e) { if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { view.choose(index); e.accepted = true } }
+                        Rectangle { visible: parent.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: width / 2; color: "transparent"; border.width: 2; border.color: view.own.accent }
                         MouseArea { id: other; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: view.choose(index) }
                         Rectangle { visible: other.containsMouse; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 12 }
                             width: otherName.width + 20; height: 28; radius: 9; color: view.tipFill; border.width: 1; border.color: view.veil(0.14)
@@ -322,8 +373,8 @@ FocusScope {
                     onPressed: view.someoneElse(true) }
                 Rectangle { visible: view.people.length > 1 || (Host.others === true && view.people.length > 0); width: 1; height: 40; color: view.veil(0.2); anchors.verticalCenter: parent.verticalCenter }
                 RoundButton { mark: "sleep"; say: "Sleep"; onPressed: Host.power("sleep") }
-                RoundButton { visible: !view.locking; mark: "restart"; say: "Restart"; onPressed: Host.power("restart") }
-                RoundButton { visible: !view.locking; mark: "off"; say: "Shut Down"; onPressed: Host.power("off") }
+                RoundButton { visible: !view.locking; mark: "restart"; say: "Restart"; onPressed: view.powerTwice("restart") }
+                RoundButton { visible: !view.locking; mark: "off"; say: "Shut Down"; onPressed: view.powerTwice("off") }
             }
             Rectangle { id: pill; height: 56; radius: 28; y: 12
                 property real nudge: 0
@@ -337,7 +388,7 @@ FocusScope {
                     NumberAnimation { target: pill; property: "nudge"; to: 0; duration: 60 } }
                 Face { id: me; x: 4; y: 4; width: 48; height: 48; person: view.who; ring: true }
                 Text { id: myName; visible: view.who !== null; anchors.verticalCenter: parent.verticalCenter; x: 64; text: view.who ? view.who.full : ""
-                    width: Math.min(implicitWidth, pill.width * 0.4); elide: Text.ElideRight; color: view.ink; font { family: view.face; pixelSize: 15; weight: Font.DemiBold } }
+                    width: Math.min(implicitWidth, pill.width * 0.4); elide: Text.ElideRight; color: view.ink; font { family: view.face; pixelSize: 15 * view.t; weight: Font.DemiBold } }
                 // nobody listed (every account hidden, or none yet): a name is typed
                 TextInput { id: nameBox; visible: view.who === null; anchors.verticalCenter: parent.verticalCenter; x: 64; width: pill.width * 0.32; clip: true
                     color: view.ink; selectionColor: view.own.accent; font { family: view.face; pixelSize: 15; weight: Font.DemiBold }
@@ -347,30 +398,41 @@ FocusScope {
                 Item { id: field; anchors { left: view.who !== null ? myName.right : nameBox.right; leftMargin: 14; right: go.left; rightMargin: 8; verticalCenter: parent.verticalCenter } height: 44
                     TextInput { id: pw; objectName: "password"; anchors.fill: parent; verticalAlignment: TextInput.AlignVCenter; clip: true; focus: true
                         echoMode: TextInput.Password; passwordCharacter: "●"; passwordMaskDelay: 0
-                        color: view.ink; selectionColor: view.own.accent; font { family: view.face; pixelSize: 15 }
-                        enabled: !view.busy && view.waitLeft === 0; opacity: view.phase === "idle" ? 1 : 0
+                        color: view.ink; selectionColor: view.own.accent; font { family: view.face; pixelSize: 15 * view.t }
+                        enabled: !view.busy && view.waitLeft === 0; opacity: view.typingPassword ? 1 : 0
                         inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                        Accessible.name: "Password"; Accessible.passwordEdit: true
+                        Accessible.name: view.phase === "new" ? "New password" : view.phase === "again" ? "New password again" : "Password"; Accessible.passwordEdit: true
+                        Accessible.description: view.caps ? "Caps Lock is on" : ""
                         onAccepted: view.submit()
-                        Keys.onEscapePressed: text = ""
+                        Keys.onEscapePressed: { if (text === "" && view.renewing) { view.leaveRenew(); view.message = "" } else text = "" }
                         Keys.onPressed: function (e) {
-                            if (text !== "" || view.people.length < 2) return
+                            // Caps Lock, from what a letter typed came out as (with Shift, the other way round)
+                            if (e.text.length === 1 && e.text.toLowerCase() !== e.text.toUpperCase())
+                                view.caps = (e.text === e.text.toUpperCase()) !== ((e.modifiers & Qt.ShiftModifier) !== 0)
+                            else if (e.key === Qt.Key_CapsLock) view.caps = !view.caps
+                            if (text !== "" || view.people.length < 2 || view.renewing) return
                             if (e.key === Qt.Key_Left) { view.choose((view.sel + view.people.length - 1) % view.people.length); e.accepted = true }
                             else if (e.key === Qt.Key_Right) { view.choose((view.sel + 1) % view.people.length); e.accepted = true }
                         } }
-                    Text { visible: pw.text === "" && view.phase === "idle"; anchors.verticalCenter: parent.verticalCenter; color: view.hint
-                        font { family: view.face; pixelSize: 15 }
-                        text: view.waitLeft > 0 ? "Wait…" : "Password" }
+                    Text { visible: pw.text === "" && view.typingPassword; anchors.verticalCenter: parent.verticalCenter; color: view.hint
+                        font { family: view.face; pixelSize: 15 * view.t }
+                        text: view.waitLeft > 0 ? "Wait…" : view.phase === "new" ? "New password" : view.phase === "again" ? "New password, again" : "Password" }
+                    // Caps Lock on: said beside the password (it was only found out after the wrong tries)
+                    Text { visible: view.caps && pw.activeFocus && view.typingPassword; anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        text: "⇪ Caps Lock"; color: view.own.accent; font { family: view.face; pixelSize: 12 * view.t; weight: Font.DemiBold } }
                     // checking, and then right: the password is a line of the realm's light
                     Rectangle { id: lineOfLight; anchors.verticalCenter: parent.verticalCenter; height: 2; radius: 1; color: view.own.accent
-                        width: view.phase === "idle" ? 0 : parent.width; opacity: view.phase === "idle" ? 0 : 1
+                        width: view.typingPassword ? 0 : parent.width; opacity: view.typingPassword ? 0 : 1
                         Behavior on width { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
                         SequentialAnimation on opacity { running: view.phase === "checking"; loops: Animation.Infinite
                             NumberAnimation { to: 0.45; duration: 500 } NumberAnimation { to: 1; duration: 500 } } }
                 }
                 Rectangle { id: go; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } width: 44; height: 44; radius: 22
                     color: view.own.accent; opacity: view.waitLeft > 0 || !Host.up ? 0.45 : goArea.pressed ? 0.8 : 1
-                    Accessible.role: Accessible.Button; Accessible.name: "Sign in"
+                    Accessible.role: Accessible.Button; Accessible.name: view.renewing ? "Next" : view.locking ? "Unlock" : "Sign in"
+                    Accessible.focusable: true; Accessible.onPressAction: if (!view.busy) view.submit()
+                    activeFocusOnTab: true; border.width: activeFocus ? 2 : 0; border.color: view.ink
+                    Keys.onPressed: function (e) { if ((e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !view.busy) { view.submit(); e.accepted = true } }
                     Mark { anchors.centerIn: parent; name: "go"; tint: view.own.onAccent; weight: 2.4; width: 18; height: 18 }
                     MouseArea { id: goArea; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; enabled: !view.busy; onClicked: view.submit() } }
             }

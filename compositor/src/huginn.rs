@@ -135,6 +135,9 @@ pub struct Lock {
     pub client: Option<ClientId>,
     child: Option<Child>,
     restart_at: Option<Instant>,
+    /// how many times the lock screen has failed to start or stopped without unlocking, this lock: logind's
+    /// "unlock" is honoured only once it's plainly broken (see `unlock_now`)
+    broken: u32,
 }
 
 /// Something that marks a new window that still has to be put in its place (once it has a size).
@@ -964,7 +967,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             return;
         }
         info!("Locking");
-        self.huginn.lock = Some(Lock { client: None, child: None, restart_at: None });
+        self.huginn.lock = Some(Lock { client: None, child: None, restart_at: None, broken: 0 });
         self.huginn.shared.locked.store(true, Ordering::Relaxed);
         // (Alt+Tab, a divider drag, a three-finger gesture: none carries on behind the lock, and the shell is told the
         // switcher is gone)
@@ -1058,6 +1061,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             Err(err) => {
                 warn!(%err, "can't make a connection for the lock screen");
                 lock.restart_at = Some(Instant::now() + Duration::from_secs(2));
+                lock.broken += 1;
                 return;
             }
         };
@@ -1066,6 +1070,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             Err(err) => {
                 warn!(%err, "can't add the lock screen's connection");
                 lock.restart_at = Some(Instant::now() + Duration::from_secs(2));
+                lock.broken += 1;
                 return;
             }
         };
@@ -1097,6 +1102,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             Err(err) => {
                 warn!(%err, "can't start the lock screen");
                 lock.restart_at = Some(Instant::now() + Duration::from_secs(2));
+                lock.broken += 1;
             }
         }
         drop(theirs);
@@ -1117,6 +1123,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             }
             warn!(?status, "The lock screen stopped; starting it again");
             lock.restart_at = Some(Instant::now() + Duration::from_millis(800));
+            lock.broken += 1;
         }
         if lock.restart_at.is_some_and(|t| Instant::now() >= t) {
             lock.restart_at = None;
@@ -1134,6 +1141,14 @@ impl<B: Backend + 'static> HuginnState<B> {
 
     /// logind said to unlock: the lock screen goes away whatever it was doing.
     pub fn unlock_now(&mut self) {
+        // logind's "unlock" is the way back in from a text console when the lock screen can't run. Any program in
+        // the locked session can send it too (logind lets a session's owner unlock their own session), so while the
+        // lock screen works it's refused: only the password unlocks. Once the lock screen has failed three times
+        // this lock, it's honoured, so nobody is shut out of their own session by a broken lock screen.
+        if self.huginn.lock.as_ref().is_some_and(|l| l.broken < 3) {
+            warn!("logind asked to unlock: refused while the lock screen works (the password unlocks)");
+            return;
+        }
         let Some(mut lock) = self.huginn.lock.take() else {
             return;
         };

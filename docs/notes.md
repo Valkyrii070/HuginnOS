@@ -2100,12 +2100,12 @@ when the fallback's flag exists). On a system updated from SDDM, who signs in by
 realm are carried over (`config/hooks/47-sign-in.sh`), and SDDM's settings and Huginn theme are still shipped for
 that fallback alone; they go once the new sign-in has been seen working on real computers.
 
-Tested: the service's logic with stand-in workers (`scripts/tests/signin_test.py`, 100 checks: sign-in, the wait
+Tested: the service's logic with stand-in workers (`scripts/tests/signin_test.py`: sign-in, the wait
 after wrong tries, odd and hostile requests, a stranger on the socket, workers dying, a greeter that won't leave or
 keeps dying, signing in by itself, Relogin, the hand-over's order and its time limits); the workers against real PAM and real accounts as root in a throwaway
 system (`signin_real_check.py`, 38 checks: wrong and unknown names, root and shell-less accounts, becoming the
 person with their groups, home, environment and nothing of the service's left open, the log, stop, the greeter's
-account); the screen against the real service (`greeter_test.py`, 25 checks, with pictures), and under the real
+account); the screen against the real service (`greeter_test.py`, with pictures), and under the real
 compositor in a window, typed into through the compositor's keyboard, through to the greeter leaving with 0; the
 update from an SDDM image and its exact undo on a clean copy of the built image.
 Seen working in a virtual machine (QEMU, no 3D, an installed test system updated through Settings' way of
@@ -5506,3 +5506,48 @@ anything but Huginn's own programs.
   and on its device being unplugged. B-P1: the dead bottom-edge snap is gone. A-C6: `xwm_state` answers after
   XWayland goes. Unit tests 10; clippy has no new notes.
 - The prebuilt compositor in `prebuilt/` is rebuilt for these sources.
+
+## Sign-in: the deep dive's findings (2026-12-05)
+
+A read-only, security-first dive into the sign-in service, the PAM bridge, the greeter and the lock screens (33
+findings: 4 high, 12 medium, 12 low, 5 polish; no critical, no way in without the password). Each was checked against
+the code and fixed where it was real. New test: `signin_round2_test.py`; `greeter_test.py` and `locker_test.py` follow
+the changes; the real-PAM check (`signin_real_check.py`, root, a throwaway system) is unchanged.
+
+- **Expired passwords (H-1).** PAM's "the password must be changed" (12) was told as "isn't allowed to sign in now" and
+  nothing could change it. Now the sign-in screen and the lock screen ask for a new one, twice, and change it:
+  `huginn_pam.change()`, `Session.authenticate(old, new)`, the service's `signin` takes `new` and answers `expired`,
+  the greeter and the locker have `renew` and `renewPassword`. The account's own rules decide what may be a password
+  (their message is shown). `huginn-lock` and `huginn-signin` include common-password; the autologin stack doesn't.
+- **PAM's conversation (M-2, L-2…L-4, M-5).** Only the first hidden prompt gets the password; a prompt that shows what
+  is typed, or a second hidden one, gets a conversation error. Changing, each prompt gets what its words ask for.
+  Passwords are bytearrays, copied straight into PAM's memory and wiped after; a NUL, text that isn't text or a name
+  with control characters is refused (and counted). An unknown name and a wrong password read the same; a module's
+  own words only for the rest. A failed `PAM_TTY` is noted; a failed copy is PAM_BUF_ERR.
+- **Throttling (H-2, M-1, L-1, L-9).** The Qt compositor's unlock now waits after wrong passwords like the others;
+  the lock screen's waits come from `huginn_pam.Misses` (no quiet fallback to none); a flood of made-up names evicts
+  only the oldest that aren't waiting; a worker dying while checking counts as a try. **M-4, not done:** pam_faillock
+  can't be put in our stacks around `@include common-auth` correctly; that is the system's common-auth (pam-auth-update)
+  to choose. The files say so.
+- **The lock screens (H-3, M-3, M-10).** logind's "unlock" (which any program in the session may send) is refused while
+  the lock screen works; after it has failed three times in one lock it's honoured, so a broken lock screen can't shut
+  anyone out. The lock screen and the Qt compositor check passwords in a short-lived helper (`check_isolated`, the same
+  file) with a 25 s limit: a crashing or hung module is a no. The Qt compositor unlocks only after a right password.
+- **The service (M-7, M-10, L-3, L-7, L-8, L-10).** A message that can't be handled drops its connection, never the
+  service; starting properly removes the fallback's flag; a check that hangs is stopped after 30 s (a no); the screen's
+  power buttons do nothing while a password is checked or a desktop is starting; `--people` leaves out who signs in by
+  themselves unless root asks; `state.json` is 0600 and its folder 0700. The daemon and its workers can't be dumped
+  (PR_SET_DUMPABLE), which a session started from them doesn't inherit.
+- **The screen (H-4, M-9, M-11, L-11, L-12).** The round buttons, the other people, the session choice and the go
+  button take Tab and Space or Return and say what they are; what the service says is a status the screen reader is
+  told. Caps Lock is shown beside the password (from what the letters typed come out as). A person's own text size and
+  contrast (Settings › Accessibility) apply before they sign in. Restart and Shut Down ask for a second press. The
+  service stopping mid-try is said. Weather's description says its place shows before sign-in when allowed.
+- **Smaller things.** The live session's autologin writer and the initramfs script check the name as every other
+  writer does (and the uid), and write atomically; the fallback unit is sandboxed; `signin.conf.d` gets its mode set.
+  PAM files say why pam_permit is safe where it is.
+- **Not done, and why.** M-6: the sign-in service's unit can't be sandboxed: every desktop it starts is its child and
+  would inherit the limits (a read-only /usr, no network, a capability bound that breaks sudo), as the report itself
+  says of NoNewPrivileges. M-8: switching to a text console while locked stays, as in GNOME and KDE: it isn't a way in
+  (each console asks for its own sign-in) and it's the way back when something's wrong. M-12: who's listed and the own
+  wallpaper stay the defaults (Settings › Sign-In Screen changes them). P-4: Lock.qml is the preview session's only.

@@ -47,6 +47,8 @@ def fake_check(user, password, service="huginn-lock"):
 
 
 huginn_pam.check = fake_check
+# (the lock screen checks in a helper process now: the stand-in takes its place there, saying "not expired")
+huginn_pam.check_isolated = lambda user, password, service="huginn-lock", timeout=0: (*fake_check(user, password, service), False)
 from PySide6.QtCore import QEventLoop, QMetaObject, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402

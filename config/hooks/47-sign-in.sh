@@ -23,6 +23,8 @@ systemd-sysusers /usr/lib/sysusers.d/huginn-signin.conf
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/huginn-signin.conf
 getent passwd huginn-greeter >/dev/null
 mkdir -p /etc/huginn/signin.conf.d
+chmod 755 /etc/huginn /etc/huginn/signin.conf.d       # (the gate for signing in with no password: its mode is said, not left to chance)
+chown root:root /etc/huginn/signin.conf.d
 
 # A system that signed in through SDDM until now keeps what was chosen there: who signs in by itself, and the realm
 # the sign-in screen wears.
