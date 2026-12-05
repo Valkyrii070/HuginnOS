@@ -57,7 +57,26 @@ NEEDED = ("apps/huginn_app.py", "apps/qml", "shell/qml", "tokens/tokens.json", "
 # casper): the live session's polkit rule lets its account do anything without a password. Updates run only on installed
 # systems (is_live), so they never put these back, though the tree's overlay and package lists carry them for the image.
 LIVE_ONLY = ("usr/share/applications/huginn-installer.desktop", "usr/share/polkit-1/actions/org.huginn.installer.policy",
-             "etc/polkit-1/rules.d/49-huginn-live-installer.rules", "usr/libexec/huginn-install-engine", "etc/casper.conf")
+             "etc/polkit-1/rules.d/49-huginn-live-installer.rules", "usr/libexec/huginn-install-engine", "etc/casper.conf",
+             "etc/systemd/system/huginn-live-session.service", "etc/systemd/system/display-manager.service.wants/huginn-live-session.service",
+             "usr/libexec/huginn-live-session")
+# what systems installed before kept of the live session's sign-in (it signed in without a password whenever casper was
+# on the command line): taken away by the updater's regular look
+LIVE_LEFTOVERS = ("etc/systemd/system/display-manager.service.wants/huginn-live-session.service",
+                  "etc/systemd/system/huginn-live-session.service", "usr/libexec/huginn-live-session")
+
+
+def drop_live_leftovers(root) -> list:
+    """The live session's sign-in pieces, taken off an installed system. Returns what went."""
+    root, gone = Path(root), []
+    if is_live(root):
+        return gone
+    for rel in LIVE_LEFTOVERS:
+        f = root / rel
+        if f.is_symlink() or f.is_file():
+            f.unlink()
+            gone.append(rel)
+    return gone
 LIVE_ONLY_PACKAGES = ("casper",)
 
 
@@ -934,6 +953,11 @@ def main(argv: list) -> int:
     root = Path(os.environ.get("HUGINN_OSUPDATE_ROOT") or "/")
     say = lambda obj: print(json.dumps(obj))                       # noqa: E731
     try:
+        # the build's own verbs write into a folder the caller names: run by the build (as root) or by hand on a kit, never
+        # through pkexec, whose rule names this program but not its arguments (A3-L12)
+        if os.environ.get("PKEXEC_UID") and (what in ("record", "prebuilt", "prebuilt-gtk") or what.startswith("prebuilt-qt")):
+            print("That's for building an image, not for Software Update.", file=sys.stderr)
+            return 77
         if what == "record" and len(argv) >= 3:                    # build.sh: record <tree> <root> [commit] [date] [theme folder]
             print(record(argv[1], argv[2], argv[3] if len(argv) > 3 else "", argv[4] if len(argv) > 4 else "", Path(argv[5]) if len(argv) > 5 else None))
             return 0
@@ -962,6 +986,14 @@ def main(argv: list) -> int:
             print("This needs to be run as the administrator (Software Update asks for you).", file=sys.stderr)
             return 77
         if what in ("stage", "auto"):
+            try:                                                   # (a local repair: no network, whatever the setting)
+                import huginn_release
+                if huginn_release.live_sources(root):
+                    print("Ubuntu's software sources now point at the live archive (they named the build's snapshot).")
+                if drop_live_leftovers(root):
+                    print("The installation drive's sign-in, left on this system, is taken away.")
+            except Exception as why:                               # noqa: BLE001  (never in the way of the rest)
+                print(f"The software sources weren't checked: {why}", file=sys.stderr)
             if what == "auto" and not auto_wanted(root):
                 return 0
             staged = stage(root, log=lambda t: print(t, flush=True), force=what == "stage")

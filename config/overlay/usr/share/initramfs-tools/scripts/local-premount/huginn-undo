@@ -10,7 +10,6 @@ N=""
 for arg in $(cat /proc/cmdline); do
     case "$arg" in huginn.undo=*) N="${arg#huginn.undo=}" ;; esac
 done
-[ -n "$N" ] || exit 0
 case "$N" in *[!0-9]*) exit 0 ;; esac
 
 . /scripts/functions
@@ -20,14 +19,32 @@ TOP=/run/huginn-top
 mkdir -p "$TOP"
 command -v btrfs >/dev/null 2>&1 || { log_warning_msg "huginn-undo: no btrfs tool in the initramfs"; exit 0; }
 btrfs device scan >/dev/null 2>&1 || true
+
+# At every start, not only when going back: a system whose @ went missing half-way through going back (power lost
+# between the two renames) gets its @before-undo-… put back when it's the only one, so it starts as it was.
+if mount -t btrfs -o subvolid=5 "$DEV" "$TOP" 2>/dev/null; then
+    if [ ! -d "$TOP/@" ]; then
+        set -- "$TOP"/@before-undo-*
+        if [ "$#" -eq 1 ] && [ -d "$1" ] && mv "$1" "$TOP/@"; then
+            log_warning_msg "huginn-undo: the system was half-way through going back; it's put back as it was"
+        fi
+    fi
+    umount "$TOP"
+fi
+[ -n "$N" ] || exit 0
+
 mount -t btrfs -o subvolid=5 "$DEV" "$TOP" || exit 0
 if [ -d "$TOP/@snapshots/$N/snapshot" ]; then
     STAMP=$(date +%Y%m%d-%H%M%S)
-    if mv "$TOP/@" "$TOP/@before-undo-$STAMP" && btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@" >/dev/null; then
-        echo "$N" > /run/huginn-undone
-        log_success_msg "Went back to restore point $N"
-    elif [ -d "$TOP/@before-undo-$STAMP" ] && [ ! -d "$TOP/@" ]; then
-        mv "$TOP/@before-undo-$STAMP" "$TOP/@"
+    # the copy first, then the two renames back to back (see above for power lost between them)
+    if btrfs subvolume snapshot "$TOP/@snapshots/$N/snapshot" "$TOP/@going-back-$STAMP" >/dev/null; then
+        if mv "$TOP/@" "$TOP/@before-undo-$STAMP" && mv "$TOP/@going-back-$STAMP" "$TOP/@"; then
+            echo "$N" > /run/huginn-undone
+            log_success_msg "Went back to restore point $N"
+        else
+            [ -d "$TOP/@" ] || mv "$TOP/@before-undo-$STAMP" "$TOP/@"
+            btrfs subvolume delete "$TOP/@going-back-$STAMP" >/dev/null 2>&1 || true
+        fi
     fi
 fi
 umount "$TOP"

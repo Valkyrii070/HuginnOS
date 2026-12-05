@@ -1632,7 +1632,7 @@ def drive_encrypted(folder: str):
     """True when `folder` is on an encrypted drive (LUKS), False when it isn't, None when that can't be told (a network
     share, say)."""
     try:
-        best, dev, kind = "", "", ""
+        best, dev = "", ""
         real = os.path.realpath(folder)
         for line in Path("/proc/self/mounts").read_text().splitlines():
             parts = line.split()

@@ -343,6 +343,17 @@ Item {
             property var app
             property int index: -1
             property int size: 44
+            // a button to assistive technology and the keyboard too (it was a bare MouseArea: a screen reader found
+            // nothing in the grid, and Tab never reached a tile)
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: t.app ? (t.app.name + (t.app.job ? ", " + t.app.job : "") + (Apps.running.indexOf(t.app.name) >= 0 ? ", open" : "")) : ""
+            Accessible.onPressAction: root.go(t.app)
+            Keys.onReturnPressed: root.go(t.app)
+            Keys.onEnterPressed: root.go(t.app)
+            Keys.onSpacePressed: root.go(t.app)
+            Keys.onMenuPressed: root.islandFor(t.app, t)
+            onActiveFocusChanged: if (activeFocus) { root.lit = t.app; root.litItem = t }
             readonly property bool here: root.lit === app
             readonly property real reveal: {
                 if (root.still || root.sweep <= -0.79) return 1

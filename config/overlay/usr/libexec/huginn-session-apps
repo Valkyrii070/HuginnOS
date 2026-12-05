@@ -9,11 +9,30 @@ systemctl --user unset-environment XDG_MENU_PREFIX PLASMA_INTEGRATION_USE_PORTAL
 # Desktop, Documents, Downloads, Pictures… in the home folder (and in the user's language), as other desktops make
 # them from their autostart folder, which this session doesn't run.
 command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
+# A helper that must not quietly stay gone: started again if it stops with an error (at most five times in ten
+# minutes, so one that can't start doesn't spin). The session daemon owns the screen lock: a crash used to leave the
+# session without automatic locking until sign-out.
+keep() {
+    (
+        n=0 since=$(date +%s)
+        while :; do
+            "$@"
+            code=$?
+            [ "$code" -eq 0 ] && exit 0
+            now=$(date +%s)
+            if [ $((now - since)) -gt 600 ]; then n=0 since=$now; fi
+            n=$((n + 1))
+            [ "$n" -gt 5 ] && exit "$code"
+            echo "huginn-session: $2 stopped ($code); starting it again" >&2
+            sleep 2
+        done
+    ) &
+}
 # Huginn's own password prompt answers polkit (installing software, changing the time, pkexec…).
-python3 /usr/share/huginn-apps/huginn_polkit.py &
+keep python3 /usr/share/huginn-apps/huginn_polkit.py
 # Huginn's session daemon: notifications, Settings › Battery & Power (dim, screen off, lock, sleep, the lid, the power
 # button, the battery), the volume, brightness and media keys with their level, Wi‑Fi passwords and Bluetooth pairing.
-python3 /usr/share/huginn-apps/huginn_sessiond.py &
+keep python3 /usr/share/huginn-apps/huginn_sessiond.py
 # Started from the installation drive: the installer opens (it can be closed to try Huginn OS, and is in the dock).
 # The Welcome tour is the shell's: it shows itself once, at the first sign-in (after the installer, on the drive).
 if [ -f /cdrom/casper/filesystem.squashfs ] && [ -x /usr/libexec/huginn-install-engine ]; then
@@ -40,22 +59,39 @@ fi
 (sleep 3; python3 /usr/share/huginn-apps/huginn_devices.py service) &
 # Clipboard history's watcher (Super+V): while history is off (it starts off) a change costs a tiny shell and nothing
 # is kept; turned on, the newest 50 things you copy are kept, never a password.
-command -v wl-paste >/dev/null && python3 /usr/share/huginn-apps/huginn_clipboard.py watch &
+command -v wl-paste >/dev/null && keep python3 /usr/share/huginn-apps/huginn_clipboard.py watch
 if [ "$1" = "--services" ]; then
     wait
 else
     # The shell, started again if it stops on its own (a crash): the desktop carries on, windows and all. Five
-    # times in a minute and it's left stopped (the compositor then ends the session). Signing out ends everything.
-    tries=0 since=$(date +%s)
+    # times in a minute is something it meets at every start (a setting, a damaged file): then it starts once more
+    # with its settings set aside (kept, and said), and only if that stops too is it left stopped (the compositor
+    # then ends the session). What it said when it stopped is kept in ~/.local/state/huginn/shell-errors.log.
+    # Signing out ends everything.
+    state="${XDG_STATE_HOME:-$HOME/.local/state}/huginn"
+    conf="${XDG_CONFIG_HOME:-$HOME/.config}/huginn-shell"
+    mkdir -p "$state"
+    tries=0 since=$(date +%s) safe=0
     while :; do
-        python3 /usr/share/huginn-shell/huginn_shell.py
+        python3 /usr/share/huginn-shell/huginn_shell.py 2>>"$state/shell-errors.log"
         code=$?
+        tail -n 400 "$state/shell-errors.log" > "$state/.shell-errors.log" 2>/dev/null && mv -f "$state/.shell-errors.log" "$state/shell-errors.log"
         [ "$code" -eq 0 ] && exit 0
         now=$(date +%s)
         if [ $((now - since)) -gt 60 ]; then tries=0 since=$now; fi
         tries=$((tries + 1))
-        [ "$tries" -gt 5 ] && exit "$code"
-        echo "huginn-session: the shell stopped ($code); starting it again" >&2
+        if [ "$tries" -gt 5 ]; then
+            [ "$safe" -eq 1 ] && exit "$code"
+            safe=1 tries=0 since=$now
+            aside="$state/shell-settings-set-aside-$(date +%Y%m%d-%H%M%S)"
+            if [ -d "$conf" ] && mv "$conf" "$aside"; then
+                (sleep 8; notify-send -a "Huginn OS" "The desktop kept stopping" \
+                    "So it started with its settings set aside. They're kept in $aside; what it said is in $state/shell-errors.log." 2>/dev/null) &
+            fi
+            echo "huginn-session: the shell kept stopping; starting it with its settings set aside" >&2
+        else
+            echo "huginn-session: the shell stopped ($code); starting it again" >&2
+        fi
         sleep 1
     done
 fi

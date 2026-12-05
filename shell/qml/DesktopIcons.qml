@@ -114,6 +114,8 @@ Item {
                 font.pixelSize: 12; font.family: Theme.t.font; font.weight: Font.Medium; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WrapAnywhere
                 maximumLineCount: 2; elide: Text.ElideRight; lineHeight: 0.95 }
             MouseArea { id: hit; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton
+                activeFocusOnTab: true; Accessible.role: Accessible.Button; Accessible.name: icon.deskName
+                Accessible.onPressAction: Stacks.open(icon.modelData.file.path); Keys.onReturnPressed: Stacks.open(icon.modelData.file.path)
                 onPressed: function (m) {
                     // a picture of it to carry while it's dragged (ready before the drag starts)
                     icon.grabToImage(function (r) { icon.Drag.imageSource = r.url }, Qt.size(icon.width, icon.height))

@@ -23,7 +23,10 @@ from pathlib import Path
 STATE = Path("/var/lib/huginn")
 TASKS = STATE / "first-start.json"
 STATUS = STATE / "first-start.status.json"
-FFMPEG = "https://ffmpeg.org/releases/ffmpeg-8.0.tar.xz"
+FFMPEG = "https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz"
+# its SHA-256, so only exactly that tarball is built as root (it was taken on trust over HTTPS). The same file is
+# Debian's ffmpeg_8.1.2.orig.tar.xz, whose sum Debian's signed upload lists. Bump both together.
+FFMPEG_SHA256 = "464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c"
 CODEC_BUILD_DEPS = ["build-essential", "nasm", "pkg-config", "curl", "xz-utils", "libx264-dev", "libx265-dev", "libfdk-aac-dev", "libvpx-dev",
                     "libopus-dev", "libdav1d-dev", "libmp3lame-dev", "libvorbis-dev", "libass-dev", "libfreetype-dev"]
 CODEC_FLAGS = ["--prefix=/usr/local", "--enable-gpl", "--enable-nonfree", "--enable-libx264", "--enable-libx265", "--enable-libfdk-aac",
@@ -75,6 +78,8 @@ def plan_steps(tasks: dict) -> list:
             env_apt + ["apt-get", "install", "-y", "--no-install-recommends", *CODEC_BUILD_DEPS],
             ["mkdir", "-p", work],
             ["curl", "-fsSL", "-o", f"{work}/ffmpeg.tar.xz", FFMPEG],
+            ["sh", "-c", f"echo '{FFMPEG_SHA256}  {work}/ffmpeg.tar.xz' | sha256sum -c --quiet - || {{ rm -f {work}/ffmpeg.tar.xz; "
+                         "echo 'The FFmpeg download is not the expected file: not built.' >&2; exit 1; }}"],
             ["tar", "-xJf", f"{work}/ffmpeg.tar.xz", "-C", work, "--strip-components=1"],
             ["sh", "-c", f"cd {work} && ./configure {' '.join(CODEC_FLAGS)} && nice -n 19 make -j$(nproc) && make install && ldconfig"]]))
     if "lhdc" in (tasks.get("build") or []):
@@ -231,6 +236,9 @@ def bring_bookmarks(person: Path, home: Path, owner: str, running=browser_runnin
 def windows_step(kind: str, win: dict, owner: str, root: Path = Path("/"), mount=True) -> str:
     """Copy the chosen folders from Windows' person into the owner's home, or (link) mount Windows by itself at each
     start and put a Windows folder in the home that opens theirs. Windows is only ever read."""
+    import huginn_install_engine as engine
+    if not engine.windows_name_ok(str(win.get("user", ""))):              # (checked again here: it's root's path)
+        raise RuntimeError("That Windows account's name can't be used.")
     home = root / "home" / owner
     if kind == "link":
         fstab = root / "etc/fstab"
@@ -285,8 +293,18 @@ def read_status() -> dict:
         return {"done": [], "failed": {}, "now": "", "notes": []}
 
 
+READER = {"gid": None}                 # the group of the person it's all for: only they read the status (A2-F14)
+
+
 def write_status(st: dict) -> None:
     STATUS.write_text(json.dumps(st, indent=1))
+    if READER["gid"] is not None:
+        try:
+            os.chown(STATUS, 0, READER["gid"])
+            os.chmod(STATUS, 0o640)
+            return
+        except OSError:
+            pass
     os.chmod(STATUS, 0o644)
 
 
@@ -300,6 +318,11 @@ def lists_ready(lists: Path = None) -> bool:
 
 
 def run_all(tasks: dict, runner=subprocess.run) -> int:
+    try:
+        import pwd
+        READER["gid"] = pwd.getpwnam(str(tasks.get("owner") or "")).pw_gid if tasks.get("owner") else None
+    except (KeyError, ImportError):
+        READER["gid"] = None
     steps = plan_steps(tasks)
     st = read_status()
     st["done"] = [k for k in st["done"] if k != "update"]            # (lists from an earlier run may be stale)
@@ -382,7 +405,24 @@ def main() -> int:
     if not TASKS.exists():
         return 0
     time.sleep(30)                                             # (the session first: this is the background)
-    return run_all(json.loads(TASKS.read_text()))
+    crashes = STATE / "first-start.crashes"
+    try:
+        return run_all(json.loads(TASKS.read_text()))
+    except Exception:
+        # its own crash (not a task that failed, which it counts itself): systemd starts it again in ten minutes, so
+        # one that happens every time stops after five, with the reason kept, instead of for ever
+        import traceback
+        n = 1
+        try:
+            n = int(crashes.read_text().split()[0]) + 1
+        except (OSError, ValueError, IndexError):
+            pass
+        crashes.write_text(f"{n}\n{traceback.format_exc()[-4000:]}")
+        if n >= 5:
+            TASKS.rename(TASKS.with_suffix(".stopped"))
+            print("huginn-first-start: stopped after five crashes (see /var/lib/huginn/first-start.crashes)", file=sys.stderr)
+            return 0
+        raise
 
 
 if __name__ == "__main__":

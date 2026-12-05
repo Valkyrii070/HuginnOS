@@ -61,6 +61,23 @@ saver.register_object("/org/freedesktop/ScreenSaver", Gio.DBusNodeInfo.new_for_x
 saver.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", GLib.Variant("(su)", ("org.freedesktop.ScreenSaver", 4)),
                 GLib.VariantType("(u)"), 0, 3000, None)
 
+# a stand-in for Huginn's Access card (huginn_portal.py): answers as `access_says` says, and counts what it was asked
+ACCESS_XML = """<node><interface name="org.freedesktop.impl.portal.Access"><method name="AccessDialog">
+  <arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+  <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/>
+  <arg type="u" direction="out"/><arg type="a{sv}" direction="out"/></method></interface></node>"""
+access_says, access_asked = [0], []
+
+
+def access_call(conn, sender, path, iface, method, params, inv):
+    access_asked.append(params.unpack()[1])
+    inv.return_value(GLib.Variant("(ua{sv})", (access_says[0], {})))
+
+
+saver.register_object("/org/freedesktop/portal/desktop", Gio.DBusNodeInfo.new_for_xml(ACCESS_XML).interfaces[0], access_call, None, None)
+saver.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                GLib.Variant("(su)", (pm.Keeper.PORTAL, 4)), GLib.VariantType("(u)"), 0, 3000, None)
+
 # the portal side, on a connection of its own
 mine = Gio.DBusConnection.new_for_address_sync(address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 keeper = pm.Keeper(mine, autostart=home / ".config/autostart")
@@ -114,6 +131,15 @@ entry = home / ".config/autostart/org.example.Chat.desktop"
 text = entry.read_text() if entry.exists() else ""
 check("starting at sign-in: an entry that runs the app from its sandbox", got == (True,) and "Exec=flatpak run --command=chat org.example.Chat --hidden" in text
       and "X-Flatpak=org.example.Chat" in text, (got, text))
+check("…once you've said yes to it (A5-H1: it was given without asking)", access_asked == ["org.example.Chat"], access_asked)
+got = call("Background", "EnableAutostart", GLib.Variant("(sbasu)", ("org.example.Chat", True, ["chat", "--hidden"], 0)), "(b)")
+check("…the same again isn't asked twice", got == (True,) and access_asked == ["org.example.Chat"], access_asked)
+access_says[0] = 1
+got = call("Background", "EnableAutostart", GLib.Variant("(sbasu)", ("org.example.Pushy", True, ["pushy"], 0)), "(b)")
+check("an app you say no to doesn't start at sign-in", got == (False,) and not (home / ".config/autostart/org.example.Pushy.desktop").exists(), got)
+got = call("Background", "EnableAutostart", GLib.Variant("(sbasu)", ("org.example.Pushy", True, ["pushy"], 0)), "(b)")
+check("…and isn't asked about again", got == (False,) and access_asked.count("org.example.Pushy") == 1, access_asked)
+access_says[0] = 0
 got = call("Background", "EnableAutostart", GLib.Variant("(sbasu)", ("org.example.Chat", False, [], 0)), "(b)")
 check("…and taken away again", got == (True,) and not entry.exists())
 for bad in ("../../.bashrc", "notanid", "org.example.x\nExec=evil"):

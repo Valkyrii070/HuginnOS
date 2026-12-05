@@ -12,10 +12,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../config/build.conf
 source "$ROOT/config/build.conf"
 # Local changes that stay out of the repository (a nearer mirror, faster compression for test builds…).
+CANON_BROWSER_REPO="$BROWSER_REPO"
 if [[ -f "$ROOT/config/build.local.conf" ]]; then
+    # (said out loud: it's untracked, so nothing in git shows what it changed)
+    printf '\033[1;33mUsing config/build.local.conf (not in git): %s\033[0m\n' \
+        "$(grep -oE '^[A-Z_]+=' "$ROOT/config/build.local.conf" | tr -d = | tr '\n' ' ')" >&2
     # shellcheck source=/dev/null
     source "$ROOT/config/build.local.conf"
 fi
+# a release build fetches only from the canonical places: another browser repository or an extra trusted CA for apt
+# needs HUGINN_BUILD_LOCAL=1 in the environment as well (a file alone can't redirect where code comes from)
+if [[ "${HUGINN_BUILD_LOCAL:-0}" != 1 ]]; then
+    [[ "$BROWSER_REPO" == "$CANON_BROWSER_REPO" ]] || { echo "BROWSER_REPO changed in build.local.conf: set HUGINN_BUILD_LOCAL=1 to allow it" >&2; exit 1; }
+    [[ -z "${APT_CA:-}" ]] || { echo "APT_CA set in build.local.conf: set HUGINN_BUILD_LOCAL=1 to allow it" >&2; exit 1; }
+fi
+# Optional parts that don't build (dictation, IAMF, the GTK menus, the portal fix, TPM unlock) stop a build unless
+# ALLOW_DEGRADED=1: a release missing a feature shouldn't happen quietly. What's missing goes in the manifest.
+ALLOW_DEGRADED="${ALLOW_DEGRADED:-0}"
 
 WORK="${WORK:-$ROOT/work}"
 OUT="${OUT:-$ROOT/out}"
@@ -49,6 +62,16 @@ fi
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33mwarning: %s\033[0m\n' "$*" >&2; }
+# a feature left out: a warning with ALLOW_DEGRADED=1 (written down for the manifest), the end of the build otherwise
+missing() {
+    if [[ "$ALLOW_DEGRADED" == 1 ]]; then
+        warn "$*"
+        mkdir -p "$WORK"; echo "$*" >> "$WORK/missing.txt"
+    else
+        printf '\033[1;31merror: %s\033[0m\n(ALLOW_DEGRADED=1 builds without it, and says so in the manifest)\n' "$*" >&2
+        exit 1
+    fi
+}
 die() { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 
 umount_chroot() {
@@ -75,6 +98,18 @@ in_chroot() {
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$@"
 }
 
+# One exact commit of a repository, into a new folder: fetched by its id and checked (a tag or a branch can be
+# moved to other code; the id can't). Never run from inside what was fetched.
+fetch_commit() {
+    local repo="$1" commit="$2" dest="$3"
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "not a full commit id for $repo: '$commit'"
+    rm -rf "$dest"; mkdir -p "$dest"
+    git -C "$dest" init -q && git -C "$dest" remote add origin "$repo" \
+        && git -C "$dest" fetch -q --depth 1 origin "$commit" && git -C "$dest" -c advice.detachedHead=false checkout -q FETCH_HEAD \
+        || { rm -rf "$dest"; return 1; }
+    [[ "$(git -C "$dest" rev-parse HEAD)" == "$commit" ]] || { rm -rf "$dest"; die "$repo: fetched something other than $commit"; }
+}
+
 package_list() {
     # All packages from config/package-lists/*.list, comments and blanks stripped.
     cat "$ROOT"/config/package-lists/*.list | sed 's/#.*//' | awk 'NF {print $1}' | sort -u
@@ -86,11 +121,16 @@ stage_bootstrap() {
     mkdir -p "$CHROOT"
     debootstrap --arch="$ARCH" --variant=minbase --components="$COMPONENTS" \
         --include=ca-certificates,gpgv "$SUITE" "$CHROOT" "$APT_MIRROR"
-    tar -C "$CHROOT" -cf "$BOOTSTRAP_TAR" .
+    # whole or not at all (a build stopped half-way left a short tarball that --from rootfs then trusted)
+    tar -C "$CHROOT" -cf "$BOOTSTRAP_TAR.part" .
+    sha256sum "$BOOTSTRAP_TAR.part" | cut -d' ' -f1 > "$BOOTSTRAP_TAR.sha256"
+    mv "$BOOTSTRAP_TAR.part" "$BOOTSTRAP_TAR"
 }
 
 stage_restore_bootstrap() {
     [[ -f "$BOOTSTRAP_TAR" ]] || { echo "No bootstrap tarball; run a full build first." >&2; exit 1; }
+    [[ -f "$BOOTSTRAP_TAR.sha256" && "$(sha256sum "$BOOTSTRAP_TAR" | cut -d' ' -f1)" == "$(cat "$BOOTSTRAP_TAR.sha256")" ]] \
+        || die "the bootstrap tarball isn't the one written (no sum, or it differs): run a full build"
     log "Restore bootstrap tarball"
     umount_chroot
     rm -rf "$CHROOT"
@@ -239,11 +279,11 @@ purge_old_kernels() {
 # tagged release), built here for any processor with AVX2, with its own ggml linked in: one 3 MB program that needs
 # only the C++ runtime. Its build tools come and go again. The speech models are downloaded when they're chosen.
 build_whisper() {
-    local src="$ROOT/vendor/whisper.cpp" tag="v1.9.5"
+    local src="$ROOT/vendor/whisper.cpp"
     if [ ! -f "$src/CMakeLists.txt" ] && command -v git >/dev/null 2>&1; then
-        git clone -q --depth 1 --branch "$tag" https://github.com/ggml-org/whisper.cpp "$src" || rm -rf "$src"
+        fetch_commit "$WHISPER_REPO" "$WHISPER_COMMIT" "$src" || rm -rf "$src"
     fi
-    [ -f "$src/CMakeLists.txt" ] || { warn "no vendor/whisper.cpp: no dictation"; return 0; }
+    [ -f "$src/CMakeLists.txt" ] || { missing "no vendor/whisper.cpp: no dictation"; return 0; }
     rm -rf "$CHROOT/tmp/wh"; mkdir -p "$CHROOT/tmp/wh"
     cp -r "$src/." "$CHROOT/tmp/wh/"; rm -rf "$CHROOT/tmp/wh/.git" "$CHROOT/tmp/wh/models/"*.bin "$CHROOT/tmp/wh/samples"
     in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/wh-before.txt"
@@ -254,7 +294,7 @@ build_whisper() {
         install -D -m 755 "$CHROOT/tmp/wh/build/bin/whisper-cli" "$CHROOT/usr/libexec/huginn/whisper-cli"
         install -D -m 644 "$src/LICENSE" "$CHROOT/usr/share/doc/huginn-whisper/LICENSE"
     else
-        warn "whisper.cpp didn't build (see $WORK/wh-build.log): no dictation"
+        missing "whisper.cpp didn't build (see $WORK/wh-build.log): no dictation"
         tail -15 "$WORK/wh-build.log" "$WORK/wh-deps.log" 2>/dev/null || true
     fi
     in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/wh-after.txt; comm -13 /tmp/wh-before.txt /tmp/wh-after.txt > /tmp/wh-new.txt"
@@ -269,7 +309,7 @@ build_iamf() {
     # use its iamfdec through apps/huginn_iamf.py. The compiler and headers go again; the codec libraries stay
     # (config/package-lists/20-desktop.list).
     local src="$ROOT/third_party/libiamf/code"
-    [ -f "$src/CMakeLists.txt" ] || { warn "no third_party/libiamf: Eclipsa Audio won't play"; return 0; }
+    [ -f "$src/CMakeLists.txt" ] || { missing "no third_party/libiamf: Eclipsa Audio won't play"; return 0; }
     rm -rf "$CHROOT/tmp/ia"; mkdir -p "$CHROOT/tmp/ia"
     cp -r "$src/." "$CHROOT/tmp/ia/"
     in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/ia-before.txt"
@@ -283,7 +323,7 @@ build_iamf() {
         install -D -m 644 "$ROOT/third_party/libiamf/PATENTS" "$CHROOT/usr/share/doc/huginn-iamf/PATENTS"
         install -D -m 644 "$ROOT/third_party/libiamf/SOURCE.txt" "$CHROOT/usr/share/doc/huginn-iamf/SOURCE.txt"
     else
-        warn "libiamf didn't build (see $WORK/ia-build.log): Eclipsa Audio won't play"
+        missing "libiamf didn't build (see $WORK/ia-build.log): Eclipsa Audio won't play"
         tail -15 "$WORK/ia-build.log" "$WORK/ia-deps.log" 2>/dev/null || true
     fi
     in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/ia-after.txt; comm -13 /tmp/ia-before.txt /tmp/ia-after.txt > /tmp/ia-new.txt"
@@ -349,7 +389,7 @@ build_gtk_menus() {
         rm -rf "$WORK/gtk-built"; mkdir -p "$WORK/gtk-built"
         cp "$CHROOT/tmp/hg/libhuginn-menus.so" "$WORK/gtk-built/"
     else
-        warn "the GTK menu module didn't build (see $WORK/gtk-build.log): old GTK 3 apps keep their menu bars in their windows"
+        missing "the GTK menu module didn't build (see $WORK/gtk-build.log): old GTK 3 apps keep their menu bars in their windows"
         tail -15 "$WORK/gtk-build.log" "$WORK/gtk-deps.log" 2>/dev/null || true
     fi
     in_chroot sh -c "dpkg-query -W -f='\${Package}\n' | sort > /tmp/hg-after.txt; comm -13 /tmp/hg-before.txt /tmp/hg-after.txt > /tmp/hg-new.txt"
@@ -411,7 +451,7 @@ build_compositor() {
                 install -m 755 "$CHROOT/tmp/hc/xdpw/build/xdg-desktop-portal-wlr" "$CHROOT/usr/libexec/xdg-desktop-portal-wlr"
                 install -D -m 644 "$xdpw/LICENSE" "$CHROOT/usr/share/doc/huginn-xdg-desktop-portal-wlr/LICENSE"
             else
-                warn "xdg-desktop-portal-wlr didn't build (see $WORK/xdpw-build.log): Ubuntu's stays"
+                missing "xdg-desktop-portal-wlr didn't build (see $WORK/xdpw-build.log): Ubuntu's stays"
                 tail -15 "$WORK/xdpw-build.log" || true
             fi
         fi
@@ -516,10 +556,19 @@ stage_customise() {
         install -m 644 "$browser/docs/huginn-icon.png" "$WORK/huginn-icon.png"
     fi
     if [ ! -f "$browser/safari_browser.py" ] && command -v git > /dev/null; then
-        log "Fetching Huginn, the browser (${BROWSER_REPO:-https://github.com/Valkyrii070/Huginn})"
+        log "Fetching Huginn, the browser ($BROWSER_REPO at ${BROWSER_COMMIT:0:12})"
         rm -rf "$WORK/huginn-src"
-        if git clone -q --depth 1 "${BROWSER_REPO:-https://github.com/Valkyrii070/Huginn}" "$WORK/huginn-src"; then
+        if fetch_commit "$BROWSER_REPO" "$BROWSER_COMMIT" "$WORK/huginn-src"; then
             "$ROOT/scripts/update-huginn.sh" "$WORK/huginn-src" > /dev/null
+        fi
+    fi
+    # the browser that ships is the commit build.conf names, however it got here (vendor/huginn/SOURCE says)
+    if [[ "$browser" == "$ROOT/vendor/huginn" && -f "$browser/SOURCE" ]]; then
+        local had; had="$(sed -n 's/^commit: //p' "$browser/SOURCE")"
+        if [[ "$had" != "$BROWSER_COMMIT" ]]; then
+            [[ "${HUGINN_BUILD_LOCAL:-0}" == 1 ]] || die "vendor/huginn is commit ${had:-unknown}, not BROWSER_COMMIT $BROWSER_COMMIT (bump build.conf, or HUGINN_BUILD_LOCAL=1 for a local build)"
+            warn "vendor/huginn is ${had:-unknown}, not the pinned $BROWSER_COMMIT (HUGINN_BUILD_LOCAL=1)"
+            echo "browser: $had (not the pinned commit)" >> "$WORK/missing.txt"
         fi
     fi
     [ -f "$browser/safari_browser.py" ] || die "no browser: run scripts/update-huginn.sh /path/to/Huginn (a checkout of the browser's repository)"
@@ -592,7 +641,8 @@ CASPER
     in_chroot systemctl enable NetworkManager ufw            # (the sign-in service: config/hooks/47-sign-in.sh)
     in_chroot systemctl set-default graphical.target
 
-    # Optional hooks: config/hooks/*.sh run inside the chroot, in name order.
+    # Optional hooks: config/hooks/*.sh run inside the chroot, in name order. A hook that exits non-zero stops the
+    # build (set -e): one whose failure is acceptable says so itself and exits 0 (30-translate, 44-font-cache).
     if compgen -G "$ROOT/config/hooks/*.sh" >/dev/null; then
         install -d "$CHROOT/tmp/hooks"
         install -m 755 "$ROOT"/config/hooks/*.sh "$CHROOT/tmp/hooks/"
@@ -614,7 +664,7 @@ CASPER
     install -d "$CHROOT/var/cache/huginn-pool/tpm/partial"
     if ! in_chroot apt-get install -y --download-only -o Dir::Cache::Archives=/var/cache/huginn-pool/tpm \
             dracut systemd-cryptsetup tpm2-tools > "$WORK/tpm-pool.log" 2>&1; then
-        log "(the TPM unlock's packages couldn't be fetched, see $WORK/tpm-pool.log: the installer won't offer it)"
+        missing "the TPM unlock's packages couldn't be fetched (see $WORK/tpm-pool.log): the installer won't offer it"
     fi
     rm -rf "$CHROOT/var/cache/huginn-pool/tpm/partial" "$CHROOT/var/cache/huginn-pool/tpm/lock"
 }
@@ -625,6 +675,12 @@ stage_cleanup() {
     in_chroot apt-get clean
     in_chroot update-initramfs -u -k all
     rm -f "$CHROOT/usr/sbin/policy-rc.d" "$CHROOT/etc/apt/apt.conf.d/89huginn-build-proxy" "$CHROOT/usr/local/share/huginn-build-ca.crt"
+    # The snapshot was for building: the image gets Ubuntu's live archive and security archive, with stale package
+    # lists refused again (otherwise no Ubuntu security fix after the snapshot's date would ever arrive)
+    in_chroot python3 -I -c 'import sys; sys.path.insert(0, "/usr/share/huginn-apps"); import huginn_release as r; r.live_sources("/")'
+    if grep -rqs "snapshot.ubuntu.com" "$CHROOT/etc/apt/" || grep -rqsi 'Check-Valid-Until[[:space:]]*"*false' "$CHROOT/etc/apt/apt.conf.d/"; then
+        die "the image's apt still names the build snapshot or accepts stale lists"
+    fi
     rm -rf "$CHROOT"/tmp/* "$CHROOT"/var/lib/apt/lists/* "$CHROOT"/var/cache/apt/*.bin \
            "$CHROOT"/var/log/*.log "$CHROOT"/var/log/apt/* "$CHROOT/root/.bash_history"
     : > "$CHROOT/etc/machine-id"
@@ -664,6 +720,13 @@ stage_image() {
     cp "$initrd" "$IMAGE/casper/initrd"
 
     chroot "$CHROOT" dpkg-query -W --showformat='${Package} ${Version}\n' > "$IMAGE/casper/filesystem.manifest"
+    # what isn't a Debian package goes in too: the browser's and dictation's commits, and anything left out
+    {
+        echo "# not from apt:"
+        echo "huginn-browser $(sed -n 's/^commit: //p' "$ROOT/vendor/huginn/SOURCE" 2>/dev/null || echo "$BROWSER_COMMIT")"
+        [ -x "$CHROOT/usr/libexec/huginn/whisper-cli" ] && echo "whisper.cpp $WHISPER_COMMIT"
+        [ -f "$WORK/missing.txt" ] && sed 's/^/# missing: /' "$WORK/missing.txt"
+    } >> "$IMAGE/casper/filesystem.manifest"
     cp "$IMAGE/casper/filesystem.manifest" "$OUT/$(basename "$ISO" .iso).manifest"
 
     local comp_opts=(-comp "$SQUASHFS_COMP")
@@ -706,10 +769,19 @@ stage_iso() {
     "$ROOT/scripts/iso-boot.sh" "$CHROOT" "$IMAGE" "$ISO" \
         "$(echo "${DISTRO_ID}_${DISTRO_VERSION}" | tr '[:lower:].-' '[:upper:]__' | cut -c1-32)" "$SOURCE_DATE_EPOCH"
     (cd "$OUT" && sha256sum "$(basename "$ISO")" > "$(basename "$ISO").sha256")
+    # A checksum beside the ISO proves nothing about who made it: with SIGN_KEY (a GnuPG key id kept off this
+    # machine's build user, e.g. on a token) the sum is signed too; publish the key's fingerprint with the release.
+    if [[ -n "${SIGN_KEY:-}" ]]; then
+        gpg --batch --yes --local-user "$SIGN_KEY" --armor --detach-sign "$OUT/$(basename "$ISO").sha256" \
+            || die "couldn't sign the checksum with $SIGN_KEY"
+    else
+        warn "the checksum isn't signed (SIGN_KEY not set): fine for testing, not for a release"
+    fi
     log "Done: $ISO ($(du -h "$ISO" | cut -f1))"
 }
 
 mkdir -p "$WORK" "$OUT"
+[[ "$FROM" == image ]] || rm -f "$WORK/missing.txt"      # (what this build leaves out; --from image keeps the last one's)
 
 case "$FROM" in
     bootstrap) stage_bootstrap ;;

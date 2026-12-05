@@ -3071,7 +3071,7 @@ class SystemSettings(QObject):
     # -------------------------------------------------------------- privacy and security
     @Slot(bool)
     def setFirewall(self, on: bool) -> None:
-        self._act("privacy", lambda: must(["pkexec", "ufw", "--force", "enable"] if on else ["pkexec", "ufw", "disable"], None, 130, "The firewall") and
+        self._act("privacy", lambda: must(["pkexec", SYSTEM_HELPER, "firewall", "on" if on else "off"], None, 130, "The firewall") and
                   ("The firewall is on: nothing from outside can reach this computer unless you allow it." if on else "The firewall is off."),
                   demo_change=lambda s: s.update(firewall=on))
 

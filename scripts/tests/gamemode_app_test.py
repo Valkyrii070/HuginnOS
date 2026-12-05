@@ -112,7 +112,9 @@ def model_checks():
     loader = home / "homebrew/services/PluginLoader"
     ok("Add Decky Loader: downloaded, checked, in Decky's own place, on", d["installed"] and d["on"] and d["version"] == "v3.1.11"
        and loader.read_bytes() == LOADER and os.access(loader, os.X_OK), (d, said))
-    ok("…and Steam told to let it in (its debugging switch, in Steam's folder)", (steam / ".cef-enable-remote-debugging").is_file())
+    ok("…and Steam's debugging switch left to Game Mode itself (not on for desktop Steam, A5-M3)", not (steam / ".cef-enable-remote-debugging").exists())
+    sess = (KIT / "config/overlay/usr/libexec/huginn-game-session").read_text()
+    ok("…which makes it for Game Mode and takes it away when it ends", "touch \"$d/.cef-enable-remote-debugging\"" in sess and "no_debug_port; }" in sess)
 
     # Game Mode's session: Decky starts beside Steam, as the user, and stops after
     env = dict(os.environ, XDG_RUNTIME_DIR=str(home / "run"), XDG_STATE_HOME=str(home / ".local/state"))

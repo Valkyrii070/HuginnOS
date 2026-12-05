@@ -8,6 +8,9 @@
 #   gpu-apply                (udev) the kept level, onto every AMD card
 #   lhdc add|remove          Bluetooth › LHDC: build it here from Google's source, or take it out (huginn-lhdc, as a
 #                            background job; Settings follows it with `huginn-lhdc status`)
+#   firewall on|off          Privacy › Firewall: ufw on (nothing comes in unasked) with what Huginn's own features
+#                            answer let through (the phone link, Screen Sharing while it shares, finding printers and
+#                            phones on the network), or off
 set -eu
 conf=/etc/huginn/signin.conf.d/20-autologin.conf
 case "${1:-}" in
@@ -52,12 +55,26 @@ case "${1:-}" in
             printf '%s' "$level" > "$f" 2>/dev/null || true
         done
         ;;
+    firewall)
+        case "${2:-}" in
+            on)
+                # (the rules first, then on: the phone's link (KDE Connect's ports), Screen Sharing (Remote Desktop,
+                # which only listens while sharing and asks a one-time password), mDNS for printers and phones)
+                ufw allow 1714:1764/tcp comment "Huginn: phone link" >/dev/null
+                ufw allow 1714:1764/udp comment "Huginn: phone link" >/dev/null
+                ufw allow 3389/tcp comment "Huginn: Screen Sharing" >/dev/null
+                ufw allow 5353/udp comment "Huginn: finding printers and phones" >/dev/null
+                exec ufw --force enable ;;
+            off) exec ufw disable ;;
+            *) echo "huginn-system-settings: firewall on or firewall off" >&2; exit 2 ;;
+        esac
+        ;;
     lhdc)
         case "${2:-}" in add|remove) ;; *) echo "huginn-system-settings: lhdc add or lhdc remove" >&2; exit 2 ;; esac
         exec /usr/libexec/huginn-lhdc start "$2"
         ;;
     *)
-        echo "huginn-system-settings: autologin USER|off, locale ll_CC, gpu-level auto|high|low, gpu-apply, or lhdc add|remove" >&2
+        echo "huginn-system-settings: autologin USER|off, locale ll_CC, gpu-level auto|high|low, gpu-apply, lhdc add|remove, or firewall on|off" >&2
         exit 2
         ;;
 esac

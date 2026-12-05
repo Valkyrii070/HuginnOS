@@ -2,6 +2,7 @@
 #   lint      Python (flake8: undefined and unused names, syntax) and every shell script's syntax
 #   smoke     every app and the shell open headless in their demo mode and draw themselves, with no QML or
 #             Python errors; the theme generator and the settings portal run (scripts/ci-smoke.py)
+#   tests     the quick suites in scripts/tests (each needs only Python, Qt and the kit)
 #   packages  by hand (Actions › Huginn OS › Run workflow): every package in config/package-lists resolves in
 #             Ubuntu 26.04's archive and installs together (a dry run)
 name: Huginn OS
@@ -25,11 +26,11 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5
         with:
           python-version: "3.12"
-      - run: pip install flake8
+      - run: pip install --require-hashes -r scripts/ci-lint-requirements.txt
       - name: Python
         run: flake8 --select=F --extend-ignore=F541 --exclude=__pycache__ apps shell tokens scripts
       - name: Shell scripts
@@ -48,7 +49,7 @@ jobs:
   smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
       - name: Python and Qt's libraries
         run: |
           sudo apt-get update
@@ -56,23 +57,47 @@ jobs:
             python3-cryptography python3-pil libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-noto-core \
             libpulse0 libpulse-mainloop-glib0   # Qt Multimedia (Camera, Podcasts, Recorder)
           python3 -m venv --system-site-packages /tmp/venv
-          /tmp/venv/bin/pip install PySide6
+          /tmp/venv/bin/pip install --require-hashes -r scripts/ci-smoke-requirements.txt
       - name: Apps and shell, headless
         run: /tmp/venv/bin/python scripts/ci-smoke.py
       - name: Pictures of what they drew
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: huginn-os-smoke-pictures
           path: /tmp/huginn-smoke/shots
           retention-days: 7
+
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Python and Qt's libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv python3-gi gir1.2-glib-2.0 python3-numpy python3-scipy \
+            python3-cryptography python3-pil libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-noto-core \
+            libpulse0 libpulse-mainloop-glib0
+          python3 -m venv --system-site-packages /tmp/venv
+          /tmp/venv/bin/pip install --require-hashes -r scripts/ci-smoke-requirements.txt
+      - name: Suites
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          status=0
+          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test capstone_round1_test osupdate_test; do
+            echo "::group::$t"
+            /tmp/venv/bin/python scripts/tests/$t.py . || { echo "::error::$t failed"; status=1; }
+            echo "::endgroup::"
+          done
+          exit $status
 
   packages:
     if: github.event_name == 'workflow_dispatch' && inputs.packages
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
       - name: Every package resolves, and they install together
         run: |
           apt-get update

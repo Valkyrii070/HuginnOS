@@ -382,3 +382,4 @@ ok("an unknown command explains itself", cmd("frobnicate").returncode == 64)
 if (KIT / "prebuilt/huginn-compositor.for").is_file():
     ok("this tree's ready-built compositor is for its compositor sources, so updates carry it", up.compositor_ready(KIT)[0] is not None, up.compositor_ready(KIT)[1])
 print(f"{passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)                 # (it said its failures but exited 0: nothing would notice)

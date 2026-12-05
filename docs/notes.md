@@ -5,7 +5,7 @@ Everything about how Huginn OS is made and what was tested, section by section, 
 
 ## The build kit (Phase 1)
 
-Reproducible ISO build for Huginn OS on Ubuntu 26.04 LTS ("resolute").
+ISO build for Huginn OS on Ubuntu 26.04 LTS ("resolute"), pinned so the same commit builds the same image (see Reproducibility).
 
 ## Quick start (Ubuntu 24.04 or 26.04 host, ~25 GB free)
 
@@ -66,7 +66,7 @@ Twenty apps share the shell's theme, settings and component kit (`apps/qml`). Ru
 
     python3 apps/huginn_app.py files            # also: calendar, mail, settings, monitor, store, video, music,
                                                 # notes, photos, documents, calculator, clock, terminal, screenshot, archives, welcome
-    python3 apps/huginn_app.py music --demo     # --demo fills calendar, mail, store, music and video with sample content
+    python3 apps/huginn_app.py music --demo     # --demo shows sample content; apps with files of their own (Notes, Photos, Documents, the office apps) use a folder of their own in /tmp
 
 | App | Works now | Not yet |
 | --- | --- | --- |
@@ -136,12 +136,30 @@ marks shown are sample values, not read from Flathub.
 
 ## Reproducibility
 
-- Every apt source is pinned to snapshot.ubuntu.com at the SNAPSHOT timestamp in build.conf.
-  If the build host cannot reach that timestamp, pick a valid one or set SNAPSHOT="" to use the live archive.
+- Every apt source is pinned to snapshot.ubuntu.com at the SNAPSHOT timestamp in build.conf, for the build only.
+  If the build host cannot reach that timestamp, pick a valid one or set SNAPSHOT="" to use the live archive. The
+  image itself is pointed at Ubuntu's live archive and security archive at cleanup, with stale package lists refused
+  again (`huginn_release.live_sources`; the build stops if a snapshot address is left); the installer and the
+  updater's regular look do the same for systems installed before.
+- What isn't from apt is pinned too: the browser and whisper.cpp to exact commits (BROWSER_COMMIT, WHISPER_COMMIT in
+  build.conf: fetched by id and checked), Translate's 64 Python packages to versions and SHA-256s
+  (config/hooks/30-translate.sh, pip --require-hashes), and first start's FFmpeg tarball to its SHA-256. Bump them
+  deliberately. A vendor/huginn that isn't BROWSER_COMMIT stops the build (HUGINN_BUILD_LOCAL=1 for a local one).
+- Optional parts that fail (dictation, IAMF, GTK menus, the portal fix, TPM unlock) stop the build unless
+  ALLOW_DEGRADED=1; then what's missing is written in the manifest. config/build.local.conf is announced when read,
+  and can't change the browser's repository or add an apt CA without HUGINN_BUILD_LOCAL=1.
 - SOURCE_DATE_EPOCH comes from the last git commit, so file times in the squashfs and ISO are stable.
-- out/*.manifest lists every package and version in the image; diff two manifests to see what changed.
+- out/*.manifest lists every package and version in the image, then the browser's and whisper.cpp's commits and
+  anything left out; diff two manifests to see what changed. "Reproducible" means: the same commit, the same
+  snapshot and the same pins give the same image; it hasn't been proved byte for byte across machines.
+- The checksum beside the ISO is signed when SIGN_KEY names a GnuPG key (`.sha256.asc`); without one it proves
+  nothing about who made the ISO, only that it arrived whole.
 
 ## Huginn OS updates itself
+
+**Not signed (yet).** An update is whatever is on the branch the image was built from: Huginn OS trusts GitHub and
+whoever can push to that branch, and runs the new version's own installer as root at the next start. Signing (a key
+baked into the image, every tree checked before anything of it runs) is planned and on hold.
 
 An installed Huginn OS brings its own parts up to date without a new image: the desktop, every Huginn app, the look,
 the system's own files (helpers, services, rules, the sign-in and start-up screens' files) and the compositor
@@ -401,7 +419,7 @@ system already does; when that thing isn't installed or reachable the app says s
 | Reminders | Lists; Today, Scheduled, All, Flagged, Done; a new one typed as you'd say it ("Call Sam tomorrow 9am", "rent 1 dec", "in 2 weeks at noon"); notes, repeats (ticking one off moves it to next time); details sheet. The shell announces a reminder when it comes due whether or not the app is open. Calendar shows reminders that have a day; Notes ("remind me about this line") and Mail ("remind me about this") add to it; the dock shows how many are due Search across every list; put one off (an hour, this evening, tomorrow, next week) | Nothing: one JSON file, locked while written | Subtasks, sharing a list, snoozing from the notification itself, location-based |
 | Phone | Devices near you; pair (a code on both screens to compare), send files (also "Send to Phone" in Files), send the clipboard, send a note or a web address (a link opens on the phone), ring a lost phone, ping, battery level; from the phone: its notifications (with their buttons and replies), calls (in the island), files, links, words and its clipboard | Huginn's own link, `apps/huginn_phoned.py` (KDE Connect's protocol); the phone needs the free KDE Connect app, same network | Reading whole text conversations, browsing the phone's files, using the phone as a remote or to control music here |
 | Print & Scan | Printers with their state and the usual one; print a file with copies, both sides, page ranges, paper size, black-only, sideways, fill-the-page ("Print…" in Files); the queue, with cancel. Scanners: scan pages one after another in colour or grey at three qualities, drop a bad page, save all as one PDF at the paper's true size in Documents/Scans, then send it by Mail | CUPS (`lpstat`, `lp`) and SANE (`scanimage`); driverless network and USB devices appear by themselves | Adding a printer that needs a driver or an address typed in, which tray, ink levels, document feeders and both-sides scanning, text recognition (OCR) |
-| Maps | A map you can drag and zoom; search for a place or address; kept places; directions by car, bike or foot with the route drawn and each turn written out; km or miles; opens `geo:` links. Huginn never works out where you are | OpenStreetMap: its tile, search (Nominatim) and routing servers. These are run by volunteers for light use: for a distro with many users, point `/etc/huginn/maps.json` at your own (`{"tiles": …, "search": …, "driving": …, "cycling": …, "walking": …}`) | Offline maps, public transport, live traffic, "where am I", satellite pictures |
+| Maps | A map you can drag and zoom; search for a place or address; kept places; directions by car, bike or foot with the route drawn and each turn written out; km or miles; opens `geo:` links. Where you are only when you press its button (GeoClue: nearby Wi-Fi networks sent to beacondb.net once, said beside the button) | OpenStreetMap: its tile, search (Nominatim) and routing servers. These are run by volunteers for light use: for a distro with many users, point `/etc/huginn/maps.json` at your own (`{"tiles": …, "search": …, "driving": …, "cycling": …, "walking": …}`) | Offline maps, public transport, live traffic, "where am I", satellite pictures |
 | Podcasts | Follow shows by name or feed address; episodes newest first; play, skip back 15 / forward 30, seek; playing speed (0.8× to 2×); keep an episode in `~/Podcasts` to play offline; remembers where you stopped and what you've played; checks for new episodes | Each show's own feed. Finding a show by name asks Apple's public podcast directory (only the words typed are sent) | A queue, chapters, keeping new episodes automatically, playing on in the background with the window closed |
 | Books | A shelf of your EPUB books (from `~/Books`, Downloads, Documents) with covers and how far you are; a clean reading column; letter size; glass, sepia, white or black paper; a contents list from each part's heading; the book's own pictures, scaled to the column; reopens where you stopped. Opening a book can't fetch or run anything: only pictures from inside the book file are shown, and links, styles and scripts are dropped | Nothing (reads the files itself) | Search, highlights and notes, books locked by a shop (DRM), PDF (that's Documents), MOBI |
 | Translate | Type or paste on the left, read on the right; swap; copy; earlier translations (kept in a file only you can read, with Clear and Don't Keep); translate a whole text file into a new file beside it ("Translate…" in Files); a language-pack manager that can also add a pack from a file you already have. Nothing typed ever leaves the computer; fetching a pack is the only network use | Argos Translate, which Ubuntu doesn't package: `config/hooks/30-translate.sh` puts it in the image from PyPI, asking for the CPU-only build of PyTorch (the ordinary one brought graphics-card libraries and measured 5.5 GB here; the CPU-only size wasn't measurable from the sandbox, expect 1 to 2 GB). If it can't be fetched the image is built without it and the app says so. Delete that file to leave Translate out | Detecting the language, translating files or web pages, speaking the result |
@@ -505,7 +523,7 @@ Eleven more, each with a layout of its own and its own colour (`tokens/tokens.js
 | Characters | "The type case": drawers on the left, a tray of characters, a big lens above | Every emoji, with skin tones and their names, and arrows, maths, money, punctuation, accented letters, Greek, shapes and signs; search by name; click to copy; recent and starred | Unicode's emoji list from `unicode-data`, or the copy bundled in `apps/data/emoji.json` (from [unicode-emoji-json](https://github.com/muan/unicode-emoji-json) 0.9.0, MIT, licence beside it); Python's Unicode database for the rest |
 | Fonts | "The proof sheet": a sheet of warm paper with every family setting your words on a ruled line | Your own words and size on every font; a specimen page with every style, a size waterfall and the letters; try a .ttf, .otf or a font site's .zip before installing it; install for yourself (no password) into `~/.local/share/fonts`; remove what you installed; stars; monospace view | `fontconfig` (`fc-list`, `fc-query`, `fc-cache`) |
 | Screen Sharing | "Two doors": this computer on the left, someone else's on the right | One button shares this screen with a fresh password for the share (12 letters and digits, none that look alike; it lasts until sharing stops), its address and its certificate's fingerprint written large to read out over the phone, who is connected, which screen to show, a new password, and Stop. Sharing never outlives the window. Any Remote Desktop app can connect (Windows' own, Microsoft's Windows App on a Mac or phone, FreeRDP). The other door opens another computer's screen, remembering addresses and names but never passwords | Huginn's compositor's own RDP server (`compositor/src/rdp.rs`, IronRDP), FreeRDP's viewer `sdl-freerdp` (`freerdp-sdl`) |
-| Help | "The field guide": one big question in the middle, guides on shelves with each app's icon, and the window turns the colour of the app you're reading about | 48 short guides (`apps/help/*.md`), one per app plus "Getting started" and "What goes online", searchable in your own words, each with a button that opens its app. `huginn_app.py help mail` opens straight at Mail's | Nothing |
+| Help | "The field guide": one big question in the middle, guides on shelves with each app's icon, and the window turns the colour of the app you're reading about | 59 short guides (`apps/help/*.md`), one per app plus "Getting started" and "What goes online", searchable in your own words, each with a button that opens its app. `huginn_app.py help mail` opens straight at Mail's | Nothing |
 
 New glyphs (`chat`, `bolt`, `wallet`, `smile`, `type`, `help`) are drawn in both `Glyph.qml` files, the eleven icons in
 `scripts/make-icons.py`, and the packages are in `config/package-lists/47-huginn-new-apps.list`. At login,
@@ -5750,3 +5768,65 @@ New test: `everyday_round1_test.py` (45 checks); `phone_test` follows the link c
   (DV-1). Game lighting (DV-2): the games' config files carry a token of this computer's, and messages without it
   are refused; requests from web pages (an Origin, or a Host other than this computer) are refused; files written
   before get the token when Devices opens. Tested in `leftovers_round1_test.py` (37 checks).
+
+## The whole OS: the capstone audit's findings (2026-12-05)
+
+The capstone (Part A: build, boot and live system, the overlay, the shell, OS services; Part B: the synthesis of every
+earlier report) was read against the tree as it is now. Most of Part B's list was already done in the earlier rounds
+the same day (the compositor's panics and its bus, sign-in, the office suite, the everyday apps, Forge and the pro apps):
+the Blocker 4 draft patch is superseded by the compositor round. What was new is below. Tested in
+`capstone_round1_test.py` (67 checks); CI now runs the quick suites on every change.
+
+- **What the build fetches (A1).** The browser and whisper.cpp are pinned to full commits in build.conf, fetched by
+  id and checked; a vendored browser that isn't the pinned commit stops the build. Translate's 64 Python packages are
+  pinned with SHA-256s (`--require-hashes`, resolved for Python 3.14 against a stand-in for CPU-only PyTorch, whose
+  own index wasn't reachable from here: its hash was read from the index page and should be confirmed once on a build
+  machine; a wrong one only leaves Translate out). First start's FFmpeg is 8.1.2 (from 8.0, which has had security
+  fixes since) and must match its SHA-256 (Debian's signed upload lists the same file's sum). The fallback mirror is
+  HTTPS. Optional parts that fail stop a build unless `ALLOW_DEGRADED=1`, and what's missing goes in the manifest with
+  the browser's and whisper's commits. build.local.conf is announced and can't change the browser's repository or
+  add an apt CA without `HUGINN_BUILD_LOCAL=1`. The bootstrap tarball is written whole and checked. With `SIGN_KEY`
+  the ISO's checksum is signed. The piped bootstrap (switch-to-updates.sh) takes no other repository.
+- **Ubuntu's security updates (A1-H2).** The shipped apt sources named the build's dated snapshot with stale lists
+  allowed: no Ubuntu fix after the snapshot would ever have arrived. Now the build's cleanup points the image at the
+  live archive and the security archive with the check back on (and stops if a snapshot address is left), the
+  installer does the same on the system it installs, and the updater's regular look mends systems installed before
+  (`huginn_release.live_sources`, which also reads snapshot sources, which `ubuntu_sources` didn't).
+- **Live system and installer (A2).** The live polkit rule answers only listed kinds of action (installer, packages,
+  drives, network, clock, accounts, Flatpak, firmware, pkexec) and only on the live medium; no account may be named
+  "huginn". The live sign-in unit runs only from the medium and is taken off installed systems (installer and
+  updater). The ISO carries every file's MD5 and casper checks it again at start (it was masked). Erase installs keep
+  GRUB's menu a key away (2 s, hidden) and show it for 10 s after a start that didn't finish, where restore points
+  are. Restore-point entries carry only plain kernel words (no quotes, $, init=, single). First start: Windows
+  account names are checked before they reach root's paths, it stops after five crashes of its own (the reason kept),
+  its unit is narrowed, and its status is readable by the owner's group only. Homes are made 0750 at install.
+- **The overlay (A3).** GameMode's helpers are for administrators (others get a plain no, not a prompt at every game).
+  Every root unit runs narrowed (private /tmp, no clock or hostname changes, no realtime; file versions also without
+  network, kernel changes or a writable system); a failed update apply now shows and has an hour. The firewall: on
+  unless turned off (installer), and turning it on (installer or Settings, through huginn-system-settings `firewall
+  on|off`) lets the phone link, Screen Sharing and mDNS through first (they were blocked when it was on). The
+  updater's build verbs refuse pkexec. One vendor address in the policies.
+- **The session (A4).** The session daemon, polkit agent and clipboard watcher are started again after a crash (five
+  times in ten minutes); a shell that keeps stopping gets one more start with its settings set aside and said, before
+  the session ends; what it said is kept in ~/.local/state/huginn/shell-errors.log. Notification history is 0600 in a
+  0700 folder, keeps nothing from apps you don't allow, keeps only "a notification from X" when Show What It Says is
+  Never, and adds a line per notification (tidied every 50). The running-apps scan is off the shell's thread;
+  sessiond asks logind once a tick. Launcher tiles, Today's days, months and events, widgets and desktop icons are
+  named to assistive technology and reachable by keyboard. The debug stack dump is private.
+- **OS services (A5).** Apps that ask to start at sign-in are asked about first (the Access card; once, and a no is
+  remembered). Going back to a restore point makes the copy before moving the system aside, and every start mends a
+  missing @ when exactly one @before-undo-… is there. Steam's debugging-port file exists only during Game Mode. AI
+  models are checked against Hugging Face's SHA-256; its runtime folder is 0700. Sync's comments name what runs it.
+- **Claims corrected.** The notes no longer call the build simply reproducible (they say what is pinned and what
+  "reproducible" means), the update section says plainly it isn't signed, Maps' location is described as it works,
+  Help has 59 guides, and `--demo` is described as it now is.
+- **Left as they are, and why.** Signing updates (on hold, as decided). The passwordless package-install rule (asked
+  for). A GRUB password (A2-F4): matches Ubuntu; full-disk encryption is the installer's answer to someone at the
+  keyboard. `--bootloader-id=ubuntu` (A2-F13): Ubuntu's signed GRUB looks for its menu in EFI/ubuntu. /dev/uinput
+  for the seat (A3-M5): Steam Input needs it. Split-lock mitigation off (A3-L1): games, as SteamOS does. /dev/ntsync
+  0666 (A3-L2): the kernel's own mode for it. I²C for DDC/CI, GeoClue's entry for Maps, the session bus, AppArmor's
+  browser profile, the Flatpak override (A3-L3/L4/L9/L10/L11): accepted. GDK_DEBUG=portals (A2-F12) is GTK 4's switch
+  for the portal, not logging. /home/.versions stays 0755 (Files lists it); homes are 0750. The search walk's cap
+  (A4-L3) does stop the walk (the break is in the walk's loop). The non-interactive portal screenshot (A5-L1) is the
+  portal's specification. QML fault isolation (A4-M1), single-instance apps (RC11) and the two pollers (A4-L4/L5) are
+  larger pieces of work for later.

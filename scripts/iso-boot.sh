@@ -48,6 +48,13 @@ chroot "$CHROOT" grub-mkimage -d /usr/lib/grub/i386-pc -O i386-pc-eltorito -p /b
 mv "$CHROOT/tmp/huginn-eltorito.img" "$IMAGE/boot/grub/i386-pc/eltorito.img"
 find "$IMAGE/boot/grub/i386-pc" -exec touch -h -d "@$EPOCH" {} +
 
+# ---- every file's sum, for casper's check at start-up (Secure Boot vouches for the boot files only: this is what
+# notices a changed or damaged filesystem.squashfs on the drive). Written last, so it lists what's really there.
+rm -f "$IMAGE/md5sum.txt"
+(cd "$IMAGE" && find . -type f ! -name md5sum.txt -print0 | LC_ALL=C sort -z | xargs -0 md5sum > "$work/md5sum.txt")
+mv "$work/md5sum.txt" "$IMAGE/md5sum.txt"
+touch -h -d "@$EPOCH" "$IMAGE/md5sum.txt"
+
 # ---- the image: ISO 9660 with El Torito for both, a hybrid MBR, and the EFI partition appended as a GPT partition
 rm -f "$ISO"
 xorriso -as mkisofs \

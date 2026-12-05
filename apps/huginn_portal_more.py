@@ -90,7 +90,10 @@ class Keeper:
                 inv.return_value(GLib.Variant("(ua{sv})", (0, {"result": GLib.Variant("u", 1)})))    # allowed
             elif method == "EnableAutostart":
                 app_id, enable, commandline, flags = args
-                inv.return_value(GLib.Variant("(b)", (self.enable_autostart(app_id, enable, list(commandline), flags),)))
+                # starting at sign-in is asked of you first (it was granted to any sandboxed app without a word);
+                # taking it away never is
+                self.autostart_asked(app_id, enable, list(commandline), flags,
+                                     lambda ok: inv.return_value(GLib.Variant("(b)", (bool(ok),))))
             else:
                 inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
         except Exception as err:                         # noqa: BLE001  (an answer, always: the portal waits for one)
@@ -170,6 +173,63 @@ class Keeper:
             self.conn.unregister_object(reg)
 
     # ..................................................................................................... start-up
+    PORTAL = "org.freedesktop.impl.portal.desktop.huginn"
+    asked = 0
+
+    def denied_file(self) -> Path:
+        return self.autostart.parent / "huginn" / "autostart-denied"
+
+    def autostart_asked(self, app_id: str, enable: bool, commandline: list, flags: int, answer) -> None:
+        """EnableAutostart, with your say: an app that wants to start by itself at every sign-in is shown to you first
+        (the Access card), unless the same entry is already there; one you said no to isn't asked about again
+        (Settings › Startup Apps). Turning it off needs no asking."""
+        if not enable or not APP_ID.fullmatch(app_id or ""):
+            answer(self.enable_autostart(app_id, enable, commandline, flags))
+            return
+        path = self.autostart / f"{app_id}.desktop"
+        try:
+            if path.read_text(encoding="utf-8") == autostart_entry(app_id, commandline, bool(flags & 1)):
+                answer(True)
+                return
+        except (OSError, ValueError):
+            pass
+        try:
+            if app_id in self.denied_file().read_text(encoding="utf-8").split():
+                answer(False)
+                return
+        except OSError:
+            pass
+        Keeper.asked += 1
+        handle = f"/org/freedesktop/portal/desktop/request/huginn/autostart{Keeper.asked}"
+        name = app_id.rsplit(".", 1)[-1]
+
+        def done(conn, res):
+            ok = False
+            try:
+                response, _results = conn.call_finish(res).unpack()
+                ok = response == 0
+            except GLib.Error:
+                ok = False                                       # no card could be shown: no
+            if not ok:
+                try:
+                    f = self.denied_file()
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    with open(f, "a", encoding="utf-8") as out:
+                        out.write(app_id + "\n")
+                except OSError:
+                    pass
+                answer(False)
+                return
+            answer(self.enable_autostart(app_id, True, commandline, flags))
+
+        self.conn.call(self.PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.impl.portal.Access", "AccessDialog",
+                       GLib.Variant("(osssssa{sv})", (handle, app_id, "", f"Let {name} start when you sign in?",
+                                                      "It would run in the background from then on, without a window.",
+                                                      "You can change this in Settings › Startup Apps.",
+                                                      {"grant_label": GLib.Variant("s", "Start at Sign-In"),
+                                                       "deny_label": GLib.Variant("s", "Don't Allow")})),
+                       GLib.VariantType("(ua{sv})"), Gio.DBusCallFlags.NONE, 600000, None, done)
+
     def enable_autostart(self, app_id: str, enable: bool, commandline: list, flags: int) -> bool:
         """Only for sandboxed apps (an app id the portal vouches for); anything else is told no."""
         if not APP_ID.fullmatch(app_id or "") or len(app_id) > 255:

@@ -66,7 +66,9 @@ Item {
                             required property var modelData
                             width: 26; height: 26; radius: 13; color: stepHit.containsMouse ? Theme.t.hover : Qt.rgba(1, 1, 1, Theme.t.dark ? 0.06 : 0.4)
                             Label { anchors.centerIn: parent; text: parent.modelData[0]; font.pixelSize: 15 }
-                            MouseArea { id: stepHit; anchors.fill: parent; hoverEnabled: true; onClicked: Today.step(parent.modelData[1]) }
+                            MouseArea { id: stepHit; anchors.fill: parent; hoverEnabled: true; onClicked: Today.step(parent.modelData[1])
+                                activeFocusOnTab: true; Accessible.role: Accessible.Button; Accessible.name: parent.modelData[1] < 0 ? "Previous month" : "Next month"
+                                Accessible.onPressAction: Today.step(parent.modelData[1]); Keys.onSpacePressed: Today.step(parent.modelData[1]) }
                         }
                     }
                 }
@@ -91,7 +93,9 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter; y: 31; spacing: 2
                             Repeater { model: dayCell.modelData.dots; Rectangle { required property var modelData; width: 4; height: 4; radius: 2; color: modelData } }
                         }
-                        MouseArea { id: dayHit; anchors.fill: parent; hoverEnabled: true; enabled: dayCell.modelData.inMonth; onClicked: { var d = dayCell.modelData.date; today.openEvent = ""; Today.pick(d) } }
+                        MouseArea { id: dayHit; anchors.fill: parent; hoverEnabled: true; enabled: dayCell.modelData.inMonth; onClicked: { var d = dayCell.modelData.date; today.openEvent = ""; Today.pick(d) }
+                            activeFocusOnTab: true; Accessible.role: Accessible.Button; Accessible.name: String(dayCell.modelData.date)
+                            Accessible.onPressAction: Today.pick(dayCell.modelData.date); Keys.onSpacePressed: Today.pick(dayCell.modelData.date) }
                     }
                 }
             }
@@ -202,7 +206,10 @@ Item {
                                     Label { width: parent.width; text: ev.modelData.title; elide: Text.ElideRight; font.pixelSize: 13; font.weight: Font.DemiBold }
                                     Label { width: parent.width; text: ev.modelData.when + (ev.modelData.reminder ? " · Reminders" : ""); elide: Text.ElideRight; secondary: true; font.pixelSize: 12 }
                                 }
-                                MouseArea { id: evHit; anchors.fill: parent; hoverEnabled: true; onClicked: today.openEvent = ev.opened ? "" : ev.modelData.id + ev.modelData.date }
+                                MouseArea { id: evHit; anchors.fill: parent; hoverEnabled: true; onClicked: today.openEvent = ev.opened ? "" : ev.modelData.id + ev.modelData.date
+                                    activeFocusOnTab: true; Accessible.role: Accessible.Button; Accessible.name: (ev.modelData.title || "") + (ev.modelData.when ? ", " + ev.modelData.when : "")
+                                    Accessible.onPressAction: today.openEvent = ev.opened ? "" : ev.modelData.id + ev.modelData.date
+                                    Keys.onSpacePressed: today.openEvent = ev.opened ? "" : ev.modelData.id + ev.modelData.date }
                             }
                             // the event, opened in place: where, its reminder, notes; join, or open it in Calendar
                             Column {

@@ -21,6 +21,7 @@ they're layer-shell surfaces; under Huginn's compositor they're ordinary windows
 import argparse
 import json
 import os
+import tempfile
 import re
 import shutil
 import subprocess
@@ -403,9 +404,11 @@ class Notifications(QObject):
                 "actions": [{"key": actions[i], "label": actions[i + 1] or "Open"} for i in range(0, len(actions) - 1, 2) if actions[i] not in ("default", "inline-reply")],
                 "hasDefault": "default" in actions[0::2], "resident": bool(hints.get("resident")) if hints else False,
                 "sender": sender}
-        self._remember(item)
         if mine.get("allow") is False:
-            return nid
+            return nid                                        # (not kept either: it used to go into the history first)
+        # what a notification says is kept on disk only when you let it be shown (Show what it says: Never keeps
+        # just that one came, from which app)
+        self._remember(dict(item, summary=item["app"] or "Notification", body="", private=True) if self._prefs.get("previews", "always") == "never" else item)
         fresh = nid != replaces                               # a new one, not one changing (a download's progress)
         if fresh and not (self.quiet() and urgency < 2):
             self._sound(mine, hints or {}, urgency, category)
@@ -483,28 +486,42 @@ class Notifications(QObject):
             return True
 
     def _remember(self, item: dict) -> None:
-        """Every notification goes here: the Control Centre lists the newest, its History all of the last week (or,
-        with Keep a history off, only what came since Clear all)."""
+        """Every notification you allow goes here: the Control Centre lists the newest, its History all of the last week
+        (or, with Keep a history off, the last day, for the Control Centre's list). The file is yours alone (it was
+        readable by every account here), one line is added per notification, and the whole is tidied only now and
+        then (it was read and written whole at every one, progress updates included)."""
         if self._demo:
             return
         try:
-            HISTORY.parent.mkdir(parents=True, exist_ok=True)
-            lines = HISTORY.read_text(encoding="utf-8").splitlines()[-299:] if HISTORY.exists() else []
-            now = int(time.time())
-            oldest = now - (HISTORY_DAYS * 86400 if self.keeps_history() else 86400)
-            kept = []
-            for line in lines:
-                try:
-                    if int(json.loads(line).get("at", 0)) >= oldest:
-                        kept.append(line)
-                except ValueError:
-                    continue
-            kept.append(json.dumps({k: item[k] for k in ("app", "summary", "body", "time", "icon")} | {"at": now}))
-            tmp = HISTORY.with_suffix(".part")
-            tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
-            os.replace(tmp, HISTORY)
+            HISTORY.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            row = json.dumps({k: item[k] for k in ("app", "summary", "body", "time", "icon")} | {"at": int(time.time())}
+                             | ({"private": True} if item.get("private") else {}))
+            fd = os.open(HISTORY, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                if os.fstat(f.fileno()).st_mode & 0o077:
+                    os.fchmod(f.fileno(), 0o600)
+                f.write(row + "\n")
+            self._added = getattr(self, "_added", 0) + 1
+            if self._added % 50 == 1:
+                self._tidy_history()
         except OSError:
             pass
+
+    def _tidy_history(self) -> None:
+        """The history's last week (or day) and newest 300, written whole: at the first notification and every 50th."""
+        lines = HISTORY.read_text(encoding="utf-8").splitlines()[-300:] if HISTORY.exists() else []
+        oldest = int(time.time()) - (HISTORY_DAYS * 86400 if self.keeps_history() else 86400)
+        kept = []
+        for line in lines:
+            try:
+                if int(json.loads(line).get("at", 0)) >= oldest:
+                    kept.append(line)
+            except (ValueError, AttributeError):
+                continue
+        fd, tmp = tempfile.mkstemp(dir=HISTORY.parent, prefix=".notifications.")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in kept))
+        os.replace(tmp, HISTORY)
 
     def close(self, nid: int, reason: int) -> None:
         t = self._timers.pop(nid, None)
@@ -1083,8 +1100,15 @@ class Session(QObject):
         wants = 4 if what == "screen" else 1
         if any(types & wants for _s, _a, _r, types in self._inhibits.values()):
             return True
-        got = self.yb and self.yb.call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", None,
-                                       "(a(ssssuu))", timeout=1000)
+        # logind's list asked once a tick at most (each tick asked it several times, each a wait on the bus)
+        now = time.monotonic()
+        cached = getattr(self, "_inhibitors", None)
+        if cached and now - cached[0] < 1.5:
+            got = cached[1]
+        else:
+            got = self.yb and self.yb.call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", None,
+                                           "(a(ssssuu))", timeout=1000)
+            self._inhibitors = (now, got)
         for w, _who, _why, mode, uid, _pid in (got[0] if got else []):
             # this person's apps, or the system's own work (root: Huginn OS installing what was chosen, an update)
             if mode == "block" and uid in (os.getuid(), 0) and ("idle" in w.split(":") or (what == "sleep" and "sleep" in w.split(":"))):

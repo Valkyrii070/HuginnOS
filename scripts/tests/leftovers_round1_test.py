@@ -128,7 +128,9 @@ f = Path(home) / "conf" / "power.json"
 hse._whole(f, '{"a": 1}')
 check("settings files are written whole (SE-4)", json.loads(f.read_text()) == {"a": 1} and not list(f.parent.glob(".*saving")))
 src_settings = (Path(ROOT) / "apps/huginn_settings.py").read_text()
-check("turning the firewall on doesn't wait on a question nobody can answer (SE-2)", '"ufw", "--force", "enable"' in src_settings)
+helper = (Path(ROOT) / "config/overlay/usr/libexec/huginn-system-settings").read_text()
+check("turning the firewall on doesn't wait on a question nobody can answer (SE-2)", '"firewall", "on" if on else "off"' in src_settings
+      and "ufw --force enable" in helper and "1714:1764/tcp" in helper)
 
 # ============================================================================================ Machines
 import huginn_machines as hma

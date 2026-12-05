@@ -101,16 +101,21 @@ fi
 mark="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/huginn/game-playing"
 mkdir -p "${mark%/*}" && echo gamemode > "$mark"
 decky_pid=""
-leave() { rm -f "$mark"; [ -n "$decky_pid" ] && kill "$decky_pid" 2>/dev/null; }
+steam_dirs=("$HOME/.steam/steam" "$HOME/.local/share/Steam" "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+            "$HOME/.var/app/com.valvesoftware.Steam/data/Steam")
+# Steam's debugging port is for Decky in Game Mode only: the file that opens it goes again when Game Mode ends (and is
+# taken away at the start too, after a Game Mode that crashed), so Steam on the desktop never opens it (A5-M3)
+no_debug_port() { local d; for d in "${steam_dirs[@]}"; do rm -f "$d/.cef-enable-remote-debugging"; done; }
+leave() { rm -f "$mark"; [ -n "$decky_pid" ] && kill "$decky_pid" 2>/dev/null; no_debug_port; }
 trap leave EXIT
+no_debug_port
 
 # Decky Loader (added and turned on in the Game Mode app): plugins in Steam's quick menu. It reaches Steam's interface
 # through Steam's browser's debugging port (localhost:8080), which Steam opens only with .cef-enable-remote-debugging
 # in its folder. It runs as you, for Game Mode only (SteamOS runs it as root: plugins that need that don't work here).
 decky="$HOME/homebrew/services/PluginLoader"
 if [ -x "$decky" ] && [ -f "$HOME/homebrew/huginn-decky-on" ]; then
-    for d in "$HOME/.steam/steam" "$HOME/.local/share/Steam" "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
-             "$HOME/.var/app/com.valvesoftware.Steam/data/Steam"; do
+    for d in "${steam_dirs[@]}"; do
         [ -d "$d" ] && touch "$d/.cef-enable-remote-debugging"
     done
     (cd "$HOME/homebrew/services" && UNPRIVILEGED_PATH="$HOME/homebrew" PRIVILEGED_PATH="$HOME/homebrew" LOG_LEVEL=INFO \

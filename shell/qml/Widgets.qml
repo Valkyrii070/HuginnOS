@@ -62,7 +62,11 @@ Column {
     component Card: Glass { width: parent ? parent.width : 270; radius: 16; wallpaperOnly: true }   // never frosts a window
     component Title: Label { secondary: true; font.pixelSize: 11; font.weight: Font.DemiBold }
     component Tap: MouseArea { property string app: ""; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; enabled: !wg.editing
-        onClicked: Apps.launch("python3 /usr/share/huginn-apps/huginn_app.py " + app) }
+        onClicked: Apps.launch("python3 /usr/share/huginn-apps/huginn_app.py " + app)
+        // a button to assistive technology and the keyboard as well (the widgets had nothing for a screen reader)
+        activeFocusOnTab: true; Accessible.role: Accessible.Button; Accessible.name: "Open " + app.charAt(0).toUpperCase() + app.slice(1)
+        function go() { Apps.launch("python3 /usr/share/huginn-apps/huginn_app.py " + app) }
+        Accessible.onPressAction: go(); Keys.onSpacePressed: go(); Keys.onReturnPressed: go() }
     component Bar: Item { property real value: 0; property color fill: Theme.t.accent; width: parent ? parent.width : 200; height: 6
         Rectangle { anchors.fill: parent; radius: 3; color: Theme.t.hover }
         Rectangle { width: Math.max(6, parent.width * Math.max(0, Math.min(1, parent.value))); height: parent.height; radius: 3; color: parent.fill } }

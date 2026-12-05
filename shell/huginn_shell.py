@@ -803,6 +803,7 @@ class Apps(QObject):
     changed = Signal()
     launched = Signal(str)          # an app was started from the shell (start menu, search, dock): the dock shows it starting
     runningChanged = Signal()
+    _polled = Signal(list, object)                       # (the scan's answer, from its thread to this one)
 
     def __init__(self, demo: bool):
         super().__init__()
@@ -996,6 +997,35 @@ class Apps(QObject):
         return (first, "")
 
     def _poll(self) -> None:
+        """Which apps are running, every two seconds: the scan of /proc (every process's command line) is done on a
+        thread of its own, as it was a stall on the shell's own thread on a busy computer. One at a time."""
+        if getattr(self, "_scanning", False):
+            return
+        if not getattr(self, "_polled_wired", False):
+            self._polled.connect(self._took_poll)
+            self._polled_wired = True
+        self._scanning = True
+        matchers = list(self._matchers)
+        import threading
+
+        def scan():
+            try:
+                procs = self._procs()
+                running = [name for name, match in matchers if match and any(self._argv_matches(match, argv) for argv in procs)]
+                badges = self.read_badges(running)
+            except Exception:                                # noqa: BLE001  (never a dead scan: next time again)
+                running, badges = self._running, self._badges
+            self._polled.emit(running, badges)
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _took_poll(self, running: list, badges) -> None:
+        self._scanning = False
+        if running != self._running or badges != self._badges:
+            self._running, self._badges = running, badges
+            self.runningChanged.emit()
+
+    @staticmethod
+    def _procs() -> list:
         procs = []
         for entry in os.scandir("/proc") if os.path.isdir("/proc") else []:
             if not entry.name.isdigit():
@@ -1007,14 +1037,7 @@ class Apps(QObject):
                 continue
             if argv:
                 procs.append(argv)
-        running = []
-        for name, match in self._matchers:
-            if match and any(self._argv_matches(match, argv) for argv in procs):
-                running.append(name)
-        badges = self.read_badges(running)
-        if running != self._running or badges != self._badges:
-            self._running, self._badges = running, badges
-            self.runningChanged.emit()
+        return procs
 
     @staticmethod
     def _argv_matches(match, argv: list) -> bool:
@@ -1660,7 +1683,11 @@ def main() -> int:
     if os.environ.get("HUGINN_DEBUG_UNSTICK"):
         import faulthandler
         import signal
-        faulthandler.register(signal.SIGUSR1, file=open("/tmp/huginn-shell-stacks.txt", "w"), all_threads=True)
+        # (in the login's own runtime folder, 0600: not a guessable file in /tmp)
+        run = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/huginn-{os.getuid()}") / "huginn"
+        run.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stacks = os.fdopen(os.open(run / "shell-stacks.txt", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w")
+        faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True)
 
     if not os.environ.get("QT_SCALE_FACTOR"):                  # Accessibility: make everything bigger
         try:

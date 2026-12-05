@@ -78,7 +78,9 @@ check("the first start's work, in order", keys[:2] == ["update", "debconf"] and 
       and "drivers" in keys and "build-codecs" in keys and keys.index("flathub") < keys.index("flatpak-org.godotengine.Godot") and keys[-1] == "windows", keys)
 build = next(c_ for k, _w, c_ in steps if k == "build-codecs")
 check("building the formats: their build tools, FFmpeg's source, every format turned on", "libfdk-aac-dev" in build[0] and fs.FFMPEG in build[2]
-      and "--enable-nonfree" in build[4][2] and "--enable-libfdk-aac" in build[4][2])
+      and "--enable-nonfree" in build[5][2] and "--enable-libfdk-aac" in build[5][2])
+check("FFmpeg's tarball is built only if its SHA-256 is the pinned one (A2-F3)", fs.FFMPEG_SHA256 in build[3][2] and "sha256sum -c" in build[3][2]
+      and len(fs.FFMPEG_SHA256) == 64)
 dry = subprocess.run([sys.executable, str(KIT / "apps/huginn_first_start.py"), "--dry-run", "/dev/stdin"], input=json.dumps(t), capture_output=True, text=True)
 check("a dry run says what it would do and does nothing", dry.returncode == 0 and "Bringing your things from Windows" in dry.stdout and "apt-get install" in dry.stdout, dry.stderr[-300:])
 check("no internet needed only to bring things from Windows", not fs.needs_internet(fs.plan_steps({"windows": {"uuid": "x", "user": "A", "folders": [], "how": "copy"}}))

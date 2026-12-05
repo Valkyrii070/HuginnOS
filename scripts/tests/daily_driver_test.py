@@ -255,7 +255,7 @@ if not UI:
     inst.p = {"mode": "erase", "firmware": "bios", "disk": "/dev/sda"}
     inst.bootloader()
     grub = (inst.t / "etc/default/grub").read_text()
-    ok("…alone on the computer: straight in, no menu", "GRUB_DISABLE_OS_PROBER=true" in grub and "GRUB_TIMEOUT=0" in grub, grub)
+    ok("…alone on the computer: straight in, the menu a key away and shown after a failed start (A2-F5)", "GRUB_DISABLE_OS_PROBER=true" in grub and "GRUB_TIMEOUT=2" in grub and "GRUB_TIMEOUT_STYLE=hidden" in grub and "GRUB_RECORDFAIL_TIMEOUT=10" in grub, grub)
     ok("the Installer tells the engine Windows stays (it looked at every disk)", 'p["windowsStays"] = self._windows_here()' in (KIT / "apps/huginn_installer.py").read_text())
 
     import huginn_settings as hs  # noqa: E402

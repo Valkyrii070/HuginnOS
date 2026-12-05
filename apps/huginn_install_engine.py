@@ -48,7 +48,11 @@ LOG = Path("/var/log/huginn-installer.log")
 MAPPER = "huginn"                     # the unlocked disk is /dev/mapper/huginn ("Please unlock disk huginn")
 BIOS_GRUB = "21686148-6449-6E6F-744E-656564454649"
 LIVE_ONLY = ["usr/share/applications/huginn-installer.desktop", "usr/share/polkit-1/actions/org.huginn.installer.policy",
-             "etc/polkit-1/rules.d/49-huginn-live-installer.rules", "usr/libexec/huginn-install-engine", "etc/casper.conf"]
+             "etc/polkit-1/rules.d/49-huginn-live-installer.rules", "usr/libexec/huginn-install-engine", "etc/casper.conf",
+             # the live session's sign-in: gone, not just inert (it signed in without a password whenever casper was
+             # on the command line)
+             "etc/systemd/system/huginn-live-session.service", "etc/systemd/system/display-manager.service.wants/huginn-live-session.service",
+             "usr/libexec/huginn-live-session"]
 WEIGHTS = [("disk", "Preparing the disk", 0.03), ("format", "Making the disk ready", 0.04), ("copy", "Copying Huginn OS", 0.68),
            ("kernel", "Copying the kernel", 0.01), ("settings", "Setting it up for you", 0.06), ("boot", "Making it start", 0.15),
            ("finish", "Finishing", 0.03)]
@@ -385,7 +389,14 @@ def good_hostname(name: str) -> str:
 
 
 def good_username(name: str) -> bool:
-    return bool(re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name or "")) and name not in ("root", "daemon", "bin", "sys", "huginn-live")
+    return bool(re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name or "")) and name not in ("root", "daemon", "bin", "sys", "huginn-live", "huginn")   # ("huginn" is the live session's: its polkit rule)
+
+
+def windows_name_ok(name: str) -> bool:
+    """A Windows account's folder name, as it's used in root's paths and a link (it comes from a disk anyone could have
+    written): no separators, no "." or "..", no control characters, not too long. Windows' own names fit."""
+    return (0 < len(name) <= 64 and name not in (".", "..") and not any(c in name for c in "/\\:\0")
+            and all(ord(c) >= 32 for c in name))
 
 
 def check_plan(p: dict) -> list:
@@ -433,6 +444,8 @@ def check_plan(p: dict) -> list:
     win = p.get("windows") or {}
     if win and (win.get("user") or win.get("folders")) and not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", str(win.get("part", ""))):
         problems.append("Windows' partition wasn't named.")
+    if win and win.get("user") and not windows_name_ok(str(win["user"])):
+        problems.append("That Windows account's name can't be used.")
     if win and win.get("part") and p.get("mode") == "erase" and str(win["part"]).startswith(str(p.get("disk", "")) + ("p" if str(p.get("disk", ""))[-1:].isdigit() else "")):
         problems.append("Windows is on the disk being erased: there'd be nothing to bring from it.")
     u = p.get("user") or {}
@@ -818,6 +831,9 @@ class Engine:
                   "--groups", ",".join(groups), u["name"]], chroot=True)
         self.run(["chpasswd"], stdin=f"{u['name']}:{u['password']}\n", chroot=True)
         home = t / "home" / u["name"]
+        # yours alone, whatever login.defs says: the hourly snapshots under /home/.versions keep each home's mode, and
+        # with it whether anyone else could read a file that was since deleted
+        os.chmod(home, 0o750)
         (home / ".config").mkdir(parents=True, exist_ok=True)
         (home / ".config" / "kxkbrc").write_text(f"[Layout]\nLayoutList={lay}\nVariantList={var}\nUse=true\n")
         self.run(["chown", "-R", f"{u['name']}:{u['name']}", f"/home/{u['name']}/.config"], chroot=True)
@@ -848,6 +864,11 @@ class Engine:
             if q.exists() or q.is_symlink():
                 q.unlink()
         self.run(["apt-get", "-y", "purge", "casper"], chroot=True, check=False, timeout=900)
+        try:                                       # Ubuntu's live archive, not the build's dated snapshot (A1-H2)
+            import huginn_release
+            huginn_release.live_sources(t)
+        except Exception as why:                   # noqa: BLE001
+            self.log(f"The software sources weren't pointed at the live archive: {why}")
         for f in (t / "etc/machine-id", t / "var/lib/dbus/machine-id"):
             if f.exists():
                 f.write_text("") if f.name == "machine-id" and f.parent.name == "etc" else f.unlink()
@@ -872,9 +893,15 @@ class Engine:
         """The firewall, restore points before updates, and updates by themselves, as chosen."""
         sf, t = self.p.get("safety") or {}, self.t
         ufw = t / "etc/ufw/ufw.conf"
-        if ufw.exists() and "firewall" in sf:
+        if ufw.exists():
+            # on unless turned off (a plan from before the choice existed gets it on too), with what Huginn's own
+            # features answer let through first: the phone link, Screen Sharing, mDNS (as Settings' switch does)
+            on = sf.get("firewall", True) is not False
+            if on:
+                for rule in (["1714:1764/tcp"], ["1714:1764/udp"], ["3389/tcp"], ["5353/udp"]):
+                    self.run(["ufw", "allow", *rule], chroot=True, check=False)
             txt = ufw.read_text()
-            want = "yes" if sf["firewall"] else "no"
+            want = "yes" if on else "no"
             txt = re.sub(r"^ENABLED=.*$", f"ENABLED={want}", txt, flags=re.M) if re.search(r"^ENABLED=", txt, flags=re.M) else txt + f"ENABLED={want}\n"
             ufw.write_text(txt)
         hook = t / "etc/apt/apt.conf.d/80huginn-restore-point"
@@ -996,8 +1023,11 @@ class Engine:
             g = grub.read_text()
             alone = p["mode"] == "erase" and not keeps_windows(p)     # nothing else to start: no menu (Windows on another disk is)
             want = {"GRUB_DISTRIBUTOR": '"Huginn OS"', "GRUB_CMDLINE_LINUX_DEFAULT": f'"quiet splash{(" " + p["kernelArgs"]) if p.get("kernelArgs") else ""}"',
-                    "GRUB_TIMEOUT_STYLE": "hidden" if alone else "menu", "GRUB_TIMEOUT": "0" if alone else "5",
-                    "GRUB_DISABLE_OS_PROBER": "true" if alone else "false"}
+                    # alone: hidden but not gone (Esc or Shift in those 2 seconds shows it), and shown for 10 s after
+                    # a start that didn't finish: restore points are in that menu, and a timeout of 0 left them
+                    # unreachable when they're needed most
+                    "GRUB_TIMEOUT_STYLE": "hidden" if alone else "menu", "GRUB_TIMEOUT": "2" if alone else "5",
+                    "GRUB_RECORDFAIL_TIMEOUT": "10", "GRUB_DISABLE_OS_PROBER": "true" if alone else "false"}
             for k, v in want.items():
                 g, n = re.subn(rf"^#?\s*{k}=.*$", f"{k}={v}", g, flags=re.M)
                 if not n:

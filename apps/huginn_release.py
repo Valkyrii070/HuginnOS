@@ -193,6 +193,51 @@ def ubuntu_sources(root) -> dict:
     return {"file": rel, "kind": kind, "release": names[0], "uris": sorted({u for _n, us in found for u in us})}
 
 
+SNAPSHOT_HOST = "snapshot.ubuntu.com"
+LOOSE = re.compile(r'^\s*Acquire::Check-Valid-Until\s+"?false"?\s*;\s*$', re.M | re.I)
+
+
+def live_sources(root) -> bool:
+    """Point an installed system at Ubuntu's live archive. The image is built from one dated snapshot of the archive
+    (snapshot.ubuntu.com/…/<date>) with the check that refuses stale package lists turned off, so that two builds
+    of a commit match; left like that, the computer would never get an Ubuntu security fix published after that
+    date, and would take old lists replayed to it for ever. This writes the usual two sources (the archive with
+    -updates, and the security archive) and turns the check back on. Run by the build's cleanup, the installer and
+    the updater's regular look. True when something changed."""
+    root = Path(root)
+    changed = False
+    f = root / SOURCES / "ubuntu.sources"
+    if f.is_file():
+        text = f.read_text(encoding="utf-8", errors="replace")
+        names = sorted({_base(x) for st in stanzas(text) if any(SNAPSHOT_HOST in u for u in st.get("uris", "").split())
+                        for x in st.get("suites", "").split()})
+        if len(names) == 1:                                   # (a snapshot address isn't one ubuntu_sources knows)
+            rel = names[0]
+            comps = next((s.get("components") for s in stanzas(text) if s.get("components")), "main restricted universe multiverse")
+            keyring = next((s.get("signed-by") for s in stanzas(text) if s.get("signed-by")), "/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+            new = (f"Types: deb\nURIs: {ARCHIVE}\nSuites: {rel} {rel}-updates\nComponents: {comps}\nSigned-By: {keyring}\n\n"
+                   f"Types: deb\nURIs: {SECURITY}\nSuites: {rel}-security\nComponents: {comps}\nSigned-By: {keyring}\n")
+            _put_text(f, new)
+            changed = True
+    conf = root / "etc/apt/apt.conf.d/90huginn"
+    if conf.is_file():
+        text = conf.read_text(encoding="utf-8", errors="replace")
+        if LOOSE.search(text):
+            _put_text(conf, LOOSE.sub("", text).replace("\n\n\n", "\n\n"))
+            changed = True
+    return changed
+
+
+def _put_text(path: Path, text: str) -> None:
+    part = path.with_name(f".{path.name}.huginn-new")
+    with open(part, "w", encoding="utf-8") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    os.chmod(part, 0o644)
+    os.replace(part, path)
+
+
 def next_release(root, rels: list = None) -> tuple:
     """(the release this computer is on {name, version, lts} (version "" when the list doesn't know it), the next one
     for its track or None)."""

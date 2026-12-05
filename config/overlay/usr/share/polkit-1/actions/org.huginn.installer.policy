@@ -2,7 +2,7 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Huginn OS</vendor>
-  <vendor_url>https://github.com/Valkyrii070/Huginn</vendor_url>
+  <vendor_url>https://github.com/Valkyrii070/HuginnOS</vendor_url>
   <action id="org.huginn.installer">
     <description>Install Huginn OS</description>
     <message>Installing Huginn OS changes this computer's disks.</message>

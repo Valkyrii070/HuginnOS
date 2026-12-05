@@ -114,7 +114,7 @@ def read_points(top: Path) -> list:
 
 
 def leftovers(top: Path) -> list:
-    return sorted(p.name for p in top.iterdir() if p.name.startswith("@before-undo-"))
+    return sorted(p.name for p in top.iterdir() if p.name.startswith(("@before-undo-", "@going-back-")))
 
 
 def save_state(points: list, left: list, state: Path = STATE) -> None:
@@ -231,12 +231,20 @@ def undo(n: int, dev: str = "", boot: Path = None, state: Path = STATE, finish_b
         if not src.is_dir():
             raise Problem(f"Restore point {n} isn't there any more.")
         point = next((p for p in read_points(top) if p["n"] == n), {})
-        os.rename(top / "@", top / f"@before-undo-{stamp}")
+        # the copy first, under a name of its own; then the two renames back to back. Power lost before them changes
+        # nothing (a stray @going-back-… to tidy); between them, the start-up's own step (huginn-undo) finds no @ and
+        # exactly one @before-undo-… and puts it back. (It used to move @ aside and then make the copy: power lost in
+        # between left no @ at all, and a computer that needed a live USB and a shell to start again.)
+        fresh = top / f"@going-back-{stamp}"
+        run(["btrfs", "subvolume", "snapshot", str(src), str(fresh)])
         try:
-            run(["btrfs", "subvolume", "snapshot", str(src), str(top / "@")])
-        except Problem:
-            os.rename(top / f"@before-undo-{stamp}", top / "@")         # nothing changed
-            raise
+            os.rename(top / "@", top / f"@before-undo-{stamp}")
+            os.rename(fresh, top / "@")
+        except OSError as err:
+            if not (top / "@").exists() and (top / f"@before-undo-{stamp}").exists():
+                os.rename(top / f"@before-undo-{stamp}", top / "@")
+            run(["btrfs", "subvolume", "delete", str(fresh)])
+            raise Problem(f"Couldn't put the restore point in place ({err.strerror or err}); nothing was changed.")
         if boot is not None and finish_boot:
             try:
                 boot_from(top / "@", boot, n, point.get("kernel", ""))
@@ -340,7 +348,11 @@ def kernel_args(cmdline: str = None) -> str:
             cmdline = Path("/proc/cmdline").read_text()
         except OSError:
             cmdline = ""
-    keep = [a for a in cmdline.split() if not a.startswith(("BOOT_IMAGE=", "huginn.undo=", "rootflags=", "initrd="))]
+    # each word as it would go on a kernel line and nothing more: they're written into GRUB's menu file, where a quote,
+    # a brace, a $ or a ; would be read as its script (and a one-off word like init= or single isn't carried over)
+    safe = re.compile(r"[A-Za-z0-9_.,:/=@+%-]+")
+    one_off = ("BOOT_IMAGE=", "huginn.undo=", "rootflags=", "initrd=", "init=", "rdinit=", "systemd.unit=", "break=")
+    keep = [a for a in cmdline.split() if safe.fullmatch(a) and not a.startswith(one_off) and a not in ("single", "emergency", "rescue", "1", "s", "S")]
     return " ".join(keep + ["rootflags=subvol=@"])
 
 

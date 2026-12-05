@@ -11,7 +11,7 @@
                 folder is unreadable, to the service that copies it and to anyone who finds the USB stick.
     merging     per item, the newest change wins; deletions are remembered for 180 days. A note changed on two
                 computers between syncs is never lost: the other version is kept beside it, named after its computer.
-    when        a few minutes after sign-in and every five minutes after (huginn-sync.timer), and Sync Now in
+    when        a few minutes after sign-in and every five minutes after (the session's helpers, huginn_helpers.py: so only while someone is signed in), and Sync Now in
                 Settings › Sync.
 
 The Bifröst pieces here are the browser's own (safari_browser.py), kept the same so the two always understand each

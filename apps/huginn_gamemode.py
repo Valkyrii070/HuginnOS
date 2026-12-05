@@ -6,7 +6,8 @@ Decky Loader is SteamDeckHomebrew's (github.com/SteamDeckHomebrew/decky-loader).
 its latest release when you ask, checked against the SHA-256 GitHub gives for it, and kept where Decky keeps it
 (~/homebrew/services/PluginLoader). huginn-game-session starts it with Game Mode, as you rather than as root (so the
 few plugins that need root don't work), and Steam opens its browser's debugging port (localhost:8080) for it only
-while it's on (.cef-enable-remote-debugging in Steam's folder). Turned off, both go."""
+during Game Mode (.cef-enable-remote-debugging in Steam's folder, made by huginn-game-session and taken away when Game
+Mode ends). Turned off, both go."""
 import hashlib
 import json
 import os
@@ -66,12 +67,11 @@ def decky_state(home: Path = None) -> dict:
 
 
 def set_debugging(on: bool, home: Path = None) -> None:
+    """Steam's debugging switch is only ever taken away here: huginn-game-session puts it there for a Game Mode with
+    Decky on and takes it away when Game Mode ends. (Made here, it stayed, and Steam on the desktop opened its
+    debugging port to every program on the computer too.)"""
     for d in steam_dirs(home):
-        flag = d / ".cef-enable-remote-debugging"
-        if on:
-            flag.touch()
-        else:
-            flag.unlink(missing_ok=True)
+        (d / ".cef-enable-remote-debugging").unlink(missing_ok=True)
 
 
 def latest_decky(get) -> dict:

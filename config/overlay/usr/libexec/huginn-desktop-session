@@ -24,6 +24,8 @@ fi
 # Every app's Open and Save windows are Huginn's own (huginn_portal.py, through xdg-desktop-portal):
 # Qt apps through Huginn's Qt look (its dialogs: the portal's), GTK apps through GTK's portal support, sandboxed apps always.
 export GTK_USE_PORTAL=1
+# (GTK 4's switch for the same: despite the variable's name it turns on no logging, it only makes GTK 4 use the portal
+# outside a sandbox too)
 export GDK_DEBUG=portals
 # Games made with SDL (most native Linux games, and Steam's runtime) draw through X11 (XWayland): Steam's overlay
 # (Shift+Tab) and its screenshots only work in X11 games, and SDL 3 would otherwise pick Wayland on a compositor as

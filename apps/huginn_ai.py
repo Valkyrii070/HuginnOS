@@ -48,7 +48,7 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "huginn" 
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "huginn"
 KEYS = DATA / "ai-keys.json"
 MODELS_DIR = DATA / "ai-models"
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/huginn-{os.getuid()}") / "huginn"
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/huginn-{os.getuid()}") / "huginn"     # (made 0700)
 SERVER_STATE = RUNTIME / "ai-server.json"
 USED = RUNTIME / "ai-used"
 # there while a game fills a screen (huginn-compositor: gamemode.rs) or Game Mode runs (huginn-game-session)
@@ -521,14 +521,16 @@ def have_llama() -> str:
 
 
 def hf_files(repo: str, quant: str) -> list:
-    """[(path, size)] of a model's GGUF file(s) at that quantisation (a big one comes in parts)."""
+    """[(path, size, sha256)] of a model's GGUF file(s) at that quantisation (a big one comes in parts). The SHA-256 is
+    the one Hugging Face keeps for the file (its LFS id): the download is checked against it, not only its size."""
     try:
         with _open(f"{HF}/api/models/{repo}/tree/main?recursive=true", None, {}, timeout=30) as resp:
             tree = json.loads(resp.read().decode("utf-8"))
     except Failed as err:
         raise Failed(str(err).replace("Couldn't reach it", "Couldn't reach Hugging Face", 1)) from None
     want = re.compile(r"[-_.]" + re.escape(quant.lower()) + r"(-\d{5}-of-\d{5})?\.gguf$")
-    files = [(t["path"], int(t.get("size") or (t.get("lfs") or {}).get("size") or 0)) for t in tree
+    files = [(t["path"], int(t.get("size") or (t.get("lfs") or {}).get("size") or 0),
+              str((t.get("lfs") or {}).get("oid") or "").removeprefix("sha256:").lower()) for t in tree
              if t.get("type") == "file" and want.search(t["path"].lower()) and "ud-" not in t["path"].lower()
              and not re.search(r"mmproj|mtp|dflash|draft", t["path"], re.I)]
     if not files:
@@ -588,14 +590,14 @@ def download_local(ident: str, progress, stopped=lambda: False) -> str:
                      "Install Huginn OS on the computer (the Install Huginn OS app), then add the model.")
     folder.mkdir(parents=True, exist_ok=True)
     files = hf_files(m["repo"], m["quant"])
-    total = sum(s for _, s in files) or 1
-    have = sum((folder / Path(p).name).stat().st_size for p, _ in files if (folder / Path(p).name).exists()) + \
-        sum((folder / f"{Path(p).name}.part").stat().st_size for p, _ in files if (folder / f"{Path(p).name}.part").exists())
+    total = sum(s for _, s, _h in files) or 1
+    have = sum((folder / Path(p).name).stat().st_size for p, _, _h in files if (folder / Path(p).name).exists()) + \
+        sum((folder / f"{Path(p).name}.part").stat().st_size for p, _, _h in files if (folder / f"{Path(p).name}.part").exists())
     free = shutil.disk_usage(folder).free
     if free < total - have + 1e9:
         raise Failed(f"Not enough room: it needs {(total - have) / 1e9 + 1:.0f} GB free, and there's {free / 1e9:.0f} GB.")
     done_before = 0
-    for path, size in files:
+    for path, size, sha in files:
         name = Path(path).name
         target, part = folder / name, folder / f"{name}.part"
         if target.is_file() and (not size or target.stat().st_size == size):
@@ -624,9 +626,19 @@ def download_local(ident: str, progress, stopped=lambda: False) -> str:
                 progress(done_before + got, total)
         if size and part.stat().st_size != size:
             raise Failed("The download was cut short. Try again: it carries on from where it got to.")
+        if re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+            digest = hashlib.sha256()
+            with open(part, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 22), b""):
+                    if stopped():
+                        raise Failed("Stopped. It carries on from here next time.")
+                    digest.update(block)
+            if digest.hexdigest() != sha:
+                part.unlink(missing_ok=True)                  # (the same size isn't the same file: llama.cpp would parse it)
+                raise Failed("The download isn't the file Hugging Face lists (its SHA-256 differs), so it was thrown away. Try again.")
         os.replace(part, target)
         done_before += size
-    _save_json(folder / "ready.json", {"files": [Path(p).name for p, _ in files], "repo": m["repo"], "quant": m["quant"]})
+    _save_json(folder / "ready.json", {"files": [Path(p).name for p, _, _h in files], "repo": m["repo"], "quant": m["quant"]})
     return local_file(ident)
 
 
@@ -639,7 +651,7 @@ def remove_local(ident: str) -> None:
 
 def touch_used() -> None:
     try:
-        RUNTIME.mkdir(parents=True, exist_ok=True)
+        RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
         USED.write_text(str(time.time()), encoding="utf-8")
     except OSError:
         pass
@@ -672,7 +684,7 @@ def local_server(cfg: dict, start: bool = True) -> dict:
     if not start:
         return {}
     import fcntl
-    RUNTIME.mkdir(parents=True, exist_ok=True)
+    RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(RUNTIME / "ai-server.lock", "w") as lock:              # two apps asking at once start it once
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
@@ -720,7 +732,7 @@ def stop_local() -> None:
 def serve(ident: str, gpu: bool) -> int:
     """Run llama-server for this sign-in session: on this computer only, with a token, until it's been unused for a
     quarter of an hour (or told to stop)."""
-    RUNTIME.mkdir(parents=True, exist_ok=True)
+    RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = local_file(ident)
     if not path:
         _save_json(SERVER_STATE, {"failed": "The model isn't downloaded."})
