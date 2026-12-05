@@ -104,16 +104,21 @@ class DeckSide(QObject):
 
     def _try_pairing(self) -> None:
         p = self._pairing
-        if not p or p["trying"]:
+        if not p:
             return
-        if time.time() - p["since"] > PAIR_FOR:
+        if time.time() - p["since"] > PAIR_FOR:              # (looked at first: a probe that never came back doesn't keep it waiting)
             self._pair_failed(f"{p['host']} didn't let Forge in. Was the password typed in the terminal? Pair it again to try once more.")
+            return
+        if p["trying"]:
             return
         p["trying"] = True
         deck = rd.entry(p["host"], p["user"], p["port"], p["own"])
 
         def work():
-            info = rd.probe(deck, timeout=12)
+            try:
+                info = rd.probe(deck, timeout=12)
+            except (rd.DeckError, OSError, ValueError, KeyError) as e:   # (a Deck that lets the connection in and never answers)
+                info = {"ok": False, "why": str(e)}
             self._done.emit(lambda: self._tried(deck, info))
         threading.Thread(target=work, daemon=True).start()
 
@@ -179,7 +184,10 @@ class DeckSide(QObject):
         self.changed.emit()
 
         def work():
-            info = rd.probe(deck, timeout=15) if rd.reachable(deck["host"], deck.get("port", 22), 3) else {"ok": False, "why": rd.plain_why("timed out", deck)}
+            try:
+                info = rd.probe(deck, timeout=15) if rd.reachable(deck["host"], deck.get("port", 22), 3) else {"ok": False, "why": rd.plain_why("timed out", deck)}
+            except (rd.DeckError, OSError, ValueError, KeyError) as e:
+                info = {"ok": False, "why": str(e)}
             self._done.emit(lambda: self._checked(name, info))
         threading.Thread(target=work, daemon=True).start()
 

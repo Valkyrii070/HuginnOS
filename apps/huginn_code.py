@@ -4,6 +4,7 @@ completions, live problems and go-to-definition.
 
 Opening a file when Code is already running hands it to the open window (one Code at a time)."""
 import fnmatch
+import hashlib
 import itertools
 import json
 import os
@@ -117,8 +118,25 @@ TYPES = {
 HASH_LINES = ("C", "C++", "GLSL", "HLSL", "Godot Shader", "C#")          # a line starting with # is the preprocessor's
 SERVER_SETTINGS = {"pylsp": {"plugins": {"pycodestyle": {"enabled": False}, "mccabe": {"enabled": False}, "pyflakes": {"enabled": True}}}}
 SHEBANG = {"python": "Python", "bash": "Shell", "sh": "Shell", "zsh": "Shell", "node": "JavaScript", "godot": "GDScript"}
-RUNNERS = {"Python": 'python3 "{f}"', "Shell": 'bash "{f}"', "JavaScript": 'node "{f}"', "TypeScript": 'npx tsx "{f}"', "Go": 'go run "{f}"',
-           "C": 'cc "{f}" -o /tmp/huginn-run && /tmp/huginn-run', "C++": 'c++ "{f}" -o /tmp/huginn-run && /tmp/huginn-run', "Lua": 'lua "{f}"', "GLSL": 'glslangValidator "{f}"', "Rust": 'rustc "{f}" -o /tmp/huginn-run && /tmp/huginn-run'}
+# {f} is the file and {out} a program built from it, both quoted for the shell when filled in (a file may be called
+# anything, $(…) and quotes included); what's built goes in a folder only you can read, never a shared /tmp name.
+LSP_MAX = 64 * 1024 * 1024                                # the most one language-server message may be
+LSP_WAIT_MS = 30_000                                      # how long one question to a helper may go unanswered
+LSP_RESTARTS = 3                                          # a helper that stopped is started again this many times a session
+RUNNERS = {"Python": "python3 {f}", "Shell": "bash {f}", "JavaScript": "node {f}", "TypeScript": "npx tsx {f}", "Go": "go run {f}",
+           "C": "cc {f} -o {out} && {out}", "C++": "c++ {f} -o {out} && {out}", "Lua": "lua {f}", "GLSL": "glslangValidator {f}", "Rust": "rustc {f} -o {out} && {out}"}
+BUILT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "forge-run"
+
+
+def built_program(doc_path: str) -> str:
+    """Where Run puts what it builds from a file: a folder of your own (0700), one program per file name."""
+    try:
+        BUILT.mkdir(parents=True, exist_ok=True)
+        os.chmod(BUILT, 0o700)
+    except OSError:
+        pass
+    stem = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(doc_path).stem)[:60] or "program"
+    return str(BUILT / stem)
 
 
 # Adding a language: what it takes, from Ubuntu's archive (apt, through the system's password prompt) and, for the
@@ -523,8 +541,29 @@ class LspClient(QObject):
                 "workspace": {"workspaceFolders": True, "configuration": True, "workspaceEdit": {"documentChanges": True}, "applyEdit": True, "executeCommand": {}}}},
             self._started, early=True)
 
+    stopped = Signal()                       # the helper ended (crashed, or was stopped)
+
     def _gone(self) -> None:
         self.alive, self.up = False, False
+        waiting, self._waiting = self._waiting, {}
+        for then in waiting.values():                     # every question still open gets an answer: none
+            try:
+                then(None, {"message": "the helper stopped"})
+            except Exception:                             # noqa: BLE001 (one caller's trouble doesn't keep the rest waiting)
+                pass
+        if not getattr(self, "_planned", False):
+            try:
+                self.stopped.emit()
+            except RuntimeError:                          # (Forge itself going away: nobody to tell)
+                pass
+
+    def _expire(self, rid: int) -> None:
+        then = self._waiting.pop(rid, None)
+        if then:
+            try:
+                then(None, {"message": "the helper didn't answer in time"})
+            except Exception:                             # noqa: BLE001
+                pass
 
     def _started(self, result, error) -> None:
         if error:
@@ -554,6 +593,8 @@ class LspClient(QObject):
         self._next += 1
         if then:
             self._waiting[rid] = then
+            if not early:                                 # (a helper that never answers doesn't keep Forge waiting for ever)
+                QTimer.singleShot(LSP_WAIT_MS, self, lambda r=rid: self._expire(r))
         self._post({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}, early)
         return rid
 
@@ -574,13 +615,19 @@ class LspClient(QObject):
                 self._buf = self._buf[head_end + 4:]
                 continue
             size = int(m.group(1))
+            if size > LSP_MAX:                                 # a helper sending more than any answer needs: it's stopped
+                self._buf = b""
+                self.proc.kill()
+                return
             if len(self._buf) < head_end + 4 + size:
                 return
             body, self._buf = self._buf[head_end + 4:head_end + 4 + size], self._buf[head_end + 4 + size:]
             try:
-                self._handle(json.loads(body))
-            except (ValueError, KeyError, TypeError):
-                continue
+                msg = json.loads(body)
+                if isinstance(msg, dict):
+                    self._handle(msg)
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                continue                                      # (one message the helper got wrong: the next is read)
 
     def _handle(self, msg: dict) -> None:
         if "id" in msg and ("result" in msg or "error" in msg) and "method" not in msg:
@@ -592,7 +639,9 @@ class LspClient(QObject):
         if method == "textDocument/publishDiagnostics":
             p = msg.get("params", {})
             out = []
-            for d in p.get("diagnostics", []):
+            for d in p.get("diagnostics", []) if isinstance(p, dict) and isinstance(p.get("diagnostics"), list) else []:
+                if not isinstance(d, dict) or not isinstance(d.get("range", {}), dict):
+                    continue
                 r = d.get("range", {})
                 out.append({"line": r.get("start", {}).get("line", 0), "col": r.get("start", {}).get("character", 0),
                             "endLine": r.get("end", {}).get("line", 0), "endCol": r.get("end", {}).get("character", 0),
@@ -610,6 +659,7 @@ class LspClient(QObject):
             self._send({"jsonrpc": "2.0", "id": msg["id"], "result": result})
 
     def stop(self) -> None:
+        self._planned = True                              # (stopped on purpose: not a crash to start again from)
         if self.alive and self.proc.state() != QProcess.NotRunning:
             if self.up:
                 self._send({"jsonrpc": "2.0", "id": self._next, "method": "shutdown", "params": None})
@@ -700,12 +750,34 @@ class Doc:
             if target.exists():
                 shutil.copymode(target, tmp)
             os.replace(tmp, target)
-        except PermissionError:
+        except PermissionError:                               # a file you may change in a folder you may not: written in place
             tmp.unlink(missing_ok=True)
-            with open(target, "wb") as f:
-                f.write(data)
-        self.saved, self.mtime = self.text, target.stat().st_mtime
+            self._in_place(target, data)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+        self.saved = self.text
+        try:
+            self.mtime = target.stat().st_mtime
+        except OSError:
+            self.mtime = 0.0
         return ""
+
+    def _in_place(self, target: Path, data: bytes) -> None:
+        """Write over the file itself (its folder takes no new files). What it held is kept in its earlier versions
+        first, so a write that stops halfway (a full disk) loses nothing; nothing is truncated before the new bytes
+        are there."""
+        try:
+            old = target.read_bytes()
+        except FileNotFoundError:
+            old = None
+        if old is not None:
+            more.history_keep(str(target), old.decode("utf-8", "replace"))
+        with open(target, "r+b" if old is not None else "wb") as f:
+            f.write(data)
+            f.truncate()
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def indent_of(text: str) -> str:
@@ -818,7 +890,7 @@ def parse_blame(porcelain: str) -> list:
             if key == "author":
                 cur["author"] = val
             elif key == "author-time":
-                cur["time"] = int(val)
+                cur["time"] = as_int(val)
             elif key == "summary":
                 cur["summary"] = val
     return lines
@@ -870,7 +942,7 @@ def parse_log(out: str) -> list:
     for line in out.split("\n"):
         f = line.split("\x1f")
         if len(f) >= 7:
-            commits.append({"sha": f[0], "short": f[1], "author": f[2], "time": int(f[3] or 0), "subject": f[4], "parents": f[5].split(), "refs": f[6].strip()})
+            commits.append({"sha": f[0], "short": f[1], "author": f[2], "time": as_int(f[3]), "subject": f[4], "parents": f[5].split(), "refs": f[6].strip()})
     return commits
 
 
@@ -989,7 +1061,7 @@ def parse_junit(xml: str) -> dict:
                 status, msg = "failed", (child.get("message") or "") + "\n" + (child.text or "")
             elif child.tag == "skipped":
                 status, msg = "skipped", child.get("message") or ""
-        out[(cls, name)] = {"status": status, "message": msg.strip()[:4000], "seconds": float(case.get("time") or 0)}
+        out[(cls, name)] = {"status": status, "message": msg.strip()[:4000], "seconds": as_float(case.get("time"))}
     return out
 
 
@@ -1030,11 +1102,67 @@ def parse_go(out: str) -> dict:
     return res
 
 
+def make_new(folder: Path, first: str, text: str = "", pattern: str = "{stem}-{n}{ext}") -> Path:
+    """A new file that wasn't there: made with O_EXCL, so a file that appears meanwhile is never written over; the
+    next free name (stem-2.ext …) if it's taken."""
+    stem, ext = (first, "") if "." not in first else (first.rsplit(".", 1)[0], "." + first.rsplit(".", 1)[1])
+    for n in range(1, 1000):
+        path = folder / (first if n == 1 else pattern.format(stem=stem, n=n, ext=ext))
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(text)
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"no free name for {first}")
+
+
+def as_float(v, default: float = 0.0) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def as_int(v, default: int = 0) -> int:
+    """A number git printed, or the default when what came isn't one (a damaged repository, a stand-in git)."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def lsp_edit_ok(e) -> bool:
+    """An LSP TextEdit: {range: {start: {line, character}, end: {…}}, newText}."""
+    try:
+        r = e["range"]
+        return isinstance(e.get("newText"), str) and all(isinstance(r[k][f], int) and r[k][f] >= 0 for k in ("start", "end") for f in ("line", "character"))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def write_atomic(target: Path, text: str) -> None:
+    """Write a small file whole or not at all (a crash halfway leaves the old one)."""
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        if target.exists():
+            shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def run_command(root: Path, doc_path: str, lang: str) -> str:
     """What Run does: the project's own way if it has one, otherwise run the file in front."""
     if root:
-        if (root / ".huginn-run").is_file():
-            return (root / ".huginn-run").read_text(encoding="utf-8").strip()
+        try:
+            own = (root / ".huginn-run").read_text(encoding="utf-8", errors="replace").strip() if (root / ".huginn-run").is_file() else ""
+        except OSError:
+            own = ""
+        if own:
+            return own
         if (root / "project.godot").is_file() and hb.godot_command(root):
             return f"{hb.godot_command(root)} --path ."
         if hb.uproject_of(root) and hb.unreal_root(hb.uproject_of(root)):
@@ -1059,7 +1187,8 @@ def run_command(root: Path, doc_path: str, lang: str) -> str:
         if (root / "manage.py").is_file():
             return "python3 manage.py runserver"
     if doc_path and lang in RUNNERS:
-        return RUNNERS[lang].format(f=doc_path)
+        out = built_program(doc_path) if "{out}" in RUNNERS[lang] else ""
+        return RUNNERS[lang].format(f=shlex.quote(doc_path), out=shlex.quote(out))
     return ""
 
 
@@ -1096,6 +1225,7 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
         if word:
             args.append("-w")
         args += ["-g", "!.git", "--", query, "."]
+        proc = None
         try:
             proc = subprocess.Popen(args, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
             for raw in proc.stdout:
@@ -1112,12 +1242,20 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
                     length = len(sub["match"].get("text", ""))
                     hits.append({"path": data["path"]["text"].removeprefix("./"), "line": data["line_number"] - 1, "col": col, "length": length, "text": text})
                 if len(hits) >= cap:
-                    proc.kill()
                     break
-            proc.wait(timeout=5)
             return hits[:cap]
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError):
             hits = []
+        finally:                                              # (rg never left running, whatever happened)
+            if proc is not None:
+                if proc.poll() is None:
+                    proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.SubprocessError:
+                    pass
+                if proc.stdout:
+                    proc.stdout.close()
     flags = 0 if case else re.I
     try:
         pattern = re.compile(query if regex else re.escape(query), flags)
@@ -1208,7 +1346,7 @@ class Code(QObject):
             self._studio.refresh()
         self._look_tick = QTimer(self, interval=1500, singleShot=True)
         self._look_tick.timeout.connect(self._scenes.look)
-        self._build = hb.Builder(self, save_all=lambda: self.saveAll(), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
+        self._build = hb.Builder(self, save_all=lambda: self._save_first(), trust=lambda what, cmd, retry: self._trusted(what, cmd, retry), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
                                  decorate=lambda command: self._game.decorate(command))
         self._build.goTo.connect(lambda path, line, col: self.openFile(path, True, line, col))
         self._build.said.connect(self.said.emit)
@@ -1389,7 +1527,7 @@ class Code(QObject):
             return ""
         try:
             row = hx.install(path)
-        except ValueError as err:
+        except (ValueError, OSError) as err:
             return str(err)
         self._ext_changed()
         return f"Installed “{row['name']}”: {row['takes']}." + (f" Left out: {row['leaves']}." if row["leaves"] else "")
@@ -1431,6 +1569,8 @@ class Code(QObject):
             if missing:
                 self.said.emit(f"“{rows[index]['title']}” asks for {missing[0]}, which Forge can't answer.", True)
                 return
+            if not self._trusted(f"The extension command “{rows[index]['title']}”", rows[index]["run"], lambda: self.runExtensionCommand(index)):
+                return
             self.run(line)
 
     @Slot(str)
@@ -1462,6 +1602,8 @@ class Code(QObject):
                 text, bad = f"Installed “{row['name']}”: {row['takes']}." + (f" Left out: {row['leaves']}." if row["leaves"] else ""), False
             except ValueError as err:
                 text, bad = str(err), True
+            except (OSError, KeyError, TypeError) as err:          # (never a thread dying with "Fetching…" left up)
+                text, bad = f"That extension couldn't be installed: {err}", True
             self._back.emit(lambda: (None if bad else self._ext_changed(), self.said.emit(text, bad)))
         threading.Thread(target=go, daemon=True).start()
 
@@ -1665,7 +1807,11 @@ def advice(sky: Sky) -> str:
     def _open_folder(self, path: str, restore: bool = True) -> None:
         if not path.strip():                                  # (no path isn't "the folder Code happened to start in")
             return
-        root = Path(path.replace("file://", "")).expanduser().resolve()
+        try:
+            root = Path(path.replace("file://", "")).expanduser().resolve()
+        except (OSError, RuntimeError):
+            self.said.emit("That folder's path loops back on itself, so it can't be opened.", True)
+            return
         space = {}
         if root.is_file() and root.suffix == ".code-workspace":     # VS Code's workspace file: its (first) folder, with its settings
             folders, space = vsc.workspace_settings(root)
@@ -1709,10 +1855,10 @@ def advice(sky: Sky) -> str:
         places = saved.get("places") if isinstance(saved.get("places"), dict) else {}
         self._places = {p: a for p, a in list(places.items())[-400:] if isinstance(p, str) and isinstance(a, int) and a >= 0}
         self._closed = []
-        self._open_dirs = {d for d in saved.get("dirs", []) if Path(d).is_dir()}
+        self._open_dirs = {d for d in saved.get("dirs", []) if isinstance(d, str) and Path(d).is_dir()} if isinstance(saved.get("dirs"), list) else set()
         self._files_cache = None
         self._build_tree()
-        for p in saved.get("open", []):
+        for p in [x for x in saved.get("open", []) if isinstance(x, str)] if isinstance(saved.get("open"), list) else []:
             if Path(p).is_file():
                 self.openFile(p, focus=False)
         if restore:
@@ -1821,15 +1967,14 @@ def advice(sky: Sky) -> str:
             missing = [d.path for d in self._docs if d.path not in self._watch.files() and Path(d.path).is_file()]
             if missing:
                 self._watch.addPaths(missing)
-        self.refreshGit()
+        self._git_far()
         for i, d in enumerate(self._docs):                   # a file changed by something else, with nothing typed here: take it
             try:
                 m = Path(d.path).stat().st_mtime
             except OSError:
                 continue
             if d.mtime and abs(m - d.mtime) > 0.001 and not d.dirty:
-                d.load()
-                self.textLoaded.emit(i)
+                self.reload(i)                                 # (its language helper hears the new text too; a file gone meanwhile is skipped)
 
     @Slot(str)
     def toggle(self, path: str) -> None:
@@ -1861,8 +2006,16 @@ def advice(sky: Sky) -> str:
             return "Type a name."
         if name in (".", "..") or "\0" in name or ".." in name.split("/") or any(len(part.encode("utf-8", "replace")) > 255 for part in name.split("/")):
             return "That name can't be used."
+        if name.startswith("/") or name.startswith("~"):
+            return "Give a name, not a whole path."
         base = Path(folder or self._root or Path.home())
-        target = (base / name).resolve()
+        try:
+            base_real = base.resolve()
+            target = (base / name).resolve()
+        except (OSError, RuntimeError):
+            return "That name can't be used."
+        if not (str(target) + os.sep).startswith(str(base_real) + os.sep) and target != base_real:
+            return "That would be outside the folder."
         if self._root and not (str(target) + os.sep).startswith(str(self._root) + os.sep):
             return "That would be outside the project."
         if target.exists():
@@ -1872,7 +2025,10 @@ def advice(sky: Sky) -> str:
                 target.mkdir(parents=True)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("", encoding="utf-8")
+                with open(target, "x", encoding="utf-8"):
+                    pass
+        except FileExistsError:
+            return "Something with that name is already there."
         except OSError as e:
             return f"Couldn't make it: {e.strerror or e}"
         self._open_dirs.add(str(target.parent))
@@ -1915,14 +2071,19 @@ def advice(sky: Sky) -> str:
         why = self._not_ours(path)
         if why:
             return why
-        src, there = Path(path), Path(os.path.abspath(folder or "."))
-        if not self._root or not (there == self._root or str(there).startswith(str(self._root) + os.sep)):
+        src = Path(path)
+        try:                                                  # (the real folder: a link inside the project can point anywhere)
+            there, root = Path(folder or ".").resolve(), self._root.resolve() if self._root else None
+        except (OSError, RuntimeError):
+            return "That folder isn't there."
+        if not root or not (there == root or str(there).startswith(str(root) + os.sep)):
             return "That folder is outside this project."
         if not there.is_dir():
             return "That folder isn't there."
         if there == src.parent:
             return ""
-        if src.is_dir() and (there == src or str(there).startswith(str(src) + os.sep)):
+        real_src = Path(os.path.realpath(src)) if src.is_dir() and not src.is_symlink() else src
+        if src.is_dir() and (there == real_src or str(there).startswith(str(real_src) + os.sep)):
             return "A folder can't go inside itself."
         return self._relocate(src, there / src.name, "move")
 
@@ -1956,10 +2117,14 @@ def advice(sky: Sky) -> str:
             src.rename(dst)
         except OSError as e:
             return f"Couldn't {how} it: {e.strerror or e}"
-        if src.suffix and dst.is_file():                     # what Godot keeps beside a file (its .uid, its .import) goes with it
+        if dst.is_file():                                     # what Godot keeps beside a file (its .uid, its .import) goes with it
             for side in hgame.gs.sidecars(src):
+                there = dst.with_name(dst.name + side.name[len(src.name):])
+                if there.exists():                            # (one already there is never written over)
+                    self.said.emit(f"{there.name} was there already, so {side.name} stayed where it was.", True)
+                    continue
                 try:
-                    side.rename(dst.with_name(dst.name + side.name[len(src.name):]))
+                    side.rename(there)
                 except OSError:
                     pass
         for i, d in enumerate(self._docs):
@@ -2013,7 +2178,11 @@ def advice(sky: Sky) -> str:
     # ---------------------------------------------------------------- open files
     @Slot(str)
     def openFile(self, path: str, focus: bool = True, line: int = -1, col: int = 0) -> None:
-        path = str(Path(path.replace("file://", "")).expanduser().resolve())
+        try:
+            path = str(Path(path.replace("file://", "")).expanduser().resolve())
+        except (OSError, RuntimeError):                       # (a link that loops back on itself)
+            self.said.emit("That path loops back on itself, so it can't be opened.", True)
+            return
         for i, d in enumerate(self._docs):
             if d.path == path:
                 if focus:
@@ -2392,6 +2561,16 @@ def advice(sky: Sky) -> str:
                 self.save(i, False)
 
     @Slot(result=int)
+    def _save_first(self) -> bool:
+        """Before Run, Debug, a build or tests: everything saved, or say what wasn't (so what runs is what's on screen)."""
+        self.saveAll()
+        left = [Path(d.path).name for d in self._docs if d.dirty and not d.path.startswith("untitled:")]
+        if left:
+            self.said.emit(f"Not started: {', '.join(left[:3])}{'…' if len(left) > 3 else ''} couldn't be saved "
+                           "(changed on disk, or can't be written). Save it first, so what runs is what you see.", True)
+            return False
+        return True
+
     def saveAll(self) -> int:
         n = 0
         for i, d in enumerate(self._docs):
@@ -2401,16 +2580,29 @@ def advice(sky: Sky) -> str:
 
     @Slot(int)
     def reload(self, i: int) -> None:
+        """Read tab i again from disk. Unsaved work in it is kept in the file's earlier versions first (so it can be
+        had back), and the language server hears the new text."""
         if 0 <= i < len(self._docs):
             d = self._docs[i]
+            if d.dirty and not d.path.startswith("untitled:"):
+                more.history_keep(d.path, d.text)
             d.nb_stale = False                                     # (a notebook's cells are read again from what is on disk)
             try:
                 d.load()
-            except OSError:
+            except (OSError, RuntimeError):
                 return
+            d.version += 1
+            self._pending = getattr(self, "_pending", set()) | {i}
+            self._lint.start()
             self._marks(d)
             self.textLoaded.emit(i)
             self.changed.emit()
+
+    def _unsaved_in(self, paths) -> str:
+        """The name of an open tab among these files with changes not saved, or ""."""
+        want = {str(Path(p).resolve()) for p in paths}
+        d = next((d for d in self._docs if d.dirty and d.path in want), None)
+        return Path(d.path).name if d else ""
 
     @Slot(str)
     def newFileIn(self, lang: str) -> None:
@@ -2422,13 +2614,8 @@ def advice(sky: Sky) -> str:
             return
         folder = self._root or Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home())
         first = NEW_NAMES.get(lang) or ("untitled" + next((e for e in info[0] if e.startswith(".")), ".txt"))
-        stem, ext = (first, "") if "." not in first else (first.rsplit(".", 1)[0], "." + first.rsplit(".", 1)[1])
-        n, path = 1, folder / first
-        while path.exists():
-            n += 1
-            path = folder / f"{stem}-{n}{ext}"
         try:
-            path.write_text(TEMPLATES.get(lang, ""), encoding="utf-8")
+            path = make_new(Path(folder), first, TEMPLATES.get(lang, ""))
         except OSError as e:
             self.said.emit(f"Couldn't make a file: {e.strerror or e}", True)
             return
@@ -2523,12 +2710,8 @@ def advice(sky: Sky) -> str:
     @Slot()
     def newUntitled(self) -> None:
         folder = self._root or Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home())
-        n, path = 1, folder / "untitled.txt"
-        while path.exists():
-            n += 1
-            path = folder / f"untitled-{n}.txt"
         try:
-            path.write_text("", encoding="utf-8")
+            path = make_new(Path(folder), "untitled.txt")
         except OSError as e:
             self.said.emit(f"Couldn't make a file: {e.strerror or e}", True)
             return
@@ -2913,7 +3096,7 @@ def advice(sky: Sky) -> str:
         data.setdefault("settings", dict(self._space) if self._space else {})
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+            write_atomic(target, json.dumps(data, indent=4) + "\n")
         except OSError as err:
             return f"Couldn't write {target.name}: {err.strerror or err}"
         self._space_file = str(target)
@@ -3417,9 +3600,16 @@ def advice(sky: Sky) -> str:
         if not cfg["kind"]:
             self.said.emit(f"“{name}” can't be started here: {cfg['why']}.", True)
             return
+        lc = cfg.get("launch") or {}
+        shown = " ".join([str(lc.get("program") or lc.get("module") or lc.get("pid") or cfg.get("kind"))] + [shlex.quote(str(a)) for a in lc.get("args") or []])
+        if lc.get("env"):
+            shown += "   (with " + ", ".join(f"{k}={v}" for k, v in list(lc["env"].items())[:6]) + ")"
+        if not self._trusted(f"This project's launch entry “{name}” (.vscode/launch.json)", shown, lambda: self.startLaunch(name)):
+            return
         self._state.setdefault("launch", {})[str(self._root)] = name
         self._keep()
-        self.saveAll()
+        if not self._save_first():
+            return
         before = cfg["before"] and next((t for t in self._build.tasks if t["name"] == cfg["before"] and t["command"]), None)
         if before and not self._demo:
             self._after_build = (before["id"], cfg)                        # (its preLaunchTask first; debugging follows if it works)
@@ -3573,20 +3763,22 @@ def advice(sky: Sky) -> str:
             self._back.emit(done)
         threading.Thread(target=go, daemon=True).start()
 
-    @Slot(str, str, bool, bool, bool, result=int)
-    def replaceAll(self, query: str, replacement: str, case: bool, regex: bool, word: bool) -> int:
-        """Replace in every file the last search found. Open files change in their tab (and can be undone there);
-        files that aren't open are saved straight away. Returns how many places changed."""
+    def _replace_plan(self, query: str, replacement: str, case: bool, regex: bool, word: bool):
+        """What Replace All would do, worked out before anything changes: ([(path, tab or -1, Doc, [[start, end,
+        text]])], places, why). Any problem with the pattern or the replacement stops it here, with nothing done."""
         if not self._root or not query:
-            return 0
+            return [], 0, ""
         flags = 0 if case else re.I
         try:
             pat = re.compile((r"\b" if word else "") + (query if regex else re.escape(query)) + (r"\b" if word else ""), flags)
         except re.error:
-            return 0
-        count, done = 0, set()
+            return [], 0, "That pattern isn't one Forge can read."
+        plan, places, done = [], 0, set()
         for rel in sorted({h["path"] for h in self._results if h.get("path")}):
-            path = str(self._abs(rel).resolve())
+            try:
+                path = str(self._abs(rel).resolve())
+            except (OSError, RuntimeError):
+                continue
             if path in done:                                  # (the same file reached twice, through a link)
                 continue
             done.add(path)
@@ -3595,27 +3787,61 @@ def advice(sky: Sky) -> str:
                 d = self._docs[open_at] if open_at >= 0 else Doc(path)
                 if open_at < 0:
                     d.load()                                  # in its own encoding and line endings, whatever they are
-            except OSError:
+            except (OSError, RuntimeError):
                 continue
             if d.binary or d.read_only:
                 continue
+            edits = []
             try:
-                new, n = pat.subn(replacement if regex else replacement.replace("\\", "\\\\"), d.text)
+                for m in pat.finditer(d.text):
+                    edits.append([m.start(), m.end(), m.expand(replacement) if regex else replacement])
             except (re.error, IndexError):
-                self.said.emit("That replacement names a group the pattern doesn't have.", True)
-                return count
-            if not n:
-                continue
-            count += n
+                return [], 0, "That replacement names a group the pattern doesn't have."
+            if edits:
+                plan.append((path, open_at, d, edits))
+                places += len(edits)
+        return plan, places, ""
+
+    @Slot(str, str, bool, bool, bool, result="QVariantMap")
+    def replacePreview(self, query: str, replacement: str, case: bool, regex: bool, word: bool) -> dict:
+        """For the window to ask first: how many places, in how many files (how many of them not open), or why not."""
+        plan, places, why = self._replace_plan(query, replacement, case, regex, word)
+        return {"places": places, "files": len(plan), "closed": sum(1 for x in plan if x[1] < 0), "why": why,
+                "names": [Path(x[0]).name for x in plan[:6]]}
+
+    @Slot(str, str, bool, bool, bool, result=int)
+    def replaceAll(self, query: str, replacement: str, case: bool, regex: bool, word: bool) -> int:
+        """Replace in every file the last search found (the window asks first, with the count). Open files change in
+        their tab, as one step Ctrl+Z undoes, and their language server hears it; files that aren't open are saved
+        if they haven't changed on disk since they were read, with what they held kept in their earlier versions.
+        Returns how many places changed (only those that did)."""
+        plan, _places, why = self._replace_plan(query, replacement, case, regex, word)
+        if why:
+            self.said.emit(why, True)
+            return 0
+        count, failed = 0, []
+        for path, open_at, d, edits in plan:
             if open_at >= 0:
-                d.text = new
-                self.textLoaded.emit(open_at)
-            else:
-                try:
-                    d.text = new
-                    d.save(True)
-                except OSError:
-                    continue
+                if open_at < len(self._docs) and self._docs[open_at] is d:
+                    self._edit_text(open_at, edits)
+                    count += len(edits)
+                continue
+            before = d.text
+            text = before
+            for a, b, t in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
+                text = text[:a] + t + text[b:]
+            d.text = text
+            try:
+                more.history_keep(path, before)
+                if d.save(False) == "":
+                    count += len(edits)
+                else:
+                    failed.append(Path(path).name)
+            except OSError:
+                failed.append(Path(path).name)
+        if failed:
+            self.said.emit(f"Not changed, because {'it' if len(failed) == 1 else 'they'} changed on disk or couldn't be written: "
+                           + ", ".join(failed[:5]) + ("…" if len(failed) > 5 else "") + ".", True)
         self.changed.emit()
         self.search(query, case, regex, word)
         return count
@@ -3788,28 +4014,56 @@ def advice(sky: Sky) -> str:
 
     # ---------------------------------------------------------------- Git
     @Slot()
-    def refreshGit(self) -> None:
+    @staticmethod
+    def _git_status(root: Path):
+        """Git's status of a folder (only the asking: safe on a worker thread): ("no", None, None) when it isn't a
+        repository, ("ok", branch, changes) when it is, or None when git couldn't be asked."""
+        try:
+            out = git(root, "status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", timeout=15)
+            if out.returncode != 0:
+                return ("no", None, None)
+            branch, changes = parse_status(out.stdout)
+            top = git(root, "rev-parse", "--show-toplevel", timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        prefix = os.path.relpath(root, top) if top else "."
+        if prefix != ".":                                     # the project is a folder inside a bigger repository
+            changes = [dict(c, path=c["path"][len(prefix) + 1:]) for c in changes if c["path"].startswith(prefix + "/")]
+        return ("ok", branch, changes)
+
+    def _git_far(self) -> None:
+        """refreshGit's asking on a worker thread (after something changed on disk): the window never waits for Git."""
+        if self._demo or not self._root or not shutil.which("git") or getattr(self, "_git_asking", False):
+            return
+        self._git_asking, root = True, self._root
+
+        def work():
+            got = self._git_status(root)
+
+            def back():
+                self._git_asking = False
+                if self._root == root and got is not None:
+                    self.refreshGit(got)
+            self._back.emit(back)
+        threading.Thread(target=work, daemon=True).start()
+
+    def refreshGit(self, got=None) -> None:
         if self._demo:
             return
         if not self._root or not shutil.which("git"):
             self._git, self._branch, self._changes, self._repos = False, "", [], []
             return
-        try:
-            out = git(self._root, "status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", timeout=15)
-        except (OSError, subprocess.SubprocessError):
+        got = got or self._git_status(self._root)
+        if got is None:
             return
-        if out.returncode != 0:
+        if got[0] != "ok":
             self._git, self._branch, self._changes = False, "", []
             self._repos = self._other_repos()
             self._build_tree()
             self._vcs_refresh(network=False)                      # (Perforce, maybe)
             self.changed.emit()
             return
-        branch, changes = parse_status(out.stdout)
-        top = git(self._root, "rev-parse", "--show-toplevel", timeout=5).stdout.strip()
-        prefix = os.path.relpath(self._root, top) if top else "."
-        if prefix != ".":                                     # the project is a folder inside a bigger repository
-            changes = [dict(c, path=c["path"][len(prefix) + 1:]) for c in changes if c["path"].startswith(prefix + "/")]
+        branch, changes = got[1], got[2]
         self._git, self._branch, self._changes = True, branch.split("...")[0].replace("No commits yet on ", ""), changes
         self._ahead = branch
         self._repos = self._other_repos()
@@ -4096,6 +4350,13 @@ def advice(sky: Sky) -> str:
         change = next((c for c in self._changes if c["path"] == rel), None)
         if change and change["kind"] == "new":
             return self.remove(str(self._root / rel))
+        busy = self._unsaved_in([self._root / rel])
+        if busy:
+            return f"“{busy}” has changes you haven't saved: save them or undo them first."
+        try:                                                  # what's thrown away stays in the file's earlier versions
+            more.history_keep(str((self._root / rel).resolve()), (self._root / rel).read_text(encoding="utf-8", errors="surrogateescape"))
+        except (OSError, ValueError):
+            pass
         got = self._git_do("restore", "--staged", "--worktree", "--", rel)
         for i, d in enumerate(self._docs):
             if d.path == str((self._root / rel).resolve()):
@@ -4104,11 +4365,22 @@ def advice(sky: Sky) -> str:
 
     @Slot(str, result=str)
     def commit(self, message: str) -> str:
+        """Commit what's staged. With nothing staged it commits nothing: the window asks first (commitAll)."""
         if not message.strip():
             return "Write a few words about what changed."
         if not any(c["staged"] for c in self._changes):
-            self._git_do("add", "-A")
+            return "Nothing is staged: stage what to commit with + beside it, or commit them all."
         return self._git_do("commit", "-m", message.strip(), then_say="Committed")
+
+    @Slot(str, result=str)
+    def commitAll(self, message: str) -> str:
+        """Stage every change (new files too) and commit them: only after the window showed what that takes in."""
+        if not message.strip():
+            return "Write a few words about what changed."
+        why = self._git_do("add", "-A")
+        return why or self._git_do("commit", "-m", message.strip(), then_say="Committed")
+
+    stagedCount = Property(int, lambda self: sum(1 for c in self._changes if c["staged"]), notify=changed)
 
 
     # ---- large files and locks (Git LFS), and Perforce: huginn_vcs.py does the asking
@@ -4220,22 +4492,29 @@ def advice(sky: Sky) -> str:
         if d.guard and d.read_only and d.why.startswith("You don't have permission"):
             d.read_only, d.why = False, ""
 
-    def _claim_now(self, d: Doc) -> str:
-        """Check d out (Perforce) or lock it (Git LFS), now. "" when it's yours to change."""
-        if d.guard == "p4":
-            why = vcs.p4_do(Path(d.path).parent, "edit", [d.path])
-        elif d.guard == "lfs":
-            top = (self._vcs.get("lfs") or {}).get("top", "")
-            why = vcs.lfs_lock(Path(top), self._lfs_rel(d.path)) if top else "This file isn't in the repository."
-        else:
-            return ""
-        if not why:
-            kind, d.guard, d.guard_who = d.guard, "", ""
+    def _claim_ask(self, d: Doc) -> tuple:
+        """Ask Perforce or Git LFS for d (only the asking: safe on a worker thread). (kind, why); why "" = yours."""
+        kind, path, top = d.guard, d.path, (self._vcs.get("lfs") or {}).get("top", "")
+        if kind == "p4":
+            return kind, vcs.p4_do(Path(path).parent, "edit", [path])
+        if kind == "lfs":
+            return kind, vcs.lfs_lock(Path(top), self._lfs_rel(path)) if top else "This file isn't in the repository."
+        return "", ""
+
+    def _claim_took(self, d: Doc, kind: str, why: str) -> str:
+        """What a claim's answer changes (the window's thread only)."""
+        if kind and not why:
+            d.guard, d.guard_who = "", ""
             if d.read_only and (d.why.startswith("You don't have permission") or d.why.startswith("Locked by")):
                 d.read_only, d.why = False, ""
             if kind == "lfs":
                 self._vcs["locks"] = dict(self._vcs.get("locks") or {}, **{self._lfs_rel(d.path): {"who": "you", "mine": True, "id": "", "since": ""}})
         return why
+
+    def _claim_now(self, d: Doc) -> str:
+        """Check d out (Perforce) or lock it (Git LFS), now (the window's thread). "" when it's yours to change."""
+        kind, why = self._claim_ask(d)
+        return self._claim_took(d, kind, why)
 
     def _claim_soon(self, d: Doc) -> None:
         """You've started changing a checked-in or lockable file: check it out or lock it, on a worker thread."""
@@ -4245,9 +4524,10 @@ def advice(sky: Sky) -> str:
         kind, name = d.guard, Path(d.path).name
 
         def work():
-            why = self._claim_now(d)
+            got_kind, why = self._claim_ask(d)                # (only the asking here: what it changes is done on the window's thread)
 
             def back():
+                self._claim_took(d, got_kind, why)
                 d.claiming = False
                 if why:
                     d.guard_who = d.guard_who or "someone"
@@ -4414,6 +4694,14 @@ def advice(sky: Sky) -> str:
         if not self._root or not self._vcs.get("p4"):
             return "This folder isn't in a Perforce workspace."
         path = str((self._root / rel).resolve())
+        if verb == "revert":
+            busy = self._unsaved_in([path])
+            if busy:
+                return f"“{busy}” has changes you haven't saved: save them or undo them first."
+            try:
+                more.history_keep(path, Path(path).read_text(encoding="utf-8", errors="surrogateescape"))
+            except (OSError, ValueError):
+                pass
         why = vcs.p4_do(self._root, verb, [path])
         if not why and verb == "revert":
             for i, d in enumerate(self._docs):
@@ -4430,7 +4718,19 @@ def advice(sky: Sky) -> str:
     def p4Sync(self) -> None:
         if not self._root or not self._vcs.get("p4"):
             return
-        self._vcs_busy("Getting the latest", lambda: vcs.p4_sync(self._root),
+        root = self._root
+
+        def sync():
+            # files changed here without being checked out would be in the way (or, with clobber on, written over):
+            # they're named first, and nothing is got until they're reconciled
+            loose, _why = vcs.p4_reconcile(root, apply=False)
+            edited = [r for r in loose if r.get("action") in ("edit", "delete")]
+            if edited:
+                names = ", ".join(r["path"] for r in edited[:4]) + ("…" if len(edited) > 4 else "")
+                return 0, (f"{len(edited)} file{'s' if len(edited) != 1 else ''} changed here without being checked out ({names}): "
+                           "Reconcile first (open them in Perforce), then Get Latest, so nothing of yours is written over.")
+            return vcs.p4_sync(root)
+        self._vcs_busy("Getting the latest", sync,
                        lambda res: self.said.emit(str(res), True) if isinstance(res, Exception) or res[1] else
                        self.said.emit("Up to date" if not res[0] else f"Got {res[0]} file{'s' if res[0] != 1 else ''}", False))
 
@@ -4495,13 +4795,16 @@ def advice(sky: Sky) -> str:
             self._branch = name
             self.changed.emit()
             return ""
+        if not re.fullmatch(r"[^\s~^:?*\[\\]+", name or "") or name.startswith("-"):
+            return "That isn't a branch name."
         for i, d in enumerate(self._docs):
-            if d.text != d.saved:
-                self.save(i, False)
+            if d.text != d.saved and self.save(i, False) != "":
+                return f"“{Path(d.path).name}” couldn't be saved (it changed on disk, or can't be written), so the branch wasn't switched."
         got = self._git_do("switch", name, then_say=f"On {name} now")
         if not got:
-            for i in range(len(self._docs)):
-                self.reload(i)
+            for i, d in enumerate(self._docs):
+                if not d.dirty:
+                    self.reload(i)
         return self._why_not_switch(got)
 
     @staticmethod
@@ -4533,9 +4836,11 @@ def advice(sky: Sky) -> str:
         """Delete a branch that's merged (git refuses one with work that's only there, and says why)."""
         if name == self._branch:
             return "Switch to another branch first."
+        if not re.fullmatch(r"[^\s~^:?*\[\\]+", name or "") or name.startswith("-"):
+            return "That isn't a branch name."
         if self._demo:
             return ""
-        got = self._git_do("branch", "-d", name, then_say=f"Deleted {name}")
+        got = self._git_do("branch", "-d", "--", name, then_say=f"Deleted {name}")
         if "not fully merged" in got:
             return f"{name} has work that isn't anywhere else yet, so it's kept."
         return got
@@ -4653,14 +4958,59 @@ def advice(sky: Sky) -> str:
         d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
         return run_command(self._root, d.path if d else "", d.lang if d else "")
 
+    # ---- commands a project brings with it: shown, and allowed, before they first run
+    askTrust = Signal("QVariantMap")                     # {what, command, folder}: the window asks; trustAnswer() says
+
+    def _cmd_key(self, command: str) -> str:
+        return hashlib.sha256(f"{self._root or ''}\0{command.strip()}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+    def _trusted(self, what: str, command: str, retry) -> bool:
+        """A command the project itself supplies (its .huginn-run, its .vscode tasks and launch entries, its own
+        tasks file) or an extension's: like VS Code's workspace trust, a project someone else wrote can't run anything
+        unseen. Each such command is shown before it first runs here, and again whenever it changes; one you wrote
+        in Forge (Set the Run Command…) is yours already. True: go ahead. False: the window was asked (askTrust) and
+        retry() runs once it's allowed."""
+        if self._demo or not command.strip():
+            return True
+        if self._cmd_key(command) in self._state.get("allowed", []):
+            return True
+        self._trust_wait = (self._cmd_key(command), retry)
+        self.askTrust.emit({"what": what, "command": command.strip(), "folder": str(self._root or "")})
+        return False
+
+    def _allow(self, command: str) -> None:
+        got = [k for k in self._state.get("allowed", []) if isinstance(k, str)]
+        key = self._cmd_key(command)
+        if key not in got:
+            got.append(key)
+        self._state["allowed"] = got[-1000:]
+        self._keep()
+
+    @Slot(bool)
+    def trustAnswer(self, yes: bool) -> None:
+        """The window's answer to askTrust: Run It (allowed from now on, as long as it reads the same) or Cancel."""
+        key, retry = getattr(self, "_trust_wait", None) or (None, None)
+        self._trust_wait = None
+        if yes and key:
+            got = [k for k in self._state.get("allowed", []) if isinstance(k, str) and k != key] + [key]
+            self._state["allowed"] = got[-1000:]
+            self._keep()
+            retry()
+
     @Slot(str)
     def run(self, command: str) -> None:
-        """Save everything, then type the command into the terminal below."""
+        """Save everything, then type the command into the terminal below. With no command, what Run does here:
+        the project's own .huginn-run is allowed once before it runs (_trusted)."""
+        if not command.strip() and self._root and (self._root / ".huginn-run").is_file():
+            own = self.runCommand()
+            if own and not self._trusted("This project's Run command (.huginn-run)", own, lambda: self.run(own)):
+                return
         command = command.strip() or self.runCommand()
         if not command:
             self.said.emit("Nothing to run here. Put the command in a file called .huginn-run in the project.", True)
             return
-        self.saveAll()
+        if not self._save_first():
+            return
         term = self._get_term()
         if term is None:
             self.said.emit(f"Would run: {command}", False)
@@ -4672,7 +5022,7 @@ def advice(sky: Sky) -> str:
             return
         command = self._game.decorate(command)
         if self._root:
-            send(f"cd {json.dumps(str(self._root))}\r".encode())
+            send(f"cd {shlex.quote(str(self._root))}\r".encode())
         send((command + "\r").encode("utf-8"))
 
     @Slot(str)
@@ -4685,7 +5035,7 @@ def advice(sky: Sky) -> str:
         if term is None:
             self.said.emit(f"Would open a terminal in {where}", False)
             return
-        getattr(term, "type_when_ready", term._send)(f"cd {json.dumps(str(where))}\r".encode())
+        getattr(term, "type_when_ready", term._send)(f"cd {shlex.quote(str(where))}\r".encode())
 
     @Slot(str)
     def copyText(self, text: str) -> None:
@@ -4702,7 +5052,8 @@ def advice(sky: Sky) -> str:
     def setRun(self, command: str) -> None:
         if self._root:
             try:
-                (self._root / ".huginn-run").write_text(command.strip() + "\n", encoding="utf-8")
+                write_atomic(self._root / ".huginn-run", command.strip() + "\n")
+                self._allow(command)                         # (you wrote it: Run doesn't ask about it)
             except OSError as e:
                 self.said.emit(f"Couldn't save it: {e.strerror or e}", True)
 
@@ -4735,6 +5086,8 @@ def advice(sky: Sky) -> str:
         client = LspClient(argv, root, info[4], self)
         if lang == "GDScript":
             client.proc.finished.connect(lambda *_: (self._servers.pop("GDScript", None), self._server_note.__setitem__("GDScript", "open the project in Godot for suggestions"), self.changed.emit()))
+        else:
+            client.stopped.connect(lambda l=lang, c=client: self._helper_stopped(l, c))
         client.diagnostics.connect(self._got_diagnostics)
         client.applyEdit.connect(self._workspace_edit)
         client.failed.connect(lambda why, l=lang: (self._server_note.__setitem__(l, ""), self.said.emit(f"{l} helper: {why}", True)) if l != "GDScript" else None)
@@ -4742,6 +5095,25 @@ def advice(sky: Sky) -> str:
         self._servers[lang] = client
         self._server_note[lang] = "starting " + os.path.basename(argv[0])
         return client
+
+    def _helper_stopped(self, lang: str, client) -> None:
+        """A language helper ended on its own: started again (a few times a session), and told about every open file
+        in its language; past that, say so rather than go quiet."""
+        if self._servers.get(lang) is not client:
+            return
+        self._servers.pop(lang, None)
+        self._restarts = getattr(self, "_restarts", {})
+        self._restarts[lang] = self._restarts.get(lang, 0) + 1
+        if self._restarts[lang] > LSP_RESTARTS:
+            self._servers[lang] = None
+            self._server_note[lang] = "stopped"
+            self.said.emit(f"The {lang} helper keeps stopping, so suggestions and checks for {lang} are off until Forge starts again.", True)
+            self.changed.emit()
+            return
+        self.said.emit(f"The {lang} helper stopped; it's starting again.", True)
+        for d in [d for d in self._docs if d.lang == lang]:
+            self._lsp_open(d)
+        self.changed.emit()
 
     def _lsp_open(self, d: Doc) -> None:
         if d.binary:
@@ -5236,15 +5608,20 @@ def advice(sky: Sky) -> str:
                     return
                 self.said.emit("Already tidy.", False)
                 return
+            if not isinstance(result, list) or not all(lsp_edit_ok(e) for e in result):
+                if then:
+                    then()
+                return
             lines = d.text.split("\n")
             offsets = [0]
-            for l in lines:
-                offsets.append(offsets[-1] + len(l) + 1)
+            for ln in lines:
+                offsets.append(offsets[-1] + len(ln) + 1)
 
             def at(p):
-                return offsets[min(p["line"], len(lines))] + p["character"]
+                row = min(p["line"], len(lines))
+                return len(d.text) if row >= len(lines) else offsets[row] + more.from16(lines[row], p["character"])
             if d in self._docs:
-                self._edit_text(self._docs.index(d), [[at(e["range"]["start"]), at(e["range"]["end"]), e["newText"]] for e in result])
+                self._edit_text(self._docs.index(d), [[at(e["range"]["start"]), max(at(e["range"]["start"]), at(e["range"]["end"])), e["newText"]] for e in result])
             if then:
                 then()
         c.request("textDocument/formatting", {"textDocument": {"uri": d.uri}, "options": {"tabSize": len(self._unit(d).replace("\t", " " * self._tab_width(d))), "insertSpaces": self._unit(d) != "\t"}}, got)
@@ -5327,7 +5704,7 @@ def advice(sky: Sky) -> str:
             parts = line.split("\t")
             if len(parts) == 3:
                 files.append({"path": parts[2], "added": parts[0], "removed": parts[1]})
-        return {"sha": f[0], "author": f[1], "email": f[2], "when": time.strftime("%-d %b %Y, %H:%M", time.localtime(int(f[3] or 0))), "message": f[4].strip(), "files": files}
+        return {"sha": f[0], "author": f[1], "email": f[2], "when": time.strftime("%-d %b %Y, %H:%M", time.localtime(min(as_int(f[3]), 2 ** 31))), "message": f[4].strip(), "files": files}
 
     # ---------------------------------------------------------------- tests
     testsChanged = Signal()
@@ -5357,7 +5734,7 @@ def advice(sky: Sky) -> str:
             for kind in kinds:
                 try:
                     found += self._find_tests(kind, root, notes)
-                except (OSError, subprocess.SubprocessError) as err:
+                except Exception as err:                       # noqa: BLE001 (one kind's trouble never leaves "Looking for tests…" up)
                     notes.append(f"{ct.NAMES[kind]}: couldn't list the tests ({err.__class__.__name__}).")
             self._back.emit(lambda: self._found_tests(found, notes))
         threading.Thread(target=work, daemon=True).start()
@@ -5478,7 +5855,8 @@ def advice(sky: Sky) -> str:
         ids = ids.toVariant() if hasattr(ids, "toVariant") else list(ids)
         if self._test_busy or not self._tests or not self._root:
             return
-        self.saveAll()
+        if not self._save_first():
+            return
         chosen = [t for t in self._tests if t["id"] in ids] if ids else []
         tmp = Path(tempfile.mkdtemp(prefix="huginn-tests-"))
         self._test_queue, self._test_tmp, self._test_stopped = self._test_runs(chosen, tmp), tmp, False
@@ -5574,7 +5952,10 @@ def advice(sky: Sky) -> str:
         root = self._root
         if not root or not (text or log):
             return
-        crash = hcrash.read(text) if text else None
+        try:
+            crash = hcrash.read(text) if text else None
+        except Exception:                                    # noqa: BLE001 (output that trips a reader isn't a crash to report)
+            crash = None
         if text and crash is None:
             return
 
@@ -5592,14 +5973,17 @@ def advice(sky: Sky) -> str:
         now = time.time()
         if getattr(self, "_last_crash", None) and self._last_crash[0] == key and now - self._last_crash[1] < 30:
             try:                                            # (the same crash seen twice: by the run's output and by the game's log)
-                shutil.rmtree(got["folder"])
-                Path(got["zip"]).unlink(missing_ok=True)
+                if got.get("folder"):
+                    shutil.rmtree(got["folder"])
+                if got.get("zip"):
+                    Path(got["zip"]).unlink(missing_ok=True)
             except OSError:
                 pass
             return
         self._last_crash = (key, now)
         self._bugs.refresh()
-        self.crashed.emit(self._bugs.read(got["folder"]))
+        if got.get("folder"):
+            self.crashed.emit(self._bugs.read(got["folder"]))
 
     @Slot(int, result=str)
     def addBudget(self, i: int) -> str:
@@ -5786,31 +6170,48 @@ def advice(sky: Sky) -> str:
         QTimer.singleShot(wait, lambda: go(otherwise))
 
     def apply_edits(self, edits: dict) -> int:
-        """LSP text edits per file: open files change in their tabs (unsaved); other files are rewritten on disk."""
+        """LSP text edits per file: open files change in their tabs (unsaved, one undo step); other files are written
+        whole (or not at all). Positions are the server's (lines, and UTF-16 units within a line); an edit that
+        doesn't have the shape LSP gives is refused before anything in that file changes. Returns files changed."""
         done = 0
         for path, es in edits.items():
+            if not isinstance(es, list) or not all(lsp_edit_ok(e) for e in es):
+                continue
             doc = next((x for x in self._docs if x.path == path), None)
             try:
-                text = doc.text if doc else Path(path).read_text(encoding="utf-8")
+                text = doc.text if doc else Path(path).read_text(encoding="utf-8", errors="surrogateescape")
             except OSError:
                 continue
             lines = text.split("\n")
             offsets = [0]
-            for l in lines:
-                offsets.append(offsets[-1] + len(l) + 1)
+            for ln in lines:
+                offsets.append(offsets[-1] + len(ln) + 1)
 
-            def at(p):
-                return offsets[min(p["line"], len(lines))] + p["character"]
-            for e in sorted(es, key=lambda e: (e["range"]["start"]["line"], e["range"]["start"]["character"]), reverse=True):
-                text = text[:at(e["range"]["start"])] + e["newText"] + text[at(e["range"]["end"]):]
+            def at(p, lines=lines, offsets=offsets, text=text):
+                row = min(max(0, int(p["line"])), len(lines))
+                if row >= len(lines):
+                    return len(text)
+                return offsets[row] + more.from16(lines[row], int(p["character"]))     # (UTF-16 units → Python characters)
+            spans = sorted(((at(e["range"]["start"]), at(e["range"]["end"]), e["newText"]) for e in es), key=lambda x: (x[0], x[1]), reverse=True)
+            new = text
+            for a, b, t in spans:
+                new = new[:a] + t + new[max(a, b):]
             if doc:
-                if not self._doc_edit(doc, [[at(e["range"]["start"]), at(e["range"]["end"]), e["newText"]] for e in es]):
-                    doc.text = text
+                if not self._doc_edit(doc, [[a, max(a, b), t] for a, b, t in spans]):
+                    doc.text = new
                     doc.version += 1
+                    self._pending = getattr(self, "_pending", set()) | {self._docs.index(doc)}
+                    self._lint.start()
                     self.textLoaded.emit(self._docs.index(doc))
             else:
                 try:
-                    Path(path).write_text(text, encoding="utf-8")
+                    more.history_keep(path, text)
+                    if any("\udc80" <= ch <= "\udcff" for ch in new):      # (bytes that weren't UTF-8 go back as they were)
+                        tmp = Path(path).with_name(f".{Path(path).name}.{os.getpid()}.tmp")
+                        tmp.write_bytes(new.encode("utf-8", "surrogateescape"))
+                        os.replace(tmp, path)
+                    else:
+                        write_atomic(Path(path), new)
                 except OSError:
                     continue
             done += 1
@@ -5851,6 +6252,8 @@ def advice(sky: Sky) -> str:
             text = text[:a] + t + text[b:]
         d.text = text
         d.version += 1
+        self._pending = getattr(self, "_pending", set()) | {i}
+        self._lint.start()
         self.textLoaded.emit(i)
         self.changed.emit()
 
@@ -6260,11 +6663,12 @@ def advice(sky: Sky) -> str:
         if d is None:
             self.said.emit("Open the file to debug first.", True)
             return
-        self.saveAll()
+        if not self._save_first():
+            return
         root = self._root or Path(d.path).parent
         if program:
             try:
-                (root / ".huginn-debug").write_text(program + "\n", encoding="utf-8")
+                write_atomic(root / ".huginn-debug", program + "\n")
             except OSError:
                 pass
         if (d.path.endswith((".gd", ".tscn"))) and self._root and (self._root / "project.godot").is_file():
@@ -6296,7 +6700,8 @@ def advice(sky: Sky) -> str:
         if root is None:
             self.said.emit("Open the game's project folder first.", True)
             return
-        self.saveAll()
+        if not self._save_first():
+            return
         try:
             if how.startswith("godot"):
                 scene = {"godot": "main", "godot-current": "current"}.get(how)

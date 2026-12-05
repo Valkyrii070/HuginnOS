@@ -3,4 +3,4 @@ Name=Huginn OS
 Comment=Huginn OS's desktop
 Exec=/usr/bin/huginn-session
 Type=Application
-DesktopNames=Huginn;KDE
+DesktopNames=Huginn;GNOME

@@ -288,7 +288,7 @@ void light() {
        and u["noise_tex"]["hints"]["repeat"] and u["noise_tex"]["hints"]["nearest"] and u["mode"]["hints"]["enum"] == ["Soft", "Hard"] and u["weights"]["array"]
        and [v["name"] for v in info["varyings"]] == ["local"] and info["functions"] == ["fragment", "light", "vertex"], info)
     frag = sp.translate(canvas, "fragment", info)
-    user_part = frag.split("#line 1\n", 1)[1].split("\n#line 100000", 1)[0]
+    user_part = frag.split("\n#line 1\n", 1)[1].split("\n#line 200000", 1)[0]       # (the preview's own lines: 100000 before, 200000 after)
     ok("…turned into GLSL with the user's text line for line (#line 1 before it)", user_part.count("\n") == canvas.count("\n")
        and "void _godot_fragment()" in user_part and "uniform float glow" not in user_part and "LIGHT = vec4" not in user_part, user_part[:400])
     cs = {c["name"]: c for c in sp.controls(info)}

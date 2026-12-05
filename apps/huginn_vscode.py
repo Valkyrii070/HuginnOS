@@ -61,10 +61,26 @@ def strip_jsonc(text: str) -> str:
         elif text.startswith("/*", i):
             j = text.find("*/", i + 2)
             i = n if j < 0 else j + 2
+        elif ch == ",":                                  # a comma before } or ] (past spaces and comments) goes; one in a string stays
+            j = i + 1
+            while j < n:
+                if text[j] in " \t\r\n":
+                    j += 1
+                elif text.startswith("//", j):
+                    k = text.find("\n", j)
+                    j = n if k < 0 else k
+                elif text.startswith("/*", j):
+                    k = text.find("*/", j + 2)
+                    j = n if k < 0 else k + 2
+                else:
+                    break
+            if j >= n or text[j] not in "}]":
+                out.append(ch)
+            i += 1
         else:
             out.append(ch)
             i += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+    return "".join(out)
 
 
 def load_jsonc(path, limit: int = 4 * 1024 * 1024):
@@ -127,8 +143,8 @@ def substitute(value, known: dict, config: dict = None, missing: list = None):
 def _arg(a) -> str:
     """One argument for the shell: VS Code's {"value": ..., "quoting": "escape" | "strong" | "weak"} or a plain string."""
     if isinstance(a, dict):
-        value, how = str(a.get("value", "")), a.get("quoting", "strong")
-        return '"' + value.replace('"', '\\"') + '"' if how == "weak" else shlex.quote(value)
+        # ("weak" is VS Code's double quotes, which still let $(…) and `…` run: here every kind is quoted strongly)
+        return shlex.quote(str(a.get("value", "")))
     a = str(a)
     return a if a and re.fullmatch(r"[A-Za-z0-9_@%+=:,./-]+", a) else shlex.quote(a)
 
@@ -212,6 +228,17 @@ def tasks(root, known: dict = None, config: dict = None) -> list:
             parts.append(own)
         return " && ".join(f"( {p} )" if len(parts) > 1 else p for p in parts)
 
+    def raw_of(label: str, seen: tuple) -> str:
+        """The task as the file writes it, ${…} left as they are: what Forge shows before it first runs (and what
+        it remembers was allowed, so ${file} meaning another file doesn't ask again)."""
+        row = named.get(label)
+        if row is None or label in seen or len(seen) > 20:
+            return ""
+        deps = row.get("dependsOn", [])
+        deps = [deps] if isinstance(deps, str) else [d for d in deps if isinstance(d, str)] if isinstance(deps, list) else []
+        own = json.dumps({k: row[k] for k in ("type", "command", "args", "options", "script") if k in row}, ensure_ascii=False, sort_keys=True)
+        return " && ".join([x for x in (raw_of(d, seen + (label,)) for d in deps) if x] + [f"{label}: {own}"])
+
     out = []
     for label in order:
         row, missing = named[label], []
@@ -226,7 +253,7 @@ def tasks(root, known: dict = None, config: dict = None) -> list:
             why = f"a “{row.get('type', 'shell')}” task, which only a VS Code extension can run"
         if row.get("hide"):
             continue
-        out.append({"id": f"vscode:{label}", "name": label, "command": command, "group": kind if kind in ("build", "test") else "clean" if kind == "clean" else "run" if row.get("isBackground") else "build",
+        out.append({"id": f"vscode:{label}", "name": label, "command": command, "raw": raw_of(label, ()), "group": kind if kind in ("build", "test") else "clean" if kind == "clean" else "run" if row.get("isBackground") else "build",
                     "detail": why or str(row.get("detail") or "from .vscode/tasks.json"), "cwd": "", "default": default})
     return out
 
@@ -260,7 +287,10 @@ def launches(root, known: dict = None, config: dict = None) -> list:
         env = {str(k): str(v) for k, v in cfg.get("env", {}).items()} if isinstance(cfg.get("env"), dict) else {}
         if isinstance(cfg.get("environment"), list):                    # cppdbg's form: [{"name": ..., "value": ...}]
             env.update({str(e.get("name")): str(e.get("value", "")) for e in cfg["environment"] if isinstance(e, dict) and e.get("name")})
-        args = [str(a) for a in cfg["args"]] if isinstance(cfg.get("args"), list) else shlex.split(cfg["args"]) if isinstance(cfg.get("args"), str) else []
+        try:
+            args = [str(a) for a in cfg["args"]] if isinstance(cfg.get("args"), list) else shlex.split(cfg["args"]) if isinstance(cfg.get("args"), str) else []
+        except ValueError:                                              # ("args": "foo 'bar": a quote left open)
+            args, missing = [], missing + ["args (a quote is left open)"]
         kind, launch, why = "", {}, ""
         if missing:
             why = "needs " + ", ".join("${" + m + "}" for m in missing[:3]) + ", which Forge can't answer"

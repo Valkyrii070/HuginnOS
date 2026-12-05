@@ -80,7 +80,7 @@ T = vsc.tasks(proj, V)
 ok("each task by its label, in the file's order, hidden ones left out", [t["name"] for t in T] == ["Build", "Assets", "Check File", "Everything", "Loop", "lint", "Cargo", "Ask", "Ext", "Win", "Watch"], [t["name"] for t in T])
 ok("a command with its arguments; the default build task marked", task(T, "Build")["command"] == "export GAME=demo; make -j4 all" and task(T, "Build")["default"] and task(T, "Build")["group"] == "build")
 ok("arguments with spaces are quoted, the working folder and ${...} filled in", task(T, "Assets")["command"] ==
-   f"cd '{proj}/assets' && export GAME=demo; python3 tools/bake.py --out '{proj}/out dir' \"a b\"", task(T, "Assets")["command"])
+   f"cd '{proj}/assets' && export GAME=demo; python3 tools/bake.py --out '{proj}/out dir' 'a b'", task(T, "Assets")["command"])        # ("weak" quoting is quoted strongly: $(…) stays words)
 ok("${file} is the file in front, kept as one argument; a test task is a test task", task(T, "Check File")["command"].endswith(f"-m py_compile '{proj}/src/main.py'") and task(T, "Check File")["group"] == "test", task(T, "Check File")["command"])
 ok("a task that depends on others runs them first, in order", task(T, "Everything")["command"].startswith("( export GAME=demo; make -j4 all ) && ( cd ") and "bake.py" in task(T, "Everything")["command"])
 ok("a task that depends on itself goes nowhere", task(T, "Loop")["command"] == "")
@@ -195,6 +195,8 @@ ok("VSCodium's folder is found too; its snippets, editor settings, keys and them
 (proj / "a.pyc").write_text("x"); (proj / "Source").mkdir(); (proj / "Source" / "Generated").mkdir(); (proj / "Source" / "Generated" / "g.h").write_text("needle\n"); (proj / "Source" / "real.h").write_text("needle\n")
 (proj / "thing.inc").write_text("class A {};\n")
 c = hc.Code(); said = []; c.said.connect(lambda m, bad: said.append(m))
+# (you, allowing the project's own commands when Forge shows them: .huginn-run, tasks and launch entries)
+c.askTrust.connect(lambda info, cc=c: cc.trustAnswer(True))
 b = c.build
 c.openFolder(str(proj)); spin(200)
 c.openFile(str(proj / "src" / "main.py")); spin(200)

@@ -189,6 +189,8 @@ ok("what it says at the end", hb.summary(0, False, [], 3.21) == "Done in 3.2 s" 
 
 # ------------------------------------------------------------------------------------------------ running a task
 c = hc.Code(); said = []; c.said.connect(lambda m, bad: said.append(m))
+# (you, allowing the project's own commands when Forge shows them: .huginn-run, tasks and launch entries)
+c.askTrust.connect(lambda info, cc=c: cc.trustAnswer(True))
 b = c.build
 went = []; b.goTo.connect(lambda p, ln, col: went.append((os.path.basename(p), ln, col)))
 c.openFolder(str(empty)); spin(100)

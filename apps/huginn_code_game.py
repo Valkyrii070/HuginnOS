@@ -651,10 +651,14 @@ class SceneSide(QObject):
         doc = next((d for d in self._code._docs if d.path == path), None)
         if doc is not None:
             self._code.apply_edits({path: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": len(doc.text.split("\n")), "character": 0}}, "newText": got["text"]}]})
-            self._code.save(self._code._docs.index(doc), True)
+            if doc not in self._code._docs or doc.text != got["text"]:
+                return "The merged scene couldn't be put in its tab, so nothing was settled."
+            if self._code.save(self._code._docs.index(doc), True) != "":
+                return "The merged scene is in its tab but couldn't be saved: save it, then mark it resolved."
         else:
             try:
-                Path(path).write_text(got["text"], encoding="utf-8")
+                import huginn_code as hc
+                hc.write_atomic(Path(path), got["text"])       # (git still has all three sides until it's marked resolved)
             except OSError as e:
                 return f"Couldn't write it: {e.strerror or e}"
         self._code.refreshGit()

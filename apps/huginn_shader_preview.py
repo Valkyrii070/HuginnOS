@@ -156,7 +156,7 @@ def read(text: str) -> dict:
         count = QML_TYPES.get(typ, ("", 1))[1]
         hints = read_hints(u.group("hints") or "")
         value = numbers_of(u.group("default") or "", count)
-        uniforms.append({"name": name, "type": typ, "array": bool(u.group(4)), "scope": u.group(1) or "", "hints": hints,
+        uniforms.append({"name": name, "type": typ, "array": bool(u.group(4)), "size": re.sub(r"\s", "", u.group(4) or ""), "scope": u.group(1) or "", "hints": hints,
                          "default": (u.group("default") or "").strip(), "value": value, "line": clean[:u.start()].count("\n"),
                          "span": [u.start(), u.end()], "sampler": typ in SAMPLERS or typ.endswith(("sampler2D", "sampler3D", "samplerCube", "sampler2DArray"))})
     varyings = [{"flat": v.group(1) == "flat", "type": v.group(2), "name": v.group(3), "array": v.group(4) or "", "span": [v.start(), v.end()]}
@@ -168,7 +168,8 @@ def read(text: str) -> dict:
 def body_span(text: str, sig_end: int):
     """From the end of a function's signature: the span of its body, braces included."""
     i = text.find("{", sig_end)
-    if i < 0:
+    semi = text.find(";", sig_end)
+    if i < 0 or 0 <= semi < i:                              # (a declaration only, "void fragment();": no body of its own)
         return None
     depth = 0
     for j in range(i, len(text)):
@@ -223,17 +224,16 @@ def _block(info: dict) -> tuple:
         samplers.append(f"layout(binding = {binding}) uniform sampler2D huginn_texture;")
         binding += 1
     for u in info["uniforms"]:
-        if u["sampler"]:
-            if u["type"] == "sampler2D" and not u["array"]:
-                samplers.append(f"layout(binding = {binding}) uniform sampler2D u_{u['name']};")
-                binding += 1
+        if u["sampler"]:                                     # every kind declared as itself, so the shader compiles (the preview
+            samplers.append(f"layout(binding = {binding}) uniform {u['type']} u_{u['name']}{u.get('size', '')};")   # feeds 2D ones: notes_of)
+            binding += 1
             continue
         if u["type"] in QML_TYPES and not u["array"]:
             lines.append(f"    {u['type']} u_{u['name']};")
         else:                                                # (an array, an ivec…: it keeps its first value)
             init = u["default"] or (f"{u['type']}(0)" if not u["array"] else "")
-            consts.append(f"const {u['type']} u_{u['name']}{u['array'] if u['array'] else ''} = {init};" if init else
-                          f"{u['type']} u_{u['name']}{u['array']};")
+            consts.append(f"const {u['type']} u_{u['name']}{u.get('size', '')} = {init};" if init else
+                          f"{u['type']} u_{u['name']}{u.get('size', '')};")
     lines.append("};")
     return "\n".join(lines), "\n".join(samplers), "\n".join(consts)
 
@@ -244,7 +244,8 @@ def _defines(info: dict, stage: str) -> str:
         out.append("#define TEXTURE huginn_texture")
     if stage == "vertex":                                    # (helpers written for fragment() still compile in the vertex stage)
         out += ["#define dFdx(x) ((x) * 0.0)", "#define dFdy(x) ((x) * 0.0)", "#define fwidth(x) ((x) * 0.0)", "#define discard return"]
-    out += [f"#define {u['name']} u_{u['name']}" for u in info["uniforms"]]
+    own = {m.group(1) for m in re.finditer(r"#define (\w+)", "\n".join(out))}
+    out += [f"#define {u['name']} u_{u['name']}" for u in info["uniforms"] if u["name"] not in own]   # (TIME, PI…: Godot's own names)
     return "\n".join(out)
 
 
@@ -290,7 +291,8 @@ def translate(text: str, stage: str, info: dict = None) -> str:
         user = _user(text, info, keep)
     else:                                                   # (a 3D or sky shader's code is all in its fragment stage)
         user = "".join("\n" if ch == "\n" else " " for ch in text)
-    return "\n".join(head) + "\n#line 1\n" + user + "\n#line 100000\n" + _main(kind, stage, fns)
+    # the preview's own lines are numbered from 100000, so a problem there is never put on one of yours
+    return "#version 450\n#line 100000\n" + "\n".join(head[1:]) + "\n#line 1\n" + user + "\n#line 200000\n" + _main(kind, stage, fns)
 
 
 def _main(kind: str, stage: str, fns: set) -> str:
@@ -367,7 +369,7 @@ def unshaded(info: dict) -> bool:
 ERROR = re.compile(r"\bERROR:\s*(?:(\d+)?:)?(\d+):\s*(.*)$", re.M)     # glslang's, inside qsb's "Shader baking failed: …"
 
 
-def bake(glsl: str, out: Path, qsb: str = "") -> list:
+def bake(glsl: str, out: Path, qsb: str = "", names=None) -> list:
     """qsb on one stage: [] when it compiled, else [(line, message)] on the user's lines (0-based; -1 when the
     trouble is in the preview's own part)."""
     qsb = qsb or qsb_path()
@@ -389,8 +391,25 @@ def bake(glsl: str, out: Path, qsb: str = "") -> list:
         line, msg = int(m.group(2)), m.group(3).strip()
         if "compilation terminated" in msg or "compilation errors" in msg or not msg:
             continue
-        found.append((line - 1 if line < 100000 else -1, re.sub(r"\bu_(?=\w)", "", msg).replace("_godot_", "")))
+        if names is None:
+            msg = re.sub(r"\bu_(?=\w)", "", msg)
+        elif names:                                            # (only the preview's own u_ on your uniforms; a u_ of yours stays)
+            msg = re.sub(r"\bu_(" + "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True)) + r")\b", r"\1", msg)
+        found.append((line - 1 if line < 100000 else -1, msg.replace("_godot_", "")))
     return found or [(-1, said.strip().splitlines()[-1] if said.strip() else "The shader didn't compile.")]
+
+
+def notes_of(text: str, info: dict = None) -> list:
+    """What the preview can't show as Godot would, on its line: [{line, message}] (not errors: it still draws)."""
+    info = info or read(text)
+    out = []
+    for u in info["uniforms"]:
+        if u["sampler"] and (u["type"] != "sampler2D" or u["array"]):
+            line = text.count("\n", 0, u["span"][0])
+            out.append({"line": line, "message": f"The preview feeds 2D textures only: {u['name']} (a {u['type']}{' array' if u['array'] else ''}) reads nothing here; Godot's editor shows it."})
+    for m in re.finditer(r"(?m)^\s*#include\b.*$", no_comments(text)):
+        out.append({"line": text.count("\n", 0, m.start()), "message": "The preview doesn't follow #include: what that file holds is left out here; Godot's editor shows it whole."})
+    return out
 
 
 def errors_of(text: str, workdir: Path, n: int, qsb: str = "") -> tuple:
@@ -402,7 +421,7 @@ def errors_of(text: str, workdir: Path, n: int, qsb: str = "") -> tuple:
     msgs, seen = [], set()
     v, f = workdir / f"p{n}.vert.qsb", workdir / f"p{n}.frag.qsb"
     for stage, out in (("vertex", v), ("fragment", f)):
-        for line, msg in bake(translate(text, stage, info), out, qsb):
+        for line, msg in bake(translate(text, stage, info), out, qsb, names={u["name"] for u in info["uniforms"]}):
             if (line, msg) not in seen:
                 seen.add((line, msg))
                 msgs.append({"line": line, "message": msg})
@@ -571,7 +590,7 @@ if QObject is not None:
                 try:
                     info = read(text)
                     vert, frag, errs = errors_of(text, self._dir, n)
-                    out = {"ok": not errs, "kind": info["kind"], "errors": errs, "controls": controls(info), "path": path, "version": version,
+                    out = {"ok": not errs, "kind": info["kind"], "errors": errs, "notes": notes_of(text, info), "controls": controls(info), "path": path, "version": version,
                            "unshaded": unshaded(info), "vertexShown": info["kind"] == "canvas_item" or "vertex" not in info["functions"],
                            "qml": component(info, vert, frag) if not errs else "", "files": [vert, frag]}
                 except Exception as e:                         # noqa: BLE001  (a preview that broke: say so, don't take Forge with it)
@@ -596,7 +615,9 @@ if QObject is not None:
                 self._state = dict(self._state, ok=False, errors=out["errors"], stale=True)
             if d in self._code._docs:
                 d.problems = [{"line": e["line"], "col": 0, "endLine": e["line"], "endCol": 400, "severity": 1, "message": e["message"], "source": "shader preview"}
-                              for e in out["errors"] if e["line"] >= 0]
+                              for e in out["errors"] if e["line"] >= 0] + \
+                             [{"line": e["line"], "col": 0, "endLine": e["line"], "endCol": 400, "severity": 3, "message": e["message"], "source": "shader preview"}
+                              for e in out.get("notes", [])]
                 self._code.changed.emit()
             self.changed.emit()
 

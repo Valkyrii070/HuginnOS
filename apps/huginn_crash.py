@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import time
 from pathlib import Path
@@ -80,10 +81,10 @@ def _crash(kind: str, frames: list, message: str = "", sig: int = 0, engine: str
 
 # ------------------------------------------------------------------------------------------- reading a crash
 def read_godot(lines: list) -> dict | None:
-    at = next((i for i, ln in enumerate(lines) if _GODOT_SIG.search(ln)), None)
-    script_at = next((i for i, ln in enumerate(lines) if ln.strip().startswith("GDScript backtrace") and at is not None and i > at), None)
+    at = next((i for i in range(len(lines) - 1, -1, -1) if _GODOT_SIG.search(lines[i])), None)     # the last crash in the log
     if at is None:
         return None
+    script_at = next((i for i in range(at + 1, len(lines)) if lines[i].strip().startswith("GDScript backtrace")), None)
     sig = int(_GODOT_SIG.search(lines[at]).group(1))
     engine = next((m.group(1) for ln in lines[at:at + 4] if (m := _GODOT_ENGINE.match(ln))), "")
     message = ""
@@ -93,7 +94,8 @@ def read_godot(lines: list) -> dict | None:
             message = m.group("msg")
             break
     native = []
-    end = next((i for i in range(at, len(lines)) if "END OF C++ BACKTRACE" in lines[i] or "END OF BACKTRACE" in lines[i]), len(lines))
+    end = next((i for i in range(at, len(lines)) if "END OF C++ BACKTRACE" in lines[i] or "END OF BACKTRACE" in lines[i]
+                or lines[i].strip().startswith("GDScript backtrace")), len(lines))       # (a missing end marker: the script part ends it)
     for ln in lines[at + 1:end]:
         m = _GODOT_NATIVE.match(ln.strip())
         if not m:
@@ -290,6 +292,11 @@ def place_of(file: str, root: Path, files: list = None) -> str:
             return rel if (root / rel).is_file() else ""
         except (ValueError, OSError):
             pass
+        try:                                                  # a file that is there, outside the project (a library's own source): not yours
+            if Path(norm).is_file():
+                return ""
+        except OSError:
+            pass
     parts = [p for p in norm.split("/") if p and p not in (".", "..") and not p.endswith(":")]
     for k in range(len(parts)):
         cand = "/".join(parts[k:])
@@ -357,22 +364,23 @@ def core_stack(exe: str, core: str = "", pid: int = 0, timeout: int = 90) -> str
     tmp = None
     try:
         if not core and pid and shutil.which("coredumpctl"):
-            tmp = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"huginn-core-{pid}"
-            r = subprocess.run(["coredumpctl", "dump", str(pid), "--no-pager", "-o", str(tmp)], capture_output=True, timeout=timeout)
-            core = str(tmp) if r.returncode == 0 and tmp.is_file() else ""
+            # a folder only you can read, named by chance (the core holds the program's memory: passwords included)
+            tmp = Path(tempfile.mkdtemp(prefix="huginn-core-", dir=os.environ.get("XDG_RUNTIME_DIR") or None))
+            dump = tmp / "core"
+            r = subprocess.run(["coredumpctl", "dump", str(pid), "--no-pager", "-o", str(dump)], capture_output=True, timeout=timeout)
+            core = str(dump) if r.returncode == 0 and dump.is_file() else ""
         if not core or not Path(core).is_file():
             return ""
-        args = [gdb, "-batch", "-nx", "-q", "-ex", "set debuginfod enabled off", "-ex", "set pagination off", "-ex", "bt 60"] + ([exe] if exe else []) + [core]
+        # the functions and lines, not the values passed to them (a password in an argument stays out of the report)
+        args = [gdb, "-batch", "-nx", "-q", "-ex", "set debuginfod enabled off", "-ex", "set pagination off",
+                "-ex", "set print frame-arguments none", "-ex", "bt 60"] + ([exe] if exe else []) + [core]
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         return r.stdout + "\n" + r.stderr
     except (OSError, subprocess.SubprocessError):
         return ""
     finally:
         if tmp is not None:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ------------------------------------------------------------------------------------------- the report
@@ -397,11 +405,16 @@ def project_info(root) -> dict:
     return {"engine": "unreal" if u else "", "name": u.stem if u else root.name}
 
 
-def _scrubbed(crash: dict, scrub) -> dict:
-    try:
-        return json.loads(scrub(json.dumps(crash)))
-    except ValueError:
-        return crash
+def _scrubbed(crash, scrub):
+    """Every piece of text in the crash read, scrubbed one by one (so nothing escapes a JSON round trip, and a
+    failure leaves nothing unscrubbed)."""
+    if isinstance(crash, str):
+        return scrub(crash)
+    if isinstance(crash, dict):
+        return {k: _scrubbed(v, scrub) for k, v in crash.items()}
+    if isinstance(crash, (list, tuple)):
+        return [_scrubbed(v, scrub) for v in crash]
+    return crash
 
 
 def capture(app: str, text: str = "", log: str = "", exe: str = "", core: str = "", pid: int = 0, root: str = "", sig: int = 0, base: Path = None,

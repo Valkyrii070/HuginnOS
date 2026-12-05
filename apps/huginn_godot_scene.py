@@ -24,10 +24,11 @@ NOISE = {"load_steps"}                                      # header bits that c
 
 # ------------------------------------------------------------------------------------------- reading
 class Section:
-    __slots__ = ("kind", "attrs", "props", "gap", "raw", "line", "end", "changed")
+    __slots__ = ("kind", "attrs", "props", "gap", "raw", "line", "end", "changed", "loose")
 
     def __init__(self, kind: str, attrs: list, line: int = 0):
         self.kind, self.attrs, self.props, self.gap, self.raw, self.line, self.end, self.changed = kind, attrs, [], None, "", line, line, False
+        self.loose = []                                     # lines in it that aren't key = value (a comment): (before which property, the line)
 
     def get(self, key: str, default=None):
         for k, v in self.attrs:
@@ -63,7 +64,12 @@ class Section:
     def text(self) -> str:
         if self.raw and not self.changed:
             return self.raw
-        return "\n".join([self.header()] + [f"{k} = {v}" for k, v, *_l in self.props])
+        out = [self.header()]
+        for n, (k, v, *_l) in enumerate(self.props):
+            out += [ln for at, ln in self.loose if at == n]
+            out.append(f"{k} = {v}")
+        out += [ln for at, ln in self.loose if at >= len(self.props)]
+        return "\n".join(out)
 
 
 def unquote(v):
@@ -128,6 +134,8 @@ def _balance(text: str, depth: int, in_str: bool):
                 continue
             if ch == '"':
                 in_str = False
+        elif ch in ";#":                                    # a comment to the end of the line: its quotes and brackets don't count
+            break
         elif ch == '"':
             in_str = True
         elif ch in "([{":
@@ -171,13 +179,16 @@ class Scene:
             if cur is not None:
                 blank_run = 0
                 m = re.match(r"^([^=\s][^=]*?)\s*=\s?(.*)$", line)
-                if m:
+                if m and not st.startswith((";", "#")):
                     value_line = [m.group(1).strip(), m.group(2), n]
                     cur.props.append(value_line)
                     cur.end = n
                     depth, in_str = _balance(m.group(2), 0, False)
                     if depth <= 0 and not in_str:
                         value_line = None
+                else:                                       # a comment, or a line Forge doesn't read: kept where it was
+                    cur.loose.append((len(cur.props), line))
+                    cur.end = n
         self.tail = "\n" if text.endswith("\n") else ""
         for sec in ([self.head] if self.head else []) + self.sections:      # each section's own text, exactly as written
             sec.raw = "\n".join(lines[sec.line:sec.end + 1])
@@ -362,7 +373,7 @@ def _entities(scene: Scene) -> dict:
     """Every object a merge goes by: ext resources by path, sub resources by id, nodes by identity, connections by
     what they join, editables by path; each with its values (props, and header bits as @key)."""
     ext, subs = scene.ext(), scene.subs()
-    out = {}
+    out, seen = {}, {}
     for s in scene.sections:
         if s.kind == "ext_resource":
             key = "ext:" + s.get("path", "")
@@ -376,10 +387,16 @@ def _entities(scene: Scene) -> dict:
             key = "edit:" + s.get("path", "")
         elif s.kind == "resource":
             key = "resource"
-        else:
-            key = f"{s.kind}:{len(out)}"
+        else:                                               # (a kind Forge doesn't know: the first, second… of its kind on each side)
+            seen[s.kind] = seen.get(s.kind, 0) + 1
+            key = f"{s.kind}:{seen[s.kind]}"
         vals = {"@" + k: _norm_refs(v, ext, subs) for k, v in s.attrs if k != "id"}
         vals.update({k: _norm_refs(v, ext, subs) for k, v, *_l in s.props})
+        if key in out:                                      # two that go by the same name (one path loaded twice, the same
+            n = 2                                           # connection twice): both kept, never one written over the other
+            while f"{key}#{n}" in out:
+                n += 1
+            key = f"{key}#{n}"
         out[key] = (s, vals)
     return out
 
@@ -389,6 +406,53 @@ def _norm_refs(raw, ext: dict, subs: dict):
     if raw is None:
         return None
     return REF.sub(lambda m: f'ExtResource(@{ext[m.group(2)]["path"]})' if m.group(1) == "Ext" and m.group(2) in ext else m.group(0), raw)
+
+
+def _follow_renames(base_e: dict, side_e: dict) -> None:
+    """A node a side renamed or moved (scenes written without unique ids are keyed by path): matched back to the
+    base's node when exactly one new node there is the same one (its type or scene, and all its properties), and
+    its children with it, so the other side's edits to it follow it instead of coming back as a second node."""
+    def plain(vals):
+        return {k: v for k, v in vals.items() if k not in ("@name", "@parent", "@index")}
+    gone = [k for k in base_e if k.startswith("node:") and k not in side_e]
+    new = [k for k in side_e if k.startswith("node:") and k not in base_e]
+    moves = {}
+    for bk in gone:
+        bv = plain(base_e[bk][1])
+        cands = [nk for nk in new if nk not in moves and plain(side_e[nk][1]) == bv]
+        if len(cands) == 1:
+            moves[cands[0]] = bk
+    for nk, bk in list(moves.items()):                       # what's under it moved with it
+        newp, oldp = nk[5:], bk[5:]
+        for k in new:
+            if k not in moves and k.startswith("node:" + newp + "/"):
+                cand = "node:" + oldp + k[5 + len(newp):]
+                if cand in base_e and cand not in side_e:
+                    moves[k] = cand
+    for nk, bk in moves.items():
+        if bk not in side_e:
+            side_e[bk] = side_e.pop(nk)
+
+
+def _merge_head(b, o, t):
+    """The [gd_scene …] line merged like a section's properties: what only theirs changed (a new uid, a format)
+    comes in; what both changed keeps ours; with no head of ours, theirs (or the base's)."""
+    if o is None:
+        return t or b
+    if t is None:
+        return o
+    base = dict(b.attrs) if b else {}
+    ours, theirs = dict(o.attrs), dict(t.attrs)
+    changed = False
+    for k in list(dict.fromkeys(list(ours) + list(theirs))):
+        if k == "load_steps":                                # (counted again when written)
+            continue
+        if ours.get(k) == base.get(k) and theirs.get(k) != base.get(k):
+            o.set_attr(k, theirs.get(k))
+            changed = True
+    if changed:
+        o.changed = True
+    return o
 
 
 def merge3(base: str, ours: str, theirs: str, choices: dict = None) -> dict:
@@ -406,6 +470,8 @@ def merge3(base: str, ours: str, theirs: str, choices: dict = None) -> dict:
                 twin = next((ok for ok, (os_, _v) in oe.items() if ok.startswith("node#") and O.path_of(os_) == sc.path_of(n)), None)
                 if twin:
                     e[twin] = e.pop(k)
+    for side in (oe, te):                                     # renamed or moved on one side, with no unique id: followed anyway
+        _follow_renames(be, side)
     conflicts, auto = [], 0
 
     def where_of(key):
@@ -483,6 +549,7 @@ def merge3(base: str, ours: str, theirs: str, choices: dict = None) -> dict:
             elif "@" + k in vals:
                 ns.attrs.append((k, _denorm(vals["@" + k], ext_paths, ids)))
         ns.props = [[k, _denorm(v, ext_paths, ids), 0] for k, v in vals.items() if not k.startswith("@")]
+        ns.loose = list((oe.get(key) or te.get(key))[0].loose)          # (its comments come along)
         if key in oe and oe[key][1] == vals and not ids.get(s.get("id")):
             ns.raw, ns.gap, ns.end = oe[key][0].raw, oe[key][0].gap, oe[key][0].end          # (ours, untouched: written as it was)
         else:
@@ -560,7 +627,7 @@ def merge3(base: str, ours: str, theirs: str, choices: dict = None) -> dict:
                 at = next((i for i, x in enumerate(final) if (rank.index(x.kind) if x.kind in rank else len(rank)) > r), len(final))
         final.insert(at, ns)
     merged = Scene("")
-    merged.head, merged.sections = O.head, final
+    merged.head, merged.sections = _merge_head(B.head, O.head, T.head), final
     return {"text": merged.text(), "conflicts": conflicts, "auto": auto}
 
 
@@ -595,7 +662,8 @@ def scene_files(root: Path, limit: int = 4000) -> list:
 
 
 def scripts_of(scene: Scene, root: Path, depth: int = 0, cache: dict = None) -> dict:
-    """{node path: the res:// script it runs}: its own script, or (for an instanced scene) its root's."""
+    """{node path: the res:// script it runs}: its own script, or (for an instanced scene) its root's, and the nodes
+    inside an instanced scene too, at their path here (Keeper2/Light), for a connection made to one of them."""
     cache = {} if cache is None else cache
     ext = scene.ext()
     out = {}
@@ -615,11 +683,15 @@ def scripts_of(scene: Scene, root: Path, depth: int = 0, cache: dict = None) -> 
                 if f and f.is_file():
                     try:
                         sub = Scene(f.read_text(encoding="utf-8", errors="replace"))
-                        cache[sub_path] = scripts_of(sub, root, depth + 1, cache).get(".")
+                        cache[sub_path] = {k: v for k, v in scripts_of(sub, root, depth + 1, cache).items() if k != "@resource"}
                     except OSError:
                         pass
-            if cache.get(sub_path):
-                out[path] = cache[sub_path]
+            inner = cache.get(sub_path) or {}
+            if inner.get("."):
+                out[path] = inner["."]
+            for q, v in inner.items():                     # (one this scene gives a script of its own keeps it: set later, below)
+                if q != ".":
+                    out.setdefault(q if path == "." else f"{path}/{q}", v)
     res = scene.resource()
     if res is not None:
         m = REF.search(res.prop("script") or "")

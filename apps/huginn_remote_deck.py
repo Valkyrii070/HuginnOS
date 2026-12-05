@@ -85,7 +85,7 @@ def save(decks: list, path: Path = None) -> None:
 def find(name: str = "", decks: list = None) -> dict | None:
     decks = load() if decks is None else decks
     if name:
-        return next((d for d in decks if d.get("name") == name or d.get("host") == name), None)
+        return next((d for d in decks if d.get("name") == name), None) or next((d for d in decks if d.get("host") == name), None)
     return next((d for d in decks if d.get("default")), None) or (decks[0] if decks else None)
 
 
@@ -126,6 +126,16 @@ def keypair(key: Path = KEY) -> Path:
         r = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", KEY_COMMENT, "-f", str(key)], capture_output=True, text=True, timeout=30)
         if r.returncode or not key.is_file():
             raise DeckError("Couldn't make a key for the Deck: " + (r.stderr.strip() or "ssh-keygen failed"))
+    try:                                                  # ssh refuses a private key others can read (a restored backup)
+        if key.stat().st_mode & 0o077:
+            os.chmod(key, 0o600)
+        pub = key.with_name(key.name + ".pub")
+        if not pub.is_file():                             # (the half ssh-copy-id sends, made again from the key)
+            r = subprocess.run(["ssh-keygen", "-y", "-f", str(key)], capture_output=True, text=True, timeout=30)
+            if r.returncode == 0 and r.stdout.startswith("ssh-"):
+                pub.write_text(r.stdout.strip() + f" {KEY_COMMENT}\n")
+    except OSError:
+        pass
     return key
 
 
@@ -157,8 +167,10 @@ def ssh_base(deck: dict, master: bool = True) -> list:
         argv += ["-i", str(deck.get("key") or KEY), "-o", "IdentitiesOnly=yes"]
     if master:
         argv += ["-o", "ControlMaster=auto", "-o", f"ControlPath={control_dir()}/%C", "-o", "ControlPersist=120"]
-    for opt in deck.get("options") or []:              # (extra ssh options, as written: a test's known_hosts file)
-        argv += ["-o", str(opt)]
+    for opt in deck.get("options") or []:              # (where the Deck's known key is kept, and how it's checked: nothing that runs a program)
+        name = str(opt).split("=", 1)[0].strip().lower()
+        if name in ("userknownhostsfile", "stricthostkeychecking", "hostkeyalias", "globalknownhostsfile"):
+            argv += ["-o", str(opt)]
     return argv + [f"{deck.get('user') or 'deck'}@{deck['host']}"]
 
 
@@ -290,11 +302,14 @@ def project_files(root: Path, godot: bool = True) -> list:
             r = f"{rel_here}/{f}" if rel_here else f
             if f.startswith(".huginn") or f.endswith((".tmp", ".swp", "~")):
                 continue
+            full = os.path.join(here, f)
             try:
-                st = os.stat(os.path.join(here, f))
+                st = os.stat(full)
+                if os.path.islink(full) and not (os.path.realpath(full) + os.sep).startswith(os.path.realpath(root) + os.sep):
+                    continue                                  # a link out of the project (to your keys, say) isn't sent
             except OSError:
                 continue
-            if not os.path.isfile(os.path.join(here, f)):
+            if not os.path.isfile(full):
                 continue
             out.append((r, st.st_size, int(st.st_mtime), bool(st.st_mode & 0o111)))
             if len(out) > LIMIT_FILES:
@@ -324,6 +339,9 @@ def human(n: float) -> str:
     return f"{n:.1f} GB"
 
 
+SEND_STALL = 60                                           # seconds a transfer to the Deck may go without moving
+
+
 def send(deck: dict, root: Path, folder: str, files: list, say=print, renames: dict = None) -> int:
     """Send these files ([(rel, size, mtime, exec)]) into the Deck's folder as one tar stream; mtimes are kept, so the
     next sync knows they're there. renames maps a rel path to the name it gets there. Returns the bytes sent."""
@@ -336,6 +354,16 @@ def send(deck: dict, root: Path, folder: str, files: list, say=print, renames: d
     t = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
     t.start()
     started = time.monotonic()
+    moved, stalled = [time.monotonic()], []
+
+    def watch():                                              # a transfer that stops moving (the Deck asleep, the network gone) is ended
+        while proc.poll() is None:
+            if time.monotonic() - moved[0] > SEND_STALL:
+                stalled.append(True)
+                proc.kill()
+                return
+            time.sleep(1)
+    threading.Thread(target=watch, daemon=True).start()
     try:
         with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.GNU_FORMAT) as tar:
             for rel, size, mtime, execu in files:
@@ -345,6 +373,7 @@ def send(deck: dict, root: Path, folder: str, files: list, say=print, renames: d
                 with open(src, "rb") as fh:
                     tar.addfile(info, fh)
                 done += size
+                moved[0] = time.monotonic()
                 if total > 8 * 1024 * 1024 and time.monotonic() - told[0] > 2:
                     told[0] = time.monotonic()
                     say(f"  {done * 100 // max(1, total)}%  ({human(done)} of {human(total)})")
@@ -353,9 +382,19 @@ def send(deck: dict, root: Path, folder: str, files: list, say=print, renames: d
         proc.kill()
         proc.wait()
         t.join(2)
+        if stalled:
+            raise DeckError(f"Sending to {deck.get('name') or deck['host']} stopped moving for {SEND_STALL} seconds, so it was ended. Is the Deck awake and on the network?") from None
         raise DeckError(plain_why(b"".join(x for x in err if x).decode(errors="replace") or str(e), deck)) from None
-    code = proc.wait()
+    moved[0] = time.monotonic()
+    try:
+        code = proc.wait(timeout=SEND_STALL)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise DeckError(f"{deck.get('name') or deck['host']} took the files but didn't finish unpacking them.") from None
     t.join(5)
+    if stalled:
+        raise DeckError(f"Sending to {deck.get('name') or deck['host']} stopped moving for {SEND_STALL} seconds, so it was ended. Is the Deck awake and on the network?")
     if code:
         raise DeckError("Sending to the Deck failed: " + plain_why(b"".join(x for x in err if x).decode(errors="replace"), deck))
     took = time.monotonic() - started
@@ -511,10 +550,32 @@ def active_run(root) -> dict | None:
         return None
     try:
         run = json.loads(run_file(Path(root)).read_text())
-        os.kill(int(run["pid"]), 0)
+        pid = int(run["pid"])
+        os.kill(pid, 0)
+        # the process with that number has to be the one that wrote it (a number used again by something else after a
+        # crash isn't a run): it started before the file was written
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            ticks = int(f.read().rsplit(b")", 1)[1].split()[19])
+        with open("/proc/uptime") as f:
+            up = float(f.read().split()[0])
+        began = time.time() - up + ticks / os.sysconf("SC_CLK_TCK")
+        if began > float(run.get("started", 0)) + 2:
+            return None
         return run
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
         return None
+
+
+def newest_proton(paths: list) -> str:
+    """The newest Proton of these folders: by its version as a number (Proton 10 is newer than Proton 9), a numbered
+    one before Experimental (which can be anything), and Experimental when it's all there is."""
+    def version(p: str):
+        m = re.search(r"Proton[ -]?(\d+(?:\.\d+)*)", p.rsplit("/", 1)[-1])
+        return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+    numbered = [p for p in paths if version(p)]
+    if numbered:
+        return max(numbered, key=version)
+    return next((p for p in paths if "Experimental" in p), paths[0] if paths else "")
 
 
 def describe_exit(code: int) -> str:
@@ -591,7 +652,7 @@ def prepare(deck: dict, root: Path, argv: list, folder_rel: str = "", proton: bo
         if proton:
             found = ssh(deck, "ls -d \"$HOME\"/.steam/steam/steamapps/common/Proton* \"$HOME\"/.local/share/Steam/steamapps/common/Proton* 2>/dev/null")
             tools = [p for p in found.stdout.decode(errors="replace").split("\n") if p.strip()]
-            pick = next((p for p in tools if "Experimental" in p), None) or (sorted(tools)[-1] if tools else "")
+            pick = newest_proton(tools)
             if not pick:
                 raise DeckError(f"{who} has no Proton yet. Run any Windows game there once from Steam (it installs Proton), then try again.")
             say(f"  through {pick.rsplit('/', 1)[-1]}")
@@ -628,7 +689,11 @@ def launch(deck: dict, plan: dict) -> subprocess.Popen:
     RUNS.mkdir(parents=True, exist_ok=True)
     run_file(Path(plan["root"])).write_text(json.dumps({"deck": deck.get("name"), "host": deck["host"], "root": plan["root"], "folder": plan["folder"],
                                                         "pid": os.getpid(), "started": time.time(), "build": plan["build"]}))
-    return start(deck, plan["folder"], plan["argv"], plan["env"], plan["link"], plan["marker"])
+    try:
+        return start(deck, plan["folder"], plan["argv"], plan["env"], plan["link"], plan["marker"])
+    except BaseException:
+        finish(plan)                                      # (it didn't start: no run is going on)
+        raise
 
 
 def finish(plan: dict) -> None:

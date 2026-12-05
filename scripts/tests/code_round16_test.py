@@ -448,7 +448,7 @@ def ui(engine):
         ok("a number under the cursor while the game runs: the handle to change it live", tp is not None and tp.isVisible())
         if os.environ.get("SHOT_DIR"):
             root.grabWindow().save(os.path.join(os.environ["SHOT_DIR"], "forge-tweak.png"))
-        larger = next((it for it in walk(tp) if str(it.property("name") or "") == "Larger, in the running game"), None)
+        larger = next((it for it in walk(tp) if str(it.property("name") or "").startswith("Larger, in the running game")), None)
         QMetaObject.invokeMethod(larger, "clicked")
         spin(1500)
         now = str(view.property("text"))

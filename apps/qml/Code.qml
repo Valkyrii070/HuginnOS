@@ -45,7 +45,8 @@ GlassWindow {
     property var bug: null                                 // the bug report open beside the code (Backend.bugs.read)
     property bool studioOpen: false                        // the studio setup asked for (Ctrl+Shift+P, Build), over open files
     property string studioTab: "clone"
-    function openBug(folder) { var r = Backend.bugs.read(folder); if (r && r.crash && r.crash.at && r.crash.at.rel) openCrash(r); else if (r && r.folder) bug = r; else toast.say("That bug report couldn't be read.", true) }
+    function saidImport(text) { toast.say(text, text.indexOf("Brought from VS Code") !== 0) }     // (one that didn't come is said as one)
+    function openBug(folder) { var r = Backend.bugs.read(folder); if (r && r.crash && r.crash.at && r.crash.at.rel) openCrash(r); else if (r && r.folder) bug = r; else toast.say("That bug report couldn't be read" + (r && r.why ? ": " + r.why : " (its report.json is missing or damaged, in " + folder + ").") , true) }
     // a crash: Forge at the line that crashed, the crash and its stack beside it (the Bug Reports panel)
     property var crash: null
     function openCrash(r) {
@@ -104,6 +105,10 @@ GlassWindow {
     }
     function view() { return docs.itemAt(Backend.current) }
     function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
+    // "Are you sure?" before something that can't be taken back: { title, text, button, danger, act } (act returns
+    // why it didn't work, or ""). Asked from another sheet, that sheet comes back afterwards.
+    function sure(o) { o.back = win.sheet && win.sheet.kind !== "sure" ? win.sheet : null; ask("sure", o) }
+    function unsure() { win.sheet = win.sheet && win.sheet.back ? win.sheet.back : null }
     // Huginn AI (Settings › AI): explain, fix, change or write code, on what's selected or else the whole file
     readonly property bool aiOn: aiPanel.on("code")
     readonly property bool aiInline: aiOn && !!AI.state.inline                  // Huginn AI suggests code as you type
@@ -239,6 +244,11 @@ GlassWindow {
         { name: "Fold All", key: "", run: function () { if (Backend.current >= 0) Backend.foldAll(Backend.current) } },
         { name: "Unfold All", key: "", run: function () { if (Backend.current >= 0) Backend.unfoldAll(Backend.current) } },
         { name: "Zen Mode", key: "", run: function () { win.toggleZen() } },
+        { name: "File: Rename…", key: "", run: function () { var t = win.tab; if (t && t.path && t.path.indexOf("untitled:") !== 0) win.ask("rename", { path: t.path, name: t.name }) } },
+        { name: "File: Move To…", key: "", run: function () { var t = win.tab; if (!t || !t.path || t.path.indexOf("untitled:") === 0) return
+            win.ask("move", { path: t.path, name: t.name, targets: Backend.moveTargets().filter(function (x) { return x.path !== t.path.substring(0, t.path.lastIndexOf("/")) }) }) } },
+        { name: "File: Move to Trash", key: "", run: function () { var t = win.tab; if (t && t.path && t.path.indexOf("untitled:") !== 0) win.ask("trash", { path: t.path, name: t.name }) } },
+        { name: "File: Show in Files", key: "", run: function () { var t = win.tab; if (t && t.path) Backend.reveal(t.path) } },
         { name: "Peek at the Definition", key: "Alt+F12", run: function () { var v = win.view(); if (v) v.peek() } },
         { name: "Emmet: Expand the Abbreviation", key: "", run: function () { var v = win.view(); if (v) v.emmet() } },
         { name: "File History…", key: "", run: function () { if (Backend.current >= 0) win.ask("history", { tab: Backend.current, name: Backend.tabs[Backend.current].name, rows: Backend.historyOf(Backend.current) }) } },
@@ -248,7 +258,7 @@ GlassWindow {
         { name: "Settings: Open settings.json", key: "", run: function () { Backend.openSettingsFile() } },
         { name: "Colour Theme: Import a VS Code Theme…", key: "", run: function () { win.ask("theme", { now: "" }) } },
         { name: "Colour Theme: Use the System's Colours", key: "", run: function () { Backend.clearTheme() } },
-        { name: "VS Code: Bring My Snippets, Settings and Keys", key: "", run: function () { toast.say(Backend.importFromVSCode(), false) } },
+        { name: "VS Code: Bring My Snippets, Settings and Keys", key: "", run: function () { win.saidImport(Backend.importFromVSCode()) } },
         { name: "Build", key: "Ctrl+Shift+B", run: function () { win.buildIt() } },
         { name: "Build: Show Tasks and Output", key: "", run: function () { win.showBuild() } },
         { name: "Build: Run the Last Task Again", key: "", run: function () { win.showBuild(); win.bld.again() } },
@@ -324,6 +334,13 @@ GlassWindow {
     function nextTerm(d) { var n = Backend.terminals.length; if (n > 1) Backend.pickTerminal((Backend.terminalIndex + d + n) % n); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
     function termName(t) { var s = t && t.title && t.title !== "Terminal" ? t.title : "", c = s.lastIndexOf(":"); if (c >= 0 && c < s.length - 1) s = s.slice(c + 1).trim()
         var sl = s.lastIndexOf("/"); return sl >= 0 && sl < s.length - 1 ? s.slice(sl + 1) : s }    // "" until the shell names itself
+    // a command the project brings with it, before it first runs (and again when it changes): shown whole
+    Connections { target: Backend
+        function onAskTrust(info) {
+            win.sure({ title: "Run what this project says?", trust: true, button: "Run It",
+                       text: info.what + " runs this, as you, with your files:\n\n" + info.command
+                             + "\n\nOnly allow what you'd type yourself. Once allowed it runs without asking, until it changes.",
+                       act: function () { Backend.trustAnswer(true); return "" } }) } }
     Connections { target: Backend; function onLastTerminalClosed() { win.term = false; var v = win.view(); if (v) v.focusEditor() } }
     function toggleTerm() { term = !term; if (term) Qt.callLater(function () { termKeys.forceActiveFocus() }); else { var v = view(); if (v) v.focusEditor() } }
     readonly property var bld: Backend.build
@@ -343,6 +360,9 @@ GlassWindow {
     }
     function free(seq) { var k = seq.toLowerCase(); return !capturing && !keyState.taken[k] && !keyState.moved[k] }
     function keyOf(cmd) { var o = keyOver[cmd.name]; return o !== undefined ? o : cmd.key }
+    // the editor's own keys (F12, Ctrl+D…) give way too: to the command's new key when it was given one, and to
+    // another command that was given theirs
+    function edFree(seq) { var k = seq.toLowerCase(); return !keyState.taken[k] && !keyState.moved[k] }
     function commandWith(seq, but) {                     // the command a shortcut runs now ("" when none)
         var k = seq.toLowerCase()
         for (var n = 0; n < commands.length; n++) if (commands[n].name !== but && (keyOf(commands[n]) || "").toLowerCase() === k) return commands[n].name
@@ -439,7 +459,7 @@ GlassWindow {
         var v = view(); if (!v || !matches.length) return
         var n = matches.length
         for (var i = matches.length - 1; i >= 0; i--) v.replaceRange(matches[i][0], matches[i][1], replaceBox.text)
-        refind(); toast.say("Replaced " + n, false)
+        refind(); toast.say("Replaced " + n + (n === 1 ? " place." : " places."), false)
     }
     function paletteRows(text) {
         var out = [], q = text.toLowerCase(), i
@@ -515,7 +535,7 @@ GlassWindow {
         function onCompletions(i, items) { var v = docs.itemAt(i); if (i === Backend.current && v) v.offer(items) }
         function onHoverText(i, text) { if (i === Backend.current) win.tip = text }
         function onSignature(i, label, a, b, doc) { var v = win.view(); if (i === Backend.current) win.sig = label && v && v.inCall() ? { label: label, a: a, b: b, doc: doc } : null }   // (it can come back after the call was closed)
-        function onFixesFound(i, items) { if (i !== Backend.current) return; if (items.length) win.fixMenu = { items: items, k: 0 }; else toast.say("Nothing to fix on this line", false) }
+        function onFixesFound(i, items) { if (i !== Backend.current) return; if (items.length) win.fixMenu = { items: items, k: 0 }; else toast.say("Nothing to fix on this line.", false) }
         function onShown() { win.show(); win.raise(); win.requestActivate() }
     }
     Component.onCompleted: { syncDocs(); if (typeof startPage === "string" && startPage.indexOf("bug:") === 0) { var f = startPage.slice(4); Qt.callLater(function () { win.openBug(f) }) } }
@@ -568,10 +588,13 @@ GlassWindow {
     Shortcut { sequence: "Alt+Z"; enabled: win.free("Alt+Z"); onActivated: Backend.setWrap(!Backend.wrap) }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; enabled: win.free("Ctrl+="); onActivated: Backend.setSize(Backend.size + 1) }
     Shortcut { sequence: "Ctrl+-"; enabled: win.free("Ctrl+-"); onActivated: Backend.setSize(Backend.size - 1) }
+    // between terminals from anywhere while they're showing (not only from inside one)
+    Shortcut { sequence: "Ctrl+PgDown"; enabled: win.free("Ctrl+PgDown") && win.term && win.bottom === "terminal"; onActivated: win.nextTerm(1) }
+    Shortcut { sequence: "Ctrl+PgUp"; enabled: win.free("Ctrl+PgUp") && win.term && win.bottom === "terminal"; onActivated: win.nextTerm(-1) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.free("Ctrl+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current + 1) % Backend.tabs.length) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.free("Ctrl+Shift+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current - 1 + Backend.tabs.length) % Backend.tabs.length) }
-    Shortcut { sequence: "Escape"; enabled: aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen
-        onActivated: { if (win.sheet) win.sheet = null; else if (aiPanel.visible) aiPanel.close(); else if (win.palOpen || win.tip || win.comp.length || win.menuFor || win.sig || win.fixMenu) win.closeOverlays(); else if (win.finding) { win.finding = false; var v = win.view(); if (v) v.focusEditor() } else if (win.zen) win.toggleZen() } }
+    Shortcut { sequence: "Escape"; enabled: !!win.bug || win.shipping || aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen
+        onActivated: { if (win.sheet) { if (win.sheet.kind === "sure") win.unsure(); else win.sheet = null } else if (win.shipping) win.shipping = false; else if (win.bug) win.bug = null; else if (aiPanel.visible) aiPanel.close(); else if (win.palOpen || win.tip || win.comp.length || win.menuFor || win.sig || win.fixMenu) win.closeOverlays(); else if (win.finding) { win.finding = false; var v = win.view(); if (v) v.focusEditor() } else if (win.zen) win.toggleZen() } }
 
     islands: [
         // the open files, floating across the top
@@ -641,8 +664,18 @@ GlassWindow {
                         Rectangle { id: clipTrack; width: parent.width - 120; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.hover
                             readonly property real frac: clipLoader.item && clipLoader.item.duration > 0 ? clipLoader.item.position / clipLoader.item.duration : 0
                             Rectangle { width: parent.width * parent.frac; height: parent.height; radius: 3; color: Theme.t.accent }
-                            MouseArea { anchors.fill: parent; anchors.margins: -8; onClicked: function (m) { if (clipLoader.item) clipLoader.item.seek(clipLoader.item.duration * m.x / clipTrack.width) } }
-                            Accessible.role: Accessible.Slider; Accessible.name: "Where in the clip" }
+                            MouseArea { anchors.fill: parent; anchors.margins: -8; onClicked: function (m) { if (clipLoader.item) clipLoader.item.seek(clipLoader.item.duration * m.x / clipTrack.width); clipTrack.forceActiveFocus() } }
+                            // the keyboard too: ← and → five seconds, with Shift thirty, Home and End, Space plays or pauses
+                            activeFocusOnTab: true
+                            border.width: activeFocus ? 2 : 0; border.color: Theme.t.accent
+                            Accessible.role: Accessible.Slider; Accessible.name: "Where in the clip"; Accessible.focusable: true
+                            Keys.onPressed: function (e) {
+                                var c = clipLoader.item; if (!c) return
+                                var step = ((e.modifiers & Qt.ShiftModifier) ? 30000 : 5000)
+                                if (e.key === Qt.Key_Right || e.key === Qt.Key_Left) { c.seek(Math.max(0, Math.min(c.duration, c.position + (e.key === Qt.Key_Right ? step : -step)))); e.accepted = true }
+                                else if (e.key === Qt.Key_Home) { c.seek(0); e.accepted = true }
+                                else if (e.key === Qt.Key_End) { c.seek(c.duration); e.accepted = true }
+                                else if (e.key === Qt.Key_Space && typeof c.toggle === "function") { c.toggle(); e.accepted = true } } }
                         Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
                             text: clipLoader.item ? Math.floor(clipLoader.item.position / 1000) + " / " + Math.round(clipLoader.item.duration / 1000) + " s" : "" } }
                     Label { id: placesHead; y: clipBox.height + (clipBar.visible ? 44 : 12); text: "WHERE THE LOGS POINT IN THE CODE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1; secondary: true }
@@ -707,6 +740,8 @@ GlassWindow {
 
         // a right-click menu in the files list
         Item { anchors.fill: parent; z: 28; visible: win.menuFor !== null
+            onVisibleChanged: if (visible && win.menuFor && win.menuFor.keys) Qt.callLater(function () {   // opened from the keyboard: the first item has it
+                for (var i = 0; i < menuCol.children.length; i++) if (menuCol.children[i].activeFocusOnTab) { menuCol.children[i].forceActiveFocus(); break } })
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.menuFor = null }
             Rectangle { x: win.menuFor ? Math.min(win.menuFor.x, win.width - width - 8) : 0; y: win.menuFor ? Math.min(win.menuFor.y, win.height - height - 8) : 0; width: 210; height: menuCol.height + 12; radius: 12
                 color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
@@ -734,16 +769,16 @@ GlassWindow {
 
         // sheets: open a folder, unsaved changes, a clash on disk, names, the Run command, a diff
         Item { anchors.fill: parent; z: 32; visible: !!win.sheet
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind !== "dirty") win.sheet = null } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind === "sure") win.unsure(); else if (win.sheet && win.sheet.kind !== "dirty" && win.sheet.kind !== "clash") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
-                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "remote" ? 290 : 200
+                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "sure" ? Math.min(win.height - 80, 116 + sureLine.implicitHeight) : kind === "remote" ? 290 : 200
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
                              "new": win.sheet && win.sheet.dir ? "New folder" : "New file", "rename": "Rename “" + (win.sheet ? win.sheet.name : "") + "”",
-                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?",
+                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "",
                              "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
                              "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : ""),
                              "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…", "deck": "Steam Deck" })[card.kind] || "" }
@@ -781,7 +816,7 @@ GlassWindow {
                     Seg { text: "settings.json"; tip: "Open Forge's settings file to edit by hand"; tipAbove: true; onClicked: { win.sheet = null; Backend.openSettingsFile() } }
                     Seg { text: "Import a Theme…"; onClicked: win.ask("theme", { now: "" }) }
                     Seg { text: "Extensions…"; onClicked: win.ask("extensions") }
-                    Seg { visible: Backend.vscodeFolder !== ""; text: "Bring from VS Code"; tip: "Your snippets, settings and key bindings, from " + Backend.vscodeFolder; tipAbove: true; onClicked: toast.say(Backend.importFromVSCode(), false) } }
+                    Seg { visible: Backend.vscodeFolder !== ""; text: "Bring from VS Code"; tip: "Your snippets, settings and key bindings, from " + Backend.vscodeFolder; tipAbove: true; onClicked: win.saidImport(Backend.importFromVSCode()) } }
                 // the computers you've opened before, and the ones ~/.ssh/config names
                 Flow { visible: card.kind === "remote" && Backend.remoteHosts.length > 0; x: 24; y: 176; width: parent.width - 48; height: 50; clip: true; spacing: 6
                     Repeater { model: card.kind === "remote" ? Backend.remoteHosts.slice(0, 8) : []
@@ -803,7 +838,7 @@ GlassWindow {
                     function go() { if (store) { looking = true; why = ""; Backend.searchExtensions(extFind.text) }
                         else { var said = Backend.installExtension(extFind.text); if (said) { toast.say(said, said.indexOf("Installed") !== 0); if (said.indexOf("Installed") === 0) extFind.text = "" } } }
                     Label { y: 38; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                        text: "Code uses the parts of a VS Code extension that are data: colour themes, snippets, file types, key bindings. An extension's program runs only inside VS Code itself, so Code leaves that part out and says so." }
+                        text: "Forge uses the parts of a VS Code extension that are data: colour themes, snippets, file types, key bindings. An extension's program runs only inside VS Code itself, so Code leaves that part out and says so." }
                     ListView { id: extList; objectName: "extList"; visible: !extPage.store; y: 78; width: parent.width; height: parent.height - 78; clip: true; boundsBehavior: Flickable.StopAtBounds; spacing: 4
                         model: card.kind === "extensions" ? Backend.extensions : []
                         delegate: Rectangle { id: extRow; required property var modelData; width: extList.width - 6; height: extCol.height + 16; radius: 10; color: Qt.alpha(Theme.t.text, 0.04)
@@ -814,7 +849,7 @@ GlassWindow {
                                         text: extRow.modelData.name + (extRow.modelData.version ? "  " + extRow.modelData.version : "") }
                                     Row { anchors.right: parent.right; spacing: 4
                                         Seg { text: extRow.modelData.on ? "On" : "Off"; on: extRow.modelData.on; onClicked: Backend.setExtensionOn(extRow.modelData.id, !extRow.modelData.on) }
-                                        Seg { text: "Remove"; onClicked: Backend.removeExtension(extRow.modelData.id) } } }
+                                        Seg { text: "Remove"; onClicked: { var id = extRow.modelData.id, nm = extRow.modelData.name || id; win.sure({ title: "Remove “" + nm + "”?", text: "Its themes, snippets and commands go. You can add it again from Extensions.", button: "Remove", danger: true, act: function () { Backend.removeExtension(id); return "" } }) } } } }
                                 Label { visible: text !== ""; width: parent.width; elide: Text.ElideRight; maximumLineCount: 2; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: extRow.modelData.about }
                                 Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                                     text: "In use: " + extRow.modelData.takes + (extRow.modelData.leaves ? "   ·   Left out: " + extRow.modelData.leaves : "") }
@@ -907,8 +942,8 @@ GlassWindow {
                                 onClicked: Backend.resetKey(keyRow.modelData.name) } } } }
                 Row { visible: card.kind === "keys"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 4
                     Seg { text: "Settings…"; onClicked: win.ask("settings") }
-                    Seg { text: "Put Them All Back"; onClicked: Backend.resetKeys() }
-                    Seg { visible: Backend.vscodeFolder !== ""; text: "Bring from VS Code"; tipAbove: true; tip: "Your key bindings (and snippets and settings), from " + Backend.vscodeFolder; onClicked: toast.say(Backend.importFromVSCode(), false) } }
+                    Seg { text: "Put Them All Back"; onClicked: win.sure({ title: "Put every shortcut back as it came?", text: "Every key you changed goes back to Forge's own.", button: "Put Them Back", danger: true, act: function () { Backend.resetKeys(); return "" } }) }
+                    Seg { visible: Backend.vscodeFolder !== ""; text: "Bring from VS Code"; tipAbove: true; tip: "Your key bindings (and snippets and settings), from " + Backend.vscodeFolder; onClicked: win.saidImport(Backend.importFromVSCode()) } }
                 // Languages: pick one for a new file (it starts with a few lines of it), or add what one needs: its helper
                 // for suggestions and problems, and its tools for Run (from Ubuntu, or npm into your own folder)
                 Label { visible: card.kind === "langs"; x: 24; y: 48; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
@@ -969,7 +1004,11 @@ GlassWindow {
                             Label { text: lk.modelData.mine ? "Yours" : lk.modelData.who; font.pixelSize: 10; secondary: true } }
                         Btn { id: lkBtn; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                             text: lk.modelData.mine ? "Unlock" : "Break Lock"; danger: !lk.modelData.mine
-                            onClicked: { var why = Backend.unlockFile(lk.modelData.path, !lk.modelData.mine); if (why) toast.say(why, true) } } } }
+                            onClicked: { var path = lk.modelData.path, mine = lk.modelData.mine
+                                if (mine) { var why = Backend.unlockFile(path, false); if (why) toast.say(why, true); return }
+                                win.sure({ title: "Break " + (lk.modelData.who || "their") + "'s lock on “" + path.split("/").pop() + "”?",
+                                           text: "They're told nothing, and work they haven't pushed on it may clash with yours. Only do this when they can't unlock it themselves.",
+                                           button: "Break the Lock", danger: true, act: function () { return Backend.unlockFile(path, true) } }) } } } }
                 property var branchRows: card.kind === "branches" ? Backend.branches() : []
                 Row { visible: card.kind === "branches"; x: 24; y: 52; width: parent.width - 48; spacing: 8
                     TextBox { id: branchName; width: parent.width - newBranchBtn.width - 8; mono: true; placeholder: "a new branch, from here"; onAccepted: newBranchBtn.clicked() }
@@ -984,10 +1023,13 @@ GlassWindow {
                         Label { x: 36; y: 25; width: parent.width - 120; elide: Text.ElideRight; font.pixelSize: 11; secondary: true
                             text: (modelData.current ? "You're on it" : "Switch to it") + (modelData.when ? " · " + modelData.when : "") + (modelData.subject ? " · " + modelData.subject : "") }
                         Seg { visible: !modelData.current; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } icon: "trash"; tip: "Delete it (only if it's merged)"
-                            onClicked: { var name = modelData.name, why = Backend.deleteBranch(name); if (why) toast.say(why, true); else card.branchRows = Backend.branches() } } } }
-                Label { visible: ["dirty", "clash", "trash", "discard"].indexOf(card.kind) >= 0; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true
-                    text: card.kind === "dirty" ? "If you don't save, your changes are lost." : card.kind === "clash" ? "Something else changed it since you opened it. Keep yours (overwrite) or take what's on disk?"
-                        : card.kind === "trash" ? "You can put it back from the Trash in Files." : "This can't be undone: the file goes back to how it was at the last commit." }
+                            onClicked: { var name = modelData.name
+                                win.sure({ title: "Delete the branch “" + name + "”?", text: "Only a branch whose work is in another one can go, so nothing is lost; its name is.", button: "Delete", danger: true,
+                                           act: function () { return Backend.deleteBranch(name) } }) } } } }
+                Label { id: sureLine; objectName: "sureLine"; visible: ["dirty", "clash", "trash", "discard", "sure"].indexOf(card.kind) >= 0; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WrapAtWordBoundaryOrAnywhere; secondary: true
+                    maximumLineCount: 18; elide: Text.ElideRight
+                    text: card.kind === "sure" ? (win.sheet.text || "") : card.kind === "dirty" ? "If you don't save, your changes are lost." : card.kind === "clash" ? "Something else changed it since you opened it. Keep yours (overwrite) or take what's on disk?"
+                        : card.kind === "trash" ? "You can put it back from the Trash in Files." : "The file goes back to how it was at the last commit. What it held is kept in its earlier versions (File History)." }
                 TextBox { id: nameBox; objectName: "nameBox"; visible: ["new", "rename", "run", "renamesym", "debugprog", "aiask", "unreal", "theme", "remote", "space"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; mono: card.kind === "run" || card.kind === "renamesym" || card.kind === "debugprog" || card.kind === "unreal" || card.kind === "remote"
                     placeholder: card.kind === "remote" ? "astrid@build-box:/srv/game" : card.kind === "theme" ? "for example: /home/you/Downloads/monokai-color-theme.json" : card.kind === "unreal" ? "for example: /home/you/UnrealEngine" : card.kind === "run" ? "for example: python3 -m aurora" : card.kind === "renamesym" ? "new name" : card.kind === "debugprog" ? "build/myprogram" : card.kind === "aiask" ? (win.sheet && win.sheet.mode === "write" ? "for example: a function that reads a CSV file into a list of dicts" : "for example: add error handling") : card.kind === "new" ? (win.sheet && win.sheet.dir ? "folder name" : "name.py, or folder/name.py") : ""
                     onAccepted: sheetOk.clicked() }
@@ -996,7 +1038,7 @@ GlassWindow {
                            : "On what's selected, or the whole file") + ". Huginn AI shows it first; nothing changes until you say so." }
                 Label { visible: card.kind === "run" || card.kind === "debugprog" || card.kind === "renamesym" || card.kind === "unreal" || card.kind === "theme" || card.kind === "remote" || card.kind === "space"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                     text: card.kind === "space" ? "Where to write the .code-workspace file. It is VS Code's own format: opening it there, or here, opens these folders together."
-                        : card.kind === "remote" ? "Who, which computer, and the folder there (over SSH; the other computer needs nothing installed). Its files open here as if they were on this one; Run and Build happen there. If ssh needs a password, it asks in the terminal: Code never sees it." : card.kind === "theme" ? "A VS Code colour theme is a .json file (inside a theme extension, in its themes folder). Code takes its editor and syntax colours; the rest of the window keeps the system's look." : card.kind === "unreal" ? "The folder that holds Engine/ and Setup.sh: the one Epic's download unpacks to, or your clone of its source after Setup.sh and make. Code remembers it for every project." : card.kind === "run" ? "Kept in the project as .huginn-run, so it travels with it." : card.kind === "debugprog" ? "The program you built, with debugging information (gcc -g, cargo build). Kept in the project as .huginn-debug."
+                        : card.kind === "remote" ? "Who, which computer, and the folder there (over SSH; the other computer needs nothing installed). Its files open here as if they were on this one; Run and Build happen there. If ssh needs a password, it asks in the terminal: Forge never sees it." : card.kind === "theme" ? "A VS Code colour theme is a .json file (inside a theme extension, in its themes folder). Forge takes its editor and syntax colours; the rest of the window keeps the system's look." : card.kind === "unreal" ? "The folder that holds Engine/ and Setup.sh: the one Epic's download unpacks to, or your clone of its source after Setup.sh and make. Forge remembers it for every project." : card.kind === "run" ? "Kept in the project as .huginn-run, so it travels with it." : card.kind === "debugprog" ? "The program you built, with debugging information (gcc -g, cargo build). Kept in the project as .huginn-debug."
                         : "Every place it's used changes, in every file (the language helper finds them). Open files change but aren't saved." }
                 // the folder picker
                 Item { visible: card.kind === "open"; x: 16; y: 54; width: parent.width - 32; height: parent.height - 120
@@ -1083,7 +1125,7 @@ GlassWindow {
                                 Row { anchors { right: parent.right; rightMargin: 8; top: parent.top; topMargin: 8 } spacing: 2
                                     Seg { visible: !dRow.modelData.default; icon: "star"; tip: "Send runs to " + dRow.modelData.name; onClicked: Backend.decks.makeDefault(dRow.modelData.name) }
                                     Seg { icon: "refresh"; tip: "Check it again"; onClicked: Backend.decks.check(dRow.modelData.name) }
-                                    Seg { icon: "trash"; tip: "Forget " + dRow.modelData.name; onClicked: Backend.decks.forget(dRow.modelData.name) } } } }
+                                    Seg { icon: "trash"; tip: "Forget " + dRow.modelData.name; onClicked: { var nm = dRow.modelData.name; win.sure({ title: "Forget “" + nm + "”?", text: "Forge stops sending games to it. Its key stays let in on the Deck until you take it out there (~/.ssh/authorized_keys).", button: "Forget It", danger: true, act: function () { Backend.decks.forget(nm); return "" } }) } } } } }
                         Rectangle { objectName: "deckPairing"; visible: !!deckSheet.pairing.host; width: deckCol.width; height: pairText.height + 24; radius: 10
                             color: Qt.alpha(Theme.t.accent, 0.12)
                             Label { id: pairText; x: 14; y: 12; width: parent.width - 120; wrapMode: Text.WordWrap; font.pixelSize: 12
@@ -1115,7 +1157,7 @@ GlassWindow {
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
                     Btn { objectName: "settleBtn"; visible: card.kind === "settle" && !win.sheet.why; primary: true; text: "Write the Merged Scene"
                         onClicked: { var s = win.sheet; win.sheet = null; var said = Backend.scenes.settle(s.rel, s.picks || {}); toast.say(said, !/^Settled/.test(said)) } }
-                    Btn { text: card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: win.sheet = null }
+                    Btn { text: card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(); else win.sheet = null } }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
                     Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true
@@ -1123,10 +1165,11 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !!win.sheet.restore; text: "Go Back to This Version"; onClicked: { var r = win.sheet.restore; win.sheet = null; if (Backend.historyRestore(r.tab, r.id)) toast.say("That version is in the editor. Save to keep it; undo brings back what was here.", false) } }
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
-                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard"; danger: card.kind === "trash" || card.kind === "discard"
-                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
+                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard" && !(card.kind === "sure" && win.sheet.danger); danger: card.kind === "trash" || card.kind === "discard" || (card.kind === "sure" && !!win.sheet.danger)
+                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
+                            if (s.kind === "sure") { win.unsure(); var no = s.act ? s.act() : ""; if (no) toast.say(no, true); return }
                             if (s.kind === "open" && s.add) { var why = Backend.addFolder(win.browseAt); if (why) { toast.say(why, true); return } win.sheet = null; return }
                             if (s.kind === "space") { var bad = Backend.saveWorkspace(nameBox.text); if (bad) { toast.say(bad, true); return } win.sheet = null; toast.say("The workspace was written to " + Backend.workspaceFile + ".", false); return }
                             if (s.kind === "open") { win.sheet = null; Backend.openFolder(win.browseAt); return }
@@ -1181,6 +1224,8 @@ GlassWindow {
                     readonly property bool on: !!win.tab && win.tab.path === modelData.path
                     color: on ? Qt.alpha(Theme.t.accent, 0.2) : hovered ? Theme.t.hover : "transparent"
                     onClicked: modelData.dir ? Backend.toggle(modelData.path) : Backend.openFile(modelData.path)
+                    objectName: "explorerRow"
+                    onMenuAsked: { var p = row.mapToItem(win.contentItem, 24, row.height); win.menuFor = { path: row.modelData.path, name: row.modelData.name, dir: row.modelData.dir, root: row.isTop, space: row.isTop, x: p.x, y: p.y, keys: true } }
                     readonly property bool isTop: !!modelData.root                 // a workspace folder's heading
                     MouseArea { anchors.fill: parent; acceptedButtons: Qt.RightButton
                         onClicked: function (m) { var p = row.mapToItem(win.contentItem, m.x, m.y); win.menuFor = { path: row.modelData.path, name: row.modelData.name, dir: row.modelData.dir, root: row.isTop, space: row.isTop, x: p.x, y: p.y } } }
@@ -1207,7 +1252,16 @@ GlassWindow {
                 Row { spacing: 8
                     Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
                         text: Backend.resultsTitle !== "" ? Backend.resultsTitle : Backend.searching ? "Searching…" : Backend.results.length === 1 ? "1 match" : Backend.results.length ? (Backend.results.length === 1 ? "1 match" : Backend.results.length + (Backend.results.length >= 2000 ? "+" : "") + " matches") : searchBox.text ? "No matches" : "" }
-                    Btn { visible: Backend.results.length > 0 && sReplace.text !== ""; text: "Replace All"; onClicked: toast.say("Replaced " + Backend.replaceAll(searchBox.text, sReplace.text, sCase.on2, sRe.on2, sWord.on2) + " places", false) } } }
+                    Btn { visible: Backend.results.length > 0 && sReplace.text !== ""; text: "Replace All"; objectName: "replaceAllBtn"
+                        onClicked: {
+                            var q = searchBox.text, r = sReplace.text, c = sCase.on2, re = sRe.on2, w = sWord.on2, pv = Backend.replacePreview(q, r, c, re, w)
+                            if (pv.why) { toast.say(pv.why, true); return }
+                            if (!pv.places) { toast.say("Nothing to replace.", false); return }
+                            win.sure({ title: "Replace " + pv.places + (pv.places === 1 ? " place" : " places") + " in " + pv.files + (pv.files === 1 ? " file?" : " files?"),
+                                       text: "With “" + r + "”, in " + pv.names.join(", ") + (pv.files > pv.names.length ? "…" : "") + ". Open files change in their tab (Ctrl+Z undoes it)"
+                                             + (pv.closed ? "; the " + pv.closed + " not open are saved, and what they held is kept in their earlier versions." : "."),
+                                       button: "Replace All", danger: true,
+                                       act: function () { var n = Backend.replaceAll(q, r, c, re, w); toast.say("Replaced " + n + (n === 1 ? " place." : " places."), false); return "" } }) } } } }
             ListView { id: hits; objectName: "hits"; y: sCol.height + 10; width: parent.width; height: parent.height - y; clip: true; boundsBehavior: Flickable.StopAtBounds; reuseItems: true
                 model: win.searchRows(Backend.results)
                 delegate: Pressable { required property var modelData; width: hits.width; height: modelData.header ? 28 : 24; radius: 6; color: hovered && !modelData.header ? Theme.t.hover : "transparent"
@@ -1307,7 +1361,17 @@ GlassWindow {
                     Seg { icon: "up"; tip: "Push"; onClicked: Backend.sync("push") } }
                 TextBox { id: commitBox; objectName: "commitBox"; width: parent.width; lines: 3; placeholder: "What changed? (the commit message)" }
                 Row { spacing: 8
-                    Btn { primary: true; text: "Commit"; onClicked: { var why = Backend.commit(commitBox.many); if (why) toast.say(why, true); else commitBox.many = "" } }
+                    Btn { primary: true; text: "Commit"; objectName: "commitBtn"
+                        onClicked: {
+                            var msg = commitBox.many
+                            if (msg.trim() !== "" && Backend.stagedCount === 0 && Backend.changes.length > 0) {
+                                var ch = Backend.changes, names = ch.slice(0, 5).map(function (c) { return c.path }).join(", ") + (ch.length > 5 ? " and " + (ch.length - 5) + " more" : "")
+                                win.sure({ title: "Nothing is staged. Commit all " + ch.length + (ch.length === 1 ? " change?" : " changes?"),
+                                           text: "That stages everything that changed, new files included (" + names + "), and commits it. To commit only some, stage them with + first.",
+                                           button: "Commit All", act: function () { var no = Backend.commitAll(msg); if (!no) commitBox.many = ""; return no } })
+                                return
+                            }
+                            var why = Backend.commit(msg); if (why) toast.say(why, true); else commitBox.many = "" } }
                     Btn { text: "Stage All"; onClicked: Backend.stageAll() }
                     Label { visible: Backend.busy !== ""; anchors.verticalCenter: parent.verticalCenter; text: Backend.busy + "…"; secondary: true; font.pixelSize: 11 } }
                 Rectangle { objectName: "lfsStrip"; visible: Backend.vcs.kind === "git"; width: parent.width; height: 44; radius: 10; color: Theme.t.hover
@@ -2162,7 +2226,7 @@ GlassWindow {
                         height: v.lh; verticalAlignment: Text.AlignVCenter; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); color: win.gutterInk; opacity: 0.8
                         text: v.blameNow ? v.blameNow.author + ", " + v.blameNow.when + (v.blameNow.summary ? " · " + v.blameNow.summary : "") : "" }
                     // the line the cursor is on
-                    Rectangle { x: 0; y: edit.y + edit.cursorRectangle.y - 1; width: scroll.contentWidth; height: v.lh + 2; color: win.lineGlow; visible: edit.activeFocus || true }
+                    Rectangle { x: 0; y: edit.y + edit.cursorRectangle.y - 1; width: scroll.contentWidth; height: v.lh + 2; color: win.lineGlow; visible: edit.activeFocus || (v.index === Backend.current && !win.split) }
                     // merge conflicts: ours green, theirs blue, with what to keep above each
                     Repeater { model: Backend.wrap ? [] : v.conflicts
                         Item { required property var modelData; required property int index
@@ -2294,18 +2358,17 @@ GlassWindow {
                             property string start: ""
                             property real x0: 0
                             Row { id: tpRow; x: 4; spacing: 2; anchors.verticalCenter: parent.verticalCenter
-                                Pressable { width: 18; height: 18; radius: 9; name: "Smaller, in the running game"; color: hovered ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
+                                Pressable { width: 18; height: 18; radius: 9; name: "Smaller, in the running game (Ctrl+Shift+Down)"; color: hovered ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
                                     onClicked: if (v.tweakAt) v.setTweak(Backend.game.nudged(v.tweakAt.text, -1, false))
                                     Glyph { anchors.centerIn: parent; name: "back"; size: 10; ink: Theme.t.onAccent } }
                                 Label { id: tpWords; anchors.verticalCenter: parent.verticalCenter; text: "⟷ drag"; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.t.onAccent
                                     MouseArea { id: tpDrag; anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.SizeHorCursor; preventStealing: true
-                                        Accessible.role: Accessible.Slider; Accessible.name: "Drag to change " + (v.tweakAt ? v.tweakAt.text : "") + " in the running game"
                                         onPressed: function (m) { tweakPill.start = v.tweakAt ? v.tweakAt.text : ""; tweakPill.x0 = mapToItem(edit, m.x, m.y).x }
                                         onPositionChanged: function (m) { if (!pressed || !tweakPill.start) return
                                             var dx = mapToItem(edit, m.x, m.y).x - tweakPill.x0, steps = Math.round(dx / 6) * ((m.modifiers & Qt.ShiftModifier) ? 10 : 1)
                                             var t = Backend.game.nudged(tweakPill.start, steps, false); if (v.tweakAt && t !== v.tweakAt.text) v.setTweak(t) }
                                         onReleased: { tweakSend.stop(); v.sendTweak() } } }
-                                Pressable { width: 18; height: 18; radius: 9; name: "Larger, in the running game"; color: hovered ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
+                                Pressable { width: 18; height: 18; radius: 9; name: "Larger, in the running game (Ctrl+Shift+Up)"; color: hovered ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
                                     onClicked: if (v.tweakAt) v.setTweak(Backend.game.nudged(v.tweakAt.text, 1, false))
                                     Glyph { anchors.centerIn: parent; name: "forward"; size: 10; ink: Theme.t.onAccent } } } }
                         TapHandler { acceptedModifiers: Qt.AltModifier; onTapped: function (p) { var at = edit.positionAt(p.position.x, p.position.y); if (!v.taken(at, at)) v.extra = v.extra.concat([{ a: at, p: at }]) } }
@@ -2332,29 +2395,31 @@ GlassWindow {
                             }
                             if (readOnly) return
                             var alt = (e.modifiers & Qt.AltModifier)
-                            if (alt && !ctrl && (e.key === Qt.Key_Up || e.key === Qt.Key_Down)) { v.lineCmd((shift ? "copy_" : "") + (e.key === Qt.Key_Up ? "up" : "down")); e.accepted = true; return }
-                            if (ctrl && shift && e.key === Qt.Key_K) { v.lineCmd("delete"); e.accepted = true; return }
-                            if (ctrl && !shift && !alt && e.key === Qt.Key_J) { v.lineCmd("join"); e.accepted = true; return }
-                            if (ctrl && !shift && !alt && e.key === Qt.Key_L) { v.lineCmd("select"); e.accepted = true; return }
-                            if (ctrl && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) { v.lineCmd(shift ? "above" : "below"); e.accepted = true; return }
-                            if (e.key === Qt.Key_F7) { v.goChange(shift ? -1 : 1); e.accepted = true; return }
-                            if (ctrl && !shift && e.key === Qt.Key_D) { v.addNext(); e.accepted = true; return }
-                            if (ctrl && shift && e.key === Qt.Key_L) { v.selectEvery(); e.accepted = true; return }
-                            if (ctrl && alt && (e.key === Qt.Key_Down || e.key === Qt.Key_Up)) { v.addVertical(e.key === Qt.Key_Down ? 1 : -1); e.accepted = true; return }
-                            if (ctrl && e.key === Qt.Key_Period) { v.fixHere(); e.accepted = true; return }
+                            if (ctrl && shift && v.tweakAt && v.tweakable && (e.key === Qt.Key_Up || e.key === Qt.Key_Down)) {   // the number under the cursor, in the running game
+                                v.setTweak(Backend.game.nudged(v.tweakAt.text, (e.key === Qt.Key_Up ? 1 : -1) * (alt ? 10 : 1), false)); e.accepted = true; return }
+                            if (alt && !ctrl && (e.key === Qt.Key_Up || e.key === Qt.Key_Down) && win.edFree((shift ? "Alt+Shift+" : "Alt+") + (e.key === Qt.Key_Up ? "Up" : "Down"))) { v.lineCmd((shift ? "copy_" : "") + (e.key === Qt.Key_Up ? "up" : "down")); e.accepted = true; return }
+                            if (ctrl && shift && e.key === Qt.Key_K && win.edFree("Ctrl+Shift+K")) { v.lineCmd("delete"); e.accepted = true; return }
+                            if (ctrl && !shift && !alt && e.key === Qt.Key_J && win.edFree("Ctrl+J")) { v.lineCmd("join"); e.accepted = true; return }
+                            if (ctrl && !shift && !alt && e.key === Qt.Key_L && win.edFree("Ctrl+L")) { v.lineCmd("select"); e.accepted = true; return }
+                            if (ctrl && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && win.edFree(shift ? "Ctrl+Shift+Enter" : "Ctrl+Enter")) { v.lineCmd(shift ? "above" : "below"); e.accepted = true; return }
+                            if (e.key === Qt.Key_F7 && win.edFree(shift ? "Shift+F7" : "F7")) { v.goChange(shift ? -1 : 1); e.accepted = true; return }
+                            if (ctrl && !shift && e.key === Qt.Key_D && win.edFree("Ctrl+D")) { v.addNext(); e.accepted = true; return }
+                            if (ctrl && shift && e.key === Qt.Key_L && win.edFree("Ctrl+Shift+L")) { v.selectEvery(); e.accepted = true; return }
+                            if (ctrl && alt && (e.key === Qt.Key_Down || e.key === Qt.Key_Up) && win.edFree(e.key === Qt.Key_Down ? "Ctrl+Alt+Down" : "Ctrl+Alt+Up")) { v.addVertical(e.key === Qt.Key_Down ? 1 : -1); e.accepted = true; return }
+                            if (ctrl && e.key === Qt.Key_Period && win.edFree("Ctrl+.")) { v.fixHere(); e.accepted = true; return }
                             if (v.snip && e.key === Qt.Key_Tab && !shift) { v.nextStop(); e.accepted = true; return }
                             if (v.snip && e.key === Qt.Key_Escape) { v.snip = null; e.accepted = true; return }
                             if (win.sig && (e.key === Qt.Key_Escape || e.text === ")")) win.sig = null
                             if (v.extra.length && v.multiKey(e)) { e.accepted = true; return }
                             if (e.text === "(" || e.text === ",") Qt.callLater(v.askSignature)
-                            if (ctrl && e.key === Qt.Key_Space) { v.suggest(); e.accepted = true; return }
-                            if (ctrl && (e.key === Qt.Key_Slash || e.key === Qt.Key_Question)) { v.toggleComment(); e.accepted = true; return }
-                            if (ctrl && e.key === Qt.Key_I && !shift) { v.hover(); e.accepted = true; return }
-                            if (e.key === Qt.Key_F12 && shift) { v.referencesHere(); e.accepted = true; return }
-                            if (e.key === Qt.Key_F2) { v.renameHere(); e.accepted = true; return }
-                            if (e.key === Qt.Key_F9) { var lc9 = v.lineCol(); Backend.toggleBreakpoint(v.index, lc9[0]); e.accepted = true; return }
-                            if (e.key === Qt.Key_F12 && alt) { v.peek(); e.accepted = true; return }
-                            if (e.key === Qt.Key_F12) { v.definition(); e.accepted = true; return }
+                            if (ctrl && e.key === Qt.Key_Space && win.edFree("Ctrl+Space")) { v.suggest(); e.accepted = true; return }
+                            if (ctrl && (e.key === Qt.Key_Slash || e.key === Qt.Key_Question) && win.edFree("Ctrl+/")) { v.toggleComment(); e.accepted = true; return }
+                            if (ctrl && e.key === Qt.Key_I && !shift && win.edFree("Ctrl+I")) { v.hover(); e.accepted = true; return }
+                            if (e.key === Qt.Key_F12 && shift && win.edFree("Shift+F12")) { v.referencesHere(); e.accepted = true; return }
+                            if (e.key === Qt.Key_F2 && win.edFree("F2")) { v.renameHere(); e.accepted = true; return }
+                            if (e.key === Qt.Key_F9 && win.edFree("F9")) { var lc9 = v.lineCol(); Backend.toggleBreakpoint(v.index, lc9[0]); e.accepted = true; return }
+                            if (e.key === Qt.Key_F12 && alt && win.edFree("Alt+F12")) { v.peek(); e.accepted = true; return }
+                            if (e.key === Qt.Key_F12 && !shift && !alt && win.edFree("F12")) { v.definition(); e.accepted = true; return }
                             if (e.key === Qt.Key_Escape && v.peekAt) { v.peekAt = null; e.accepted = true; return }
                             if (e.key === Qt.Key_Tab && !ctrl) {
                                 var em = edit.selectedText === "" ? Backend.emmetAt(v.index, v.lineBefore(at)) : ({})
@@ -2401,7 +2466,7 @@ GlassWindow {
                 Rectangle { id: compBox; visible: v.visible && v.index === Backend.current && win.comp.length > 0; z: 5; width: 380; height: Math.min(8, win.comp.length) * 30 + 10; radius: 12
                     color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                     readonly property point at: edit.mapToItem(v, edit.cursorRectangle.x, edit.cursorRectangle.y + edit.cursorRectangle.height)
-                    x: Math.min(at.x, v.width - width - 10); y: at.y + height + 6 > v.height ? at.y - edit.cursorRectangle.height - height - 4 : at.y + 4
+                    x: Math.max(0, Math.min(at.x, v.width - width - 10)); y: at.y + height + 6 > v.height ? at.y - edit.cursorRectangle.height - height - 4 : at.y + 4
                     ListView { id: compList; anchors { fill: parent; margins: 5 } clip: true; model: win.comp; currentIndex: win.compAt; highlightMoveDuration: 0
                         onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
                         delegate: Pressable { required property var modelData; required property int index; width: compList.width; height: 30; radius: 7
@@ -2440,7 +2505,7 @@ GlassWindow {
                 Rectangle { objectName: "fixMenu"; visible: v.visible && v.index === Backend.current && win.fixMenu !== null; z: 7; width: 360; height: (win.fixMenu ? win.fixMenu.items.length : 0) * 30 + 10; radius: 12
                     color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                     readonly property point at: edit.mapToItem(v, edit.cursorRectangle.x, edit.cursorRectangle.y + edit.cursorRectangle.height)
-                    x: Math.min(at.x, v.width - width - 10); y: at.y + height + 6 > v.height ? at.y - edit.cursorRectangle.height - height - 4 : at.y + 4
+                    x: Math.max(0, Math.min(at.x, v.width - width - 10)); y: at.y + height + 6 > v.height ? at.y - edit.cursorRectangle.height - height - 4 : at.y + 4
                     Column { x: 5; y: 5; width: parent.width - 10
                         Repeater { model: win.fixMenu ? win.fixMenu.items : []
                             Pressable { required property var modelData; required property int index; width: parent.width; height: 30; radius: 7
@@ -2485,7 +2550,7 @@ GlassWindow {
                     function rebuild() {
                         if (st.path !== v.path || !st.qml || st.qml === built) return       // (st itself: mine may not have caught up yet)
                         var made = null
-                        try { made = Qt.createQmlObject(st.qml, fxHost, "shaderPreview") } catch (e) { toast.say("The preview couldn't be drawn: " + e.message, true); return }
+                        try { made = Qt.createQmlObject(st.qml, fxHost, "shaderPreview") } catch (e) { toast.say("The preview couldn't be drawn on this computer's graphics. The shader itself compiled; Godot's editor shows it.", true); console.warn("shader preview: " + e.message); return }
                         if (fx) fx.destroy()
                         fx = made; built = st.qml
                         var cs = st.controls || []
@@ -2592,15 +2657,15 @@ GlassWindow {
                 Rectangle { visible: v.visible && win.tip !== ""; z: 6; width: Math.min(560, v.width - 40); height: Math.min(260, tipText.contentHeight + 24); radius: 12; clip: true
                     color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                     readonly property point at: edit.mapToItem(v, edit.cursorRectangle.x, edit.cursorRectangle.y)
-                    x: Math.min(at.x, v.width - width - 10); y: at.y - height - 6 < 0 ? at.y + edit.cursorRectangle.height + 6 : at.y - height - 6
+                    x: Math.max(0, Math.min(at.x, v.width - width - 10)); y: at.y - height - 6 < 0 ? at.y + edit.cursorRectangle.height + 6 : at.y - height - 6
                     Text { id: tipText; x: 12; y: 12; width: parent.width - 24; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: win.tip; color: Theme.t.text; font.pixelSize: 12 } }
             } }
 
         // find and replace, floating at the slab's top right
-        Rectangle { id: findBar; objectName: "findBar"; visible: win.finding && Backend.current >= 0; z: 8; anchors { right: parent.right; rightMargin: 14; top: parent.top; topMargin: 10 } width: 430; height: win.replacing ? 84 : 46; radius: 12
+        Rectangle { id: findBar; objectName: "findBar"; visible: win.finding && Backend.current >= 0; z: 8; anchors { right: parent.right; rightMargin: 14; top: parent.top; topMargin: 10 } width: Math.min(466, parent.width - 28); height: win.replacing ? 84 : 46; radius: 12
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             Row { x: 8; y: 7; spacing: 4
-                Rectangle { width: 190; height: 32; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: findBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
+                Rectangle { width: Math.max(80, findBar.width - 276); height: 32; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: findBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
                     TextInput { id: findBox; objectName: "findBox"; x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.text; font.pixelSize: 13; clip: true; selectByMouse: true
                         onTextChanged: win.refind()
                         Keys.onPressed: function (e) { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { win.step((e.modifiers & Qt.ShiftModifier) ? -1 : 1); e.accepted = true } else if (e.key === Qt.Key_Escape) { win.finding = false; win.view().focusEditor(); e.accepted = true } }
@@ -2611,9 +2676,10 @@ GlassWindow {
                 Label { width: 48; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
                     text: findBox.text ? (win.matches.length ? (win.matchAt + 1) + "/" + win.matches.length : "none") : "" }
                 Seg { icon: "up"; tip: "Previous (Shift+Enter)"; onClicked: win.step(-1) }
-                Seg { icon: "down"; tip: "Next (Enter)"; onClicked: win.step(1) } }
+                Seg { icon: "down"; tip: "Next (Enter)"; onClicked: win.step(1) }
+                Seg { objectName: "findClose"; icon: "x"; tip: "Close (Escape)"; onClicked: { win.finding = false; var v = win.view(); if (v) v.focusEditor() } } }
             Row { visible: win.replacing; x: 8; y: 46; spacing: 6
-                Rectangle { width: 190; height: 30; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: replaceBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
+                Rectangle { width: Math.max(80, findBar.width - 276); height: 30; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: replaceBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
                     TextInput { id: replaceBox; x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.text; font.pixelSize: 13; clip: true; selectByMouse: true
                         Keys.onReturnPressed: win.replaceOne()
                         Text { visible: !replaceBox.text; text: "Replace with"; color: Theme.t.text_secondary; font: replaceBox.font } } }

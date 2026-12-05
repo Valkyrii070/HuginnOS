@@ -440,6 +440,8 @@ if not UI:
         import huginn_code as hcode
         said = []
         c = hcode.Code()
+        # (you, allowing the project's own commands when Forge shows them: .huginn-run, tasks and launch entries)
+        c.askTrust.connect(lambda info, cc=c: cc.trustAnswer(True))
         c._client_for = lambda *a, **k: None
         c.said.connect(lambda t, b: said.append(t))
         crashes = []

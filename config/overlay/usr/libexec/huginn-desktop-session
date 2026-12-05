@@ -1,7 +1,11 @@
 #!/bin/sh
 # Huginn OS's desktop: Huginn's own compositor (huginn-compositor, built on Smithay) with Huginn's shell, apps and
 # session services. huginn-session runs it (and Game Mode, huginn-game-session, in its place when asked).
-export XDG_CURRENT_DESKTOP=Huginn
+# Huginn first, then GNOME: Huginn's own pieces (its portal, its autostart) go by the first name; Chromium and Electron
+# apps (Discord, VS Code, Chrome) look down the list for a desktop they know, and on GNOME's they keep their sign-ins
+# in the system keyring (gnome-keyring) instead of a file anyone with your files could read. Budgie does the same.
+# xdg-utils match the whole value, so they still treat it as their generic desktop.
+export XDG_CURRENT_DESKTOP=Huginn:GNOME
 export XDG_SESSION_DESKTOP=huginn
 export QT_QPA_PLATFORM=wayland
 # Qt apps that aren't Huginn's: Huginn's own Qt look (qt/: its colours, icons, fonts and widget style, from

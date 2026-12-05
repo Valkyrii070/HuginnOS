@@ -5265,3 +5265,76 @@ without the hardware.
 - Not changed: Electron apps (Discord, VS Code) don't know the Huginn desktop, so they keep their sign-ins with
   Electron's basic storage rather than the keyring. Making them use it means XDG_CURRENT_DESKTOP=Huginn:GNOME, which
   changes more than that (xdg-open, xdg-screensaver, Qt and GTK guesses); left for a decision.
+
+## Forge: the bug hunt's findings (2026-12-05)
+
+A read-only bug hunt of Forge at 075f660 (by another agent, "Muse") found 104 things: 2 critical, 21 high, 47 medium,
+24 low, 10 polish. Each was checked against the code as it is now (studio setup had moved lines) and fixed where it
+was real. `code_round20_test.py` (87) has a check per finding, named by its number.
+
+- **Critical.** CR-1: Run's command for the file in front put its name inside double quotes, so a file called
+  `x"; touch …; echo ".py` ran the middle; and C, C++ and Rust built to the shared /tmp/huginn-run. Now the name is
+  shlex-quoted and what's built goes in ~/.cache/huginn/forge-run (0700). CR-2: the AI's guard against reading files
+  of secrets looked at the path as the model wrote it, before it was cleaned up; `a\.env`, `.env ` or a link to .env
+  got through. Now `secret()` checks the cleaned path and the real file it reaches, for READ, the open file and edits.
+- **Unsaved work and Git.** Commit with nothing staged used to stage everything (secrets and build output included):
+  it now commits nothing and the window asks (naming the files) before Commit All (`commitAll`). reload() keeps
+  unsaved text in local history first and tells the language server; Discard and Perforce Revert refuse a tab with
+  unsaved changes and keep what the file held; a branch switch stops when a tab couldn't be saved; Replace All is
+  worked out first (a bad group changes nothing), asked about with its count, done as one undo step in open tabs and
+  saved with a check (not forced) in closed ones, counting only what changed. Doc.save's fallback for a folder that
+  takes no new files keeps the old text first and never truncates before writing. New files are made with O_EXCL;
+  .code-workspace, .huginn-run, .huginn-debug are written atomically. Run, Debug, builds and tests stop when a file
+  couldn't be saved. A scene settle checks its save.
+- **Commands a project brings** (H-2, H-3; like VS Code's workspace trust, per command): .huginn-run, .vscode tasks
+  and launch entries, .huginn-tasks.json and extensions' commands are shown whole (tasks as the file writes them, so
+  ${file} doesn't ask again) and allowed before they first run, again when they change (Code.askTrust / trustAnswer,
+  state "allowed", hashes). One set in Forge is allowed already. Dev containers already showed theirs. VS Code's
+  "weak" quoting is quoted strongly; `cd` into the project is shlex-quoted.
+- **Robustness.** Language helpers: malformed messages passed over, a 64 MB cap, every open question answered when a
+  helper stops, 30 s timeouts, restarted up to three times (not when stopped on purpose). Claiming a file (Perforce,
+  LFS) only asks on the worker; its state changes on the window's thread. Git's status after a change on disk is
+  asked on a worker (blame, history and save-time claims are still on the window's thread: left). The game link:
+  packed arrays checked before anything is made for them, scene-tree requests forgotten when the game changes, a
+  failed write drops the link, malformed frames counted. Deck: probes that hang no longer wedge pairing, transfers
+  that stop moving end after 60 s, a run file only counts for the process that wrote it, Proton picked by version,
+  the key made private again, only known-hosts ssh options from decks.json, links out of the project not sent.
+- **Shader preview.** Every sampler kind declared (and arrays with their size, not "True"), with a note on its line
+  when the preview can't feed it; an #include noted; the preview's own lines numbered from 100000 and 200000, so its
+  errors never land on yours; only the preview's u_ taken off names in messages; a forward declaration no longer
+  blanks the next function.
+- **Scenes in Git.** Comments in sections are kept (`Section.loose`), a ; or # comment's quotes no longer swallow the
+  sections after it, two parts with one key are both kept, a node renamed or moved without a unique id is followed
+  (with its children), the [gd_scene] header merges (theirs-only uid changes come in), and renames find connections
+  to nodes inside instanced scenes.
+- **Crashes and reports.** Cores dumped into a private mkdtemp folder, gdb without argument values; the Scrubber
+  (Huginn's bug reports too) hides passwords, tokens, bearer and URL passwords, known token shapes and private keys,
+  field by field, failing closed; the last Godot crash in a log is read, its script frames never taken as native; a
+  library's own file that exists isn't claimed for the project; a bad TRX duration no longer loses every result.
+- **The window.** The editor's own keys give way to remapped shortcuts (edFree); Ctrl+PgUp/PgDn between terminals
+  from anywhere; the Files list's menu from the Menu key or Shift+F10 (Pressable.menuAsked) and File: Rename… / Move
+  To… / Move to Trash / Show in Files in the command list; a live number nudged with Ctrl+Shift+Up/Down (Alt for
+  ten); the clip track a real slider (arrows, Home, End, Space); a clip that can't play says why over its picture;
+  the find bar has × and fits a narrow pane; popups stay on screen; only the active pane lights its line; Escape
+  closes the bug view and the Ship sheet; a clash sheet isn't dismissed by a stray click; "are you sure" (win.sure)
+  before deleting a branch, forgetting a Deck, breaking someone's lock, resetting shortcuts or removing an
+  extension; AI answers render as Markdown once they're in; the notebook bar fits a narrow pane.
+- **Help.** Forge, not Code; Ctrl+Shift+T, blame, Tab and Ctrl+Shift+V described as they are; the new questions and
+  keys described. Toasts: a failed VS Code import reads as one, the shader preview's engine text kept out of it.
+- **Not a bug:** L-9 (Godot writes a Callable as its header alone). **Left:** H-12's remaining synchronous calls,
+  M-39's status bar and terminal tab overflow, L-11, L-12, L-14, L-20, parts of L-17/L-18 (.NET bare types, Python
+  SyntaxError frames, localised dotnet lists), and most polish items (P-1, P-2, P-4 … P-9).
+- Tests changed with it: rounds 7, 8, 9, 14 and 18 allow the project's commands as a person would; round 8 expects
+  strong quoting; round 14 commits with commitAll; round 16 finds the nudge buttons by their new names; round 17 cuts
+  the user's part at the new markers; the stand-in Perforce reconciles against the revision you have. Rounds 5–20,
+  the glass UI, the fuzzer, a11y, daily driver and the smoke test pass.
+
+## Electron apps and the keyring (2026-12-05)
+
+Chromium (and every Electron app: Discord, VS Code, Slack) chooses where to keep secrets from XDG_CURRENT_DESKTOP
+and only uses the Secret Service on desktops it knows; on "Huginn" it fell back to a hardcoded key. The session now
+says `Huginn:GNOME` (huginn-desktop-session, and DesktopNames in huginn.desktop): Chromium goes down the list,
+xdg-utils match the whole value (still generic), Huginn's portal config and autostart go by "Huginn" first, Qt's
+theme is set explicitly. Sign-ins saved before keep working (OSCrypt still reads v10 data). An upstream patch (try
+libsecret on desktops Chromium doesn't know) is drafted in out/chromium/ for the user to send; once it's in most
+apps, `:GNOME` can go.

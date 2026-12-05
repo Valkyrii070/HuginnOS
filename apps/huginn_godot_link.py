@@ -156,7 +156,7 @@ def _decode(r: _Reader, depth: int = 0):
             name = r.string()
             props[name] = _decode(r, depth + 1)
         return {"class": cls, **props}
-    if t == CALLABLE:
+    if t == CALLABLE:                                    # (Godot sends a Callable as its header alone: marshalls.cpp has nothing to write for it)
         return None
     if t == SIGNAL:
         name = r.string()
@@ -180,16 +180,19 @@ def _decode(r: _Reader, depth: int = 0):
     if t in (PACKED_INT32, PACKED_INT64, PACKED_FLOAT32, PACKED_FLOAT64):
         n = r.u32()
         fmt, size = {PACKED_INT32: ("i", 4), PACKED_INT64: ("q", 8), PACKED_FLOAT32: ("f", 4), PACKED_FLOAT64: ("d", 8)}[t]
-        return list(struct.unpack("<" + fmt * n, r.take(size * n)))
+        blob = r.take(size * n)                          # (checked against what's there before anything is made for it)
+        return list(struct.unpack(f"<{n}{fmt}", blob))
     if t == PACKED_STRING:
         return [r.string() for _ in range(r.u32())]
     if t in (PACKED_VECTOR2, PACKED_VECTOR3, PACKED_VECTOR4):
         n, k = r.u32(), {PACKED_VECTOR2: 2, PACKED_VECTOR3: 3, PACKED_VECTOR4: 4}[t]
-        flat = struct.unpack("<" + real[0][1] * (n * k), r.take(real[1] * n * k))
+        blob = r.take(real[1] * n * k)
+        flat = struct.unpack(f"<{n * k}{real[0][1]}", blob)
         return [tuple(flat[i * k:(i + 1) * k]) for i in range(n)]
     if t == PACKED_COLOR:
         n = r.u32()
-        flat = struct.unpack("<" + "f" * (n * 4), r.take(16 * n))
+        blob = r.take(16 * n)
+        flat = struct.unpack(f"<{n * 4}f", blob)
         return [tuple(flat[i * 4:(i + 1) * 4]) for i in range(n)]
     raise LinkError(f"unknown type {t}")
 
@@ -255,6 +258,8 @@ def read_profile_frame(data: list, signatures: dict) -> dict:
     count = int(data[i]) if i < len(data) else 0
     i += 1
     funcs = []
+    if count < 0 or i + count > len(data):
+        raise LinkError("profile frame cut short")
     for k in range(count // 5):
         sig, calls, self_t, total_t = data[i + k * 5:i + k * 5 + 4]
         where = place_of(signatures.get(int(sig), ""))
@@ -280,8 +285,12 @@ def read_error(data: list) -> dict:
 def read_tree(data: list) -> list:
     """scene:scene_tree → [{name, type, id, scene, depth, path}] (type is a script's class_name, or its path)."""
     out, stack = [], []
+    if len(data) % 6:
+        raise LinkError("scene tree cut short")
     for k in range(0, len(data) - 5, 6):
         children, name, kind, oid, scene, _flags = data[k:k + 6]
+        if int(children) < 0:
+            raise LinkError("scene tree with a node of fewer than no children")
         while stack and stack[-1][1] == 0:
             stack.pop()
         if stack:
@@ -442,8 +451,11 @@ if QObject is not object:
                 self.hitches.clear()
                 self.errors.clear()
                 self._arrived.clear()
+                self._tree_wanted = []                             # (what the last game was asked never reaches this one)
+                self.dropped = 0
                 sock.readyRead.connect(lambda s=sock: self._read(s))
                 sock.disconnected.connect(lambda s=sock: self._gone(s))
+                sock.errorOccurred.connect(lambda _e, s=sock: self._gone(s) if s.state() != s.SocketState.ConnectedState else None)
                 self.send("set_skip_breakpoints", [True])          # the game never stops for Forge: see the top of this file
                 self.send("set_ignore_error_breaks", [True])
                 if self._watch:
@@ -451,6 +463,7 @@ if QObject is not object:
                 self.changed.emit()
 
         def _drop(self) -> None:
+            self._tree_wanted = []
             if self._sock is not None:
                 s, self._sock = self._sock, None
                 s.abort()
@@ -459,14 +472,22 @@ if QObject is not object:
         def _gone(self, sock) -> None:
             if sock is self._sock:
                 self._sock = None
+                self._tree_wanted = []
                 sock.deleteLater()
                 self.changed.emit()
                 self.framesChanged.emit()
 
         def send(self, message: str, data: list, thread: int = None) -> bool:
+            """True only when the message went into a connection that's still open."""
             if self._sock is None:
                 return False
-            self._sock.write(frame(message, data, self._thread if thread is None else thread))
+            try:
+                blob = frame(message, data, self._thread if thread is None else thread)
+            except LinkError:
+                return False
+            if self._sock.write(blob) != len(blob):
+                self._gone(self._sock)
+                return False
             return True
 
         def _read(self, sock) -> None:
@@ -481,7 +502,8 @@ if QObject is not object:
             for name, thread, data in msgs:
                 try:
                     self._handle(name, thread, data)
-                except (LinkError, ValueError, TypeError, IndexError, KeyError):
+                except (LinkError, ValueError, TypeError, IndexError, KeyError, AttributeError):
+                    self.dropped = getattr(self, "dropped", 0) + 1   # (counted, for the panel: a message from a newer Godot, say)
                     continue
 
         def _handle(self, name: str, thread, data: list) -> None:

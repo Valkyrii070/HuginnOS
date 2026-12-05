@@ -291,6 +291,11 @@ if not UI:
     ok("a keyring for Mail, sync, Git and apps, unlocked at sign-in", {"gnome-keyring", "libpam-gnome-keyring"} <= words
        and "pam_gnome_keyring.so" in (KIT / "config/overlay/etc/pam.d/huginn-signin").read_text())
     ok("…and nothing taking it out again", "gnome-keyring" not in (KIT / "config/not-wanted.list").read_text())
+    sess = (KIT / "config/overlay/usr/libexec/huginn-desktop-session").read_text()
+    ok("Chromium and Electron apps (Discord, VS Code) find the keyring: the desktop is Huginn, then GNOME",
+       "export XDG_CURRENT_DESKTOP=Huginn:GNOME\n" in sess and "DesktopNames=Huginn;GNOME" in (KIT / "config/overlay/usr/share/wayland-sessions/huginn.desktop").read_text())
+    ok("…Huginn's own pieces still go by its first name (autostart, the portal)", '"Huginn" not in os.environ.get("XDG_CURRENT_DESKTOP", "")' in (KIT / "apps/huginn_autostart.py").read_text()
+       and (KIT / "config/overlay/usr/share/xdg-desktop-portal/huginn-portals.conf").is_file())
 
     # ================================================================================ the window
     import subprocess

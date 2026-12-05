@@ -135,11 +135,19 @@ def gut_runs(godot: list, major: int, root: Path, tests: list, report: str) -> l
 def gut_result(cases: list, test: dict):
     path, *rest = test["id"].split("::")
     name, inner = rest[-1], rest[0] if len(rest) == 2 else ""
+    def tail(w: str) -> str:                                 # (the last part of a classname: "res://x.gd.TestDash" → "TestDash")
+        return re.split(r"[./:]", w)[-1] if w else ""
+    pick = None
     for c in cases:
         where = c["classname"] or c["suite"]
-        if c["name"] == name and where.startswith(path) and (not inner or inner in where or inner in c["suite"]):
-            return c["result"]
-    return None
+        if c["name"] != name or not where.startswith(path):
+            continue
+        if inner:                                            # an inner class: its name exactly, not as part of another's
+            if inner in (tail(c["classname"] or ""), tail(c["suite"] or "")):
+                return c["result"]
+        elif pick is None or tail(where) in (Path(path).stem, Path(path).name, ""):
+            pick = pick or c["result"]
+    return pick
 
 
 # ------------------------------------------------------------------------------------------- gdUnit4
@@ -323,8 +331,8 @@ def read_trx(text: str) -> dict:
         outcome = (e.get("outcome") or "").lower()
         status = "passed" if outcome == "passed" else "failed" if outcome in ("failed", "error", "timeout", "aborted") else "skipped"
         msg = " ".join((m.text or "").strip() for m in e.iter() if tag(m) in ("Message", "StackTrace"))
-        h, m_, s = (e.get("duration") or "0:0:0").split(":")
-        try:
+        try:                                                  # hh:mm:ss.fffffff; anything else counts as no time
+            h, m_, s = (e.get("duration") or "0:0:0").split(":")
             secs = int(h) * 3600 + int(m_) * 60 + float(s)
         except ValueError:
             secs = 0.0
@@ -370,14 +378,18 @@ def parse_ctest_json(text: str, root: Path) -> list:
     for t in data.get("tests") or []:
         file, line = "", 0
         node = t.get("backtrace")
-        if isinstance(node, int) and 0 <= node < len(nodes):
+        if isinstance(node, int) and 0 <= node < len(nodes) and isinstance(nodes[node], dict):
             n = nodes[node]
-            f = files[n.get("file", 0)] if n.get("file", 0) < len(files) else ""
+            fi = n.get("file", 0)
+            f = files[fi] if isinstance(fi, int) and 0 <= fi < len(files) else ""
             try:
-                file = Path(f).resolve().relative_to(root.resolve()).as_posix()
-            except ValueError:
+                file = Path(f).resolve().relative_to(root.resolve()).as_posix() if f else ""
+            except (ValueError, OSError, RuntimeError, TypeError):
                 file = ""
-            line = max(0, int(n.get("line", 1)) - 1)
+            try:
+                line = max(0, int(n.get("line", 1)) - 1)
+            except (TypeError, ValueError):
+                line = 0
         name = t.get("name", "")
         labels = next((p.get("value") for p in t.get("properties") or [] if p.get("name") == "LABELS"), None)
         found.append({"id": name, "name": name, "file": file, "line": line, "group": (labels[0] if isinstance(labels, list) and labels else "CTest"), "kind": "ctest"})

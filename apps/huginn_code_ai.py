@@ -22,6 +22,25 @@ READ_LINES = 400                                  # lines a READ gives at most (
 FIND_HITS = 60
 SECRET = re.compile(r"(^|/)(\.env(\.[\w.-]+)?|[^/]*\.(pem|key|p12|pfx|keystore|jks|kdbx|gpg)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.netrc|\.npmrc|"
                     r"\.pypirc|\.git-credentials|credentials(\.json)?|secrets?(\.[\w-]+)?\.(json|ya?ml|toml|env))$", re.I)
+
+
+def secret(*names) -> bool:
+    """One of these names (as the model gave it, cleaned up as _resolve cleans it, or the real file it reaches through
+    a link) looks like a file of passwords or keys."""
+    for n in names:
+        if n is None:
+            continue
+        text = str(n).strip().replace("\\", "/")
+        if SECRET.search(text) or SECRET.search(text.rstrip("/ .")):
+            return True
+        try:
+            if SECRET.search(str(Path(text).resolve())) if text.startswith("/") else False:
+                return True
+        except (OSError, RuntimeError):
+            return True
+    return False
+
+
 SKIP_PARTS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
 
 PROTOCOL = """You're helping with a software project in Code, Huginn OS's code editor. You're given the project's files
@@ -263,9 +282,9 @@ class ProjectAI(QObject):
         if verb == "READ":
             m = re.match(r"^(.*?)(?:\s+(\d+)\s*-\s*(\d+))?$", arg)
             rel, a, b = m.group(1).strip(), m.group(2), m.group(3)
-            if SECRET.search(rel):
-                return f"{rel}: left out (it may hold passwords or keys)."
             p = self._resolve(rel)
+            if secret(rel, p):
+                return f"{rel}: left out (it may hold passwords or keys)."
             if p is None or not p.is_file():
                 return f"{rel}: there's no such file in the project."
             text = self._text_of(p)
@@ -335,7 +354,7 @@ class ProjectAI(QObject):
             lines = d.text.split("\n")
             line = max(0, min(len(lines) - 1, int(ctx.get("line", 0))))
             sel = str(ctx.get("selected") or "")
-            if SECRET.search(rel):
+            if secret(rel, None if d.path.startswith("untitled:") else d.path):
                 parts.append(f"The file open in the editor is {rel} (left out: it may hold passwords or keys).")
             else:
                 if len(d.text) <= min(budget[0] // 2, 30000):
@@ -473,7 +492,7 @@ class ProjectAI(QObject):
         by_file, order, refused = {}, [], []
         for path, search, replace in edits:
             p = self._resolve(path) if path else None
-            if p is None or SECRET.search(path):
+            if p is None or secret(path, p):
                 refused.append(path or "(no file named)")
                 continue
             key = str(p)

@@ -74,7 +74,8 @@ Rectangle {
         onContentHeightChanged: if (ap.busy && contentHeight > height) contentY = contentHeight - height     // follow the writing
         TextEdit {
             id: out
-            width: parent.width; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText
+            width: parent.width; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+            textFormat: ap.mono || ap.trouble || ap.busy ? TextEdit.PlainText : TextEdit.MarkdownText     // (an answer reads as written: lists, bold, code; plain while it comes in)
             color: ap.trouble ? Theme.t.danger : ap.answer === "" ? Theme.t.text_secondary : Theme.t.text
             font.family: ap.mono ? Theme.t.fontMono : Theme.t.font; font.pixelSize: ap.mono ? 13 : 14
             selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent

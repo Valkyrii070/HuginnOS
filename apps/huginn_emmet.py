@@ -306,7 +306,7 @@ def abbreviation_before(before: str, kind: str = "html") -> str:
         return token
     try:
         tree = _parse(token)
-    except Bad:
+    except (Bad, RecursionError):
         return ""
     if not re.search(r"[.#>+*\[{(]", token):                 # a bare word: only a real tag (or an alias), not any word of prose
         return token if token in TAGS or token in ALIASES else ""

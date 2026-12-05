@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
@@ -135,15 +136,34 @@ def install(path, folder=None) -> dict:
         raise ValueError(f"“{str(manifest.get('displayName') or manifest.get('name'))[:60]}” is only a program for VS Code's own extension host: it has no themes, snippets, file types or key bindings Code could use"
                          + (f" ({what['leaves']})." if what["leaves"] else "."))
     dest = folder / ident
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
+    if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or dest.resolve().parent != folder.resolve())):
+        raise ValueError("Something that isn't an extension is where this one would go, so it wasn't installed.")
     keep = {k: manifest[k] for k in ("name", "publisher", "displayName", "description", "version", "icon", "contributes", "main", "browser", "license") if k in manifest}
-    (dest / "package.json").write_text(json.dumps(keep, indent=1), encoding="utf-8")
-    for rel, blob in files.items():
-        out = dest / rel
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(blob)
+    # put together beside it, then swapped in whole: a failure halfway leaves what was there before
+    folder.mkdir(parents=True, exist_ok=True)
+    new = Path(tempfile.mkdtemp(prefix=f".{ident}.", dir=folder))
+    try:
+        (new / "package.json").write_text(json.dumps(keep, indent=1), encoding="utf-8")
+        for rel, blob in files.items():
+            out = new / rel
+            if out.resolve().parent != new.resolve() and new.resolve() not in out.resolve().parents:
+                raise ValueError(f"The package has a file that would land outside it ({rel}).")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(blob)
+        os.chmod(new, 0o755)
+        old_one = None
+        if dest.exists():
+            old_one = folder / f".{ident}.old-{os.getpid()}"
+            os.replace(dest, old_one)
+        os.replace(new, dest)
+        if old_one is not None:
+            shutil.rmtree(old_one, ignore_errors=True)
+    except OSError as err:
+        shutil.rmtree(new, ignore_errors=True)
+        raise ValueError(f"The extension couldn't be written ({err.strerror or err}).") from err
+    except ValueError:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
     return dict(_row(ident, keep, dest), new=True)
 
 
@@ -252,7 +272,17 @@ def _allowed(url: str) -> bool:
     got, base = urllib.parse.urlsplit(url), urllib.parse.urlsplit(_registry())
     if (got.scheme, got.netloc) == (base.scheme, base.netloc):
         return True
-    return got.scheme == "https" and (got.hostname or "").endswith(("open-vsx.org", "openvsx.org", "eclipsecontent.org"))
+    host = (got.hostname or "").lower()
+    return got.scheme == "https" and any(host == d or host.endswith("." + d) for d in ("open-vsx.org", "openvsx.org", "eclipsecontent.org"))
+
+
+class _Checked(urllib.request.HTTPRedirectHandler):
+    """A redirect is followed only to an address _allowed takes, checked before anything is asked of it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _allowed(newurl):
+            raise ValueError("The registry sent Forge somewhere else, which it doesn't follow.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _get(url: str, cap: int, timeout: int = 30) -> bytes:
@@ -260,7 +290,7 @@ def _get(url: str, cap: int, timeout: int = 30) -> bytes:
         raise ValueError("That address isn't the Open VSX registry.")
     req = urllib.request.Request(url, headers={"User-Agent": "HuginnCode/1 (extensions)", "Accept": "application/json, */*"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:      # noqa: S310 (checked above)
+        with urllib.request.build_opener(_Checked).open(req, timeout=timeout) as r:     # noqa: S310 (checked above, and each redirect)
             if not _allowed(r.geturl()):
                 raise ValueError("The registry sent Forge somewhere else, which it doesn't follow.")
             blob = r.read(cap + 1)

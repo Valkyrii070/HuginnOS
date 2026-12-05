@@ -190,6 +190,8 @@ if not UI:
     import huginn_code as hcode
     said = []
     c = hcode.Code()
+    # (you, allowing the project's own commands when Forge shows them: .huginn-run, tasks and launch entries)
+    c.askTrust.connect(lambda info, cc=c: cc.trustAnswer(True))
     c._client_for = lambda *a, **k: None
     c.said.connect(lambda t, bad: said.append((t, bad)))
     c.openFolder(str(astrid))
@@ -262,7 +264,7 @@ if not UI:
     v = c.vcs
     ok("the Changes panel: the changed file carries your lock; both locks listed, yours first", v["lockMap"].get("arena.level", {}).get("mine") is True
        and [(l["path"], l["mine"]) for l in v["locks"]] == [("arena.level", True), ("boss.level", False)] and c.isLockable("arena.level") and not c.isLockable("README.md"), v["locks"])
-    ok("committing with the lock held works; unlocking a file with changes not committed is refused", c.unlockFile("arena.level", False) != "" and c.commit("More spawns") == "")
+    ok("committing with the lock held works; unlocking a file with changes not committed is refused", c.unlockFile("arena.level", False) != "" and c.commitAll("More spawns") == "")        # (nothing staged: the window asks, then Commit All)
     ok("committed, it unlocks", c.unlockFile("arena.level", False) == "" and not any(l["path"] == "arena.level" for l in LOCKS.values()))
     ok("breaking bob's lock (asked first in the window) works too", c.unlockFile("boss.level", True) == "" and not LOCKS, LOCKS)
     c.close(i, True)

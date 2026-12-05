@@ -775,13 +775,19 @@ def history_keep(path: str, text: str, now: float = None) -> bool:
     folder, now = _history_dir(path), time.time() if now is None else now
     try:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for d in (HISTORY, folder):                           # only you, whatever made them before (copies of private files live here)
+            if d.stat().st_mode & 0o077:
+                os.chmod(d, 0o700)
         have = sorted(f for f in folder.iterdir() if f.suffix == ".txt" and f.stem.isdigit())
         if have and have[-1].read_bytes() == data:
             return False
         (folder / "path").write_text(os.path.abspath(path), encoding="utf-8", errors="surrogatepass")
         stamp = max(int(now * 1000), int(have[-1].stem) + 1 if have else 0)
         tmp = folder / f"{stamp}.saving"
-        tmp.write_bytes(data)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, folder / f"{stamp}.txt")
         have.append(folder / f"{stamp}.txt")
         for k, f in enumerate(have):
@@ -804,9 +810,9 @@ def history_list(path: str, now: float = None) -> list:
     for f in files:
         try:
             at, data = int(f.stem) / 1000, f.read_bytes()
-        except (OSError, ValueError):
+            day = time.strftime("%Y-%m-%d", time.localtime(at))
+        except (OSError, ValueError, OverflowError):          # (a name that isn't a time Forge wrote)
             continue
-        day = time.strftime("%Y-%m-%d", time.localtime(at))
         when = ("Today" if day == today else "Yesterday" if day == time.strftime("%Y-%m-%d", time.localtime(now - 86400)) else time.strftime("%-d %B %Y", time.localtime(at)))
         out.append({"id": f.stem, "when": f"{when}, {time.strftime('%H:%M:%S', time.localtime(at))}", "lines": data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), "size": len(data)})
     return out

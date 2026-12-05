@@ -44,15 +44,17 @@ Rectangle {
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: function (w) { w.accepted = false } }      // (clicks don't fall through to the text underneath)
 
     // ---- the bar: run everything, stop, start afresh
+    // narrow (a pane beside another): the bar's buttons go to their icons, and the right side's words go
+    readonly property bool narrow: width < 560
     Row { id: bar; x: 14; y: 8; height: 30; spacing: 4; z: 2
-        Seg { objectName: "nbRunAll"; icon: "play"; text: "Run All"; visible: nbv.book.ok; onClicked: Backend.nbRunAll(nbv.tab) }
-        Seg { icon: "stop"; text: "Stop"; visible: !!nbv.book.busy; onClicked: Backend.nbInterrupt(nbv.tab) }
-        Seg { icon: "refresh"; text: "Restart"; tip: "End its Python: every name is forgotten"; visible: !!nbv.book.alive; onClicked: Backend.nbRestart(nbv.tab) }
-        Seg { text: "Clear Outputs"; visible: nbv.book.ok && !nbv.readOnly; onClicked: Backend.nbClear(nbv.tab) }
+        Seg { objectName: "nbRunAll"; icon: "play"; text: nbv.narrow ? "" : "Run All"; tip: "Run All"; visible: nbv.book.ok; onClicked: Backend.nbRunAll(nbv.tab) }
+        Seg { icon: "stop"; text: nbv.narrow ? "" : "Stop"; tip: "Stop"; visible: !!nbv.book.busy; onClicked: Backend.nbInterrupt(nbv.tab) }
+        Seg { icon: "refresh"; text: nbv.narrow ? "" : "Restart"; tip: "End its Python: every name is forgotten"; visible: !!nbv.book.alive; onClicked: Backend.nbRestart(nbv.tab) }
+        Seg { icon: nbv.narrow ? "x" : ""; text: nbv.narrow ? "" : "Clear Outputs"; tip: "Clear Outputs"; visible: nbv.book.ok && !nbv.readOnly; onClicked: Backend.nbClear(nbv.tab) }
         Seg { icon: "plus"; text: "Code"; visible: nbv.book.ok && !nbv.readOnly; onClicked: nbv.add(nbv.indexOf(nbv.active) < 0 ? cells.count : nbv.indexOf(nbv.active) + 1, "code") }
         Seg { icon: "plus"; text: "Text"; visible: nbv.book.ok && !nbv.readOnly; onClicked: nbv.add(nbv.indexOf(nbv.active) < 0 ? cells.count : nbv.indexOf(nbv.active) + 1, "markdown") } }
     Row { anchors { right: parent.right; rightMargin: 14 } y: 8; height: 30; spacing: 8; z: 2
-        Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 11
+        Label { visible: !nbv.narrow; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 11
             text: nbv.book.busy ? "Running…" : nbv.book.alive ? "Python " + (nbv.book.python || "") : nbv.book.ok ? "Python starts at the first run" : "" }
         Seg { objectName: "nbRaw"; text: "As JSON"; tip: "The file's own text"; onClicked: nbv.wantsRaw() } }
 
@@ -64,7 +66,7 @@ Rectangle {
             var top = item.mapToItem(col, 0, 0).y, bottom = top + item.height
             if (top < contentY) contentY = Math.max(0, top - 8)
             else if (bottom > contentY + height) contentY = Math.min(Math.max(0, contentHeight - height), top - Math.max(8, height - item.height - 8)) }
-        Column { id: col; x: 14; width: flick.width - 28; spacing: 10
+        Column { id: col; x: 14; y: 16; width: flick.width - 28; spacing: 10      // (room above the first cell for its tools)
             Repeater { id: rep; model: cells
                 delegate: Item { id: cell; objectName: "nbCell"
                     required property int index; required property string cid; required property string kind; required property string source

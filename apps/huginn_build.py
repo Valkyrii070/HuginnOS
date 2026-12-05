@@ -617,8 +617,9 @@ class Builder(QObject):
     finished = Signal(str, int)               # the task's id and its exit code
     wantsTools = Signal(str)                  # a setup task was chosen: the pack's name, or "unreal" to choose the folder
 
-    def __init__(self, parent=None, save_all=None, env_path: list = (), known=None, remote=None, decorate=None):
+    def __init__(self, parent=None, save_all=None, env_path: list = (), known=None, remote=None, decorate=None, trust=None):
         super().__init__(parent)
+        self._trust = trust                      # (what, command, retry) -> bool: a task from the project's own files, allowed first
         self._decorate = decorate                # (command) -> the command as run (Forge: a Godot game run reaches Forge)
         self._root, self._tasks, self._cfg = None, [], load_config()
         self._proc, self._task, self._status, self._started = None, None, "", 0.0
@@ -716,8 +717,12 @@ class Builder(QObject):
         if self._proc is not None:
             self.said.emit(f"“{self._task['name']}” is still running. Stop it first.", True)
             return
-        if self._save_all:
-            self._save_all()
+        if self._trust and tid.split(":", 1)[0] in ("vscode", "own") and task["command"]:
+            where = ".vscode/tasks.json" if tid.startswith("vscode:") else ".huginn-tasks.json"
+            if not self._trust(f"This project's task “{task['name']}” ({where})", task.get("raw") or task["command"], lambda: self.run(tid)):
+                return
+        if self._save_all and self._save_all() is False:     # (something couldn't be saved: Forge said what)
+            return
         self._task, self._problems, self._seen, self._state, self._tail, self._stopped = task, [], set(), {}, "", False
         self._pending, self._at = [], -1
         self._lines.clear()

@@ -45,6 +45,8 @@ def start(argv, **kw):
     p = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw); kids.append(p); return p
 
 c = code.Code() if hasattr(code, "Code") else code.Backend()
+# (you, allowing the project's own commands when Forge shows them: .huginn-run, tasks and launch entries)
+c.askTrust.connect(lambda info, cc=c: cc.trustAnswer(True))
 c._demo = False
 said = []
 c.said.connect(lambda text, bad: said.append(text))

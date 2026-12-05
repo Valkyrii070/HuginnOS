@@ -63,6 +63,16 @@ class Scrubber:
     IPV6 = re.compile(r"(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}:?){1,6})(?![\w:])")
     EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
     QUOTED_SSID = re.compile(r"(ssid|SSID|essid|ESSID)([=: ]+)(['\"])(.*?)\3")
+    # secrets a program's log may print: a key's value after its name, a bearer token, a password in an address,
+    # well-known token shapes, a private key block
+    KEYED = re.compile(r"(?i)\b([\w-]*?(?:password|passwd|passphrase|pwd|secret))(\s*[:=]\s*)([\"']?)([^\s\"',;&]{4,})")
+    TOKENY = re.compile(r"(?i)\b([\w-]*?(?:token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|session[_-]?id|cookie))(\s*[:=]\s*)([\"']?)"
+                        r"([A-Za-z0-9._~+/=-]{12,})")
+    BEARER = re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{12,}")
+    URL_PASS = re.compile(r"(\b[a-zA-Z][\w+.-]*://)([^/\s:@]+):([^/\s@]+)@")
+    SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|"
+                        r"sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})\b")
+    PEM = re.compile(r"-----BEGIN ([A-Z ]*)PRIVATE KEY-----.*?(?:-----END \1PRIVATE KEY-----|$)", re.S)
 
     def __init__(self, extra: list = ()):
         self.words = []
@@ -80,7 +90,16 @@ class Scrubber:
                         self.words.append((re.compile(r"(?<![\w-])" + re.escape(part) + r"(?![\w-])", re.IGNORECASE), stand_in))
         self.words.sort(key=lambda w: -len(w[0].pattern))          # longest first
 
+    def secrets(self, text: str) -> str:
+        text = self.PEM.sub("[a private key, left out]", text)
+        text = self.URL_PASS.sub(lambda m: f"{m.group(1)}{m.group(2)}:[hidden]@", text)
+        text = self.BEARER.sub(lambda m: f"{m.group(1)} [hidden]", text)
+        text = self.SHAPES.sub("[a token, hidden]", text)
+        text = self.TOKENY.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}[hidden]", text)
+        return self.KEYED.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}[hidden]", text)
+
     def __call__(self, text: str) -> str:
+        text = self.secrets(text)
         text = self.QUOTED_SSID.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}a-network{m.group(3)}", text)
         for pattern, stand_in in self.words:
             text = pattern.sub(stand_in, text)

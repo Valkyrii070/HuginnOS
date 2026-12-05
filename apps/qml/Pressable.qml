@@ -20,8 +20,10 @@ Rectangle {
     Accessible.name: name !== "" ? name : wordsIn(root, 0)
     Accessible.focusable: true
     Accessible.onPressAction: root.clicked()
+    signal menuAsked()                                   // the Menu key, or Shift+F10: what a right click would open
     Keys.onPressed: function (e) {
         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { root.clicked(); e.accepted = true }
+        else if (e.key === Qt.Key_Menu || (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier))) { root.menuAsked(); e.accepted = true }
     }
     // the first words inside it, as a person reads it (a hidden label, or one in a tooltip it hasn't shown, doesn't
     // count); with no words, what its icon means (a button that's only an × is Close)

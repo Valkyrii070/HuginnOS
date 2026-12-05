@@ -94,10 +94,10 @@ def read(root: Path) -> list:
             slack = float(b.get("slack", 1))
             seconds = float(b.get("seconds", 10))
             warmup = float(b.get("warmup", 2))
-            if fps <= 0 or seconds <= 0 or warmup < 0 or not 0 <= slack < 100:
+            if fps <= 0 or seconds <= 0 or warmup < 0 or not 0 <= slack < 100 or seconds > 600 or warmup > 120:
                 raise ValueError
         except (TypeError, ValueError):
-            problem = problem or "fps and seconds are numbers above 0, warmup 0 or more, and slack a percentage below 100."
+            problem = problem or "fps and seconds are numbers above 0 (seconds up to 600), warmup 0 to 120, and slack a percentage below 100."
             fps, slack, seconds, warmup = 60.0, 1.0, 10.0, 2.0
         if scene and scene != "main":
             if not scene.startswith("res://"):
@@ -113,7 +113,10 @@ def read(root: Path) -> list:
         if not isinstance(args, list):
             problem, args = problem or "args is a list: args = [\"--fly-through\"]", []
         short = scene.rsplit("/", 1)[-1] if scene else "the main scene"
-        caps = {k: b[k] for k in ("stutters", "memory_mb", "draw_calls", "nodes") if isinstance(b.get(k), (int, float))}
+        caps = {k: b[k] for k in ("stutters", "memory_mb", "draw_calls", "nodes") if isinstance(b.get(k), (int, float)) and not isinstance(b.get(k), bool)}
+        if any(v < 0 for v in caps.values()):
+            problem = problem or "stutters, memory_mb, draw_calls and nodes are numbers of 0 or more."
+            caps = {k: v for k, v in caps.items() if v >= 0}
         out.append({"id": f"{n + 1}:{scene or 'main'}", "name": str(b.get("name") or f"{short} · {fps:g} fps"), "scene": scene, "line": line,
                     "fps": fps, "budgetMs": 1000.0 / fps, "slack": slack, "seconds": seconds, "warmup": warmup, "where": where,
                     "args": [str(a) for a in args], "caps": caps, "problem": problem})
@@ -206,7 +209,9 @@ def judge(b: dict, frames: list, monitors: dict, seconds: float, root: Path = No
     if "stutters" in caps and stutters > caps["stutters"]:
         wrong.append(f"{stutters} stutters, {caps['stutters']:g} allowed")
     for cap, key, unit in (("memory_mb", "memoryMb", "MB of memory"), ("draw_calls", "drawCalls", "draw calls in a frame"), ("nodes", "nodes", "nodes")):
-        if cap in caps and monitors.get(key, 0) > caps[cap]:
+        if cap in caps and key not in monitors:               # (a cap with nothing measured fails, rather than passing unchecked)
+            wrong.append(f"no {unit.split(' in ')[0]} were reported by this Godot, so the {cap} cap couldn't be checked")
+        elif cap in caps and monitors.get(key, 0) > caps[cap]:
             wrong.append(f"{monitors[key]:.0f} {unit}, {caps[cap]:g} allowed")
     out["status"] = "failed" if wrong else "passed"
     out["message"] = ""
@@ -254,7 +259,12 @@ def monitor_ids(godot: list) -> dict:
             r = subprocess.run(godot + ["--headless", "--path", tmp, "-s", "res://monitors.gd"], capture_output=True, text=True, timeout=60)
             m = re.search(r"HUGINN-MONITORS (\{.*\})", r.stdout)
             found = json.loads(m.group(1)) if m else {}
-        except (OSError, subprocess.SubprocessError, ValueError):
+            # a monitor this Godot doesn't have comes back as 0 (which is the frame rate's): left out, and so are two
+            # that land on one index, rather than one read as the other
+            found = {k: v for k, v in found.items() if isinstance(v, int) and (v > 0 or k == "TIME_FPS")}    # (the frame rate is 0)
+            vals = list(found.values())
+            found = {k: v for k, v in found.items() if vals.count(v) == 1}
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
             found = {}
     if found:
         known[key] = found

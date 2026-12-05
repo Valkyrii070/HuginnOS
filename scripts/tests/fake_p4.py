@@ -230,8 +230,8 @@ def main(argv):
                 f = st["depot"].get(d)
                 if f is None:
                     found.append((d, "add"))
-                elif f.get("action") != "delete" and p.read_text() != f["content"]:
-                    found.append((d, "edit"))
+                elif f.get("action") != "delete" and me["have"].get(d, 0) == f["rev"] and p.read_text() != f["content"]:
+                    found.append((d, "edit"))           # (as Perforce: against the revision you have; only the head's text is kept here)
         for d, f in st["depot"].items():
             if f.get("action") != "delete" and d not in me["opened"] and not Path(local(st, d)).exists():
                 found.append((d, "delete"))
