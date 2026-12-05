@@ -44,6 +44,7 @@ BLOCK_S = 60                              # effects run a minute at a time on lo
 SPILL = 256 << 20                         # bytes of new sound kept in memory before chunks go to the cache folder
 KINDS = ("wav", "flac", "mp3", "ogg", "m4a", "opus")
 EXT = {"wav": ".wav", "flac": ".flac", "mp3": ".mp3", "ogg": ".ogg", "m4a": ".m4a", "opus": ".opus"}
+WRITES_OVER = (".wav", ".wave", ".flac", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac")   # what Save can write back in kind
 READS = (".wav", ".wave", ".flac", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".aif", ".aiff", ".wma", ".mka", ".webm", ".caf", ".ac3")
 USES = {                                  # what the recording is for: its loudness and the highest its peaks may go
     "podcast": {"name": "Podcast", "lufs": -16.0, "peak": -1.0, "floor": -55.0},
@@ -207,7 +208,9 @@ class Store:
         a = np.asarray(a, np.float32)
         if a.ndim == 1:
             a = a[:, None]
-        a = np.ascontiguousarray(a)
+        # its own copy: a chunk never changes, so it can't share memory with an array the caller may still change
+        # (a recording buffer, a test's array, a view of another chunk)
+        a = np.array(a, np.float32, order="C", copy=True)
         if self.folder is not None and self.mem + a.nbytes > SPILL and a.nbytes > (1 << 20):
             try:
                 if not self._made:
@@ -1295,32 +1298,41 @@ class Doc:
 
     # ---- undo
     def _commit(self, name: str, clip: Clip, labels: list = None, sel=None) -> None:
-        self.undo.append((name, self.clip, [dict(lb) for lb in self.labels], sel))
+        self.undo.append((name, self.clip, [dict(lb) for lb in self.labels], sel, self.version))
         del self.undo[:-200]
         self.redo.clear()
         self.clip = clip
         if labels is not None:
             self.labels = labels
-        self.version += 1
+        self._next_version()
+
+    def _next_version(self) -> None:
+        self._last_version = getattr(self, "_last_version", self.version) + 1
+        self.version = self._last_version
 
     def undo_step(self):
+        """Back one step. The document's version goes back with it, so undoing to what was saved isn't "edited"."""
         if not self.undo:
             return None
-        name, clip, labels, sel = self.undo.pop()
-        self.redo.append((name, self.clip, [dict(lb) for lb in self.labels], sel))
-        self.clip, self.labels = clip, labels
-        self.version += 1
+        name, clip, labels, sel, version = self.undo.pop()
+        step = None
         if self.steps and self.steps[-1].get("_v") == len(self.undo) + 1:      # the effect undone is no longer a step
-            self.steps.pop()
+            step = self.steps.pop()
+        self.redo.append((name, self.clip, [dict(lb) for lb in self.labels], sel, self.version, step))
+        self.clip, self.labels = clip, labels
+        self.version = version
         return name, sel
 
     def redo_step(self):
+        """Forward one step again: its sound, its labels, and (an effect) its place in the recipe."""
         if not self.redo:
             return None
-        name, clip, labels, sel = self.redo.pop()
-        self.undo.append((name, self.clip, [dict(lb) for lb in self.labels], sel))
+        name, clip, labels, sel, version, step = self.redo.pop()
+        self.undo.append((name, self.clip, [dict(lb) for lb in self.labels], sel, self.version))
         self.clip, self.labels = clip, labels
-        self.version += 1
+        self.version = version
+        if step is not None:
+            self.steps.append(step)
         return name, sel
 
     # ---- labels
@@ -1329,7 +1341,9 @@ class Doc:
         they're squeezed or stretched with it (or follow `mapper`)."""
         delta = new_len - (b - a)
 
-        def move(p):
+        def move(p, inside=False):
+            if inside and mapper is not None and a <= p <= b:     # a label over the stretch: both its ends follow it
+                return a + int(mapper(p - a))
             if p <= a:
                 return p
             if p >= b:
@@ -1339,10 +1353,11 @@ class Doc:
             return a + int(round((p - a) * new_len / max(1, b - a)))
         out = []
         for lb in self.labels:
-            na, nb = move(lb["a"]), move(lb["b"])
+            inside = lb["a"] < b and lb["b"] > a
+            na, nb = move(lb["a"], inside), move(lb["b"], inside)
             if lb["b"] > lb["a"] and nb <= na and new_len == 0 and a < lb["a"] and lb["b"] < b:
                 continue                                    # a stretch label whose sound was cut away goes with it
-            out.append(dict(lb, a=na, b=max(na, nb)))
+            out.append(dict(lb, a=min(na, nb), b=max(na, nb)))         # (reversed: its ends change places)
         return out
 
     def add_label(self, a: int, b: int, text: str = "") -> dict:
@@ -1353,6 +1368,7 @@ class Doc:
 
     def set_label(self, lid: str, **change) -> None:
         labels = [dict(x) for x in self.labels]
+        before = [dict(x) for x in labels]
         for lb in labels:
             if lb["id"] == lid:
                 if "text" in change:
@@ -1361,10 +1377,12 @@ class Doc:
                     lb["a"] = int(max(0, min(change["a"], self.length)))
                 if "b" in change:
                     lb["b"] = int(max(lb["a"], min(change["b"], self.length)))
-        self._commit("Change Label", self.clip, sorted(labels, key=lambda x: (x["a"], x["b"])))
+        if labels != before:
+            self._commit("Change Label", self.clip, sorted(labels, key=lambda x: (x["a"], x["b"])))
 
     def remove_label(self, lid: str) -> None:
-        self._commit("Remove Label", self.clip, [dict(x) for x in self.labels if x["id"] != lid])
+        if any(x["id"] == lid for x in self.labels):
+            self._commit("Remove Label", self.clip, [dict(x) for x in self.labels if x["id"] != lid])
 
     # ---- edits
     def replace(self, name: str, a: int, b: int, pieces, mapper=None, sel=None) -> int:
@@ -1558,7 +1576,7 @@ class Doc:
         part = self.clip.cut(a, b)
         times = int(p.get("times", 1))
         ctx.say(f"Played {times + 1} times.")
-        return part * (times + 1), (lambda off: off), ctx
+        return part * (times + 1), None, ctx                       # (labels in it cover every time it plays)
 
     def _fx_speed(self, fid, a, b, p, ctx):
         from scipy.signal import resample_poly

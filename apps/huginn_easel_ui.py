@@ -9,11 +9,13 @@ import os
 import random
 import re
 import threading
+import time
+import uuid
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Property, QEvent, QMimeData, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import (QBrush, QColor, QCursor, QFontDatabase, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QBrush, QColor, QCursor, QFontDatabase, QGuiApplication, QImage, QInputDevice, QPainter, QPainterPath, QPen, QPixmap,
                            QPolygonF, QLinearGradient, QRadialGradient, QTransform)
 from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem
 
@@ -22,6 +24,7 @@ import huginn_easel_more as more
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 PREFS = DATA_HOME / "easel.json"
+RECOVERY = DATA_HOME / "easel-recovery"        # a copy of the open picture every minute and a half while it has unsaved changes
 ACTIONS = DATA_HOME / "easel-actions.json"
 OPENABLE = (".easel", ".ora", ".psd", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".svg")
 PRESETS = [("Screen", 1920, 1080), ("4K screen", 3840, 2160), ("Square post", 1080, 1080), ("Story", 1080, 1920), ("A4 at 300 dpi", 2480, 3508),
@@ -132,6 +135,13 @@ class Easel(QObject):
             prefs = json.loads(PREFS.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             prefs = {}
+        if not isinstance(prefs, dict):
+            prefs = {}
+        self._doc_key = uuid.uuid4().hex[:12]                       # this picture's recovery copy, while it's open
+        self._autosaver = QTimer(self, interval=90_000)
+        self._autosaver.timeout.connect(self._autosave)
+        if not demo:
+            self._autosaver.start()
         self._recent = [r for r in prefs.get("recent", []) if isinstance(r, str)][:12]
         self.fg, self.bg = prefs.get("fg", self.fg), prefs.get("bg", self.bg)
         self.snap, self.rulers = bool(prefs.get("snap", True)), bool(prefs.get("rulers", False))
@@ -149,7 +159,9 @@ class Easel(QObject):
     docName = Property(str, lambda self: (Path(self.doc.path).name if self.doc and self.doc.path else "Untitled") if self.doc else "", notify=changed)
     docW = Property(int, lambda self: self.doc.w if self.doc else 0, notify=changed)
     docH = Property(int, lambda self: self.doc.h if self.doc else 0, notify=changed)
-    dirty = Property(bool, lambda self: bool(self._undo) and getattr(self, "_saved_at", None) is not self._undo[-1], notify=changed)
+    # edited since it was saved (or opened): the picture's state isn't the one saved. Undo or Redo back to exactly the saved
+    # picture is "saved" again. (Each state of the picture has a number; a step of history keeps the number of the state it holds.)
+    dirty = Property(bool, lambda self: self.doc is not None and getattr(self, "_sid", 0) != getattr(self, "_saved_sid", 0), notify=changed)
     toolName = Property(str, lambda self: self.tool, notify=changed)
     personaName = Property(str, lambda self: self.persona, notify=changed)
     tools = Property("QVariantList", lambda self: [{"id": t, "name": TOOL_NAMES[t], "key": TOOL_KEYS.get(t, "")} for t in (PIXEL_TOOLS if self.persona == "pixel" else VECTOR_TOOLS)], notify=changed)
@@ -582,9 +594,19 @@ class Easel(QObject):
         self._xform, self._live, self._clone_src, self._clone_off, self._node_sel, self._hover, self._guide_live = None, None, None, None, None, None, None
         self._last_point = None
         self._quick, self._quick_undo = None, []
+        # the last picture's big working buffers go with it (liquify's, Quick Mask's wash, the kept view and histogram)
+        self._lq = None
+        for name in ("_quick_wash", "_wash_kept", "_last_view", "_hist"):
+            if hasattr(self, name):
+                setattr(self, name, None)
+        self._batch_cancel = False
         self._fprev = None
         self._range, self._range_kept = None, None
-        self._saved_at = None
+        if hasattr(self, "_doc_key"):                                  # the picture before this one went on purpose: so does its copy
+            self._forget_recovery()
+        self._doc_key, self._auto_sid = uuid.uuid4().hex[:12], None
+        self._next_sid = getattr(self, "_next_sid", 0) + 1         # a new or opened picture: as it is, it's "saved"
+        self._sid = self._saved_sid = self._next_sid
         self._selection_changed()
         self.changed.emit()
         self.painted.emit()
@@ -592,6 +614,10 @@ class Easel(QObject):
     @Slot(int, int, str)
     def newDoc(self, w: int, h: int, background: str) -> None:
         w, h = max(1, min(int(w), 16384)), max(1, min(int(h), 16384))
+        if w * h > ez.NEW_AREA:                                   # (a brush stroke on it works on whole copies of it)
+            k = math.sqrt(ez.NEW_AREA / (w * h))
+            w, h = max(1, int(w * k)), max(1, int(h * k))
+            self.said.emit(f"A new picture can be up to {ez.NEW_AREA // 1_000_000} megapixels: this one is {w:,} × {h:,}, the same shape.", False)
         self.doc = ez.Document(w, h, None if background == "transparent" else (background or "#FFFFFF"))
         self._fresh()
 
@@ -605,6 +631,14 @@ class Easel(QObject):
             return
         self.doc = doc
         self._fresh()
+        damaged = [l["name"] for l in doc.layers if l["id"] in set(getattr(doc, "damaged", []) or [])]
+        if damaged:                                                  # opened, but say so: saving over it would keep the blanks
+            self.said.emit(f"Part of “{Path(path).name}” is damaged: {', '.join(damaged[:4])}{' and more' if len(damaged) > 4 else ''} "
+                           "couldn't be read and are blank. Save under a new name to keep the original.", True)
+        skipped = getattr(doc, "skipped", None) or []
+        if skipped:
+            self.said.emit(f"{len(skipped)} layer{'s' if len(skipped) != 1 else ''} in “{Path(path).name}” "
+                           f"{'aren' if len(skipped) != 1 else 'isn'}'t a picture Easel reads ({', '.join(skipped[:3])}), so {'they were' if len(skipped) != 1 else 'it was'} left out.", True)
         if doc.path:
             self._remember(path)
         else:
@@ -666,10 +700,11 @@ class Easel(QObject):
         try:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             self.doc.save_easel(path)
-        except OSError as err:
-            self.said.emit(f"Couldn't save: {err.strerror or err}", True)
+        except Exception as err:                                     # noqa: BLE001  (any failure is said; it isn't marked saved)
+            self.said.emit(f"Couldn't save: {getattr(err, 'strerror', None) or err}", True)
             return False
-        self._saved_at = self._undo[-1] if self._undo else None
+        self._saved_sid = getattr(self, "_sid", 0)
+        self._forget_recovery()                                      # saved: the recovery copy isn't needed
         self._remember(path)
         self.changed.emit()
         self.said.emit(f"Saved “{Path(path).name}”.", False)
@@ -705,8 +740,85 @@ class Easel(QObject):
     @Slot()
     def closeDoc(self) -> None:
         self._drop_drag()
+        self._forget_recovery()                                     # (closed on purpose: its recovery copy goes)
         self.doc = None
         self._fresh()
+
+    # ------------------------------------------------------------------ the recovery copy
+    def _autosave(self) -> None:
+        """While the picture has unsaved changes, a copy of it goes in Easel's recovery folder now and then (not over the
+        picture's own file): after a crash or a power cut, the start screen offers it back."""
+        d = self.doc
+        if d is None or self._demo or not self.dirty or self._batch is not None or self._drag is not None or self._xform is not None:
+            return
+        if getattr(self, "_auto_sid", None) == self._sid:            # (nothing new since the last copy)
+            return
+        target = RECOVERY / f"{self._doc_key}.easel"
+        was = d.path
+        try:
+            RECOVERY.mkdir(parents=True, exist_ok=True)
+            d.save_easel(str(target))
+            (RECOVERY / f"{self._doc_key}.json").write_text(json.dumps({"name": Path(was).name if was else "Untitled", "was": was or ""}), encoding="utf-8")
+            self._auto_sid = self._sid
+        except Exception:                                            # noqa: BLE001  (a copy that can't be made: the picture is untouched)
+            pass
+        finally:
+            d.path = was
+
+    def _forget_recovery(self, key: str = None) -> None:
+        for ext in (".easel", ".json"):
+            try:
+                (RECOVERY / f"{key or self._doc_key}{ext}").unlink()
+            except OSError:
+                pass
+
+    @Property("QVariantList", notify=changed)
+    def recoverable(self):
+        """Pictures with changes that were never saved, from a time Easel didn't close properly: [{path, name, when}]."""
+        if self._demo or self.doc is not None:
+            return []
+        out = []
+        for f in sorted(RECOVERY.glob("*.easel"), key=lambda q: -q.stat().st_mtime) if RECOVERY.is_dir() else []:
+            if f.stem == self._doc_key:
+                continue
+            try:
+                info = json.loads(f.with_suffix(".json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                info = {}
+            out.append({"path": str(f), "name": str((info if isinstance(info, dict) else {}).get("name") or "Untitled"),
+                        "when": time.strftime("%-d %b, %H:%M", time.localtime(f.stat().st_mtime))})
+        return out[:6]
+
+    @Slot(str)
+    def recover(self, path: str) -> None:
+        """Open a recovery copy: it comes back with unsaved changes (Save asks where it goes)."""
+        f = Path(path)
+        if f.parent != RECOVERY or f.suffix != ".easel":
+            return
+        try:
+            doc = ez.open_any(str(f))
+        except (OSError, ValueError, KeyError, zipfile_error()) as err:
+            self.said.emit(f"That copy couldn't be opened: {err}", True)
+            return
+        try:
+            info = json.loads(f.with_suffix(".json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            info = {}
+        was = (info if isinstance(info, dict) else {}).get("was") or ""
+        self.doc = doc
+        self._fresh()
+        doc.path = None
+        self._doc_key = f.stem                                       # (its copy keeps being made in the same place)
+        self._saved_sid = -1                                         # unsaved, as it was
+        self.changed.emit()
+        self.said.emit("Recovered. Save it to keep it" + (f" (it was “{Path(was).name}”)." if was else "."), False)
+
+    @Slot(str)
+    def forgetRecovered(self, path: str) -> None:
+        f = Path(path)
+        if f.parent == RECOVERY and f.suffix == ".easel":
+            self._forget_recovery(f.stem)
+            self.changed.emit()
 
     # ------------------------------------------------------------------ history
     def _push(self, name: str) -> None:
@@ -722,6 +834,9 @@ class Easel(QObject):
                                                                       # command (a resize, a merge) must not leave it holding the old picture
         self._trim_history()
         snap = self.doc.snapshot()
+        snap["_sid"] = getattr(self, "_sid", 0)                       # the state it holds; the picture becomes a new one
+        self._next_sid = getattr(self, "_next_sid", 0) + 1
+        self._sid = self._next_sid
         if self._undo:                                                # the step before keeps only what differs from this one
             self._compact_later(self._undo[-1][1], snap)              # (worked out in the background: nothing waits for it)
         self._undo.append((name, snap))
@@ -762,6 +877,7 @@ class Easel(QObject):
         step under it is made whole again. Returns (name, snapshot) of what was taken off."""
         self._settle_history()
         name, snap = self._undo.pop()
+        self._sid = snap.get("_sid", self._sid)                       # (the step changed nothing: the state is the one before it)
         if self._undo:
             ez.expand_snapshot(self._undo[-1][1], snap)
         return name, snap
@@ -771,6 +887,7 @@ class Easel(QObject):
         self._settle_history()
         name, snap = self._undo.pop()
         cur = self.doc.snapshot()
+        cur["_sid"], self._sid = getattr(self, "_sid", 0), snap.get("_sid", -1)
         if self._redo:
             self._compact_later(self._redo[-1][1], cur)
         self._redo.append((name, cur))
@@ -782,6 +899,7 @@ class Easel(QObject):
         self._settle_history()
         name, snap = self._redo.pop()
         cur = self.doc.snapshot()
+        cur["_sid"], self._sid = getattr(self, "_sid", 0), snap.get("_sid", -1)
         if self._undo:
             self._compact_later(self._undo[-1][1], cur)
         self._undo.append((name, cur))
@@ -1252,6 +1370,7 @@ class Easel(QObject):
         if _f(p, 0.0, 1.0) is None:
             return
         self._pressure = max(0.02, min(1.0, float(p)))
+        self._pen_now = True                                          # (this stroke is the pen's)
         if not self._stylus:
             self._stylus = True
             self.changed.emit()
@@ -1310,8 +1429,9 @@ class Easel(QObject):
             self.style[key] = value
         shapes = self._picked_shapes()
         if shapes:
-            if not getattr(self, "_style_marked", False):
-                self._push("Shape style")
+            if not getattr(self, "_style_marked", False):      # a slider's drag: one step (not one for every tick)
+                self._push_drag("Shape style", ("style", key, tuple(sh.get("id") for sh in shapes)) if key not in ("fill", "stroke", "fill2", "gkind")
+                                else ("style-once", time.monotonic()))
             for s in shapes:
                 if key in ("radius",) and s["type"] != "rect" or key in ("points", "inner") and s["type"] != "star":
                     continue
@@ -1354,7 +1474,8 @@ class Easel(QObject):
         self.text[key] = value
         shapes = [s for s in self._picked_shapes() if s["type"] == "text"]
         if shapes:
-            self._push("Text style")
+            self._push_drag("Text style", ("text", key, tuple(sh.get("id") for sh in shapes)) if key in ("size", "weight", "tracking", "leading")
+                            else ("text-once", time.monotonic()))
             for s in shapes:
                 s[key] = value
             self._touch_shapes(shapes)
@@ -1400,7 +1521,7 @@ class Easel(QObject):
             return
         self._push("New adjustment")
         layer = ez.new_layer("adjust", ez.ADJUSTMENTS[kind], self.doc.w, self.doc.h)
-        layer["adjust"], layer["params"] = kind, dict(ez.ADJUST_DEFAULTS.get(kind, {}))
+        layer["adjust"], layer["params"] = kind, json.loads(json.dumps(ez.ADJUST_DEFAULTS.get(kind, {})))   # (its own copy of the defaults)
         if kind == "gradmap":                                        # from the two colours in hand: the darker for the shadows
             dark, light = sorted((self.fg, self.bg), key=lambda c: sum(ez.hex_rgb(c)))
             layer["params"].update({"from": dark, "to": light} if dark != light else {})
@@ -1418,6 +1539,9 @@ class Easel(QObject):
         value = _f(value, -100.0, 100.0)
         if value is None or not isinstance(key, str) or not key or len(key) > 40:
             return
+        if l.get("params", {}).get(key) == value:
+            return
+        self._push_drag("Adjustment", ("adjust", l["id"], key))     # (Ctrl+Z takes a slider's drag back)
         l.setdefault("params", {})[key] = value
         self.doc.touch(l)
         self._refresh()
@@ -1442,6 +1566,19 @@ class Easel(QObject):
         """A layer slider is about to move (opacity, an adjustment): one undo step for the whole drag."""
         if self.doc:
             self._push("Layer change")
+            self._drag_mark = ("marked", time.monotonic())
+
+    def _push_drag(self, name: str, mark) -> None:
+        """One undo step for a slider's whole drag: the first change of `mark` pushes one; more of the same within a
+        moment and a half are part of it (whether or not the slider said it was starting with markLayer)."""
+        last = getattr(self, "_drag_mark", None)
+        now = time.monotonic()
+        if last and last[0] == "marked" and now - last[1] < 1.5 and not str(mark[0]).endswith("-once"):
+            self._drag_mark = (mark, now)                           # (marked for this drag already)
+            return
+        if not last or last[0] != mark or now - last[1] > 1.5:
+            self._push(name)
+        self._drag_mark = (mark, now)
 
     def _pick(self, on: bool) -> None:
         if self._layer_picked != on:
@@ -1507,8 +1644,9 @@ class Easel(QObject):
             self._push("Layer change")
         if key == "opacity":
             value = _f(value, 0.0, 1.0)
-            if value is None:
+            if value is None or value == l.get("opacity"):
                 return
+            self._push_drag("Layer opacity", ("opacity", l["id"]))
         elif key == "blend":
             if not isinstance(value, str) or value not in ez.BLENDS:
                 return
@@ -1878,7 +2016,7 @@ class Easel(QObject):
     @Slot()
     def invertSelection(self) -> None:
         self._rec("invertSelection")
-        if not self.doc:
+        if not self._has_selection():                            # (nothing chosen: inverting it would choose nothing)
             return
         self._push("Invert selection")
         a = 255 - self.doc.selection_alpha()
@@ -1886,11 +2024,20 @@ class Easel(QObject):
         self._selection_changed()
         self._refresh()
 
+    def _has_selection(self) -> bool:
+        """Is part of the picture chosen? If not, the window says so (a Select command that did nothing looked broken)."""
+        if not self.doc:
+            return False
+        if self.doc.selection is None:
+            self.said.emit("Choose part of the picture first.", True)
+            return False
+        return True
+
     @Slot(float)
     def feather(self, radius: float) -> None:
         self._rec("feather", radius)
         radius = _f(radius, 0.0, 250.0)
-        if not self.doc or self.doc.selection is None or radius is None:
+        if not self._has_selection() or radius is None or radius <= 0:     # (feather 0 changes nothing: no step)
             return
         from PIL import Image, ImageFilter
         self._push("Feather")
@@ -1928,7 +2075,7 @@ class Easel(QObject):
     def smoothSelection(self, px: float) -> None:
         """Round off the selection's corners and close its pinholes (what the magic wand leaves on a photograph)."""
         px = _f(px, 1.0, 100.0)
-        if not self.doc or self.doc.selection is None or px is None:
+        if not self._has_selection() or px is None:
             return
         from PIL import Image, ImageFilter
         self._push("Smooth selection")
@@ -1942,7 +2089,7 @@ class Easel(QObject):
     def borderSelection(self, px: float) -> None:
         """Select a band along the selection's edge instead of its inside, `px` wide (half each side of the edge)."""
         px = _f(px, 1.0, 400.0)
-        if not self.doc or self.doc.selection is None or px is None:
+        if not self._has_selection() or px is None:
             return
         a = self.doc.selection_alpha().astype(np.float32) / 255.0
         band = (more.distance_outside(a) <= px / 2) & (more.distance_inside(a) <= px / 2)
@@ -2012,7 +2159,7 @@ class Easel(QObject):
     @Slot(int)
     def growSelection(self, px: int) -> None:
         """Grow (or with a negative number, shrink) the selection by some pixels."""
-        if not self.doc or self.doc.selection is None or not px:
+        if not self._has_selection() or not px:
             return
         px = max(-25, min(25, int(px)))
         from PIL import Image, ImageFilter
@@ -2137,7 +2284,7 @@ class Easel(QObject):
         jx = (random.random() - 0.5) * size * scatter * 2 if scatter else 0
         jy = (random.random() - 0.5) * size * scatter * 2 if scatter else 0
         pr = self._pressure if pressure is None else pressure
-        mode = self.pressure_mode if self._stylus else "off"
+        mode = self.pressure_mode if self._stylus and getattr(self, "_pen_now", True) else "off"
         b = self.brush
         k = a = 1.0
         if mode != "off" and pr < 0.999:                     # a pen: lighter pressure, a smaller or fainter dab
@@ -2333,7 +2480,8 @@ class Easel(QObject):
         layer, which = target
         if layer is self._quick:                                      # (the mask keeps its own steps of undo: the picture isn't changing)
             self._quick_undo.append(QImage(layer["image"]))
-            del self._quick_undo[:-30]
+            keep = max(2, min(30, (512 << 20) // max(1, layer["image"].sizeInBytes())))   # (at most half a gigabyte of steps)
+            del self._quick_undo[:-keep]
         else:
             self._push("Eraser" if erase else "Brush")
         stroke = ez.new_image(self.doc.w, self.doc.h)
@@ -2824,7 +2972,7 @@ class Easel(QObject):
             for s in l.get("shapes", []):
                 path = ez.shape_path(s)
                 mapped = t.map(path)
-                keep = {k: s[k] for k in ("id", "fill", "stroke", "width", "opacity", "fill2") if k in s}
+                keep = {k: s[k] for k in ("id", "fill", "stroke", "width", "opacity", "fill2", "gkind", "gangle", "hidden", "dash", "name") if k in s}   # (its gradient, dash and hidden state go with it)
                 if s["type"] == "text" and how in ("cw", "ccw", "180"):
                     c = t.map(path.boundingRect().center())
                     s2 = dict(s)
@@ -2905,21 +3053,23 @@ class Easel(QObject):
         self._push("Fill with surroundings")
         self.busy = "Filling from the surroundings…"
         self.changed.emit()
-        lid = layer["id"]
+        lid, doc, sid = layer["id"], self.doc, self._sid             # what it fills: this picture, as it is now
 
         def work():
             try:
                 out = ez.content_fill(rgba, hole)
             except Exception as err:                         # noqa: BLE001
                 out = err
-            self._filled.emit((lid, which, out))
+            self._filled.emit((lid, which, out, doc, sid))
         threading.Thread(target=work, daemon=True).start()
 
     def _took_fill(self, result) -> None:
-        lid, which, out = result
+        lid, which, out, doc, sid = result
         self.busy = ""
         if isinstance(out, Exception):
             self.said.emit(f"Couldn't fill it: {out}", True)
+        elif doc is not self.doc or sid != self._sid:              # painted on, undone or another picture since: not over that
+            self.said.emit("The picture changed while it was being filled, so the fill was left out. Try it again.", True)
         else:
             layer = self.doc.layer(lid) if self.doc else None
             if layer is not None:
@@ -3159,7 +3309,7 @@ class Easel(QObject):
             return
         out = folder / "Edited by Easel"
         self._batch = {"steps": self._actions[index]["steps"], "name": self._actions[index]["name"], "files": files, "out": out, "done": 0, "failed": [],
-                       "kept": (self.doc, self._undo, self._redo)}
+                       "kept": (self.doc, self._undo, self._redo, getattr(self, "_sid", 0), getattr(self, "_saved_sid", 0))}
         self.changed.emit()
         QTimer.singleShot(0, self._batch_next)
 
@@ -3172,9 +3322,11 @@ class Easel(QObject):
         b = self._batch
         if b is None:
             return
-        if not b["files"]:
-            self.doc, self._undo, self._redo = b["kept"]
-            self._batch = None
+        if not b["files"] or getattr(self, "_batch_cancel", False):     # done (or stopped): the picture that was open, as it was
+            self.doc, self._undo, self._redo, self._sid, self._saved_sid = b["kept"]
+            self._batch, self._batch_cancel = None, False
+            if b["files"]:
+                b["failed"] += [f"{len(b['files'])} not done (stopped)"]
             self.changed.emit()
             self.painted.emit()
             bad = f" {len(b['failed'])} couldn't be done: {', '.join(b['failed'][:3])}{'…' if len(b['failed']) > 3 else ''}." if b["failed"] else ""
@@ -3192,10 +3344,16 @@ class Easel(QObject):
             else:
                 self.doc.export(str(target), 92)
             b["done"] += 1
-        except (OSError, ValueError, KeyError, MemoryError):
+        except Exception:                                           # noqa: BLE001  (any picture that goes wrong is named; the rest go on)
             b["failed"].append(src.name)
         self.changed.emit()
         QTimer.singleShot(0, self._batch_next)
+
+    @Slot()
+    def cancelBatch(self) -> None:
+        """Stop working through the folder after the picture in hand (what's done stays done)."""
+        if self._batch is not None:
+            self._batch_cancel = True
 
     # ------------------------------------------------------------------ several photos made into one
     @Property("QVariantList", constant=True)
@@ -4276,13 +4434,24 @@ class Easel(QObject):
         l = self.doc.layer() if self.doc else None
         if not l or l.get("adjust") != "curves" or channel not in ("rgb", "r", "g", "b"):
             return
+        points = points.toVariant() if hasattr(points, "toVariant") else points
         pts = []
-        for p in points:
-            p = list(p) if not isinstance(p, dict) else [p.get("x", 0), p.get("y", 0)]
-            pts.append([max(0.0, min(1.0, float(p[0]))), max(0.0, min(1.0, float(p[1])))])
+        for p in points if isinstance(points, (list, tuple)) else []:
+            try:                                          # (a point that isn't two numbers is passed over)
+                p = list(p) if not isinstance(p, dict) else [p.get("x", 0), p.get("y", 0)]
+                x, y = float(p[0]), float(p[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(x) and math.isfinite(y):
+                pts.append([max(0.0, min(1.0, x)), max(0.0, min(1.0, y))])
+        if len(pts) < 2:
+            return
         pts.sort()
-        curves = l.setdefault("params", {}).setdefault("curves", dict(ez.ADJUST_DEFAULTS["curves"]["curves"]))
+        # a new dict of curves each time (never changed in place: the undo step holds the one from before)
+        params = l.setdefault("params", {})
+        curves = json.loads(json.dumps(params.get("curves") or ez.ADJUST_DEFAULTS["curves"]["curves"]))
         curves[channel] = pts
+        params["curves"] = curves
         self.doc.touch(l)
         self._refresh()
 
@@ -4513,6 +4682,7 @@ class Easel(QObject):
     def setSmartFilter(self, k: int, amount: float) -> None:
         l = self.doc.layer() if self.doc else None
         if l and l["kind"] == "smart" and 0 <= k < len(l.get("sfilters") or []) and _f(amount, 0.0, 1.0) is not None:
+            self._push_drag("Smart filter", ("sfilter", l["id"], k))
             l["sfilters"][k]["amount"] = max(0.0, min(1.0, float(amount)))
             self.doc.touch(l)
             self._refresh()
@@ -5107,6 +5277,12 @@ class EaselView(QQuickPaintedItem):
         e = self._easel
         if not e or not e.doc:
             return
+        try:                                                          # a mouse (not a pen): full strength, whatever the pen last pressed
+            kind = event.pointingDevice().type()
+        except (AttributeError, RuntimeError):
+            kind = None
+        if kind not in (QInputDevice.DeviceType.Stylus, QInputDevice.DeviceType.Airbrush):
+            e._pressure, e._pen_now = 1.0, False
         tool = e.tool
         if event.button() == Qt.MouseButton.MiddleButton or self._space or tool == "hand":
             self._pan = (event.position(), self._ox, self._oy)

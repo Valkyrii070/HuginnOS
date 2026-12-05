@@ -38,6 +38,9 @@ MORPH_POINTS = 96
 DEEPEST = 6                                     # symbols inside symbols, at most this deep (and never inside themselves)
 
 
+LONGEST = 100000                                                    # frames: the longest a timeline can be
+
+
 def new_doc(w: int = 1920, h: int = 1080, fps: int = 24) -> dict:
     return {"format": FORMAT, "w": w, "h": h, "fps": fps, "bg": "#FFFFFF", "length": fps * 2, "step": 1, "symbols": {},
             "layers": [new_layer("L1", "Layer 1")]}
@@ -77,10 +80,30 @@ def _pts(v, most: int = 20000) -> list:
     return out
 
 
+_SHAPE_NUMS = {"x": (-1e6, 1e6, 0.0), "y": (-1e6, 1e6, 0.0), "rot": (-36000.0, 36000.0, 0.0), "sx": (-1000.0, 1000.0, 1.0),
+               "sy": (-1000.0, 1000.0, 1.0), "opacity": (0.0, 1.0, 1.0), "sw": (0.0, 1000.0, 4.0), "w": (0.0, 1e6, 100.0),
+               "h": (0.0, 1e6, 100.0), "dx": (-1e6, 1e6, 0.0), "dy": (-1e6, 1e6, 0.0), "size": (1.0, 4000.0, 64.0)}
+
+
 def _shape(s: dict):
+    """A shape from a file, made safe to draw: every number a number (a word where a number goes would stop the
+    first frame drawing), colours as text, its id as text."""
     if not isinstance(s, dict) or s.get("kind") not in KINDS:
         return None
     s = {k: v for k, v in s.items() if not str(k).startswith("_")}
+    for k, (lo, hi, dflt) in _SHAPE_NUMS.items():
+        if k in s:
+            s[k] = _num(s[k], lo, hi, dflt) if not isinstance(s[k], bool) else dflt
+    for k in ("fill", "stroke"):
+        if k in s and not isinstance(s[k], str):
+            s[k] = ""
+    if "text" in s:
+        s["text"] = str(s["text"])[:2000]
+    if "id" in s:
+        s["id"] = str(s["id"])[:40]
+    for k in ("closed", "smooth"):
+        if k in s:
+            s[k] = bool(s[k])
     for k in ("pts", "path"):
         if k in s:
             s[k] = _pts(s[k])
@@ -103,7 +126,7 @@ def _shape(s: dict):
 
 
 def _key(k: dict, camera: bool = False) -> dict:
-    out = {"frame": max(0, int(_num(k.get("frame", 0), 0, 100000, 0))), "tween": k.get("tween") if k.get("tween") in ("motion", "shape") else "",
+    out = {"frame": max(0, int(_num(k.get("frame", 0), 0, LONGEST - 1, 0))), "tween": k.get("tween") if k.get("tween") in ("motion", "shape") else "",
            "ease": k.get("ease") if k.get("ease") in EASES else "linear",
            "shapes": [x for x in (_shape(s) for s in (k.get("shapes") or [])) if x is not None]}
     if camera:
@@ -125,13 +148,17 @@ def _key(k: dict, camera: bool = False) -> dict:
     return out
 
 
-def _layers(raw, n0: int = 0, camera_ok: bool = True) -> list:
+def _layers(raw, n0: int = 0, camera_ok: bool = True, notes: list = None) -> list:
+    """`notes`, if given, gets a line for each thing that had to be left out (a second camera, a keyframe on a frame
+    that already had one), for the window to say."""
     out, have_cam = [], False
+    notes = notes if notes is not None else []
     for n, la in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(la, dict):
             continue
         kind = la.get("kind") if la.get("kind") in LAYER_KINDS else "art"
         if kind == "camera" and (have_cam or not camera_ok):
+            notes.append(f"a second camera (“{str(la.get('name') or 'Camera')[:40]}”)" if camera_ok else "a camera inside a symbol")
             continue
         have_cam = have_cam or kind == "camera"
         o = {"id": str(la.get("id") or f"L{n0 + n + 1}"), "name": str(la.get("name") or f"Layer {n0 + n + 1}")[:80], "kind": kind,
@@ -139,9 +166,10 @@ def _layers(raw, n0: int = 0, camera_ok: bool = True) -> list:
              "parent": str(la.get("parent") or "")}
         if kind in ("art", "camera"):
             keys = []
-            for k in sorted([k for k in (la.get("keys") or []) if isinstance(k, dict)], key=lambda k: _num(k.get("frame", 0), 0, 100000, 0)):
+            for k in sorted([k for k in (la.get("keys") or []) if isinstance(k, dict)], key=lambda k: _num(k.get("frame", 0), 0, LONGEST - 1, 0)):
                 k = _key(k, kind == "camera")
                 if keys and k["frame"] == keys[-1]["frame"]:
+                    notes.append(f"a second keyframe at frame {k['frame'] + 1} on “{o['name']}”")
                     continue
                 keys.append(k)
             if not keys or keys[0]["frame"] != 0:
@@ -168,27 +196,27 @@ def _last_frame(layers: list) -> int:
     return max([k["frame"] for la in layers for k in la.get("keys", [])] + [0])
 
 
-def clean(doc: dict) -> dict:
+def clean(doc: dict, notes: list = None) -> dict:
     """A document as read from a file, made safe to use: sizes and numbers in range, keys in order, shapes it knows
-    (an older Animate file comes out as a version 2 one)."""
+    (an older Animate file comes out as a version 2 one). What had to be left out goes in `notes`, if given."""
     if not isinstance(doc, dict) or doc.get("format") not in (FORMAT,) + OLD_FORMATS:
         raise ValueError("That isn't a Flipbook file.")
     out = {"format": FORMAT, "w": int(_num(doc.get("w", 1920), 16, 8192, 1920)), "h": int(_num(doc.get("h", 1080), 16, 8192, 1080)),
-           "fps": int(_num(doc.get("fps", 24), 1, 120, 24)), "bg": str(doc.get("bg") or "#FFFFFF"), "length": int(_num(doc.get("length", 48), 1, 100000, 48))}
+           "fps": int(_num(doc.get("fps", 24), 1, 120, 24)), "bg": str(doc.get("bg") or "#FFFFFF"), "length": int(_num(doc.get("length", 48), 1, LONGEST, 48))}
     if not QColor(out["bg"]).isValid():
         out["bg"] = "#FFFFFF"
     out["step"] = int(_num(doc.get("step", 1), 1, 4, 1))         # (each new drawing lasts this many frames: on ones, twos, threes)
     if not isinstance(doc.get("layers", []), list):
         raise ValueError("That isn't a Flipbook file.")
-    out["layers"] = _layers(doc.get("layers"))
+    out["layers"] = _layers(doc.get("layers"), notes=notes)
     if not any(la["kind"] in ("art", "folder") for la in out["layers"]):
         out["layers"].append(new_layer("L1", "Layer 1"))
     out["symbols"] = {}
     for sid, sym in (doc.get("symbols") if isinstance(doc.get("symbols"), dict) else {}).items():
         if isinstance(sym, dict):
-            layers = _layers(sym.get("layers"), camera_ok=False) or [new_layer("L1", "Layer 1")]
+            layers = _layers(sym.get("layers"), camera_ok=False, notes=notes) or [new_layer("L1", "Layer 1")]
             out["symbols"][str(sid)[:40]] = {"name": str(sym.get("name") or "Symbol")[:80], "layers": layers,
-                                             "length": max(int(_num(sym.get("length", 1), 1, 100000, 1)), _last_frame(layers) + 1)}
+                                             "length": max(int(_num(sym.get("length", 1), 1, LONGEST, 1)), _last_frame(layers) + 1)}
     out["length"] = max(out["length"], _last_frame(out["layers"]) + 1)
     return out
 

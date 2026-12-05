@@ -34,6 +34,7 @@ GlassWindow {
     function rowH(t) { return t.role === "captions" ? 40 : t.kind === "video" ? 66 : 52 }
     function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
     property string libPick: ""          // the library item picked for Insert ( , ) and Overwrite ( . )
+    property string focusClip: ""        // the clip the keyboard is on (an edit draws the timeline again: it stays on it)
     function editIn(how) {
         if (!win.libPick) { toast.say("Click something in the library first, then " + (how === "insert" ? "Insert" : "Overwrite") + " puts it in at the playhead", true); return }
         var why = Backend.edit(win.libPick, how, ""); if (why) toast.say(why, true)
@@ -42,7 +43,7 @@ GlassWindow {
     function blendName(t) { var l = Backend.blends; for (var i = 0; i < l.length; i++) if (l[i].key === t.blend) return l[i].name; return "" }
     function tracksTop() { var y = 0, out = []; for (var i = 0; i < Backend.tracks.length; i++) { out.push(y); y += rowH(Backend.tracks[i]) + 4 } return out }
     function trackAt(y) { var tops = tracksTop(); for (var i = Backend.tracks.length - 1; i >= 0; i--) if (y >= tops[i]) return Backend.tracks[i]; return Backend.tracks.length ? Backend.tracks[0] : null }
-    function clipColour(c) { return c.kind === "adjust" ? "#84CC16" : c.kind === "compound" ? "#EC4899" : c.kind === "multicam" ? "#22D3EE" : c.kind === "title" ? "#8B5CF6" : c.mediaKind === "audio" || c.audioTrack ? "#10B981" : c.mediaKind === "image" ? "#F59E0B" : "#3B82F6" }
+    function clipColour(c) { return c.missing ? "#7F1D1D" : c.kind === "adjust" ? "#84CC16" : c.kind === "compound" ? "#EC4899" : c.kind === "multicam" ? "#22D3EE" : c.kind === "title" ? "#8B5CF6" : c.mediaKind === "audio" || c.audioTrack ? "#10B981" : c.mediaKind === "image" ? "#F59E0B" : "#3B82F6" }
     function tc(s) { var f = Backend.fps, n = Math.round(s * f), fr = n % f, sec = Math.floor(n / f) % 60, m = Math.floor(n / f / 60); return m + ":" + (sec < 10 ? "0" : "") + sec + ":" + (fr < 10 ? "0" : "") + fr }
     function dropMedia(px, py) {
         var d = dragMedia; dragMedia = null
@@ -55,46 +56,48 @@ GlassWindow {
     Connections { target: Backend; function onSaid(msg, wrong) { toast.say(msg, wrong) } }
     DropArea { anchors.fill: parent; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
 
-    Shortcut { sequence: "Space"; onActivated: Backend.toggle() }
-    Shortcut { sequence: "K"; onActivated: Backend.shuttle(0) }
-    Shortcut { sequence: "L"; onActivated: Backend.shuttle(1) }       // again: twice, four, eight times as fast
-    Shortcut { sequence: "J"; onActivated: Backend.shuttle(-1) }      // backwards, the same way
-    Shortcut { sequence: ","; onActivated: win.editIn("insert") }
-    Shortcut { sequence: "."; onActivated: win.editIn("overwrite") }
-    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: Backend.saveFrame() }
-    Shortcut { sequence: "Left"; onActivated: Backend.step(-1) }
-    Shortcut { sequence: "Right"; onActivated: Backend.step(1) }
-    Shortcut { sequence: "Shift+Left"; onActivated: Backend.step(-Backend.fps) }
-    Shortcut { sequence: "Shift+Right"; onActivated: Backend.step(Backend.fps) }
-    Shortcut { sequence: "Up"; onActivated: Backend.jumpEdit(-1) }
-    Shortcut { sequence: "Down"; onActivated: Backend.jumpEdit(1) }
-    Shortcut { sequence: "Home"; onActivated: Backend.seek(0) }
-    Shortcut { sequence: "End"; onActivated: Backend.seek(Backend.length) }
-    Shortcut { sequence: "B"; onActivated: win.tool = win.tool === "blade" ? "select" : "blade" }
-    Shortcut { sequence: "A"; onActivated: win.tool = "select" }
-    Shortcut { sequence: "Y"; onActivated: win.tool = win.tool === "slip" ? "select" : "slip" }
-    Shortcut { sequence: "I"; onActivated: Backend.markRange("in") }
-    Shortcut { sequence: "O"; onActivated: Backend.markRange("out") }
-    Shortcut { sequence: "Alt+X"; onActivated: Backend.markRange("clear") }
-    Shortcut { sequences: ["S", "Ctrl+B"]; onActivated: { var n = Backend.cut(); if (!n) toast.say("Nothing under the playhead to cut", true) } }
-    Shortcut { sequences: ["Delete", "Backspace"]; onActivated: Backend.removePicked(win.ripple) }
-    Shortcut { sequence: "Shift+Delete"; onActivated: Backend.removePicked(true) }
-    Shortcut { sequence: "M"; onActivated: Backend.addMarker("") }
-    Shortcut { sequence: "T"; onActivated: { Backend.addTitle("lower", -1); win.tab = "title" } }
-    Shortcut { sequence: "Ctrl+D"; onActivated: Backend.duplicatePicked() }
-    Shortcut { sequences: [StandardKey.Undo]; onActivated: Backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: Backend.redo() }
-    Shortcut { sequences: ["=", "+"]; onActivated: Backend.setZoom(win.z * 1.4) }
-    Shortcut { sequence: "-"; onActivated: Backend.setZoom(win.z / 1.4) }
-    Shortcut { sequence: "Ctrl+E"; onActivated: win.ask("export", { preset: "h264", quality: "high", size: "" }) }
+    // a sheet open, or a title or name being typed: the keys are theirs, not the timeline's (Escape still closes a sheet)
+    readonly property bool keysFree: win.sheet === null && !win.typingText
+    Shortcut { sequence: "Space"; enabled: win.keysFree; onActivated: Backend.toggle() }
+    Shortcut { sequence: "K"; enabled: win.keysFree; onActivated: Backend.shuttle(0) }
+    Shortcut { sequence: "L"; enabled: win.keysFree; onActivated: Backend.shuttle(1) }       // again: twice, four, eight times as fast
+    Shortcut { sequence: "J"; enabled: win.keysFree; onActivated: Backend.shuttle(-1) }      // backwards, the same way
+    Shortcut { sequence: ","; enabled: win.keysFree; onActivated: win.editIn("insert") }
+    Shortcut { sequence: "."; enabled: win.keysFree; onActivated: win.editIn("overwrite") }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.keysFree; onActivated: Backend.saveFrame() }
+    Shortcut { sequence: "Left"; enabled: win.keysFree; onActivated: Backend.step(-1) }
+    Shortcut { sequence: "Right"; enabled: win.keysFree; onActivated: Backend.step(1) }
+    Shortcut { sequence: "Shift+Left"; enabled: win.keysFree; onActivated: Backend.step(-Backend.fps) }
+    Shortcut { sequence: "Shift+Right"; enabled: win.keysFree; onActivated: Backend.step(Backend.fps) }
+    Shortcut { sequence: "Up"; enabled: win.keysFree; onActivated: Backend.jumpEdit(-1) }
+    Shortcut { sequence: "Down"; enabled: win.keysFree; onActivated: Backend.jumpEdit(1) }
+    Shortcut { sequence: "Home"; enabled: win.keysFree; onActivated: Backend.seek(0) }
+    Shortcut { sequence: "End"; enabled: win.keysFree; onActivated: Backend.seek(Backend.length) }
+    Shortcut { sequence: "B"; enabled: win.keysFree; onActivated: win.tool = win.tool === "blade" ? "select" : "blade" }
+    Shortcut { sequence: "A"; enabled: win.keysFree; onActivated: win.tool = "select" }
+    Shortcut { sequence: "Y"; enabled: win.keysFree; onActivated: win.tool = win.tool === "slip" ? "select" : "slip" }
+    Shortcut { sequence: "I"; enabled: win.keysFree; onActivated: Backend.markRange("in") }
+    Shortcut { sequence: "O"; enabled: win.keysFree; onActivated: Backend.markRange("out") }
+    Shortcut { sequence: "Alt+X"; enabled: win.keysFree; onActivated: Backend.markRange("clear") }
+    Shortcut { sequences: ["S", "Ctrl+B"]; enabled: win.keysFree; onActivated: { var n = Backend.cut(); if (!n) toast.say("Nothing under the playhead to cut", true) } }
+    Shortcut { sequences: ["Delete", "Backspace"]; enabled: win.keysFree; onActivated: Backend.removePicked(win.ripple) }
+    Shortcut { sequence: "Shift+Delete"; enabled: win.keysFree; onActivated: Backend.removePicked(true) }
+    Shortcut { sequence: "M"; enabled: win.keysFree; onActivated: Backend.addMarker("") }
+    Shortcut { sequence: "T"; enabled: win.keysFree; onActivated: { Backend.addTitle("lower", -1); win.tab = "title" } }
+    Shortcut { sequence: "Ctrl+D"; enabled: win.keysFree; onActivated: Backend.duplicatePicked() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: Backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: Backend.redo() }
+    Shortcut { sequences: ["=", "+"]; enabled: win.keysFree; onActivated: Backend.setZoom(win.z * 1.4) }
+    Shortcut { sequence: "-"; enabled: win.keysFree; onActivated: Backend.setZoom(win.z / 1.4) }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.keysFree; onActivated: win.ask("export", { preset: "h264", quality: "high", size: "" }) }
     Shortcut { sequence: "Escape"; onActivated: { if (win.boxing) win.boxing = false; else if (win.picking) win.picking = false; else if (win.sheet) win.sheet = null
                                                    else if (!win.hasClip && Backend.inside) Backend.closeCompound(); else Backend.pick("", false) } }
-    Shortcut { sequence: "Alt+G"; onActivated: { var why = Backend.makeCompound(); if (why) toast.say(why, true) } }
-    Shortcut { sequence: "Return"; enabled: win.hasClip && win.clip.kind === "compound"; onActivated: Backend.openCompound(win.clip.id) }
+    Shortcut { sequence: "Alt+G"; enabled: win.keysFree; onActivated: { var why = Backend.makeCompound(); if (why) toast.say(why, true) } }
+    Shortcut { sequence: "Return"; enabled: win.keysFree && win.hasClip && win.clip.kind === "compound"; onActivated: Backend.openCompound(win.clip.id) }
     // multicam: 1 to 4 cut to that angle at the playhead (while it plays, too)
     Repeater { model: 4
         Item { required property int index
-            Shortcut { sequence: String(index + 1); enabled: win.multicam; onActivated: Backend.cutTo(win.clip.id, index) } } }
+            Shortcut { sequence: String(index + 1); enabled: win.keysFree && win.multicam; onActivated: Backend.cutTo(win.clip.id, index) } } }
 
     // ---------------------------------------------------------------- pieces
     component Knob: Item {
@@ -117,6 +120,7 @@ GlassWindow {
             onClicked: Backend.setKey(win.clip.id, knob.keyProp, knob.value)
             Text { anchors.centerIn: parent; text: "◆"; font.pixelSize: 10; color: parent.color === Theme.t.accent ? Theme.t.onAccent : Theme.t.text_secondary } }
         Meter { y: 22; width: parent.width; interactive: true; value: (knob.value - knob.from) / (knob.to - knob.from)
+            name: knob.label; valueText: knob.value.toFixed(knob.decimals) + knob.unit
             onMoved: function (v) { knob.moved(knob.from + v * (knob.to - knob.from)) } }
     }
     component Wheel: Item {
@@ -125,6 +129,19 @@ GlassWindow {
         property var at: [0, 0]
         signal moved(var xy)
         width: 92; height: 112
+        // from the keyboard: the arrows push the colour that way, Home puts it back in the middle
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Dial
+        Accessible.name: label + " colour"
+        Accessible.description: "Across " + Math.round((at[0] || 0) * 100) + ", up " + Math.round((at[1] || 0) * 100)
+        Keys.onShortcutOverride: function (e) { e.accepted = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home].indexOf(e.key) >= 0 }
+        Keys.onPressed: function (e) {
+            var x = wh.at[0] || 0, y = wh.at[1] || 0, d = 0.05
+            if (e.key === Qt.Key_Left) x -= d; else if (e.key === Qt.Key_Right) x += d; else if (e.key === Qt.Key_Up) y += d; else if (e.key === Qt.Key_Down) y -= d
+            else if (e.key === Qt.Key_Home) { x = 0; y = 0 } else return
+            var r = Math.sqrt(x * x + y * y); if (r > 1) { x /= r; y /= r }
+            wh.moved([Math.round(x * 100) / 100, Math.round(y * 100) / 100]); e.accepted = true }
+        Rectangle { visible: wh.activeFocus; x: 1; y: -3; width: 90; height: 90; radius: 45; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 5 }
         Rectangle { id: disc; width: 84; height: 84; radius: 42; x: 4
             gradient: Gradient { orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "#33FF3B30" } GradientStop { position: 0.5; color: "#3330D158" } GradientStop { position: 1; color: "#330A84FF" } }
@@ -189,6 +206,13 @@ GlassWindow {
         Label { x: 6; y: 24; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; text: (strip.gain > 0 ? "+" : "") + strip.gain.toFixed(1); font.family: Theme.t.fontMono; font.pixelSize: 10; secondary: true }
         // pan
         Item { id: panBox; x: 8; y: 42; width: parent.width - 16; height: 14
+            activeFocusOnTab: true                           // Left/Right pan it, Home to the middle
+            Accessible.role: Accessible.Slider; Accessible.name: (strip.track.name || "") + " pan"
+            Accessible.description: Math.abs(strip.pan) < 0.01 ? "centre" : (strip.pan < 0 ? "left " : "right ") + Math.round(Math.abs(strip.pan) * 100)
+            Keys.onShortcutOverride: function (e) { e.accepted = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Home].indexOf(e.key) >= 0 }
+            Keys.onPressed: function (e) { var v = e.key === Qt.Key_Left ? strip.pan - 0.1 : e.key === Qt.Key_Right ? strip.pan + 0.1 : e.key === Qt.Key_Home ? 0 : NaN
+                if (isNaN(v)) return; Backend.setTrack(strip.track.id, "pan", Math.abs(v) < 0.06 ? 0 : Math.max(-1, Math.min(1, v))); e.accepted = true }
+            Rectangle { visible: panBox.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 6; color: "transparent"; border.width: 2; border.color: Theme.t.accent }
             Rectangle { y: 6; width: parent.width; height: 2; radius: 1; color: Theme.t.islandLine }
             Rectangle { x: parent.width / 2 - 1; y: 2; width: 2; height: 10; color: Theme.t.text_secondary; opacity: 0.5 }
             Rectangle { x: (strip.pan + 1) / 2 * (parent.width - 10); y: 2; width: 10; height: 10; radius: 5; color: "#43D9B8" }
@@ -199,6 +223,14 @@ GlassWindow {
             text: Math.abs(strip.pan) < 0.01 ? "centre" : (strip.pan < 0 ? "L " : "R ") + Math.round(Math.abs(strip.pan) * 100) }
         // fader and meter
         Item { id: fader; x: 8; y: 74; width: parent.width - 16; height: parent.height - 74 - 40
+            activeFocusOnTab: true                           // Up/Down half a dB, Page Up/Down 6 dB, Home to 0 dB
+            Accessible.role: Accessible.Slider; Accessible.name: (strip.track.name || "") + " volume"
+            Accessible.description: (strip.gain > 0 ? "+" : "") + strip.gain.toFixed(1) + " dB"
+            Keys.onShortcutOverride: function (e) { e.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home].indexOf(e.key) >= 0 }
+            Keys.onPressed: function (e) {
+                var g = e.key === Qt.Key_Up ? strip.gain + 0.5 : e.key === Qt.Key_Down ? strip.gain - 0.5 : e.key === Qt.Key_PageUp ? strip.gain + 6 : e.key === Qt.Key_PageDown ? strip.gain - 6 : e.key === Qt.Key_Home ? 0 : NaN
+                if (isNaN(g)) return; Backend.setTrack(strip.track.id, "gain", Math.max(-60, Math.min(12, g))); e.accepted = true }
+            Rectangle { visible: fader.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 6; color: "transparent"; border.width: 2; border.color: Theme.t.accent }
             Rectangle { id: meter; x: 2; width: 6; height: parent.height; radius: 3; color: Theme.t.dark ? "#1F232B" : "#E1E4EA"
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; radius: 3; height: parent.height * (strip.quiet ? 0 : strip.level)
                     gradient: Gradient { GradientStop { position: 0; color: "#FF5A4F" } GradientStop { position: 0.12; color: "#F5C542" } GradientStop { position: 0.3; color: "#3DDC6E" } GradientStop { position: 1; color: "#2BAA5A" } }
@@ -255,18 +287,23 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 560; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36) : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
+                height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
+                        : kind === "startOver" ? 180 : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
                 MouseArea { anchors.fill: parent }
-                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : "Bring in footage, music and pictures" }
+                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : card.kind === "startOver" ? "Start over?" : "Bring in footage, music and pictures" }
+                Label { visible: card.kind === "startOver"; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                    text: "The timeline is cleared for a new film. Your footage files stay where they are, and Undo (Ctrl+Z) brings the edit back." }
                 Label { visible: card.kind === "import"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                     text: picks.count ? "From Videos, Music, Pictures and Downloads. You can also drop files or folders on the window." : "No videos, music or pictures in Videos, Music, Pictures or Downloads. Drop files on the window instead." }
+                Flickable { id: pickList; visible: card.kind === "import"; x: 16; y: 76; width: card.width - 32; height: card.height - 76 - 66; clip: true
+                    contentHeight: picks.count * 40; boundsBehavior: Flickable.StopAtBounds      // (a long list scrolls in the card)
                 Repeater { id: picks; model: card.kind === "import" ? win.sheet.list : []
-                    Pressable { required property var modelData; required property int index; x: 16; y: 76 + index * 40; width: card.width - 32; height: 38; radius: 9
+                    Pressable { required property var modelData; required property int index; x: 0; y: index * 40; width: pickList.width; height: 38; radius: 9
                         color: hovered ? Theme.t.hover : "transparent"; opacity: modelData.known ? 0.5 : 1
                         onClicked: { if (!modelData.known) { Backend.importFiles([modelData.path]); var l = win.sheet.list.slice(); l[index] = Object.assign({}, modelData, { known: true }); win.sheet = { kind: "import", list: l } } }
                         Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.kind === "audio" ? "music" : modelData.kind === "image" ? "image" : "video"; size: 15 }
                         Label { x: 36; width: parent.width - 170; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.known ? "in the library" : modelData.where; secondary: true; font.pixelSize: 11 } } }
+                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.known ? "in the library" : modelData.where; secondary: true; font.pixelSize: 11 } } } }
                 Column { visible: card.kind === "captions"; x: 24; y: 50; width: parent.width - 48; spacing: 10
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                         text: Backend.captions.length ? Backend.captions.length + " caption" + (Backend.captions.length === 1 ? "" : "s") + " on the Captions track. They're burned into the video and saved alongside it as an .srt file."
@@ -323,7 +360,8 @@ GlassWindow {
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: card.kind === "export" && !!Backend.exported && !Backend.exporting; text: "Show in Files"; onClicked: Backend.showExported() }
                     Btn { visible: card.kind === "export" && Backend.exporting; danger: true; text: "Stop"; onClicked: Backend.stopExport() }
-                    Btn { text: card.kind === "export" && Backend.exporting ? "Hide" : "Done"; onClicked: win.sheet = null }
+                    Btn { text: card.kind === "export" && Backend.exporting ? "Hide" : card.kind === "startOver" ? "Cancel" : "Done"; onClicked: win.sheet = null }
+                    Btn { visible: card.kind === "startOver"; danger: true; text: "Start Over"; onClicked: { win.sheet = null; Backend.startOver() } }
                     Btn { visible: card.kind === "export" && !Backend.exporting; primary: true; text: "Make Video"
                         onClicked: { if (win.sheet.part !== false && Backend.markedRange.length === 2) Backend.exportPart(win.sheet.preset, win.sheet.quality, win.sheet.size)
                                      else Backend.export(win.sheet.preset, win.sheet.quality, win.sheet.size) } } } } }
@@ -349,6 +387,15 @@ GlassWindow {
             boundsBehavior: Flickable.StopAtBounds
             model: Backend.media.filter(function (m) { return !win.bin || m.bin === win.bin })
             delegate: Item { id: tile; required property var modelData; width: mediaGrid.cellWidth; height: mediaGrid.cellHeight
+                // from the keyboard: Tab to it, Return picks it (then , or . puts it in), Ctrl+Return adds it at the end
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: tile.modelData.name + ", " + (tile.modelData.kind === "image" ? "picture" : tile.modelData.kind === "audio" ? "sound, " + tile.modelData.length : "video, " + tile.modelData.length)
+                                 + (tile.modelData.missing ? ", missing" : "") + (win.libPick === tile.modelData.id ? ", picked" : "")
+                Keys.onPressed: function (e) {
+                    if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) { var why = Backend.place(tile.modelData.id, "", -1); if (why) toast.say(why, true); e.accepted = true }
+                    else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { win.libPick = tile.modelData.id; e.accepted = true } }
+                Rectangle { visible: tile.activeFocus; x: 1; y: 1; width: parent.width - 2; height: 78; radius: 12; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 5 }
                 Rectangle { x: 4; y: 4; width: parent.width - 8; height: 72; radius: 10; color: Theme.t.dark ? "#0B0D10" : "#E5E7EB"; clip: true
                     border.width: win.libPick === tile.modelData.id ? 2 : 1; border.color: win.libPick === tile.modelData.id ? Theme.t.accent : Theme.t.islandLine
                     Image { anchors.fill: parent; source: tile.modelData.thumb || ""; fillMode: Image.PreserveAspectCrop; visible: !!tile.modelData.thumb; asynchronous: true; opacity: tile.modelData.missing ? 0.35 : 1 }
@@ -370,7 +417,8 @@ GlassWindow {
                     onReleased: function (m) { if (win.dragMedia) { var p = mapToItem(win.contentItem, m.x, m.y); win.dropMedia(p.x, p.y) } }
                     onDoubleClicked: { var why = Backend.place(tile.modelData.id, "", -1); if (why) toast.say(why, true) } } }
             Column { visible: mediaGrid.count === 0; anchors.centerIn: parent; spacing: 8; width: parent.width - 30
-                Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; text: "Drop videos, music and pictures here, or press Import." } } }
+                Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
+                    text: win.bin && Backend.media.length ? "Nothing in " + win.bin + " yet: All shows everything in the library." : "Drop videos, music and pictures here, or press Import." } } }
         Row { x: 10; anchors { bottom: parent.bottom; bottomMargin: 8 } spacing: 4
             Seg { visible: !win.libPick && !Backend.missingCount; icon: "plus"; text: "Import"; onClicked: win.ask("import", { list: Backend.mediaChoices() }) }
             Seg { visible: !win.libPick && !Backend.missingCount; text: "Make Proxies"; tip: "Light copies of 4K footage, so editing stays smooth"; onClicked: Backend.makeProxies() }
@@ -509,7 +557,7 @@ GlassWindow {
                     Label { text: "OTHER EDITORS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Btn { text: "Save as an MLT Project"; onClicked: Backend.saveMlt() }
                     Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: "Shotcut opens it as it is; Kdenlive can bring it in." }
-                    Btn { danger: true; text: "Start Over"; onClicked: Backend.startOver() } }
+                    Btn { danger: true; text: "Start Over"; onClicked: win.ask("startOver") } }
 
                 // ---- place: size, position, turn, see-through, crop
                 Column { visible: win.hasClip && win.tab === "video"; width: parent.width; spacing: 6
@@ -942,6 +990,15 @@ GlassWindow {
         Flickable { id: lanes; objectName: "lanes"; x: win.headW; y: 38; width: parent.width - win.headW - 8; height: parent.height - y - 8; clip: true
             contentWidth: Math.max(width, (Backend.length + 30) * win.z); contentHeight: lanesCol.height + 20; boundsBehavior: Flickable.StopAtBounds
             WheelHandler { acceptedModifiers: Qt.ControlModifier; onWheel: function (e) { Backend.setZoom(win.z * (e.angleDelta.y > 0 ? 1.15 : 1 / 1.15)) } }
+            // the playhead stays in sight: while playing, the timeline turns the page when it nears the edge; a jump
+            // (Home, End, the arrows, a marker) brings it into view (not while the timeline is being dragged)
+            Connections { target: Backend
+                function onFrameChanged() {
+                    if (lanes.moving || lanes.dragging) return
+                    var x = Backend.head * win.z, w = lanes.width
+                    if (x < lanes.contentX || x > lanes.contentX + w - 24)
+                        lanes.contentX = Math.max(0, Math.min(lanes.contentWidth - w, Backend.playing ? x - 40 : x - w / 2))
+                } }
             MouseArea { width: lanes.contentWidth; height: Math.max(lanes.height, lanesCol.height); onClicked: function (m) { Backend.pick("", false); Backend.seek(m.x / win.z) } }
             Column { id: lanesCol; width: lanes.contentWidth; spacing: 4
                 Repeater { model: Backend.tracks
@@ -960,6 +1017,26 @@ GlassWindow {
                                 color: Qt.rgba(Qt.color(win.clipColour(modelData)).r, Qt.color(win.clipColour(modelData)).g, Qt.color(win.clipColour(modelData)).b, Theme.t.dark ? 0.42 : 0.3)
                                 readonly property bool chosen: Backend.picked.indexOf(modelData.id) >= 0
                                 border.width: chosen ? 2 : 1; border.color: chosen ? "#FFFFFF" : win.clipColour(modelData)
+                                // from the keyboard: Tab reaches each clip (and picks it); Ctrl+Left/Right moves it a frame
+                                // (with Shift, a second); Alt+Left/Right moves its end, Alt+Shift+Left/Right its start
+                                activeFocusOnTab: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: modelData.name + (modelData.missing ? ", missing" : "") + ", on " + lane.modelData.name + ", at " + win.tc(modelData.at) + ", " + (Math.round(modelData.length * 10) / 10) + " seconds"
+                                Accessible.description: "Ctrl and the arrows move it; Alt and the arrows trim its end, with Shift its start; Delete removes it"
+                                onActiveFocusChanged: if (activeFocus) { win.focusClip = modelData.id; if (!chosen) Backend.pick(modelData.id, false) }
+                                Component.onCompleted: if (win.focusClip === modelData.id && (win.activeFocusItem === null || win.activeFocusItem === win.contentItem)) forceActiveFocus()
+                                Keys.onPressed: function (e) {
+                                    var dir = e.key === Qt.Key_Left ? -1 : e.key === Qt.Key_Right ? 1 : 0
+                                    if (!dir) { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { Backend.pick(modelData.id, false); e.accepted = true } return }
+                                    var step = dir * ((e.modifiers & Qt.ShiftModifier) && !(e.modifiers & Qt.AltModifier) ? 1 : 1 / Backend.fps)
+                                    if (e.modifiers & Qt.ControlModifier) {
+                                        if (!Backend.move(modelData.id, modelData.track, Math.max(0, modelData.at + step))) toast.say("It doesn't fit there", true)
+                                    } else if (e.modifiers & Qt.AltModifier) {
+                                        if (e.modifiers & Qt.ShiftModifier) Backend.trim(modelData.id, "in", modelData.at + dir / Backend.fps, win.ripple)
+                                        else Backend.trim(modelData.id, "out", modelData.end + dir / Backend.fps, win.ripple)
+                                    } else return
+                                    e.accepted = true }
+                                Rectangle { visible: cl.activeFocus; anchors.fill: parent; radius: 7; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 20 }
                                 // pictures along a video clip
                                 Row { visible: cl.modelData.thumbs.length > 0 && lane.modelData.kind === "video"; y: 16; height: parent.height - 18; clip: true; width: parent.width; opacity: 0.85
                                     Repeater { model: Math.min(40, Math.ceil(cl.width / 80))
@@ -978,7 +1055,7 @@ GlassWindow {
                                             Text { anchors.centerIn: parent; text: parent.parent.modelData[1] + 1; font.pixelSize: 9; font.weight: Font.Bold; color: "#06202A" } } } }
                                 Rectangle { width: parent.width; height: 16; color: Qt.rgba(0, 0, 0, 0.35)
                                     Label { x: 6; width: parent.width - 12; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 10; color: "#FFFFFF"
-                                        text: (cl.modelData.kind === "title" ? "T  " : cl.modelData.kind === "compound" ? "⧉  " : cl.modelData.kind === "adjust" ? "◐  " : "") + cl.modelData.name
+                                        text: (cl.modelData.missing ? "missing · " : "") + (cl.modelData.kind === "title" ? "T  " : cl.modelData.kind === "compound" ? "⧉  " : cl.modelData.kind === "adjust" ? "◐  " : "") + cl.modelData.name
                                               + (cl.modelData.speed !== 1 && !cl.modelData.bands.length ? "  " + cl.modelData.speed + "×" : "") + (cl.modelData.keys ? "  ◆" + cl.modelData.keys : "")
                                               + (cl.modelData.keyed ? "  · keyed" : "") + (cl.modelData.shaped ? "  · shape" : "") } }
                                 // the music's beat, marked on the clip
@@ -1002,7 +1079,7 @@ GlassWindow {
                                     cursorShape: win.tool === "blade" ? Qt.SplitHCursor : win.tool === "slip" ? Qt.SizeHorCursor : Qt.OpenHandCursor
                                     property point from
                                     property bool moved: false
-                                    onPressed: function (m) { from = mapToItem(lanes.contentItem, m.x, m.y); moved = false
+                                    onPressed: function (m) { from = mapToItem(lanes.contentItem, m.x, m.y); moved = false; win.focusClip = ""
                                         cl.slipping = win.tool === "slip" || !!(m.modifiers & Qt.AltModifier); cl.slipX = 0
                                         if (win.tool === "blade") { Backend.pick(cl.modelData.id, false); Backend.seek(cl.modelData.at + (m.x + 7) / win.z); Backend.cut(); return }
                                         if (!cl.chosen || (m.modifiers & Qt.ControlModifier)) Backend.pick(cl.modelData.id, (m.modifiers & Qt.ControlModifier)) }

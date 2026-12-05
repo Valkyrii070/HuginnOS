@@ -5338,3 +5338,60 @@ xdg-utils match the whole value (still generic), Huginn's portal config and auto
 theme is set explicitly. Sign-ins saved before keep working (OSCrypt still reads v10 data). An upstream patch (try
 libsecret on desktops Chromium doesn't know) is drafted in out/chromium/ for the user to send; once it's in most
 apps, `:GNOME` can go.
+
+## Tempo, Clips, Easel and Flipbook: the bug hunts' findings (2026-12-05)
+
+Four read-only bug hunts at 075f660 (Tempo 84 findings, Clips 120, Easel 107, Flipbook 63) and a headless GUI run over
+all four. Each finding was checked against the code as it is now and fixed where it was real; each app has a new test
+with a check per finding, named by its number: `tempo_round6_test.py` (64), `clips_round7_test.py` (55),
+`easel_round14_test.py` (46), `animate_round2_test.py` (31).
+
+- **Shared.** `GlassWindow.typingText` (a text field has the keyboard): every app's single-key shortcuts give way to
+  it. Meter is a real slider (arrows, PgUp/PgDn, Home/End, Accessible Slider with a name and value; clicks land
+  where the thumb is drawn); SetSlider passes its name on; a Seg with words shows its tip after a moment's hover or
+  with the keyboard's focus; Glyph has box and oval.
+- **Tempo.** Playback threads carry a generation, so a stopped player can't come back; Stop never raises. A song
+  opened is tidied first (words for numbers, notes past the end, regions longer than 2000 s); its own song list and
+  state.json tolerate bad data. MIDI: SysEx, system common, CC and bend are parsed (`parse_midi_bytes`), the sustain
+  pedal holds notes. Inserting or deleting a section moves tempo/signature changes and the cycle with it. WAVs are
+  written atomically and read with checks; frozen and comped audio cached and bounded (`AUDIO_BUDGET`). LV2: a
+  plugin that can't run is marked and skipped, controls clamped (NaN dropped), events bounded, the URID map locked,
+  the catalogue cache validated. The sound editor: pencil per channel, labels follow edits, undo carries the recipe
+  step, Save on a format it can't write makes a WAV copy. The window: notes, steps, automation points and tempo
+  changes take the keyboard and have names; drags are held and committed on release; leaving the editor with changes
+  always asks.
+- **Clips.** Transcription got its prompt (CR-1); a project with words where numbers go opens (tidy_project), a
+  damaged one is kept as .corrupt and said (CR-2). SRT milliseconds carry. Saves go through a part file; a broken
+  sync chain says so. Exports guard their part files and fall back to stereo when the IAMF mix fails; a program that
+  can't start says so everywhere (`_on_start_failure`). Locked tracks are respected by every edit. Waveforms and
+  proxies keyed by mtime_ns; relink drops the proxy. Ducking, multicam sync (with "unsure" said), onset detection
+  chunked, tracking capped at 300 s. Start Over asks. The timeline follows the playhead; clips and library tiles take
+  the keyboard; missing media is dark red on the timeline as the help says; knobs, wheels, pan and faders are sliders.
+- **Easel.** Files: .easel version and damage checks, a PNG's size read before it's decoded, ORA/PSD layers bounds-
+  checked and what was skipped said; sRGB converted on open and written on export with the dpi; canvases capped at
+  64 MP. A failed save or close keeps a recovery copy (`easel-recovery`), offered on the start screen. Dirty tracking
+  by state id; drags on opacity, adjustments, smart filters and styles are one undo step. Curves copy on write;
+  normalize keeps all layers; groups can't contain themselves (`break_cycles`). Batch can be stopped. The window:
+  Escape and Ctrl+W, a discard sheet before New/Open replaces unsaved work, sheets above the canvas, the menu flows
+  on a narrow window.
+- **Flipbook.** A file with words where numbers go opens and draws (CR-1); what loading leaves out (a second camera)
+  is said. Save returns whether it worked; New/Open/close never drop unsaved work silently (a recovery copy is kept
+  and said, CR-2); Save In Another Folder (Ctrl+Shift+S) writes first, never over another file. Exports: PNG checks,
+  in-memory formats capped at 2 GB, sprite sheets at 16384 px, videos through a part file with ffmpeg killed and
+  cleaned up on failure, Stop, a second export said, export names that check sidecars. Moving a run onto a keyframe
+  says what was replaced; a run can't move past 100000 frames; the camera's wheel is one undo step and a locked
+  camera doesn't switch layers. A hidden or faded folder's sounds follow it. Lip sync with a folder-first mouth, an
+  empty mouth, pasted symbols inside themselves, no-op edits, and Space stuck after focus leaves: all handled. Tool
+  letters, F5–F8 and file keys give way to typing; the timeline scrolls and follows the playhead. Flipbook is in
+  ci-smoke now; animate_pro_test skips its bucket checks without OpenCV.
+- **Help.** tempo.md, easel.md and animate.md describe the keys, menus and sheets as they are.
+- **What the reports got wrong.** Tempo's five edit-test failures (GUI run, numpy 1.26) don't reproduce here (101/0
+  on the shipping numpy 2.3); the store now copies chunks anyway. Clips H-11: audio_sync's sign is consistent; it
+  now also says when it isn't sure. Clips M-43: the dark red card was the picture, not the timeline; the timeline
+  now matches the help. Easel: ORA hidden groups already hide their insides.
+- **Left.** Tempo: H-8 (LV2 plugins run in-process; isolating them is a bigger job), most mediums (M-5…M-9, M-11,
+  M-12, M-15…M-17, M-27, M-30…M-34, M-42, M-43, M-50, M-52), L-4, L-5, L-8, L-9, L-11, P-1…P-4. Clips: many mediums,
+  lows and polish (CurvePad keyboard, word tiles, renaming markers). Easel: H-14 (focus trap in sheets), H-18, H-20,
+  H-22…H-24, M-16, M-17, part of M-21, M-23, M-24 (overwrite confirm), M-30…M-33. Flipbook: the remaining mediums.
+- Tests: every Tempo, Clips, Easel and Flipbook suite, the fuzzers (apps_fuzz on Tempo, Easel and Flipbook; Clips'
+  own), Code rounds 5–20, the glass UI, a11y, daily driver, lint and the smoke test (58 of 58) pass.

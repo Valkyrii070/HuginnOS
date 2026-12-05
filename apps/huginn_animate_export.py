@@ -15,6 +15,7 @@ import math
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, QSize
@@ -64,29 +65,45 @@ def _pil(img: QImage):
 def sounds_in(doc: dict, base: Path = None) -> list:
     """The sound layers that will be heard: (file, start frame, volume)."""
     out = []
+    states = ad.layer_states(doc["layers"])                       # (a hidden folder silences the sounds in it, as it hides drawings)
     for la in doc["layers"]:
         snd = la.get("sound") if la.get("kind") == "sound" else None
-        if snd and snd.get("file") and la.get("visible", True):
+        shows, op, _locked = states.get(la.get("id"), (la.get("visible", True), 1.0, False))
+        if snd and snd.get("file") and shows:
             f = Path(snd["file"])
             if not f.is_absolute() and base is not None:
                 f = base / f
             if f.is_file():
-                out.append((str(f), snd.get("start", 0), snd.get("volume", 1.0)))
+                out.append((str(f), snd.get("start", 0), snd.get("volume", 1.0) * op))
     return out
 
 
+class Cancelled(Exception):
+    """Raised by an export's step callback when the export is stopped."""
+
+
+IN_MEMORY = 2 << 30          # bytes of frames an animated WebP, APNG or GIF may hold while it's made (Pillow keeps them all)
+
+
 def export(doc: dict, kind: str, out: Path, opts: dict = None, step=lambda f: None, base: Path = None) -> str:
-    """Write an export; what was written (a file or a folder). Raises OSError with a plain reason if it can't."""
+    """Write an export; what was written (a file or a folder). Raises OSError with a plain reason if it can't, and
+    Cancelled (from `step`) when it's stopped."""
     opts = dict(opts or {})
     frames = frames_of(doc, opts)
     out = Path(out)
     if kind == "png":
         out.mkdir(parents=True, exist_ok=True)
         for n, f in enumerate(frames):
-            image(doc, f, opts).save(str(out / f"frame-{n + 1:05d}.png"))
+            name = out / f"frame-{n + 1:05d}.png"
+            if not image(doc, f, opts).save(str(name)):          # (a full disk is said, not reported as done)
+                raise OSError(f"{name.name} couldn't be written")
             step((n + 1) / len(frames))
         return str(out)
     if kind in ("webp", "apng") or (kind == "gif" and not shutil.which("ffmpeg")):
+        w, h, _ = size_of(doc, opts)
+        if len(frames) * w * h * 4 > IN_MEMORY:
+            raise OSError(f"{len(frames)} frames at {w} × {h} is too much to make as one {kind.upper()}: export a video or PNG frames, "
+                          "choose a smaller size, or export a chosen stretch")
         pics = []
         for n, f in enumerate(frames):
             pics.append(_pil(image(doc, f, opts)))
@@ -132,17 +149,36 @@ def video(doc: dict, kind: str, out: Path, opts: dict, frames: list, step, base:
         chain = ";".join(mix) + ";" + "".join(f"[a{n}]" for n in range(len(mix))) + f"amix=inputs={len(mix)}:normalize=0:duration=longest[aout]"
         codec = codec + ["-filter_complex", chain, "-map", "0:v", "-map", "[aout]", "-c:a", "aac" if kind == "mp4" else "libopus", "-b:a", "192k"]
         codec += ["-t", f"{len(frames) / fps:.3f}"]
-    proc = subprocess.Popen(cmd + codec + [str(out)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    codec += ["-frames:v", str(len(frames))]
+    part = out.with_name(f".{out.stem}.part{out.suffix}")         # written beside it, named as asked only when whole
+    proc = subprocess.Popen(cmd + codec + [str(part)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    said = []                                                     # (ffmpeg's complaints read as they come: it never waits on them)
+    reader = threading.Thread(target=lambda: said.append(proc.stderr.read()), daemon=True)
+    reader.start()
     try:
-        for n, f in enumerate(frames):
-            proc.stdin.write(_rgba_bytes(image(doc, f, opts, even=kind in VIDEO)))
-            step((n + 1) / len(frames) * 0.95)
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass
-    err = proc.stderr.read().decode(errors="replace").strip()
-    if proc.wait() != 0:
-        raise OSError(err.splitlines()[-1] if err else f"ffmpeg stopped ({proc.returncode})")
+        try:
+            for n, f in enumerate(frames):
+                proc.stdin.write(_rgba_bytes(image(doc, f, opts, even=kind in VIDEO)))
+                step((n + 1) / len(frames) * 0.95)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        code = proc.wait()
+        reader.join(5)
+        err = b"".join(said).decode(errors="replace").strip()
+        if code != 0:
+            raise OSError(err.splitlines()[-1] if err else f"ffmpeg stopped ({code})")
+        os.replace(part, out)
+    except BaseException:                                         # a frame that couldn't be drawn, a stop: no ffmpeg left behind
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        try:                                                      # (its pipe let go of now, not when it's collected)
+            proc.stdin.close()
+        except OSError:
+            pass
+        part.unlink(missing_ok=True)
+        raise
     step(1.0)
     return str(out)
 
@@ -163,6 +199,9 @@ def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
     cols = max(1, math.ceil(math.sqrt(n * h / max(1, w))))         # (as near a square sheet as the frames make)
     cols = min(cols, n)
     rows = math.ceil(n / cols)
+    if cols * w > 16384 or rows * h > 16384:                       # (game engines don't load textures past 16384 a side)
+        raise OSError(f"{n} frames at {w} × {h} make a sheet {cols * w} × {rows * h}: more than a texture can be. "
+                      "Choose a smaller size, or export a chosen stretch")
     sheet = QImage(cols * w, rows * h, QImage.Format.Format_RGBA8888)
     sheet.fill(0)
     p = QPainter(sheet)
@@ -184,7 +223,7 @@ def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
             "meta": {"app": "Huginn OS Flipbook", "image": out.name, "format": "RGBA8888", "size": {"w": cols * w, "h": rows * h}, "scale": "1",
                      "frameTags": [{"name": stem, "from": 0, "to": n - 1, "direction": "forward"}], "fps": doc["fps"]}}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-    res = _godot_res(out)
+    res = _godot_res(out).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")   # (a quote in a folder's name can't end the string)
     lines = [f'[gd_resource type="SpriteFrames" load_steps={n + 2} format=3]', "", f'[ext_resource type="Texture2D" path="{res}" id="1_sheet"]', ""]
     for i, (x, y) in enumerate(rects):
         lines += [f'[sub_resource type="AtlasTexture" id="AtlasTexture_{i}"]', 'atlas = ExtResource("1_sheet")', f"region = Rect2({x}, {y}, {w}, {h})", ""]

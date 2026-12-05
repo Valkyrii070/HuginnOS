@@ -47,8 +47,9 @@ GlassWindow {
                                         elastic: "Springs past and wobbles home", custom: "A curve of your own" })
     Connections { target: Backend; function onSaid(msg, bad) { toast.say(msg, bad) } }
     onHereChanged: if (!labelBox.input.activeFocus) labelBox.text = here.label || ""
-    onClosing: Backend.leaving()
+    onClosing: function (close) { close.accepted = Backend.leaving() }      // (kept open when it can't be saved anywhere)
     function exportAs(kind) { Backend.exportTo(kind, Backend.suggestedExport(kind)) }     // (into Videos or Pictures; the notice says where)
+    function saveElsewhere() { Picker.openFolder("Where the animation goes", function (p) { if (p.length) Backend.saveAs(p[0] + "/" + (Backend.title || "Animation") + ".hanim") }) }
     function openFile() { Picker.open("Open an animation", [["Animations", "*.hanim"]], function (p) { if (p.length) Backend.open(p[0]) }) }
     function addSound() { Picker.open("Add a sound", [["Sounds", "*.wav *.mp3 *.ogg *.oga *.opus *.flac *.m4a *.aac *.WAV *.MP3"]], function (p) { if (p.length) Backend.addSound(p[0]) }) }
 
@@ -73,11 +74,12 @@ GlassWindow {
     }
 
     Shortcut { sequence: "Return"; enabled: !win.busy; onActivated: Backend.togglePlay() }
-    Shortcut { sequence: "F5"; onActivated: Backend.insertFrame() }
-    Shortcut { sequence: "Shift+F5"; onActivated: Backend.removeFrames() }
-    Shortcut { sequence: "F6"; onActivated: Backend.insertKeyframe() }
-    Shortcut { sequence: "F7"; onActivated: Backend.insertBlankKeyframe() }
-    Shortcut { sequence: "F8"; onActivated: Backend.makeSymbol() }
+    // (not while a name or label is being typed, nor with a menu open: F6 in a text box isn't a keyframe)
+    Shortcut { sequence: "F5"; enabled: win.keysFree; onActivated: Backend.insertFrame() }
+    Shortcut { sequence: "Shift+F5"; enabled: win.keysFree; onActivated: Backend.removeFrames() }
+    Shortcut { sequence: "F6"; enabled: win.keysFree; onActivated: Backend.insertKeyframe() }
+    Shortcut { sequence: "F7"; enabled: win.keysFree; onActivated: Backend.insertBlankKeyframe() }
+    Shortcut { sequence: "F8"; enabled: win.keysFree; onActivated: Backend.makeSymbol() }
     Shortcut { sequence: "D"; enabled: !win.busy; onActivated: Backend.newDrawing() }
     Shortcut { sequence: ","; enabled: !win.busy; onActivated: Backend.goTo(Backend.frame - 1) }
     Shortcut { sequence: "."; enabled: !win.busy; onActivated: Backend.goTo(Backend.frame + 1) }
@@ -86,16 +88,23 @@ GlassWindow {
     Shortcut { sequences: [StandardKey.Undo]; enabled: !win.busy; onActivated: Backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: !win.busy; onActivated: Backend.redo() }
     Shortcut { sequences: [StandardKey.Save]; onActivated: Backend.save() }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.keysFree; onActivated: win.saveElsewhere() }
     Shortcut { sequence: "Ctrl+D"; enabled: !win.busy; onActivated: Backend.duplicateChosen() }
     Shortcut { sequences: [StandardKey.SelectAll]; enabled: !win.busy; onActivated: Backend.selectAll() }
-    Shortcut { sequence: "Ctrl+N"; onActivated: Backend.showStartScreen() }
-    Shortcut { sequence: "Ctrl+O"; onActivated: win.openFile() }
-    Shortcut { sequence: "Ctrl+Alt+C"; onActivated: Backend.copyFrames() }
-    Shortcut { sequence: "Ctrl+Alt+V"; onActivated: Backend.pasteFrames() }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.keysFree; onActivated: Backend.showStartScreen() }
+    Shortcut { sequence: "Ctrl+O"; enabled: win.keysFree; onActivated: win.openFile() }
+    Shortcut { sequence: "Ctrl+Alt+C"; enabled: win.keysFree; onActivated: Backend.copyFrames() }
+    Shortcut { sequence: "Ctrl+Alt+V"; enabled: win.keysFree; onActivated: Backend.pasteFrames() }
     Shortcut { sequence: "Ctrl+0"; onActivated: stage.fitView() }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: stage.zoomIn() }
     Shortcut { sequence: "Ctrl+-"; onActivated: stage.zoomOut() }
     Shortcut { sequence: "Escape"; enabled: Backend.editing.sym !== undefined && !win.busy && win.menu === null; onActivated: Backend.leaveSymbol() }
+    Shortcut { sequence: "Escape"; enabled: win.menu !== null; onActivated: win.menu = null }          // Escape closes a menu first
+    readonly property bool keysFree: !win.busy && win.menu === null && !win.typingText
+    // a tool's letter works wherever the keyboard is (a button clicked last, the timeline), not only on the stage
+    Repeater { model: Object.keys(Backend.toolKeys)
+        Item { required property string modelData
+            Shortcut { sequence: Backend.toolKeys[parent.modelData]; enabled: win.keysFree; onActivated: Backend.setTool(parent.modelData) } } }
 
     // a tool: its picture, and its name and key on hover
     component Tool: Pressable {
@@ -169,7 +178,9 @@ GlassWindow {
             Seg { objectName: "moveBtn"; icon: "wand"; text: "Make It Move"; primary: true; tip: "A ready-made motion for what's chosen"; onClicked: { win.showMove = !win.showMove; win.showEase = false } }
             Seg { objectName: "libBtn"; icon: "stamp"; text: "Symbols"; on: win.showLib; tip: "Drawings with timelines of their own  F8 makes one"; onClicked: win.showLib = !win.showLib }
             Seg { objectName: "exportBtn"; icon: "upload"; text: Backend.exporting >= 0 ? Math.round(Backend.exporting * 100) + "%" : "Export"
-                onClicked: win.menu = { x: win.width - 290, y: 56, kind: "export" } }
+                tip: Backend.exporting >= 0 ? "Making the export" : ""
+                onClicked: if (Backend.exporting < 0) win.menu = { x: win.width - 290, y: 56, kind: "export" } }
+            Seg { visible: Backend.exporting >= 0; icon: "x"; tip: "Stop the export"; onClicked: Backend.cancelExport() }
             Seg { objectName: "fileBtn"; icon: "dots"; tip: "File"; onClicked: win.menu = { x: win.width - 240, y: 56, kind: "file" } } },
         // inside a symbol: where you are, and the way back
         Island { objectName: "symbolBar"; visible: !!Backend.editing.sym && !Backend.showStart; anchors.horizontalCenter: parent.horizontalCenter; y: win.topY + 52
@@ -243,6 +254,25 @@ GlassWindow {
     // ---------------------------------------------------------------- the timeline
     Rectangle { id: timeline; objectName: "timeline"; x: 0; width: parent.width; height: 262; y: parent.height - height; color: Theme.t.island; radius: 0
         border.width: 1; border.color: Theme.t.islandLine
+        // sideways through a long animation: the wheel sideways (or Shift and the wheel), and the bar under the frames;
+        // while it plays, or when the frame jumps out of sight, the frames follow the playhead
+        function showFrame(f) {
+            var x = f * win.cw, w = frames.width
+            if (x < frames.contentX || x + win.cw > frames.contentX + w)
+                frames.contentX = Math.max(0, Math.min(frames.contentWidth - w, Backend.playing ? x - win.cw * 2 : x - w / 2))
+        }
+        Connections { target: Backend; function onMoved() { timeline.showFrame(Backend.frame) } }
+        WheelHandler { acceptedModifiers: Qt.ShiftModifier; orientation: Qt.Vertical
+            onWheel: function (e) { frames.contentX = Math.max(0, Math.min(frames.contentWidth - frames.width, frames.contentX - e.angleDelta.y)) } }
+        WheelHandler { acceptedModifiers: Qt.NoModifier; orientation: Qt.Horizontal
+            onWheel: function (e) { frames.contentX = Math.max(0, Math.min(frames.contentWidth - frames.width, frames.contentX - e.angleDelta.x)) } }
+        Rectangle { objectName: "timelineBar"; visible: frames.contentWidth > frames.width + 1; x: win.names; y: parent.height - 40 - 7; z: 5; width: frames.width; height: 6; radius: 3
+            color: Theme.t.dark ? "#1AFFFFFF" : "#14000000"
+            Rectangle { x: frames.contentX / frames.contentWidth * parent.width; width: Math.max(24, frames.width / frames.contentWidth * parent.width); height: parent.height; radius: 3
+                color: Theme.t.text_secondary; opacity: 0.6 }
+            MouseArea { anchors.fill: parent; anchors.margins: -6
+                function at(mx) { frames.contentX = Math.max(0, Math.min(frames.contentWidth - frames.width, mx / parent.width * frames.contentWidth - frames.width / 2)) }
+                onPressed: function (m) { at(m.x) } onPositionChanged: function (m) { at(m.x) } } }
         // layer buttons
         Row { x: 8; y: 6; spacing: 2; height: 26
             Seg { objectName: "addLayer"; icon: "plus"; tip: "New layer"; onClicked: Backend.addLayer() }
@@ -280,6 +310,10 @@ GlassWindow {
                         Rectangle { anchors.fill: parent; color: lrow.modelData.current ? Qt.alpha(Theme.t.accent, 0.12) : "transparent" }
                         Pressable { objectName: "layer-" + lrow.index; width: win.names; height: parent.height; radius: 0; opacity: lrow.modelData.dim ? 0.55 : 1
                             onClicked: Backend.pickLayer(lrow.index)
+                            // from the keyboard: Tab to a layer, Return picks it, the Menu key (or Shift+F10) opens its menu
+                            Accessible.description: lrow.modelData.kind + " layer" + (lrow.modelData.current ? ", the one being drawn on" : "")
+                                                    + (lrow.modelData.visible === false ? ", hidden" : "") + (lrow.modelData.locked ? ", locked" : "")
+                            onMenuAsked: { Backend.pickLayer(lrow.index); var q = mapToItem(win.contentItem, width / 2, height / 2); win.menu = { x: q.x, y: q.y, kind: "layer", i: lrow.index } }
                             onDoubleClicked: { win.renaming = lrow.index; renameBox.text = lrow.modelData.name; renameBox.input.forceActiveFocus(); renameBox.input.selectAll() }
                             MouseArea { anchors.fill: parent; acceptedButtons: Qt.RightButton
                                 onClicked: function (m) { Backend.pickLayer(lrow.index); var q = mapToItem(win.contentItem, m.x, m.y); win.menu = { x: q.x, y: q.y, kind: "layer", i: lrow.index } } }
@@ -582,7 +616,7 @@ GlassWindow {
                                                    ["Animated PNG", "web", "x:apng"], ["Animated SVG", "web, vector", "x:svg"], ["Sprite Sheet", "games, Godot", "x:sheet"], ["PNG Frames", "", "x:png"], ["-"],
                                                    ["See-Through Background", menuCol.opts.bg ? "" : "✓", "o:bg"], ["Size " + Math.round((menuCol.opts.scale || 1) * 100) + "%", "change", "o:scale"],
                                                    ["Only the Chosen Frames", menuCol.opts.range === "chosen" ? "✓" : "", "o:range"]]
-                    : menuCol.kind === "file" ? [["New…", "Ctrl+N", "new"], ["Open…", "Ctrl+O", "open"], ["Save", "Ctrl+S", "save"], ["Name It…", "", "name"], ["-"],
+                    : menuCol.kind === "file" ? [["New…", "Ctrl+N", "new"], ["Open…", "Ctrl+O", "open"], ["Save", "Ctrl+S", "save"], ["Save In Another Folder…", "Ctrl+Shift+S", "saveas"], ["Name It…", "", "name"], ["-"],
                                                  ["Add a Sound…", "", "sound"], ["Lip Sync…", "", "lipsync"], ["Background Colour…", "", "bg"], ["Show the Tips Again", "", "tips"]] : []
                 Item { required property var modelData; width: menuCol.width; height: modelData[0] === "-" ? 9 : 30
                     Rectangle { visible: parent.modelData[0] === "-"; y: 4; width: parent.width; height: 1; color: Theme.t.islandLine }
@@ -610,11 +644,12 @@ GlassWindow {
         else if (what.indexOf("ease:") === 0) Backend.setEase(what.slice(5))
         else if (what.indexOf("x:") === 0) exportAs(what.slice(2))
         else if (what === "o:bg") Backend.setExportOption("bg", !Backend.exportOptions.bg)
-        else if (what === "o:scale") { var s = [0.25, 0.5, 1, 2]; Backend.setExportOption("scale", s[(s.indexOf(Backend.exportOptions.scale) + 1) % s.length]) }
+        else if (what === "o:scale") { var s = [0.25, 0.5, 1, 2, 4]; Backend.setExportOption("scale", s[(s.indexOf(Backend.exportOptions.scale) + 1) % s.length]) }
         else if (what === "o:range") Backend.setExportOption("range", Backend.exportOptions.range === "chosen" ? "all" : "chosen")
         else if (what === "new") Backend.showStartScreen()
         else if (what === "open") openFile()
         else if (what === "save") Backend.save()
+        else if (what === "saveas") saveElsewhere()
         else if (what === "name") { naming = true; nameBox.text = Backend.title; nameBox.input.forceActiveFocus(); nameBox.input.selectAll() }
         else if (what === "sound") addSound()
         else if (what === "bg") colourFor = "bg"

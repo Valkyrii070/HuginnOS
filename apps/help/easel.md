@@ -8,13 +8,13 @@ Pick a size (screen, square post, A4 for printing and more) or open a picture. E
 The two buttons at the top of the tools switch benches. Pixel has the brush, eraser, fill, gradient, selections, move and crop: for painting and photos. Vector has the pen, rectangles, ellipses, lines, stars and type: shapes that stay sharp at any size.
 
 ## Painting
-Pick a brush (round, soft, pencil, ink, airbrush, chalk, marker) and set its size, hardness, flow and opacity in the bar at the top. Shift-click draws a straight line from the last stroke. [ and ] change the size; number keys set the opacity. A right-click picks a colour from the picture. If your hand wobbles, turn up Steady in the bar above: the brush trails the pointer a little and evens the line out, and still ends where you let go. Some brushes leave a mark that isn't a disc: Dry Bristle streaks, Charcoal has grain, the Calligraphy Pen is thick one way and thin the other, Ribbon turns with your hand, and Spray Can, Splatter and Leaves scatter as they go.
+Pick a brush (round, soft, pencil, ink, airbrush, chalk, marker) and set its size, hardness, flow and opacity in the bar at the top. Shift-click draws a straight line from the last stroke. [ and ] change the size; number keys set the opacity. Alt-click picks a colour from the picture; a right-click opens the picture's menu, where Pick This Colour does the same. If your hand wobbles, turn up Steady in the bar above: the brush trails the pointer a little and evens the line out, and still ends where you let go. Some brushes leave a mark that isn't a disc: Dry Bristle streaks, Charcoal has grain, the Calligraphy Pen is thick one way and thin the other, Ribbon turns with your hand, and Spray Can, Splatter and Leaves scatter as they go.
 
 ## Choosing part of the picture
 Rectangle, ellipse, lasso and the magic wand choose an area; painting, filters and fills then stay inside it. Shift adds to the selection, Alt takes away. Feather softens its edge; Grow or Shrink moves it. Select › Outline… draws a line of the front colour along the selection's edge: inside it, outside it or centred on it, as wide as you like. The Quick Selection brush selects a whole thing as you drag over it (Alt takes away). Press Q for Quick Mask to paint a selection by hand: the brush adds, the eraser takes away, and Q again turns what you painted into the selection. Select › Smooth tidies a ragged selection; Select › Border selects a band along its edge.
 
 ## Layers
-Add pixel layers, vector layers and adjustment layers (brightness and contrast, hue and saturation, levels, black and white and more, which change everything below without touching it). Each layer has a blend mode and opacity. Drag the arrows to reorder, click the eye to hide, the lock to protect. Besides the usual blend modes there are Hue, Saturation, Colour and Luminosity: a Colour layer tints what's under it and keeps its light and dark, which is how a black and white photograph is coloured by hand. Adjustment layers also include Exposure, Colour Balance, Threshold and Channel Mixer, and each shows the picture's tones as bars above its sliders, so you can see shadows and highlights move as you drag.
+Add pixel layers, vector layers and adjustment layers (brightness and contrast, hue and saturation, levels, black and white and more, which change everything below without touching it). Each layer has a blend mode and opacity. Click the arrows (they show when you point at a layer) to move it up or down, and into or out of a folder; click the eye to hide it, the lock to protect it. With the keyboard, Tab reaches each layer, and Return picks it. Besides the usual blend modes there are Hue, Saturation, Colour and Luminosity: a Colour layer tints what's under it and keeps its light and dark, which is how a black and white photograph is coloured by hand. Adjustment layers also include Exposure, Colour Balance, Threshold and Channel Mixer, and each shows the picture's tones as bars above its sliders, so you can see shadows and highlights move as you drag.
 
 ## Clipping and locked transparency
 Clip a layer to the one below it (Ctrl+Alt+G, or Layer › Clip to the Layer Below) and it shows only where that layer has something: paint shading over a shape without going over its edge, or put a photo inside some lettering. Clipped layers step in under a small arrow in Layers, several can share one layer, and an adjustment clipped this way changes only that layer. The same command lets it go again.
@@ -26,7 +26,7 @@ Ctrl+T puts a box around the layer (or the selection): drag inside to move it, p
 The clone stamp (S) paints a copy of another part of the picture: Alt-click where to copy from, then paint. The healing brush (J) paints over a spot or a blemish and blends it into what's around it; Alt-click a clean area first, or let Easel find one.
 
 ## Curves
-An adjustment layer of the kind Curves bends the brightness of everything below, or of red, green or blue alone: click the curve to add a point and drag it, drag a point off the side to take it away.
+An adjustment layer of the kind Curves bends the brightness of everything below, or of red, green or blue alone: click the curve to add a point and drag it, drag a point (not the two ends) off the top or bottom to take it away.
 
 ## Masks
 A mask hides parts of a layer without erasing them: white shows, black hides. Add one from the Layer button (from the selection, too), click it to paint on it, and apply or delete it later.
@@ -45,16 +45,16 @@ Points (A) edits a vector shape's outline: drag a point or its handles, click th
 Save keeps an .easel file with every layer, mask and shape. Export makes PNG, JPEG or WebP; SVG and PDF keep shapes and type as vectors; ORA keeps layers for Krita and GIMP; PSD keeps layers for Photoshop, and Easel opens PSD files too (their pixel layers, names, opacity, blend modes and hidden layers). Whatever you export looks like the picture on screen. Where the other format can't say what Easel did (an adjustment layer, a blend mode in a PDF or SVG, clipping in OpenRaster), those layers are merged in the exported file, and Easel tells you so; your own picture keeps its layers.
 
 ## Keys
-B brush, E eraser, S clone stamp, J healing brush, A points, V move or select, M rectangle selection, L lasso, W wand, K fill, G gradient, I picker, T text, C crop, P pen, U rectangle, O ellipse, H hand (or hold Space), Z zoom. X swaps colours, D resets them. Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+J duplicates the layer, Ctrl+T transforms, Ctrl+0 fits the picture, Ctrl+1 shows it at full size.
+With the Pixel tools (the brush button): B brush, E eraser, S clone stamp, J healing brush, M rectangle selection, L lasso, W wand, G gradient, C crop. With the Vector tools (the pen button): A points, P pen, U rectangle, O ellipse. Both: V move or select, K fill, I picker, T text, H hand (or hold Space), Z zoom, Q Quick Mask. [ and ] change the brush size; 0 to 9 its opacity; the arrows nudge; Enter finishes and Escape cancels; Delete takes away the picked layer, or what's inside the selection. X swaps colours, D resets them. These single keys work while the picture has the keyboard (click it, or close a sheet). Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+W close, Ctrl+E export, Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+J duplicates the layer, Ctrl+T transforms, Ctrl+0 fits the picture, Ctrl+1 shows it at full size.
 
 ## Fill with surroundings
 Choose an area round something you don't want (a wire, a passer-by, a mark), then Select → Fill with Surroundings: Easel paints it out using what's around it. Choose a little more than the thing itself.
 
 ## Text on a path
-Pick a line or a curve drawn with the pen, and a piece of text, then Arrange → Text on Path: the text follows the line. Its start can be moved along it from the bar. Off Path puts it back.
+Pick a line or a curve drawn with the pen, and a piece of text, then Arrange → Text on Path: the text follows the line. With it picked, Along in the bar moves where it starts on the line. Off Path puts it back.
 
 ## Pen pressure
-With a drawing tablet, the brush gets bigger or stronger the harder you press: choose Size, Strength, Both or Neither in the brush bar.
+With a drawing tablet, the brush gets bigger or stronger the harder you press: choose Size, Opacity, Both or Off in the brush bar.
 
 ## Trying a filter before applying it
 Open any filter from the menu and the picture shows what it would do while you move its slider; nothing is changed
@@ -80,7 +80,7 @@ be. What would be chosen shows washed in a colour that stands out from the pictu
 With the gradient tool, open the gradient list and choose New from This…. Click the bar to add the front colour at
 that place, drag the markers to move the colours, and press Keep. Opacity makes the ringed colour see-through;
 Middle moves the place where it has half turned into the next colour. Your gradients stay in the list; Change and Forget
-are beside each one.
+are beside each of your own (the ready-made ones stay as they are).
 
 ## Actions and batches
 Automate › **Start Recording**, then do what you'd do to every picture: a size, a filter, an adjustment, a turn. **Stop Recording…** keeps it under a name. Automate › **Actions…** plays it on the open picture (each step can be undone), or **On a Folder…** runs it on every picture in a folder; the results go in "Edited by Easel" beside them, and the pictures themselves aren't changed. Brush strokes and other work with the pointer aren't recorded. An Image Size recorded in proportion keeps each picture's own proportion.

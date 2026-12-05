@@ -251,13 +251,35 @@ def flatten_tree(items: list) -> list:
     return out
 
 
+def break_cycles(layers: list) -> None:
+    """Groups inside each other in a ring (A in B, B in A: only a damaged or made-up file does that) can't be drawn:
+    the ring is cut where it's found, the group there taken out to the top, so every layer in it is kept."""
+    by_id = {l["id"]: l for l in layers}
+    for l in layers:
+        seen, g = [l["id"]], l.get("group")
+        while g and g in by_id:
+            if g in seen:                                     # round again: the layer that closed the ring leaves its group
+                by_id[seen[-1]]["group"] = None
+                break
+            seen.append(g)
+            g = by_id[g].get("group")
+
+
 def normalize(layers: list) -> list:
-    """The list put back in order: each group's insides just below its header, together."""
+    """The list put back in order: each group's insides just below its header, together. Every layer comes out."""
     by_id = {l["id"]: l for l in layers}
     for l in layers:                                          # a layer in a group that's gone is in no group
         if l.get("group") and (l["group"] not in by_id or by_id[l["group"]]["kind"] != "group"):
             l["group"] = None
-    return flatten_tree(tree(layers))
+    break_cycles(layers)
+    out = flatten_tree(tree(layers))
+    if len(out) != len(layers):                               # (anything still left out: kept, at the top level)
+        got = {id(l) for l in out}
+        for l in layers:
+            if id(l) not in got:
+                l["group"] = None
+        out = flatten_tree(tree(layers))
+    return out
 
 
 def span(layers: list, gid: str) -> tuple:

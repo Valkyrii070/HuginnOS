@@ -44,6 +44,8 @@ Canvas {
         case "shield": c.beginPath(); c.moveTo(12, 3); c.lineTo(19.5, 6); c.lineTo(19.5, 11.5); c.bezierCurveTo(19.5, 16, 16.5, 19.5, 12, 21); c.bezierCurveTo(7.5, 19.5, 4.5, 16, 4.5, 11.5); c.lineTo(4.5, 6); c.closePath(); c.stroke(); line(8.8, 12, 11.2, 14.4, 15.4, 9.8); break
         case "record": ring(12, 12, 8.5); dot(12, 12, 4.2); break
         case "stop": box(6.5, 6.5, 11, 11, 2); break
+        case "box": box(4, 6, 16, 12, 1.5); break                         // a rectangle (Easel's rectangle tool)
+        case "oval": c.beginPath(); c.ellipse(3.5, 6.5, 17, 11); c.stroke(); break   // an ellipse (Easel's ellipse tools)
         case "camera": box(3, 7, 18, 13, 2.5); ring(12, 13.5, 3.6); line(8, 7, 9.5, 4.5, 14.5, 4.5, 16, 7); break
         case "folder": poly(3, 7, 3, 18, 21, 18, 21, 9, 12, 9, 10, 6, 4, 6); break
         case "file": poly(6, 3, 14, 3, 18, 7, 18, 21, 6, 21); line(14, 3, 14, 7, 18, 7); break

@@ -8,12 +8,15 @@ GlassWindow {
     id: win
     dropOpens: true                                     // a file dragged onto the window opens here
     title: "Easel"; glow: "centre"; glowY: 0.5; width: 1320; height: 840; minimumWidth: 980; minimumHeight: 600
-    onSheetChanged: { if (sheet !== "filter") Backend.endPreview(); if (sheet !== "range") Backend.endRange() }
+    onSheetChanged: { if (sheet !== "filter") Backend.endPreview(); if (sheet !== "range") Backend.endRange()
+        if (sheet === "" && Backend.hasDoc) Qt.callLater(function () { view.forceActiveFocus() }) }   // (the tool keys work again at once)
     property string sheet: ""                     // which sheet is open (new, open, save, export, colour, canvas, imagesize, filter, ...)
     property var sheetData: ({})
     property string browseAt: ""
     property bool menuOpen: false
-    readonly property int menuCol: Math.max(128, Math.min(170, Math.floor((width - 120 - 316 - 24 - 4 * 18) / 5)))   // the menu stays clear of the panel on the right, in a narrow window
+    // the menu's six columns stay clear of the panel on the right: narrower columns, then (in a narrow window) two rows of them
+    readonly property int menuRoom: width - 120 - 316 - 24
+    readonly property int menuCol: Math.max(128, Math.min(170, Math.floor((menuRoom - 5 * 18) / 6)))
     readonly property bool twoCols: Backend.tools.length * 33 + 190 > height - 90
     onTwoColsChanged: view.setPads(twoCols ? 112 : 76, 60, 312, 64)
     property bool textOpen: false
@@ -21,9 +24,9 @@ GlassWindow {
     readonly property var p: Backend.picked
     readonly property bool shapeTool: ["pointer", "rect", "ellipse", "line", "star", "pen"].indexOf(Backend.toolName) >= 0
     readonly property string fill2: win.p.count ? (win.p.fill2 || "") : (Backend.shapeStyle.fill2 || "")
-    readonly property var glyphs: ({ move: "move", select: "select", ellipsesel: "contrast", lasso: "lasso", wand: "wand", quick: "sparkle", brush: "brush", eraser: "eraser", fill: "bucket",
+    readonly property var glyphs: ({ move: "move", select: "select", ellipsesel: "oval", lasso: "lasso", wand: "wand", quick: "sparkle", brush: "brush", eraser: "eraser", fill: "bucket",
                                      gradient: "sliders", picker: "picker", text: "type", crop: "crop", hand: "hand", zoom: "zoom", pointer: "forward", pen: "pen",
-                                     rect: "box", ellipse: "contrast", line: "edit", star: "star", transform: "transform", clone: "stamp", heal: "bandage", nodes: "nodes",
+                                     rect: "box", ellipse: "oval", line: "edit", star: "star", transform: "transform", clone: "stamp", heal: "bandage", nodes: "nodes",
                                      dodge: "sun", smudge: "drop", liquify: "wind" })
     function say(msg, bad) { toast.say(msg, bad) }
     function history() { if (Backend.hasDoc) open("history") }
@@ -34,30 +37,40 @@ GlassWindow {
         function onEditText(text, x, y) { textBox.many = text; win.textOpen = true; textBox.focusIn() } }
     Component.onCompleted: if (!Backend.hasDoc) open("new")
 
-    // shortcuts that hold the Control key (single keys belong to the canvas, so typing in a box is never taken)
-    Shortcut { sequences: [StandardKey.Undo]; onActivated: Backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: Backend.redo() }
-    Shortcut { sequences: [StandardKey.New]; onActivated: win.open("new") }
-    Shortcut { sequences: [StandardKey.Open]; onActivated: { win.startBrowse(""); win.open("open") } }
-    Shortcut { sequences: [StandardKey.Save]; onActivated: if (Backend.hasDoc && !Backend.save()) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
-    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
-    Shortcut { sequence: "Ctrl+E"; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
-    Shortcut { sequences: [StandardKey.Copy]; enabled: !win.textOpen; onActivated: Backend.copy(false) }
-    Shortcut { sequences: [StandardKey.Cut]; enabled: !win.textOpen; onActivated: Backend.copy(true) }
-    Shortcut { sequences: [StandardKey.Paste]; enabled: !win.textOpen; onActivated: Backend.paste() }
-    Shortcut { sequences: [StandardKey.SelectAll]; enabled: !win.textOpen; onActivated: Backend.selectAll() }
-    Shortcut { sequence: "Ctrl+D"; onActivated: Backend.deselect() }
-    Shortcut { sequence: "Ctrl+Shift+I"; onActivated: Backend.invertSelection() }
-    Shortcut { sequence: "Ctrl+J"; onActivated: Backend.duplicateLayer() }
-    Shortcut { sequence: "Ctrl+T"; onActivated: Backend.startTransform() }
-    Shortcut { sequence: "Ctrl+Shift+N"; onActivated: Backend.addLayer("pixel") }
-    Shortcut { sequence: "Ctrl+G"; onActivated: Backend.groupLayer() }
-    Shortcut { sequence: "Ctrl+Shift+G"; onActivated: Backend.ungroup() }
-    Shortcut { sequence: "Ctrl+Alt+G"; onActivated: Backend.clipLayer() }
-    Shortcut { sequence: "Ctrl+R"; onActivated: Backend.setRulers(!Backend.rulersOn) }
-    Shortcut { sequence: "Ctrl+;"; onActivated: Backend.setSnap(!Backend.snapOn) }
-    Shortcut { sequence: "Ctrl+0"; onActivated: view.fit() }
-    Shortcut { sequence: "Ctrl+1"; onActivated: view.actualSize() }
+    // shortcuts that hold the Control key (single keys belong to the canvas, so typing in a box is never taken). Not while a
+    // sheet is open or a box has the keyboard (Ctrl+A, Ctrl+Z and Ctrl+C are the text's then), nor while a folder is worked through
+    readonly property bool keysFree: win.sheet === "" && !win.typingText && !Backend.batchState.on
+    // Escape: the picture's menu, then the main menu, then a sheet (Cancel); the canvas has its own Escape after that
+    Shortcut { sequence: "Escape"; enabled: win.ctxKind !== "" || win.menuOpen || (win.sheet !== "" && !(win.sheet === "new" && !Backend.hasDoc))
+        onActivated: { if (win.ctxKind !== "") win.ctxKind = ""; else if (win.menuOpen) win.menuOpen = false; else win.sheet = "" } }
+    Shortcut { sequences: [StandardKey.Close]; enabled: win.sheet === "" && Backend.hasDoc && !Backend.batchState.on; onActivated: win.replaceDoc(function () { Backend.closeDoc(); win.open("new") }) }
+    // the keyboard goes back to the canvas when a sheet or menu closes (so B, E and the other tool keys work at once)
+    onMenuOpenChanged: if (!menuOpen && sheet === "" && Backend.hasDoc) Qt.callLater(function () { view.forceActiveFocus() })
+    // A new picture, or another opened, in place of one with unsaved changes: asked first
+    function replaceDoc(act) { if (Backend.hasDoc && Backend.dirty) open("discard", { act: act }); else act() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: Backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: Backend.redo() }
+    Shortcut { sequences: [StandardKey.New]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: win.open("new") }
+    Shortcut { sequences: [StandardKey.Open]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: { win.startBrowse(""); win.open("open") } }
+    Shortcut { sequences: [StandardKey.Save]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc && !Backend.save()) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(false) }
+    Shortcut { sequences: [StandardKey.Cut]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(true) }
+    Shortcut { sequences: [StandardKey.Paste]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.paste() }
+    Shortcut { sequences: [StandardKey.SelectAll]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.selectAll() }
+    Shortcut { sequence: "Ctrl+D"; enabled: win.keysFree; onActivated: Backend.deselect() }
+    Shortcut { sequence: "Ctrl+Shift+I"; enabled: win.keysFree; onActivated: Backend.invertSelection() }
+    Shortcut { sequence: "Ctrl+J"; enabled: win.keysFree; onActivated: Backend.duplicateLayer() }
+    Shortcut { sequence: "Ctrl+T"; enabled: win.keysFree; onActivated: Backend.startTransform() }
+    Shortcut { sequence: "Ctrl+Shift+N"; enabled: win.keysFree; onActivated: Backend.addLayer("pixel") }
+    Shortcut { sequence: "Ctrl+G"; enabled: win.keysFree; onActivated: Backend.groupLayer() }
+    Shortcut { sequence: "Ctrl+Shift+G"; enabled: win.keysFree; onActivated: Backend.ungroup() }
+    Shortcut { sequence: "Ctrl+Alt+G"; enabled: win.keysFree; onActivated: Backend.clipLayer() }
+    Shortcut { sequence: "Ctrl+R"; enabled: win.keysFree; onActivated: Backend.setRulers(!Backend.rulersOn) }
+    Shortcut { sequence: "Ctrl+;"; enabled: win.keysFree; onActivated: Backend.setSnap(!Backend.snapOn) }
+    Shortcut { sequence: "Ctrl+0"; enabled: win.keysFree; onActivated: view.fit() }
+    Shortcut { sequence: "Ctrl+1"; enabled: win.keysFree; onActivated: view.actualSize() }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: view.setZoom(view.zoom * 1.25) }
     Shortcut { sequence: "Ctrl+-"; onActivated: view.setZoom(view.zoom / 1.25) }
 
@@ -96,6 +109,7 @@ GlassWindow {
         spacing: tight ? 5 : 8; anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         Label { text: sl.label; font.pixelSize: 11; secondary: true; anchors.verticalCenter: parent.verticalCenter }
         SetSlider { width: Math.round(sl.w * (sl.tight ? 0.7 : 1)); anchors.verticalCenter: parent.verticalCenter; value: (sl.value - sl.from) / (sl.to - sl.from)
+            name: sl.label; valueText: (sl.value * sl.scale).toFixed(sl.digits) + sl.unit           // (Tab reaches it; the arrows move it)
             onMoved: function (v) { sl.moved(sl.from + v * (sl.to - sl.from)) } }
         Label { visible: !sl.tight; text: (sl.value * sl.scale).toFixed(sl.digits) + sl.unit; font.pixelSize: 11; font.family: Theme.t.fontMono; width: 30; anchors.verticalCenter: parent.verticalCenter }
     }
@@ -125,6 +139,18 @@ GlassWindow {
                 SetChoice { id: startBg; each: 104; value: "#FFFFFF"; options: [["#FFFFFF", "White"], ["#14171C", "Black"], ["transparent", "See-through"]]; onPicked: function (v) { value = v } }
                 Item { width: 24; height: 1 }
                 Btn { text: "Open a Picture…"; onClicked: { win.startBrowse(""); win.open("open") } } }
+            // pictures whose changes were never saved, from a time Easel didn't close properly
+            Column { visible: Backend.recoverable.length > 0; spacing: 8; width: parent.width
+                Label { text: "NOT SAVED: RECOVERED"; secondary: true; font.pixelSize: 11; font.weight: Font.DemiBold }
+                Flow { width: parent.width; spacing: 8
+                    Repeater { model: Backend.recoverable
+                        Pressable { required property var modelData; width: 214; height: 50; radius: 12; color: hovered ? Theme.t.hover : Theme.t.group; border.width: 1; border.color: Theme.t.accent
+                            onClicked: Backend.recover(modelData.path)
+                            Glyph { x: 12; anchors.verticalCenter: parent.verticalCenter; name: "image"; size: 18; ink: Theme.t.accent }
+                            Column { x: 40; width: parent.width - 76; anchors.verticalCenter: parent.verticalCenter
+                                Label { width: parent.width; text: modelData.name; elide: Text.ElideMiddle; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                Label { width: parent.width; text: modelData.when; font.pixelSize: 10; secondary: true } }
+                            Seg { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } icon: "x"; tip: "Throw this copy away"; onClicked: Backend.forgetRecovered(modelData.path) } } } } }
             Column { visible: Backend.recent.length > 0; spacing: 8; width: parent.width
                 Label { text: "RECENT"; secondary: true; font.pixelSize: 11; font.weight: Font.DemiBold }
                 Flow { width: parent.width; spacing: 8
@@ -261,6 +287,7 @@ GlassWindow {
                 SetPick { text: Backend.textStyle.font || "Inter"; maxWidth: 160; anchors.verticalCenter: parent.verticalCenter
                     onClicked: win.open("fonts") }
                 Slide { label: "Size"; value: Backend.textStyle.size || 72; from: 6; to: 400; scale: 1; w: 90; onMoved: function (v) { Backend.setTextStyle("size", Math.round(v)) } }
+                Slide { visible: !!Backend.picked.along; label: "Along"; value: Backend.picked.pathOffset || 0; w: 70; onMoved: function (v) { Backend.setPathOffset(v) } }
                 SetChoice { each: 56; value: String(Backend.textStyle.weight || 400); options: [["300", "Light"], ["400", "Plain"], ["700", "Bold"], ["900", "Black"]]
                     onPicked: function (v) { Backend.setTextStyle("weight", Number(v)) } }
                 Slide { label: "Spacing"; value: ((Backend.textStyle.tracking || 0) + 20) / 120; w: 56; onMoved: function (v) { Backend.setTextStyle("tracking", Math.round(v * 120 - 20)) } }
@@ -285,6 +312,8 @@ GlassWindow {
                     MouseArea { anchors.fill: parent; onClicked: { win.colourFor = "stroke"; win.open("colour") } } }
                 Slide { label: ""; value: win.p.count ? win.p.width : Backend.shapeStyle.width; from: 0; to: 40; scale: 1; unit: " px"; w: 70
                     onMoved: function (v) { Backend.setStyle("width", Math.round(v * 2) / 2) } }
+                // text on a path: where along the line it starts
+                Slide { visible: !!win.p.along; label: "Along"; value: win.p.pathOffset || 0; w: 70; onMoved: function (v) { Backend.setPathOffset(v) } }
                 Slide { visible: Backend.toolName === "rect" || win.p.type === "rect"; label: "Round"; value: win.p.count ? win.p.radius : Backend.shapeStyle.radius; from: 0; to: 200; scale: 1; w: 60
                     onMoved: function (v) { Backend.setStyle("radius", Math.round(v)) } }
                 Slide { visible: Backend.toolName === "star" || win.p.type === "star"; label: "Points"; value: win.p.count ? win.p.points : Backend.shapeStyle.points; from: 3; to: 16; scale: 1; w: 60
@@ -491,14 +520,307 @@ GlassWindow {
             Label { x: 16; y: 12; text: "Type here · the text appears on the picture as you type"; secondary: true; font.pixelSize: 11 }
             TextBox { id: textBox; x: 14; y: 34; width: parent.width - 120; lines: 3; onEdited: Backend.setText(many) }
             Btn { anchors { right: parent.right; rightMargin: 14; bottom: parent.bottom; bottomMargin: 14 } text: "Done"; primary: true; onClicked: { win.textOpen = false; Backend.doneText() } } },
-        Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: win.textOpen ? 160 : 70 } }
+        Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: win.textOpen ? 160 : 70 } },
+        // (sheets and the folder veil float above the islands, so nothing behind them can be clicked while they're open)
+        // ---------------------------------------------------------------- sheets
+        Item { anchors.fill: parent; z: 40; visible: win.sheet !== "" && !(win.sheet === "new" && !Backend.hasDoc)
+            Rectangle { anchors.fill: parent; radius: win.r; color: win.sheet === "styles" || win.sheet === "history" || win.sheet === "filter" || win.sheet === "range" ? "transparent" : "#77000000"   // styles, history, a filter or colour range being tried: the picture stays in view
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
+            Rectangle { id: card; radius: 20
+                x: kind === "styles" || kind === "history" || kind === "filter" || kind === "range" ? parent.width - width - 312 : (parent.width - width) / 2; y: kind === "styles" || kind === "history" ? 64 : kind === "filter" || kind === "range" ? parent.height - height - 28 : (parent.height - height) / 2; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+                readonly property string kind: win.sheet
+                readonly property bool browsing: kind === "open" || kind === "save" || kind === "export" || kind === "merge" || kind === "batch"
+                width: browsing ? 620 : kind === "colour" ? 340 : kind === "new" ? 640 : kind === "styles" ? 460 : ["history", "brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? 360 : 440
+                height: browsing ? Math.min(win.height - 80, 560) : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? 400 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
+                      : ["brushes", "gradients", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? Math.min(win.height - 70, sheetList.contentHeight + 110) : kind === "canvas" ? 300 : kind === "gradedit" ? 400 : kind === "range" ? 306 : kind === "strokesel" ? 264 : 220
+                MouseArea { anchors.fill: parent }
+                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
+                    text: ({ new: "New picture", custom: "New picture", open: "Open a picture", save: "Save as an Easel picture", export: "Export", colour: ({ fg: "Main colour", bg: "Second colour", fill: "Fill", fill2: "Gradient's second colour", stroke: "Line" })[win.colourFor],
+                             canvas: "Canvas size", imagesize: "Image size", filter: (Backend.filters.filter(function (f) { return f.id === win.sheetData.id })[0] || { name: "" }).name, feather: "Feather the selection", strokesel: "Outline the selection", smoothsel: "Smooth the selection", refinesel: "Refine the selection's edge", range: "Select by colour or tone", gradedit: "Make a gradient", bordersel: "Select a border", gradients: "Gradient",
+                             grow: "Grow or shrink the selection", rename: "Rename the layer", brushes: "Brushes", blend: "Blend mode", fonts: "Font", adjust: "New adjustment layer",
+                             layer: "Layer", arrange: "Arrange", combine: "Combine shapes", history: "History", actions: "Actions", keepaction: "Keep the recording as an action",
+                             merge: "Merge photos", batch: "Play “" + (win.sheetData.name || "") + "” on a folder", styles: "Layer style · " + (Backend.activeLayer.name || ""),
+                             discard: "Discard the changes to “" + Backend.docName + "”?" })[card.kind] || "" }
+                Label { visible: card.kind === "discard"; x: 24; y: 56; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true
+                    text: "It has changes that aren't saved. Save first to keep them, or carry on without them." }
+                // --- lists: brushes, blend modes, fonts, adjustments, layer actions, arranging, combining
+                ListView { id: sheetList; visible: ["brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(card.kind) >= 0; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: card.kind === "gradients" ? Backend.gradients.map(function (g) { return { id: g.id, label: g.name, mine: g.mine } })
+                         : card.kind === "brushes" ? Backend.brushes.map(function (b) { return { id: b.id, label: b.name, mine: /^my[0-9a-f]{8}$/.test(b.id) } })
+                         : card.kind === "blend" ? Backend.blends.map(function (b) { return { id: b.id, label: b.name } })
+                         : card.kind === "fonts" ? Backend.fonts.map(function (f) { return { id: f, label: f, font: f } })
+                         : card.kind === "adjust" ? Backend.adjustments.map(function (a) { return { id: a.id, label: a.name } })
+                         : card.kind === "layer" ? [{ id: "mask:reveal", label: "Add a mask (shows all)" }, { id: "mask:hide", label: "Add a mask (hides all)" }, { id: "mask:selection", label: "Add a mask from the selection" },
+                                                    { id: "editmask", label: "Paint on the mask" }, { id: "applymask", label: "Apply the mask" }, { id: "deletemask", label: "Delete the mask" },
+                                                    { id: "styles", label: "Layer style: shadow, glow, outline…" }, { id: "group", label: "Put in a group (Ctrl+G)" }, { id: "ungroup", label: "Ungroup (Ctrl+Shift+G)" },
+                                                    { id: "clip", label: Backend.activeLayer.clip ? "Release from the layer below (Ctrl+Alt+G)" : "Clip to the layer below (Ctrl+Alt+G)" },
+                                                    { id: "lockalpha", label: Backend.activeLayer.lockAlpha ? "Unlock transparency" : "Lock transparency: paint only where there's paint" },
+                                                    { id: "smart", label: "Convert to a smart object" },
+                                                    { id: "duplicate", label: "Duplicate the layer" }, { id: "merge", label: "Merge down (a group: into one layer)" }, { id: "rasterise", label: "Rasterise (shapes, smart objects to pixels)" }, { id: "delete", label: "Delete the layer" }]
+                         : card.kind === "arrange" ? [{ id: "front", label: "Bring to front" }, { id: "forward", label: "Bring forward" }, { id: "backward", label: "Send backward" }, { id: "back", label: "Send to back" },
+                                                      { id: "a:left", label: "Align left" }, { id: "a:hcenter", label: "Align centres across" }, { id: "a:right", label: "Align right" },
+                                                      { id: "a:top", label: "Align top" }, { id: "a:vcenter", label: "Align middles" }, { id: "a:bottom", label: "Align bottom" },
+                                                      { id: "outline", label: "Convert to Outlines (edit the points)" },
+                                                      { id: "onpath", label: "Put the Type on the Line (pick both)" }, { id: "offpath", label: "Take the Type off its Line" }, { id: "del", label: "Delete" }]
+                         : card.kind === "combine" ? [{ id: "union", label: "Unite: one shape from all" }, { id: "subtract", label: "Subtract: cut the others out of the bottom one" },
+                                                      { id: "intersect", label: "Intersect: only where they overlap" }, { id: "exclude", label: "Exclude: everything but the overlap" }] : []
+                    delegate: Pressable { required property var modelData; width: sheetList.width; height: 38; radius: 10; color: hovered ? Theme.t.hover : "transparent"
+                        onClicked: win.pickFromList(card.kind, modelData.id)
+                        Label { x: 12; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; font.family: modelData.font || Theme.t.font; font.pixelSize: 13 }
+                        Pressable { visible: modelData.mine === true; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; width: fgL.width + 20; height: 26; radius: 8   // a brush of your own can be forgotten
+                            color: hovered ? Theme.t.hover : "transparent"; onClicked: card.kind === "gradients" ? Backend.forgetGradient(modelData.id) : Backend.forgetBrush(modelData.id)
+                            Label { id: fgL; anchors.centerIn: parent; text: "Forget"; secondary: true; font.pixelSize: 11 } }
+                        Pressable { visible: modelData.mine === true && card.kind === "gradients"; anchors.right: parent.right; anchors.rightMargin: fgL.width + 34; anchors.verticalCenter: parent.verticalCenter; width: edL.width + 20; height: 26; radius: 8
+                            color: hovered ? Theme.t.hover : "transparent"; onClicked: win.open("gradedit", { stops: Backend.gradientStops(modelData.id), sel: 0, key: modelData.id })
+                            Label { id: edL; anchors.centerIn: parent; text: "Change"; secondary: true; font.pixelSize: 11 } } } }
+                Btn { visible: card.kind === "gradients"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } text: "New from This…"
+                    onClicked: win.open("gradedit", { stops: Backend.gradientStops(Backend.gradientKey), sel: 0, key: "" }) }
+                // --- making a gradient: a bar of the colours, a marker under it for each; click the bar to add the front colour
+                Item { id: ged; visible: card.kind === "gradedit"; x: 24; y: 62; width: parent.width - 48; height: 260
+                    readonly property var stops: card.kind === "gradedit" && win.sheetData.stops ? win.sheetData.stops : []
+                    readonly property int sel: Math.min(stops.length - 1, win.sheetData.sel || 0)
+                    // a colour as [r, g, b, a] and back ("#RRGGBB" or "#AARRGGBB", as Qt writes them)
+                    function parts(col) { var h = String(col).replace("#", ""); if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
+                        var a = h.length === 8 ? parseInt(h.substr(0, 2), 16) : 255; if (h.length === 8) h = h.substr(2)
+                        return [parseInt(h.substr(0, 2), 16) || 0, parseInt(h.substr(2, 2), 16) || 0, parseInt(h.substr(4, 2), 16) || 0, a] }
+                    function hex2(v) { var t = Math.max(0, Math.min(255, Math.round(v))).toString(16); return t.length < 2 ? "0" + t : t }
+                    function join(p) { return "#" + (p[3] < 255 ? hex2(p[3]) : "") + hex2(p[0]) + hex2(p[1]) + hex2(p[2]) }
+                    function sorted() { return stops.map(function (s, i) { return { at: s.at, colour: s.colour, mid: s.mid === undefined ? 0.5 : s.mid, i: i } }).sort(function (a, b) { return a.at - b.at || a.i - b.i }) }
+                    function at(list, x) {                                  // the colour at x along the bar, as the picture will have it
+                        if (!list.length) return "#000000"
+                        if (x <= list[0].at) { var f = parts(list[0].colour); return Qt.rgba(f[0] / 255, f[1] / 255, f[2] / 255, f[3] / 255) }
+                        for (var i = 0; i + 1 < list.length; i++) if (x <= list[i + 1].at) {
+                            var a = parts(list[i].colour), b = parts(list[i + 1].colour), span = list[i + 1].at - list[i].at, t = span > 0 ? (x - list[i].at) / span : 1
+                            var m = list[i].mid; t = t * (1 - m) / Math.max(1e-9, t * (1 - m) + (1 - t) * m)
+                            return Qt.rgba((a[0] + (b[0] - a[0]) * t) / 255, (a[1] + (b[1] - a[1]) * t) / 255, (a[2] + (b[2] - a[2]) * t) / 255, (a[3] + (b[3] - a[3]) * t) / 255) }
+                        var l = parts(list[list.length - 1].colour); return Qt.rgba(l[0] / 255, l[1] / 255, l[2] / 255, l[3] / 255) }
+                    readonly property var cur: stops[sel] || ({ at: 0, colour: "#000000", mid: 0.5 })
+                    readonly property bool lastOne: stops.length > 0 && stops.every(function (s) { return s.at <= cur.at })
+                    function change(k, v) { var list = stops.slice(), s = list[sel]; list[sel] = { at: s.at, colour: k === "colour" ? v : s.colour, mid: k === "mid" ? v : (s.mid === undefined ? 0.5 : s.mid) }; put(list, sel) }
+                    function put(list, sel) { win.sheetData = { stops: list, sel: sel, key: win.sheetData.key || "" }; bar.requestPaint() }   // (a new object each time: the same one put back tells nobody)
+                    onStopsChanged: bar.requestPaint()
+                    Rectangle { width: parent.width; height: 48; radius: 10; color: "#FFFFFF"; clip: true; border.width: 1; border.color: Theme.t.islandLine
+                        Canvas { id: bar; anchors.fill: parent; anchors.margins: 1
+                            onPaint: { var c = getContext("2d"); c.clearRect(0, 0, width, height)
+                                for (var y = 0; y < height; y += 8) for (var x = 0; x < width; x += 8) { c.fillStyle = ((x + y) / 8) % 2 ? "#D8D8D8" : "#FFFFFF"; c.fillRect(x, y, 8, 8) }
+                                if (ged.stops.length < 2) return
+                                var list = ged.sorted()
+                                for (var px = 0; px < width; px += 2) { c.fillStyle = ged.at(list, (px + 1) / width); c.fillRect(px, 0, 2, height) } } }
+                        MouseArea { anchors.fill: parent; enabled: ged.stops.length < 32
+                            onClicked: function (m) { var list = ged.stops.slice(); list.push({ at: Math.max(0, Math.min(1, m.x / width)), colour: Backend.fgColour, mid: 0.5 }); ged.put(list, list.length - 1) } } }
+                    Repeater { model: ged.stops.length
+                        Rectangle { required property int index; readonly property var st: ged.stops[index] || ({ at: 0, colour: "#000000" })
+                            x: st.at * (ged.width - 2) - 9; y: 54; width: 20; height: 20; radius: 10; color: Qt.rgba(ged.parts(st.colour)[0] / 255, ged.parts(st.colour)[1] / 255, ged.parts(st.colour)[2] / 255, 1); border.width: ged.sel === index ? 3 : 1; border.color: ged.sel === index ? Theme.t.accent : Theme.t.text
+                            MouseArea { anchors.fill: parent; anchors.margins: -4; preventStealing: true
+                                onPressed: ged.put(ged.stops, index)
+                                onPositionChanged: function (m) { if (!pressed) return
+                                    var at = Math.max(0, Math.min(1, (parent.x + 9 + m.x - width / 2 + 4) / (ged.width - 2))), list = ged.stops.slice()
+                                    list[index] = { at: at, colour: list[index].colour, mid: list[index].mid === undefined ? 0.5 : list[index].mid }; ged.put(list, index) } } } }
+                    Row { y: 92; spacing: 8
+                        Btn { text: "Use the Front Colour"; onClicked: { var p = ged.parts(Backend.fgColour); p[3] = ged.parts(ged.cur.colour)[3]; ged.change("colour", ged.join(p)) } }
+                        Btn { text: "Remove"; enabled: ged.stops.length > 2; opacity: enabled ? 1 : 0.4; onClicked: { var list = ged.stops.slice(); list.splice(ged.sel, 1); ged.put(list, Math.max(0, ged.sel - 1)) } }
+                        Btn { text: "Turn Round"; onClicked: { var list = ged.sorted(), out = []
+                            for (var i = list.length - 1; i >= 0; i--) out.push({ at: 1 - list[i].at, colour: list[i].colour, mid: i > 0 ? 1 - list[i - 1].mid : 0.5 })
+                            ged.put(out, 0) } } }
+                    Row { y: 136; spacing: 10                                   // how see-through the ringed colour is
+                        Label { text: "Opacity"; width: 64; anchors.verticalCenter: parent.verticalCenter }
+                        SetSlider { width: 240; value: ged.parts(ged.cur.colour)[3] / 255; onMoved: function (v) { var p = ged.parts(ged.cur.colour); p[3] = Math.round(v * 255); ged.change("colour", ged.join(p)) } }
+                        Label { text: Math.round(ged.parts(ged.cur.colour)[3] / 2.55) + "%"; font.family: Theme.t.fontMono; anchors.verticalCenter: parent.verticalCenter } }
+                    Row { y: 172; spacing: 10; opacity: ged.lastOne ? 0.4 : 1     // where, on the way to the next colour, it is half-way there
+                        Label { text: "Middle"; width: 64; anchors.verticalCenter: parent.verticalCenter }
+                        SetSlider { width: 240; enabled: !ged.lastOne; value: ((ged.cur.mid === undefined ? 0.5 : ged.cur.mid) - 0.05) / 0.9; onMoved: function (v) { ged.change("mid", 0.05 + v * 0.9) } }
+                        Label { text: Math.round((ged.cur.mid === undefined ? 0.5 : ged.cur.mid) * 100) + "%"; font.family: Theme.t.fontMono; anchors.verticalCenter: parent.verticalCenter } }
+                    Label { y: 208; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                        text: "Click the bar to add the front colour there. Drag a marker to move it. The ringed one is the one the buttons and sliders change; Middle is where it has half turned into the next colour." } }
+                // --- the history: click a step to go back to it (or forward again)
+                ListView { id: histList; objectName: "historyList"; visible: card.kind === "history"; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true
+                    boundsBehavior: Flickable.StopAtBounds; model: card.kind === "history" ? Backend.history : []
+                    onCountChanged: if (visible) positionViewAtEnd()
+                    delegate: Pressable { required property var modelData; required property int index; width: histList.width; height: 34; radius: 10
+                        color: modelData.state === "now" ? Qt.alpha(Theme.t.accent, 0.2) : (hovered ? Theme.t.hover : "transparent")
+                        onClicked: Backend.historyTo(index)
+                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; size: 13; name: index === 0 ? "image" : "history"
+                            ink: modelData.state === "undone" ? Theme.t.text_tertiary : modelData.state === "now" ? Theme.t.accent : Theme.t.icon }
+                        Label { x: 32; width: parent.width - 44; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 13
+                            color: modelData.state === "undone" ? Theme.t.text_tertiary : Theme.t.text; font.italic: modelData.state === "undone" } } }
+                Label { visible: card.kind === "history"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 26 } width: parent.width - 150; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                    text: "Click a step to go back to it. The greyed ones come back with a click, until you change something." }
+                // --- layer styles
+                Flickable { objectName: "stylesSheet"; visible: card.kind === "styles"; x: 20; y: 56; width: parent.width - 40; height: parent.height - 120; clip: true
+                    contentHeight: fxCol.height + 10; boundsBehavior: Flickable.StopAtBounds
+                    Column { id: fxCol; width: parent.width; spacing: 6
+                        Repeater { model: card.kind === "styles" ? ["shadow", "glow", "stroke", "inner", "overlay"] : []
+                            Column { id: fxSec; required property string modelData; width: fxCol.width; spacing: 4
+                                readonly property var st: Backend.styles[modelData] || ({})
+                                readonly property var knobs: ({ shadow: [["opacity", "See-through", 0, 1, 100, "%"], ["angle", "Light from", 0, 360, 1, "°"], ["distance", "Distance", 0, 100, 1, " px"], ["size", "Softness", 0, 100, 1, " px"], ["spread", "Spread", 0, 1, 100, "%"]],
+                                                                glow: [["opacity", "See-through", 0, 1, 100, "%"], ["size", "Size", 0, 120, 1, " px"], ["spread", "Spread", 0, 1, 100, "%"]],
+                                                                stroke: [["width", "Width", 0, 60, 1, " px"], ["opacity", "See-through", 0, 1, 100, "%"]],
+                                                                inner: [["opacity", "See-through", 0, 1, 100, "%"], ["angle", "Light from", 0, 360, 1, "°"], ["distance", "Distance", 0, 60, 1, " px"], ["size", "Softness", 0, 60, 1, " px"]],
+                                                                overlay: [["opacity", "See-through", 0, 1, 100, "%"]] })[modelData]
+                                Row { spacing: 10; height: 34
+                                    Toggle { objectName: "fxToggle_" + fxSec.modelData; anchors.verticalCenter: parent.verticalCenter; on: !!fxSec.st.on; onToggled: function (v) { Backend.setFx(fxSec.modelData, "on", v) } }
+                                    Label { anchors.verticalCenter: parent.verticalCenter; text: fxSec.st.name || ""; font.pixelSize: 13; font.weight: Font.DemiBold } }
+                                Column { visible: !!fxSec.st.on; width: parent.width; spacing: 4; leftPadding: 8
+                                    Row { spacing: 4
+                                        Repeater { model: [Backend.fgColour].concat(Backend.swatches.slice(0, 11))
+                                            Rectangle { required property string modelData; width: 22; height: 22; radius: 7; color: modelData
+                                                border.width: fxSec.st.colour && Qt.color(fxSec.st.colour) === Qt.color(modelData) ? 3 : 1
+                                                border.color: fxSec.st.colour && Qt.color(fxSec.st.colour) === Qt.color(modelData) ? Theme.t.accent : Theme.t.islandLine
+                                                MouseArea { anchors.fill: parent; onClicked: Backend.setFx(fxSec.modelData, "colour", parent.modelData) } } } }
+                                    SetChoice { visible: fxSec.modelData === "stroke"; each: 80; value: fxSec.st.where || "outside"
+                                        options: [["outside", "Outside"], ["centre", "Centre"], ["inside", "Inside"]]; onPicked: function (v) { Backend.setFx("stroke", "where", v) } }
+                                    Repeater { model: fxSec.knobs
+                                        Row { required property var modelData; spacing: 8; width: fxSec.width - 8
+                                            Label { text: modelData[1]; font.pixelSize: 11; width: 82; anchors.verticalCenter: parent.verticalCenter }
+                                            SetSlider { width: parent.width - 150; anchors.verticalCenter: parent.verticalCenter
+                                                value: ((fxSec.st[modelData[0]] || 0) - modelData[2]) / (modelData[3] - modelData[2])
+                                                onMoved: function (v) { Backend.setFx(fxSec.modelData, modelData[0], modelData[2] + v * (modelData[3] - modelData[2])) } }
+                                            Label { text: Math.round((fxSec.st[modelData[0]] || 0) * modelData[4]) + modelData[5]; font.pixelSize: 11; font.family: Theme.t.fontMono
+                                                anchors.verticalCenter: parent.verticalCenter } } } } } } } }
+                // --- a colour
+                Item { visible: card.kind === "colour"; x: 24; y: 58; width: parent.width - 48; height: 280
+                    id: picker
+                    property real hue: 0.6
+                    property real sat: 0.8
+                    property real val: 0.9
+                    readonly property string current: card.kind !== "colour" ? "" : win.colourFor === "fg" ? Backend.fgColour : win.colourFor === "bg" ? Backend.bgColour
+                                                      : win.colourFor === "fill2" ? win.fill2
+                                                      : (win.p.count ? (win.colourFor === "fill" ? win.p.fill : win.p.stroke) : (win.colourFor === "fill" ? Backend.shapeStyle.fill : Backend.shapeStyle.stroke))
+                    onCurrentChanged: if (current) { var c = Qt.color(current); hue = Math.max(0, c.hsvHue); sat = c.hsvSaturation; val = c.hsvValue; hex.text = current }
+                    function send() { var c = Qt.hsva(hue, sat, val, 1); var s = c.toString(); hex.text = s
+                        if (win.colourFor === "fg" || win.colourFor === "bg") Backend.setColour(win.colourFor, s); else Backend.setStyle(win.colourFor, s) }
+                    Rectangle { id: sv; width: parent.width - 40; height: 200; radius: 8; color: Qt.hsva(picker.hue, 1, 1, 1)
+                        Rectangle { anchors.fill: parent; radius: 8; gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#FFFFFFFF" } GradientStop { position: 1; color: "#00FFFFFF" } } }
+                        Rectangle { anchors.fill: parent; radius: 8; gradient: Gradient { GradientStop { position: 0; color: "#00000000" } GradientStop { position: 1; color: "#FF000000" } } }
+                        Rectangle { x: picker.sat * parent.width - 8; y: (1 - picker.val) * parent.height - 8; width: 16; height: 16; radius: 8; color: "transparent"; border.width: 2; border.color: "#FFFFFF" }
+                        MouseArea { anchors.fill: parent
+                            function at(m) { picker.sat = Math.max(0, Math.min(1, m.x / width)); picker.val = 1 - Math.max(0, Math.min(1, m.y / height)); picker.send() }
+                            onPressed: function (m) { at(m) } onPositionChanged: function (m) { at(m) } } }
+                    Rectangle { x: sv.width + 14; width: 26; height: 200; radius: 8
+                        gradient: Gradient { GradientStop { position: 0; color: "#FF0000" } GradientStop { position: 0.17; color: "#FFFF00" } GradientStop { position: 0.33; color: "#00FF00" }
+                                             GradientStop { position: 0.5; color: "#00FFFF" } GradientStop { position: 0.67; color: "#0000FF" } GradientStop { position: 0.83; color: "#FF00FF" } GradientStop { position: 1; color: "#FF0000" } }
+                        Rectangle { y: picker.hue * parent.height - 3; width: parent.width; height: 6; radius: 3; color: "transparent"; border.width: 2; border.color: "#FFFFFF" }
+                        MouseArea { anchors.fill: parent; function at(m) { picker.hue = Math.max(0, Math.min(0.999, m.y / height)); picker.send() }
+                            onPressed: function (m) { at(m) } onPositionChanged: function (m) { at(m) } } }
+                    Row { y: 216; spacing: 10
+                        Rectangle { width: 36; height: 30; radius: 8; color: picker.current || "transparent"; border.width: 1; border.color: Theme.t.islandLine }
+                        TextBox { id: hex; width: 120; mono: true; onAccepted: { if (win.colourFor === "fg" || win.colourFor === "bg") Backend.setColour(win.colourFor, text); else Backend.setStyle(win.colourFor, text) } }
+                        Btn { visible: win.colourFor === "fill" || win.colourFor === "stroke"; text: "None"; onClicked: Backend.setStyle(win.colourFor, "") } } }
+                // --- a size, an amount, a name
+                Column { visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "range", "keepaction"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; spacing: 12
+                    Row { visible: ["custom", "canvas", "imagesize"].indexOf(card.kind) >= 0; spacing: 10
+                        Column { spacing: 4; Label { text: "Width (px)"; secondary: true; font.pixelSize: 11 } TextBox { id: wBox; width: 120; text: win.sheetData.w || ""
+                            onEdited: if (card.kind === "imagesize" && win.sheetData.keep && Number(text) > 0) hBox.text = String(Math.round(Number(text) * Backend.docH / Backend.docW)) } }
+                        Column { spacing: 4; Label { text: "Height (px)"; secondary: true; font.pixelSize: 11 } TextBox { id: hBox; width: 120; text: win.sheetData.h || "" } }
+                        Column { visible: card.kind === "imagesize"; spacing: 4; Label { text: "Keep the shape"; secondary: true; font.pixelSize: 11 }
+                            Toggle { on: !!win.sheetData.keep; onToggled: function (v) { var d = win.sheetData; d.keep = v; win.sheetData = d } } } }
+                    Grid { visible: card.kind === "canvas"; columns: 3; spacing: 4
+                        Repeater { model: ["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"]
+                            Rectangle { required property string modelData; width: 26; height: 26; radius: 6; color: win.sheetData.anchor === modelData ? Theme.t.accent : Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
+                                MouseArea { anchors.fill: parent; onClicked: { var d = win.sheetData; d.anchor = modelData; win.sheetData = d } } } } }
+                    Label { visible: card.kind === "canvas"; text: "Where the picture sits on the new canvas"; secondary: true; font.pixelSize: 11 }
+                    Flow { visible: card.kind === "range"; width: parent.width; spacing: 6        // what to choose: the front colour, a band of tones, a family of hues
+                        Repeater { model: card.kind === "range" ? Backend.ranges : []
+                            Pressable { required property var modelData; width: rgL.width + 22; height: 28; radius: 9
+                                color: (win.sheetData.what || "colour") === modelData.id ? Qt.alpha(Theme.t.accent, 0.28) : (hovered ? Theme.t.hover : Qt.alpha(Theme.t.text, 0.06))
+                                onClicked: { win.sheetData = { what: modelData.id, v: win.sheetData.v !== undefined ? win.sheetData.v : 0.4 }; tryRange.restart() }
+                                Label { id: rgL; anchors.centerIn: parent; text: modelData.name; font.pixelSize: 12 } } } }
+                    Row { visible: ["filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "range"].indexOf(card.kind) >= 0; spacing: 10
+                        Label { text: card.kind === "range" ? "Range" : card.kind === "refinesel" ? "Reach" : card.kind === "smoothsel" ? "Roundness" : card.kind === "bordersel" ? "Width" : card.kind === "feather" ? "Softness" : card.kind === "grow" ? "Shrink · Grow" : card.kind === "strokesel" ? "Width" : "Amount"; anchors.verticalCenter: parent.verticalCenter }
+                        SetSlider { id: amount; width: 240; value: win.sheetData.v !== undefined ? win.sheetData.v : 0.4; onMoved: function (v) { var d = win.sheetData; d.v = v; win.sheetData = d; if (card.kind === "filter") tryFilter.restart(); if (card.kind === "range") tryRange.restart() } }
+                        Timer { id: tryRange; interval: 120; onTriggered: if (win.sheet === "range") Backend.previewRange(win.sheetData.what || "colour", win.sheetData.v !== undefined ? win.sheetData.v : 0.4) }
+                        Timer { id: tryFilter; interval: 140; onTriggered: if (win.sheet === "filter") Backend.previewFilter(win.sheetData.id, win.sheetData.v !== undefined ? win.sheetData.v : 0.4) }
+                        Label { text: card.kind === "refinesel" ? Math.max(2, Math.round(amount.live * 60)) + " px" : card.kind === "smoothsel" ? Math.max(1, Math.round(amount.live * 40)) + " px" : card.kind === "bordersel" ? Math.max(2, Math.round(amount.live * 80)) + " px" : card.kind === "strokesel" ? Math.max(1, Math.round(amount.live * 40)) + " px" : card.kind === "feather" ? Math.round(amount.live * 50) + " px" : card.kind === "grow" ? Math.round((amount.live - 0.5) * 60) + " px" : Math.round(amount.live * 100) + "%"; font.family: Theme.t.fontMono; anchors.verticalCenter: parent.verticalCenter } }
+                    SetChoice { visible: card.kind === "strokesel"; each: 84; value: win.sheetData.where || "centre"
+                        options: [["inside", "Inside"], ["centre", "On the edge"], ["outside", "Outside"]]; onPicked: function (v) { var d = win.sheetData; d.where = v; win.sheetData = d } }
+                    Label { visible: card.kind === "range"; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                        text: "What would be selected is washed in colour. For the front colour, pick it from the picture first with the eyedropper." }
+                    TextBox { visible: card.kind === "rename" || card.kind === "keepaction"; id: nameBox; width: parent.width; text: win.sheetData.name || ""; placeholder: card.kind === "keepaction" ? "Its name, like Web-ready" : ""; onAccepted: okBtn.clicked() }
+                    Label { visible: card.kind === "keepaction"; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                        text: "Automate › Actions plays it on the open picture, or on every picture in a folder." } }
+                // --- the actions kept
+                ListView { id: actList; visible: card.kind === "actions"; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true; spacing: 4
+                    boundsBehavior: Flickable.StopAtBounds; model: card.kind === "actions" ? Backend.actions : []
+                    delegate: Rectangle { required property var modelData; width: actList.width; height: 64; radius: 12; color: Theme.t.group
+                        Column { x: 12; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 250; spacing: 2
+                            Label { text: modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
+                            Label { text: modelData.count + (modelData.count === 1 ? " step: " : " steps: ") + modelData.steps.join(", "); secondary: true; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } }
+                        Row { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 4
+                            Btn { text: "Play"; enabled: Backend.hasDoc; onClicked: { var i = modelData.index; win.sheet = ""; Backend.playAction(i) } }
+                            Btn { text: "On a Folder…"; onClicked: { var m = modelData; win.startBrowse(""); win.open("batch", { action: m.index, name: m.name }) } }
+                            Seg { icon: "trash"; tip: "Delete"; onClicked: Backend.deleteAction(modelData.index) } } }
+                    Label { visible: Backend.actions.length === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true
+                        text: "No actions yet. Automate › Start Recording, do what you'd do to every picture (a size, a filter, an adjustment…), then Stop Recording to keep it." } }
+                // --- the file browser for open, save and export
+                Item { visible: card.browsing; x: 16; y: 54; width: parent.width - 32; height: parent.height - 54 - (card.kind === "open" ? 64 : card.kind === "export" ? 168 : 140)
+                    Row { id: crumbs; x: 8; spacing: 6; height: 30
+                        Seg { icon: "up"; tip: "Up a folder"; onClicked: { var p = win.browseAt.replace(/\/[^\/]+\/?$/, ""); win.browseAt = p || "/" } }
+                        Seg { icon: "home"; tip: "Home"; onClicked: win.browseAt = Backend.home }
+                        Seg { icon: "image"; tip: "Pictures"; onClicked: win.browseAt = Backend.home + "/Pictures" }
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: win.browseAt.replace(Backend.home, "~"); width: card.width - 180; elide: Text.ElideLeft; font.pixelSize: 12 } }
+                    ListView { id: files; y: 36; width: parent.width; height: parent.height - 36; clip: true; boundsBehavior: Flickable.StopAtBounds
+                        model: card.browsing && win.browseAt ? Backend.browse(win.browseAt) : []
+                        delegate: Pressable { required property var modelData; width: files.width; height: 36; radius: 9; color: hovered ? Theme.t.hover : "transparent"
+                            onClicked: { var m = modelData                      // read first: closing the sheet ends this row
+                                if (m.dir) win.browseAt = m.path
+                                else if (card.kind === "open") { var place = win.sheetData.place, path = m.path; win.sheet = ""; if (place) Backend.placeFile(path); else win.replaceDoc(function () { Backend.open(path) }) }
+                                else if (card.kind === "merge") { var d = win.sheetData; var at = (d.picked || []).indexOf(m.path); d.picked = at >= 0 ? d.picked.filter(function (x) { return x !== m.path }) : (d.picked || []).concat([m.path]); win.sheetData = d }
+                                else if (card.kind !== "batch") saveName.text = m.name.replace(/\.(png|jpe?g|webp|tiff?|bmp|psd|ora|svg|pdf|gif|easel)$/i, "") }
+                            Glyph { visible: card.kind === "merge" && (win.sheetData.picked || []).indexOf(modelData.path) >= 0; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } name: "check"; size: 15; ink: Theme.t.accent }
+                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.dir ? "folder" : "image"; size: 15; ink: modelData.dir ? Theme.t.icon : Theme.t.accent }
+                            Label { x: 36; width: parent.width - 50; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12 } } } }
+                Column { visible: card.kind === "save" || card.kind === "export"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
+                    Row { spacing: 10
+                        TextBox { id: saveName; width: 240; text: win.sheetData.name || ""; placeholder: "Name"; onAccepted: okBtn.clicked() }
+                        SetChoice { visible: card.kind === "export"; each: 46; value: win.sheetData.format || "png"
+                            options: [["png", "PNG"], ["jpg", "JPEG"], ["webp", "WebP"], ["svg", "SVG"], ["pdf", "PDF"], ["psd", "PSD"], ["ora", "ORA"]]
+                            onPicked: function (v) { var d = win.sheetData; d.format = v; win.sheetData = d } } }
+                    Label { visible: card.kind === "export"; secondary: true; font.pixelSize: 11; width: parent.width; wrapMode: Text.WordWrap
+                        text: ({ png: "Every pixel exactly, see-through parts kept.", jpg: "Small files for photos; no see-through parts.", webp: "Small files, see-through parts kept.",
+                                 svg: "Shapes and type stay sharp at any size; pixel layers go in as pictures.", pdf: "For printing: shapes and type stay sharp.",
+                                 psd: "Layers, blend modes and opacity, for Photoshop and anything that reads its files; shapes and type go in as pictures.",
+                                 ora: "Layers, blend modes and opacity, for Krita, GIMP and MyPaint." })[win.sheetData.format || "png"] }
+                    Label { visible: card.kind === "save"; secondary: true; font.pixelSize: 11; text: "An .easel file keeps every layer, group, style, smart object, mask and shape, ready to change later." } }
+                Column { visible: card.kind === "merge" || card.kind === "batch"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
+                    SetChoice { visible: card.kind === "merge"; each: 132; value: win.sheetData.how || "panorama"
+                        options: Backend.merges.map(function (m) { return [m.id, m.name] }); onPicked: function (v) { var d = win.sheetData; d.how = v; win.sheetData = d } }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                        text: card.kind === "batch" ? "Every picture in this folder, one after another; the results go in “Edited by Easel” beside them, in their own format. The pictures themselves aren't changed."
+                            : ({ panorama: "Overlapping shots joined into one wide picture. About a third in common between neighbours works best.",
+                                 exposures: "The same scene shot darker and lighter (on a tripod or held steady), blended so the shadows and the sky both keep their detail.",
+                                 focus: "The same scene focused near, middle and far; each part comes from the photo where it's sharpest." })[win.sheetData.how || "panorama"]
+                              + "  " + (win.sheetData.picked || []).length + " chosen." } }
+                Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
+                    Btn { text: card.kind === "history" ? "Done" : "Cancel"; visible: card.kind !== "new" || Backend.hasDoc; onClicked: win.sheet = "" }
+                    Btn { visible: card.kind === "discard"; text: "Save First"; onClicked: { if (Backend.save()) win.finishSheet(); else { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } } }
+                    Btn { id: okBtn; primary: true; visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "save", "export", "range", "gradedit", "keepaction", "merge", "batch", "discard"].indexOf(card.kind) >= 0
+                        danger: card.kind === "discard"
+                        enabled: card.kind !== "merge" || (win.sheetData.picked || []).length >= 2
+                        text: ({ discard: "Don't Save", keepaction: "Keep", merge: "Merge", batch: "Run on This Folder", custom: "Make", canvas: "Change", imagesize: "Resize", filter: "Apply", feather: "Feather", grow: "Change", strokesel: "Draw", smoothsel: "Smooth", refinesel: "Refine", bordersel: "Select", range: "Select", gradedit: "Keep", rename: "Rename", save: "Save", export: "Export" })[card.kind] || "OK"
+                        onClicked: win.finishSheet() }
+                    Btn { visible: card.kind === "styles"; text: "Clear All"; onClicked: Backend.clearFx() }
+                    Btn { visible: card.kind === "colour" || card.kind === "styles"; text: "Done"; primary: true; onClicked: win.sheet = "" } }
+                // the "new" sheet over an open picture: the same presets
+                Flow { visible: card.kind === "new"; x: 20; y: 58; width: parent.width - 40; spacing: 8
+                    Repeater { model: card.kind === "new" ? Backend.presets : []
+                        Pressable { required property var modelData; width: 140; height: 46; radius: 10; color: hovered ? Theme.t.hover : Theme.t.group
+                            onClicked: { var m = modelData; var be = Backend; win.sheet = ""; win.replaceDoc(function () { be.newDoc(m.w, m.h, "#FFFFFF") }) }
+                            Column { x: 10; anchors.verticalCenter: parent.verticalCenter
+                                Label { text: modelData.name; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                Label { text: modelData.w + " × " + modelData.h; font.pixelSize: 10; secondary: true } } } }
+                    Pressable { width: 140; height: 46; radius: 10; color: hovered ? Theme.t.hover : Theme.t.group; onClicked: win.open("custom", { w: "1600", h: "1200" })
+                        Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Your own size…"; font.pixelSize: 12; font.weight: Font.DemiBold } } }
+            } },
+        // ---------------------------------------------------------------- a folder being worked through: the window waits
+        Rectangle { visible: Backend.batchState.on; anchors.fill: parent; z: 60; radius: win.r; color: "#99000000"
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true }
+            Rectangle { anchors.centerIn: parent; width: 380; height: 70; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+                Label { anchors { left: parent.left; leftMargin: 20; verticalCenter: parent.verticalCenter } text: "Working through the folder… " + Backend.batchState.done + " of " + Backend.batchState.of; font.weight: Font.DemiBold }
+                Btn { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: "Stop"; onClicked: Backend.cancelBatch() } } }
     ]
 
-    // ---------------------------------------------------------------- a folder being worked through: the window waits
-    Rectangle { visible: Backend.batchState.on; anchors.fill: parent; z: 60; radius: win.r; color: "#99000000"
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true }
-        Rectangle { anchors.centerIn: parent; width: 300; height: 70; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-            Label { anchors.centerIn: parent; text: "Working through the folder… " + Backend.batchState.done + " of " + Backend.batchState.of; font.weight: Font.DemiBold } } }
+
     Rectangle { visible: Backend.recording; z: 30; anchors { top: parent.top; topMargin: 14; horizontalCenter: parent.horizontalCenter } width: recRow.width + 22; height: 28; radius: 14; color: Qt.rgba(1, 0.37, 0.34, 0.18); border.width: 1; border.color: "#FF5F57"
         Row { id: recRow; anchors.centerIn: parent; spacing: 7
             Rectangle { width: 9; height: 9; radius: 4.5; color: "#FF5F57"; anchors.verticalCenter: parent.verticalCenter }
@@ -507,7 +829,7 @@ GlassWindow {
     // ---------------------------------------------------------------- the menu
     Rectangle { visible: win.menuOpen; z: 36; x: 120; y: 58; width: menuRow.width + 24; height: menuRow.height + 24; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         MouseArea { anchors.fill: parent }
-        Row { id: menuRow; x: 12; y: 12; spacing: 18
+        Flow { id: menuRow; x: 12; y: 12; spacing: 18; width: Math.min(6 * win.menuCol + 5 * 18, Math.max(win.menuCol, win.menuRoom))
             Repeater {
                 model: [
                     { title: "Image", items: [["Canvas Size…", "canvas"], ["Image Size…", "imagesize"], ["Crop to Selection", "cropsel"], ["Trim Edges", "trim"], ["Rotate Right", "cw"], ["Rotate Left", "ccw"], ["Rotate 180°", "180"], ["Flip Across", "fliph"], ["Flip Upside Down", "flipv"]] },
@@ -615,291 +937,7 @@ GlassWindow {
         else if (what === "merge") { startBrowse(""); open("merge", { how: "panorama", picked: [] }) }
     }
 
-    // ---------------------------------------------------------------- sheets
-    Item { anchors.fill: parent; z: 40; visible: win.sheet !== "" && !(win.sheet === "new" && !Backend.hasDoc)
-        Rectangle { anchors.fill: parent; radius: win.r; color: win.sheet === "styles" || win.sheet === "history" || win.sheet === "filter" || win.sheet === "range" ? "transparent" : "#77000000"   // styles, history, a filter or colour range being tried: the picture stays in view
-            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
-        Rectangle { id: card; radius: 20
-            x: kind === "styles" || kind === "history" || kind === "filter" || kind === "range" ? parent.width - width - 312 : (parent.width - width) / 2; y: kind === "styles" || kind === "history" ? 64 : kind === "filter" || kind === "range" ? parent.height - height - 28 : (parent.height - height) / 2; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-            readonly property string kind: win.sheet
-            readonly property bool browsing: kind === "open" || kind === "save" || kind === "export" || kind === "merge" || kind === "batch"
-            width: browsing ? 620 : kind === "colour" ? 340 : kind === "new" ? 640 : kind === "styles" ? 460 : ["history", "brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? 360 : 440
-            height: browsing ? Math.min(win.height - 80, 560) : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? 400 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
-                  : ["brushes", "gradients", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? Math.min(win.height - 70, sheetList.contentHeight + 110) : kind === "canvas" ? 300 : kind === "gradedit" ? 400 : kind === "range" ? 306 : kind === "strokesel" ? 264 : 220
-            MouseArea { anchors.fill: parent }
-            Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
-                text: ({ new: "New picture", custom: "New picture", open: "Open a picture", save: "Save as an Easel picture", export: "Export", colour: ({ fg: "Main colour", bg: "Second colour", fill: "Fill", fill2: "Gradient's second colour", stroke: "Line" })[win.colourFor],
-                         canvas: "Canvas size", imagesize: "Image size", filter: (Backend.filters.filter(function (f) { return f.id === win.sheetData.id })[0] || { name: "" }).name, feather: "Feather the selection", strokesel: "Outline the selection", smoothsel: "Smooth the selection", refinesel: "Refine the selection's edge", range: "Select by colour or tone", gradedit: "Make a gradient", bordersel: "Select a border", gradients: "Gradient",
-                         grow: "Grow or shrink the selection", rename: "Rename the layer", brushes: "Brushes", blend: "Blend mode", fonts: "Font", adjust: "New adjustment layer",
-                         layer: "Layer", arrange: "Arrange", combine: "Combine shapes", history: "History", actions: "Actions", keepaction: "Keep the recording as an action",
-                         merge: "Merge photos", batch: "Play “" + (win.sheetData.name || "") + "” on a folder", styles: "Layer style · " + (Backend.activeLayer.name || "") })[card.kind] || "" }
-            // --- lists: brushes, blend modes, fonts, adjustments, layer actions, arranging, combining
-            ListView { id: sheetList; visible: ["brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(card.kind) >= 0; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: card.kind === "gradients" ? Backend.gradients.map(function (g) { return { id: g.id, label: g.name, mine: g.mine } })
-                     : card.kind === "brushes" ? Backend.brushes.map(function (b) { return { id: b.id, label: b.name, mine: /^my[0-9a-f]{8}$/.test(b.id) } })
-                     : card.kind === "blend" ? Backend.blends.map(function (b) { return { id: b.id, label: b.name } })
-                     : card.kind === "fonts" ? Backend.fonts.map(function (f) { return { id: f, label: f, font: f } })
-                     : card.kind === "adjust" ? Backend.adjustments.map(function (a) { return { id: a.id, label: a.name } })
-                     : card.kind === "layer" ? [{ id: "mask:reveal", label: "Add a mask (shows all)" }, { id: "mask:hide", label: "Add a mask (hides all)" }, { id: "mask:selection", label: "Add a mask from the selection" },
-                                                { id: "editmask", label: "Paint on the mask" }, { id: "applymask", label: "Apply the mask" }, { id: "deletemask", label: "Delete the mask" },
-                                                { id: "styles", label: "Layer style: shadow, glow, outline…" }, { id: "group", label: "Put in a group (Ctrl+G)" }, { id: "ungroup", label: "Ungroup (Ctrl+Shift+G)" },
-                                                { id: "clip", label: Backend.activeLayer.clip ? "Release from the layer below (Ctrl+Alt+G)" : "Clip to the layer below (Ctrl+Alt+G)" },
-                                                { id: "lockalpha", label: Backend.activeLayer.lockAlpha ? "Unlock transparency" : "Lock transparency: paint only where there's paint" },
-                                                { id: "smart", label: "Convert to a smart object" },
-                                                { id: "duplicate", label: "Duplicate the layer" }, { id: "merge", label: "Merge down (a group: into one layer)" }, { id: "rasterise", label: "Rasterise (shapes, smart objects to pixels)" }, { id: "delete", label: "Delete the layer" }]
-                     : card.kind === "arrange" ? [{ id: "front", label: "Bring to front" }, { id: "forward", label: "Bring forward" }, { id: "backward", label: "Send backward" }, { id: "back", label: "Send to back" },
-                                                  { id: "a:left", label: "Align left" }, { id: "a:hcenter", label: "Align centres across" }, { id: "a:right", label: "Align right" },
-                                                  { id: "a:top", label: "Align top" }, { id: "a:vcenter", label: "Align middles" }, { id: "a:bottom", label: "Align bottom" },
-                                                  { id: "outline", label: "Convert to Outlines (edit the points)" },
-                                                  { id: "onpath", label: "Put the Type on the Line (pick both)" }, { id: "offpath", label: "Take the Type off its Line" }, { id: "del", label: "Delete" }]
-                     : card.kind === "combine" ? [{ id: "union", label: "Unite: one shape from all" }, { id: "subtract", label: "Subtract: cut the others out of the bottom one" },
-                                                  { id: "intersect", label: "Intersect: only where they overlap" }, { id: "exclude", label: "Exclude: everything but the overlap" }] : []
-                delegate: Pressable { required property var modelData; width: sheetList.width; height: 38; radius: 10; color: hovered ? Theme.t.hover : "transparent"
-                    onClicked: win.pickFromList(card.kind, modelData.id)
-                    Label { x: 12; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; font.family: modelData.font || Theme.t.font; font.pixelSize: 13 }
-                    Pressable { visible: modelData.mine === true; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; width: fgL.width + 20; height: 26; radius: 8   // a brush of your own can be forgotten
-                        color: hovered ? Theme.t.hover : "transparent"; onClicked: card.kind === "gradients" ? Backend.forgetGradient(modelData.id) : Backend.forgetBrush(modelData.id)
-                        Label { id: fgL; anchors.centerIn: parent; text: "Forget"; secondary: true; font.pixelSize: 11 } }
-                    Pressable { visible: modelData.mine === true && card.kind === "gradients"; anchors.right: parent.right; anchors.rightMargin: fgL.width + 34; anchors.verticalCenter: parent.verticalCenter; width: edL.width + 20; height: 26; radius: 8
-                        color: hovered ? Theme.t.hover : "transparent"; onClicked: win.open("gradedit", { stops: Backend.gradientStops(modelData.id), sel: 0, key: modelData.id })
-                        Label { id: edL; anchors.centerIn: parent; text: "Change"; secondary: true; font.pixelSize: 11 } } } }
-            Btn { visible: card.kind === "gradients"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } text: "New from This…"
-                onClicked: win.open("gradedit", { stops: Backend.gradientStops(Backend.gradientKey), sel: 0, key: "" }) }
-            // --- making a gradient: a bar of the colours, a marker under it for each; click the bar to add the front colour
-            Item { id: ged; visible: card.kind === "gradedit"; x: 24; y: 62; width: parent.width - 48; height: 260
-                readonly property var stops: card.kind === "gradedit" && win.sheetData.stops ? win.sheetData.stops : []
-                readonly property int sel: Math.min(stops.length - 1, win.sheetData.sel || 0)
-                // a colour as [r, g, b, a] and back ("#RRGGBB" or "#AARRGGBB", as Qt writes them)
-                function parts(col) { var h = String(col).replace("#", ""); if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
-                    var a = h.length === 8 ? parseInt(h.substr(0, 2), 16) : 255; if (h.length === 8) h = h.substr(2)
-                    return [parseInt(h.substr(0, 2), 16) || 0, parseInt(h.substr(2, 2), 16) || 0, parseInt(h.substr(4, 2), 16) || 0, a] }
-                function hex2(v) { var t = Math.max(0, Math.min(255, Math.round(v))).toString(16); return t.length < 2 ? "0" + t : t }
-                function join(p) { return "#" + (p[3] < 255 ? hex2(p[3]) : "") + hex2(p[0]) + hex2(p[1]) + hex2(p[2]) }
-                function sorted() { return stops.map(function (s, i) { return { at: s.at, colour: s.colour, mid: s.mid === undefined ? 0.5 : s.mid, i: i } }).sort(function (a, b) { return a.at - b.at || a.i - b.i }) }
-                function at(list, x) {                                  // the colour at x along the bar, as the picture will have it
-                    if (!list.length) return "#000000"
-                    if (x <= list[0].at) { var f = parts(list[0].colour); return Qt.rgba(f[0] / 255, f[1] / 255, f[2] / 255, f[3] / 255) }
-                    for (var i = 0; i + 1 < list.length; i++) if (x <= list[i + 1].at) {
-                        var a = parts(list[i].colour), b = parts(list[i + 1].colour), span = list[i + 1].at - list[i].at, t = span > 0 ? (x - list[i].at) / span : 1
-                        var m = list[i].mid; t = t * (1 - m) / Math.max(1e-9, t * (1 - m) + (1 - t) * m)
-                        return Qt.rgba((a[0] + (b[0] - a[0]) * t) / 255, (a[1] + (b[1] - a[1]) * t) / 255, (a[2] + (b[2] - a[2]) * t) / 255, (a[3] + (b[3] - a[3]) * t) / 255) }
-                    var l = parts(list[list.length - 1].colour); return Qt.rgba(l[0] / 255, l[1] / 255, l[2] / 255, l[3] / 255) }
-                readonly property var cur: stops[sel] || ({ at: 0, colour: "#000000", mid: 0.5 })
-                readonly property bool lastOne: stops.length > 0 && stops.every(function (s) { return s.at <= cur.at })
-                function change(k, v) { var list = stops.slice(), s = list[sel]; list[sel] = { at: s.at, colour: k === "colour" ? v : s.colour, mid: k === "mid" ? v : (s.mid === undefined ? 0.5 : s.mid) }; put(list, sel) }
-                function put(list, sel) { win.sheetData = { stops: list, sel: sel, key: win.sheetData.key || "" }; bar.requestPaint() }   // (a new object each time: the same one put back tells nobody)
-                onStopsChanged: bar.requestPaint()
-                Rectangle { width: parent.width; height: 48; radius: 10; color: "#FFFFFF"; clip: true; border.width: 1; border.color: Theme.t.islandLine
-                    Canvas { id: bar; anchors.fill: parent; anchors.margins: 1
-                        onPaint: { var c = getContext("2d"); c.clearRect(0, 0, width, height)
-                            for (var y = 0; y < height; y += 8) for (var x = 0; x < width; x += 8) { c.fillStyle = ((x + y) / 8) % 2 ? "#D8D8D8" : "#FFFFFF"; c.fillRect(x, y, 8, 8) }
-                            if (ged.stops.length < 2) return
-                            var list = ged.sorted()
-                            for (var px = 0; px < width; px += 2) { c.fillStyle = ged.at(list, (px + 1) / width); c.fillRect(px, 0, 2, height) } } }
-                    MouseArea { anchors.fill: parent; enabled: ged.stops.length < 32
-                        onClicked: function (m) { var list = ged.stops.slice(); list.push({ at: Math.max(0, Math.min(1, m.x / width)), colour: Backend.fgColour, mid: 0.5 }); ged.put(list, list.length - 1) } } }
-                Repeater { model: ged.stops.length
-                    Rectangle { required property int index; readonly property var st: ged.stops[index] || ({ at: 0, colour: "#000000" })
-                        x: st.at * (ged.width - 2) - 9; y: 54; width: 20; height: 20; radius: 10; color: Qt.rgba(ged.parts(st.colour)[0] / 255, ged.parts(st.colour)[1] / 255, ged.parts(st.colour)[2] / 255, 1); border.width: ged.sel === index ? 3 : 1; border.color: ged.sel === index ? Theme.t.accent : Theme.t.text
-                        MouseArea { anchors.fill: parent; anchors.margins: -4; preventStealing: true
-                            onPressed: ged.put(ged.stops, index)
-                            onPositionChanged: function (m) { if (!pressed) return
-                                var at = Math.max(0, Math.min(1, (parent.x + 9 + m.x - width / 2 + 4) / (ged.width - 2))), list = ged.stops.slice()
-                                list[index] = { at: at, colour: list[index].colour, mid: list[index].mid === undefined ? 0.5 : list[index].mid }; ged.put(list, index) } } } }
-                Row { y: 92; spacing: 8
-                    Btn { text: "Use the Front Colour"; onClicked: { var p = ged.parts(Backend.fgColour); p[3] = ged.parts(ged.cur.colour)[3]; ged.change("colour", ged.join(p)) } }
-                    Btn { text: "Remove"; enabled: ged.stops.length > 2; opacity: enabled ? 1 : 0.4; onClicked: { var list = ged.stops.slice(); list.splice(ged.sel, 1); ged.put(list, Math.max(0, ged.sel - 1)) } }
-                    Btn { text: "Turn Round"; onClicked: { var list = ged.sorted(), out = []
-                        for (var i = list.length - 1; i >= 0; i--) out.push({ at: 1 - list[i].at, colour: list[i].colour, mid: i > 0 ? 1 - list[i - 1].mid : 0.5 })
-                        ged.put(out, 0) } } }
-                Row { y: 136; spacing: 10                                   // how see-through the ringed colour is
-                    Label { text: "Opacity"; width: 64; anchors.verticalCenter: parent.verticalCenter }
-                    SetSlider { width: 240; value: ged.parts(ged.cur.colour)[3] / 255; onMoved: function (v) { var p = ged.parts(ged.cur.colour); p[3] = Math.round(v * 255); ged.change("colour", ged.join(p)) } }
-                    Label { text: Math.round(ged.parts(ged.cur.colour)[3] / 2.55) + "%"; font.family: Theme.t.fontMono; anchors.verticalCenter: parent.verticalCenter } }
-                Row { y: 172; spacing: 10; opacity: ged.lastOne ? 0.4 : 1     // where, on the way to the next colour, it is half-way there
-                    Label { text: "Middle"; width: 64; anchors.verticalCenter: parent.verticalCenter }
-                    SetSlider { width: 240; enabled: !ged.lastOne; value: ((ged.cur.mid === undefined ? 0.5 : ged.cur.mid) - 0.05) / 0.9; onMoved: function (v) { ged.change("mid", 0.05 + v * 0.9) } }
-                    Label { text: Math.round((ged.cur.mid === undefined ? 0.5 : ged.cur.mid) * 100) + "%"; font.family: Theme.t.fontMono; anchors.verticalCenter: parent.verticalCenter } }
-                Label { y: 208; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: "Click the bar to add the front colour there. Drag a marker to move it. The ringed one is the one the buttons and sliders change; Middle is where it has half turned into the next colour." } }
-            // --- the history: click a step to go back to it (or forward again)
-            ListView { id: histList; objectName: "historyList"; visible: card.kind === "history"; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true
-                boundsBehavior: Flickable.StopAtBounds; model: card.kind === "history" ? Backend.history : []
-                onCountChanged: if (visible) positionViewAtEnd()
-                delegate: Pressable { required property var modelData; required property int index; width: histList.width; height: 34; radius: 10
-                    color: modelData.state === "now" ? Qt.alpha(Theme.t.accent, 0.2) : (hovered ? Theme.t.hover : "transparent")
-                    onClicked: Backend.historyTo(index)
-                    Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; size: 13; name: index === 0 ? "image" : "history"
-                        ink: modelData.state === "undone" ? Theme.t.text_tertiary : modelData.state === "now" ? Theme.t.accent : Theme.t.icon }
-                    Label { x: 32; width: parent.width - 44; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 13
-                        color: modelData.state === "undone" ? Theme.t.text_tertiary : Theme.t.text; font.italic: modelData.state === "undone" } } }
-            Label { visible: card.kind === "history"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 26 } width: parent.width - 150; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
-                text: "Click a step to go back to it. The greyed ones come back with a click, until you change something." }
-            // --- layer styles
-            Flickable { objectName: "stylesSheet"; visible: card.kind === "styles"; x: 20; y: 56; width: parent.width - 40; height: parent.height - 120; clip: true
-                contentHeight: fxCol.height + 10; boundsBehavior: Flickable.StopAtBounds
-                Column { id: fxCol; width: parent.width; spacing: 6
-                    Repeater { model: card.kind === "styles" ? ["shadow", "glow", "stroke", "inner", "overlay"] : []
-                        Column { id: fxSec; required property string modelData; width: fxCol.width; spacing: 4
-                            readonly property var st: Backend.styles[modelData] || ({})
-                            readonly property var knobs: ({ shadow: [["opacity", "See-through", 0, 1, 100, "%"], ["angle", "Light from", 0, 360, 1, "°"], ["distance", "Distance", 0, 100, 1, " px"], ["size", "Softness", 0, 100, 1, " px"], ["spread", "Spread", 0, 1, 100, "%"]],
-                                                            glow: [["opacity", "See-through", 0, 1, 100, "%"], ["size", "Size", 0, 120, 1, " px"], ["spread", "Spread", 0, 1, 100, "%"]],
-                                                            stroke: [["width", "Width", 0, 60, 1, " px"], ["opacity", "See-through", 0, 1, 100, "%"]],
-                                                            inner: [["opacity", "See-through", 0, 1, 100, "%"], ["angle", "Light from", 0, 360, 1, "°"], ["distance", "Distance", 0, 60, 1, " px"], ["size", "Softness", 0, 60, 1, " px"]],
-                                                            overlay: [["opacity", "See-through", 0, 1, 100, "%"]] })[modelData]
-                            Row { spacing: 10; height: 34
-                                Toggle { objectName: "fxToggle_" + fxSec.modelData; anchors.verticalCenter: parent.verticalCenter; on: !!fxSec.st.on; onToggled: function (v) { Backend.setFx(fxSec.modelData, "on", v) } }
-                                Label { anchors.verticalCenter: parent.verticalCenter; text: fxSec.st.name || ""; font.pixelSize: 13; font.weight: Font.DemiBold } }
-                            Column { visible: !!fxSec.st.on; width: parent.width; spacing: 4; leftPadding: 8
-                                Row { spacing: 4
-                                    Repeater { model: [Backend.fgColour].concat(Backend.swatches.slice(0, 11))
-                                        Rectangle { required property string modelData; width: 22; height: 22; radius: 7; color: modelData
-                                            border.width: fxSec.st.colour && Qt.color(fxSec.st.colour) === Qt.color(modelData) ? 3 : 1
-                                            border.color: fxSec.st.colour && Qt.color(fxSec.st.colour) === Qt.color(modelData) ? Theme.t.accent : Theme.t.islandLine
-                                            MouseArea { anchors.fill: parent; onClicked: Backend.setFx(fxSec.modelData, "colour", parent.modelData) } } } }
-                                SetChoice { visible: fxSec.modelData === "stroke"; each: 80; value: fxSec.st.where || "outside"
-                                    options: [["outside", "Outside"], ["centre", "Centre"], ["inside", "Inside"]]; onPicked: function (v) { Backend.setFx("stroke", "where", v) } }
-                                Repeater { model: fxSec.knobs
-                                    Row { required property var modelData; spacing: 8; width: fxSec.width - 8
-                                        Label { text: modelData[1]; font.pixelSize: 11; width: 82; anchors.verticalCenter: parent.verticalCenter }
-                                        SetSlider { width: parent.width - 150; anchors.verticalCenter: parent.verticalCenter
-                                            value: ((fxSec.st[modelData[0]] || 0) - modelData[2]) / (modelData[3] - modelData[2])
-                                            onMoved: function (v) { Backend.setFx(fxSec.modelData, modelData[0], modelData[2] + v * (modelData[3] - modelData[2])) } }
-                                        Label { text: Math.round((fxSec.st[modelData[0]] || 0) * modelData[4]) + modelData[5]; font.pixelSize: 11; font.family: Theme.t.fontMono
-                                            anchors.verticalCenter: parent.verticalCenter } } } } } } } }
-            // --- a colour
-            Item { visible: card.kind === "colour"; x: 24; y: 58; width: parent.width - 48; height: 280
-                id: picker
-                property real hue: 0.6
-                property real sat: 0.8
-                property real val: 0.9
-                readonly property string current: card.kind !== "colour" ? "" : win.colourFor === "fg" ? Backend.fgColour : win.colourFor === "bg" ? Backend.bgColour
-                                                  : win.colourFor === "fill2" ? win.fill2
-                                                  : (win.p.count ? (win.colourFor === "fill" ? win.p.fill : win.p.stroke) : (win.colourFor === "fill" ? Backend.shapeStyle.fill : Backend.shapeStyle.stroke))
-                onCurrentChanged: if (current) { var c = Qt.color(current); hue = Math.max(0, c.hsvHue); sat = c.hsvSaturation; val = c.hsvValue; hex.text = current }
-                function send() { var c = Qt.hsva(hue, sat, val, 1); var s = c.toString(); hex.text = s
-                    if (win.colourFor === "fg" || win.colourFor === "bg") Backend.setColour(win.colourFor, s); else Backend.setStyle(win.colourFor, s) }
-                Rectangle { id: sv; width: parent.width - 40; height: 200; radius: 8; color: Qt.hsva(picker.hue, 1, 1, 1)
-                    Rectangle { anchors.fill: parent; radius: 8; gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#FFFFFFFF" } GradientStop { position: 1; color: "#00FFFFFF" } } }
-                    Rectangle { anchors.fill: parent; radius: 8; gradient: Gradient { GradientStop { position: 0; color: "#00000000" } GradientStop { position: 1; color: "#FF000000" } } }
-                    Rectangle { x: picker.sat * parent.width - 8; y: (1 - picker.val) * parent.height - 8; width: 16; height: 16; radius: 8; color: "transparent"; border.width: 2; border.color: "#FFFFFF" }
-                    MouseArea { anchors.fill: parent
-                        function at(m) { picker.sat = Math.max(0, Math.min(1, m.x / width)); picker.val = 1 - Math.max(0, Math.min(1, m.y / height)); picker.send() }
-                        onPressed: function (m) { at(m) } onPositionChanged: function (m) { at(m) } } }
-                Rectangle { x: sv.width + 14; width: 26; height: 200; radius: 8
-                    gradient: Gradient { GradientStop { position: 0; color: "#FF0000" } GradientStop { position: 0.17; color: "#FFFF00" } GradientStop { position: 0.33; color: "#00FF00" }
-                                         GradientStop { position: 0.5; color: "#00FFFF" } GradientStop { position: 0.67; color: "#0000FF" } GradientStop { position: 0.83; color: "#FF00FF" } GradientStop { position: 1; color: "#FF0000" } }
-                    Rectangle { y: picker.hue * parent.height - 3; width: parent.width; height: 6; radius: 3; color: "transparent"; border.width: 2; border.color: "#FFFFFF" }
-                    MouseArea { anchors.fill: parent; function at(m) { picker.hue = Math.max(0, Math.min(0.999, m.y / height)); picker.send() }
-                        onPressed: function (m) { at(m) } onPositionChanged: function (m) { at(m) } } }
-                Row { y: 216; spacing: 10
-                    Rectangle { width: 36; height: 30; radius: 8; color: picker.current || "transparent"; border.width: 1; border.color: Theme.t.islandLine }
-                    TextBox { id: hex; width: 120; mono: true; onAccepted: { if (win.colourFor === "fg" || win.colourFor === "bg") Backend.setColour(win.colourFor, text); else Backend.setStyle(win.colourFor, text) } }
-                    Btn { visible: win.colourFor === "fill" || win.colourFor === "stroke"; text: "None"; onClicked: Backend.setStyle(win.colourFor, "") } } }
-            // --- a size, an amount, a name
-            Column { visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "range", "keepaction"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; spacing: 12
-                Row { visible: ["custom", "canvas", "imagesize"].indexOf(card.kind) >= 0; spacing: 10
-                    Column { spacing: 4; Label { text: "Width (px)"; secondary: true; font.pixelSize: 11 } TextBox { id: wBox; width: 120; text: win.sheetData.w || ""
-                        onEdited: if (card.kind === "imagesize" && win.sheetData.keep && Number(text) > 0) hBox.text = String(Math.round(Number(text) * Backend.docH / Backend.docW)) } }
-                    Column { spacing: 4; Label { text: "Height (px)"; secondary: true; font.pixelSize: 11 } TextBox { id: hBox; width: 120; text: win.sheetData.h || "" } }
-                    Column { visible: card.kind === "imagesize"; spacing: 4; Label { text: "Keep the shape"; secondary: true; font.pixelSize: 11 }
-                        Toggle { on: !!win.sheetData.keep; onToggled: function (v) { var d = win.sheetData; d.keep = v; win.sheetData = d } } } }
-                Grid { visible: card.kind === "canvas"; columns: 3; spacing: 4
-                    Repeater { model: ["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"]
-                        Rectangle { required property string modelData; width: 26; height: 26; radius: 6; color: win.sheetData.anchor === modelData ? Theme.t.accent : Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
-                            MouseArea { anchors.fill: parent; onClicked: { var d = win.sheetData; d.anchor = modelData; win.sheetData = d } } } } }
-                Label { visible: card.kind === "canvas"; text: "Where the picture sits on the new canvas"; secondary: true; font.pixelSize: 11 }
-                Flow { visible: card.kind === "range"; width: parent.width; spacing: 6        // what to choose: the front colour, a band of tones, a family of hues
-                    Repeater { model: card.kind === "range" ? Backend.ranges : []
-                        Pressable { required property var modelData; width: rgL.width + 22; height: 28; radius: 9
-                            color: (win.sheetData.what || "colour") === modelData.id ? Qt.alpha(Theme.t.accent, 0.28) : (hovered ? Theme.t.hover : Qt.alpha(Theme.t.text, 0.06))
-                            onClicked: { win.sheetData = { what: modelData.id, v: win.sheetData.v !== undefined ? win.sheetData.v : 0.4 }; tryRange.restart() }
-                            Label { id: rgL; anchors.centerIn: parent; text: modelData.name; font.pixelSize: 12 } } } }
-                Row { visible: ["filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "range"].indexOf(card.kind) >= 0; spacing: 10
-                    Label { text: card.kind === "range" ? "Range" : card.kind === "refinesel" ? "Reach" : card.kind === "smoothsel" ? "Roundness" : card.kind === "bordersel" ? "Width" : card.kind === "feather" ? "Softness" : card.kind === "grow" ? "Shrink · Grow" : card.kind === "strokesel" ? "Width" : "Amount"; anchors.verticalCenter: parent.verticalCenter }
-                    SetSlider { id: amount; width: 240; value: win.sheetData.v !== undefined ? win.sheetData.v : 0.4; onMoved: function (v) { var d = win.sheetData; d.v = v; win.sheetData = d; if (card.kind === "filter") tryFilter.restart(); if (card.kind === "range") tryRange.restart() } }
-                    Timer { id: tryRange; interval: 120; onTriggered: if (win.sheet === "range") Backend.previewRange(win.sheetData.what || "colour", win.sheetData.v !== undefined ? win.sheetData.v : 0.4) }
-                    Timer { id: tryFilter; interval: 140; onTriggered: if (win.sheet === "filter") Backend.previewFilter(win.sheetData.id, win.sheetData.v !== undefined ? win.sheetData.v : 0.4) }
-                    Label { text: card.kind === "refinesel" ? Math.max(2, Math.round(amount.live * 60)) + " px" : card.kind === "smoothsel" ? Math.max(1, Math.round(amount.live * 40)) + " px" : card.kind === "bordersel" ? Math.max(2, Math.round(amount.live * 80)) + " px" : card.kind === "strokesel" ? Math.max(1, Math.round(amount.live * 40)) + " px" : card.kind === "feather" ? Math.round(amount.live * 50) + " px" : card.kind === "grow" ? Math.round((amount.live - 0.5) * 60) + " px" : Math.round(amount.live * 100) + "%"; font.family: Theme.t.fontMono; anchors.verticalCenter: parent.verticalCenter } }
-                SetChoice { visible: card.kind === "strokesel"; each: 84; value: win.sheetData.where || "centre"
-                    options: [["inside", "Inside"], ["centre", "On the edge"], ["outside", "Outside"]]; onPicked: function (v) { var d = win.sheetData; d.where = v; win.sheetData = d } }
-                Label { visible: card.kind === "range"; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: "What would be selected is washed in colour. For the front colour, pick it from the picture first with the eyedropper." }
-                TextBox { visible: card.kind === "rename" || card.kind === "keepaction"; id: nameBox; width: parent.width; text: win.sheetData.name || ""; placeholder: card.kind === "keepaction" ? "Its name, like Web-ready" : ""; onAccepted: okBtn.clicked() }
-                Label { visible: card.kind === "keepaction"; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: "Automate › Actions plays it on the open picture, or on every picture in a folder." } }
-            // --- the actions kept
-            ListView { id: actList; visible: card.kind === "actions"; x: 12; y: 56; width: parent.width - 24; height: parent.height - 120; clip: true; spacing: 4
-                boundsBehavior: Flickable.StopAtBounds; model: card.kind === "actions" ? Backend.actions : []
-                delegate: Rectangle { required property var modelData; width: actList.width; height: 64; radius: 12; color: Theme.t.group
-                    Column { x: 12; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 250; spacing: 2
-                        Label { text: modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
-                        Label { text: modelData.count + (modelData.count === 1 ? " step: " : " steps: ") + modelData.steps.join(", "); secondary: true; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } }
-                    Row { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 4
-                        Btn { text: "Play"; enabled: Backend.hasDoc; onClicked: { var i = modelData.index; win.sheet = ""; Backend.playAction(i) } }
-                        Btn { text: "On a Folder…"; onClicked: { var m = modelData; win.startBrowse(""); win.open("batch", { action: m.index, name: m.name }) } }
-                        Seg { icon: "trash"; tip: "Delete"; onClicked: Backend.deleteAction(modelData.index) } } }
-                Label { visible: Backend.actions.length === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true
-                    text: "No actions yet. Automate › Start Recording, do what you'd do to every picture (a size, a filter, an adjustment…), then Stop Recording to keep it." } }
-            // --- the file browser for open, save and export
-            Item { visible: card.browsing; x: 16; y: 54; width: parent.width - 32; height: parent.height - 54 - (card.kind === "open" ? 64 : card.kind === "export" ? 168 : 140)
-                Row { id: crumbs; x: 8; spacing: 6; height: 30
-                    Seg { icon: "up"; tip: "Up a folder"; onClicked: { var p = win.browseAt.replace(/\/[^\/]+\/?$/, ""); win.browseAt = p || "/" } }
-                    Seg { icon: "home"; tip: "Home"; onClicked: win.browseAt = Backend.home }
-                    Seg { icon: "image"; tip: "Pictures"; onClicked: win.browseAt = Backend.home + "/Pictures" }
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: win.browseAt.replace(Backend.home, "~"); width: card.width - 180; elide: Text.ElideLeft; font.pixelSize: 12 } }
-                ListView { id: files; y: 36; width: parent.width; height: parent.height - 36; clip: true; boundsBehavior: Flickable.StopAtBounds
-                    model: card.browsing && win.browseAt ? Backend.browse(win.browseAt) : []
-                    delegate: Pressable { required property var modelData; width: files.width; height: 36; radius: 9; color: hovered ? Theme.t.hover : "transparent"
-                        onClicked: { var m = modelData                      // read first: closing the sheet ends this row
-                            if (m.dir) win.browseAt = m.path
-                            else if (card.kind === "open") { var place = win.sheetData.place; if (place) Backend.placeFile(m.path); else Backend.open(m.path); win.sheet = "" }
-                            else if (card.kind === "merge") { var d = win.sheetData; var at = (d.picked || []).indexOf(m.path); d.picked = at >= 0 ? d.picked.filter(function (x) { return x !== m.path }) : (d.picked || []).concat([m.path]); win.sheetData = d }
-                            else if (card.kind !== "batch") saveName.text = m.name.replace(/\.[^.]+$/, "") }
-                        Glyph { visible: card.kind === "merge" && (win.sheetData.picked || []).indexOf(modelData.path) >= 0; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } name: "check"; size: 15; ink: Theme.t.accent }
-                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.dir ? "folder" : "image"; size: 15; ink: modelData.dir ? Theme.t.icon : Theme.t.accent }
-                        Label { x: 36; width: parent.width - 50; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12 } } } }
-            Column { visible: card.kind === "save" || card.kind === "export"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
-                Row { spacing: 10
-                    TextBox { id: saveName; width: 240; text: win.sheetData.name || ""; placeholder: "Name"; onAccepted: okBtn.clicked() }
-                    SetChoice { visible: card.kind === "export"; each: 46; value: win.sheetData.format || "png"
-                        options: [["png", "PNG"], ["jpg", "JPEG"], ["webp", "WebP"], ["svg", "SVG"], ["pdf", "PDF"], ["psd", "PSD"], ["ora", "ORA"]]
-                        onPicked: function (v) { var d = win.sheetData; d.format = v; win.sheetData = d } } }
-                Label { visible: card.kind === "export"; secondary: true; font.pixelSize: 11; width: parent.width; wrapMode: Text.WordWrap
-                    text: ({ png: "Every pixel exactly, see-through parts kept.", jpg: "Small files for photos; no see-through parts.", webp: "Small files, see-through parts kept.",
-                             svg: "Shapes and type stay sharp at any size; pixel layers go in as pictures.", pdf: "For printing: shapes and type stay sharp.",
-                             psd: "Layers, blend modes and opacity, for Photoshop and anything that reads its files; shapes and type go in as pictures.",
-                             ora: "Layers, blend modes and opacity, for Krita, GIMP and MyPaint." })[win.sheetData.format || "png"] }
-                Label { visible: card.kind === "save"; secondary: true; font.pixelSize: 11; text: "An .easel file keeps every layer, group, style, smart object, mask and shape, ready to change later." } }
-            Column { visible: card.kind === "merge" || card.kind === "batch"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
-                SetChoice { visible: card.kind === "merge"; each: 132; value: win.sheetData.how || "panorama"
-                    options: Backend.merges.map(function (m) { return [m.id, m.name] }); onPicked: function (v) { var d = win.sheetData; d.how = v; win.sheetData = d } }
-                Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: card.kind === "batch" ? "Every picture in this folder, one after another; the results go in “Edited by Easel” beside them, in their own format. The pictures themselves aren't changed."
-                        : ({ panorama: "Overlapping shots joined into one wide picture. About a third in common between neighbours works best.",
-                             exposures: "The same scene shot darker and lighter (on a tripod or held steady), blended so the shadows and the sky both keep their detail.",
-                             focus: "The same scene focused near, middle and far; each part comes from the photo where it's sharpest." })[win.sheetData.how || "panorama"]
-                          + "  " + (win.sheetData.picked || []).length + " chosen." } }
-            Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
-                Btn { text: card.kind === "history" ? "Done" : "Cancel"; visible: card.kind !== "new" || Backend.hasDoc; onClicked: win.sheet = "" }
-                Btn { id: okBtn; primary: true; visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "save", "export", "range", "gradedit", "keepaction", "merge", "batch"].indexOf(card.kind) >= 0
-                    enabled: card.kind !== "merge" || (win.sheetData.picked || []).length >= 2
-                    text: ({ keepaction: "Keep", merge: "Merge", batch: "Run on This Folder", custom: "Make", canvas: "Change", imagesize: "Resize", filter: "Apply", feather: "Feather", grow: "Change", strokesel: "Draw", smoothsel: "Smooth", refinesel: "Refine", bordersel: "Select", range: "Select", gradedit: "Keep", rename: "Rename", save: "Save", export: "Export" })[card.kind] || "OK"
-                    onClicked: win.finishSheet() }
-                Btn { visible: card.kind === "styles"; text: "Clear All"; onClicked: Backend.clearFx() }
-                Btn { visible: card.kind === "colour" || card.kind === "styles"; text: "Done"; primary: true; onClicked: win.sheet = "" } }
-            // the "new" sheet over an open picture: the same presets
-            Flow { visible: card.kind === "new"; x: 20; y: 58; width: parent.width - 40; spacing: 8
-                Repeater { model: card.kind === "new" ? Backend.presets : []
-                    Pressable { required property var modelData; width: 140; height: 46; radius: 10; color: hovered ? Theme.t.hover : Theme.t.group
-                        onClicked: { var m = modelData; var be = Backend; win.sheet = ""; be.newDoc(m.w, m.h, "#FFFFFF") }
-                        Column { x: 10; anchors.verticalCenter: parent.verticalCenter
-                            Label { text: modelData.name; font.pixelSize: 12; font.weight: Font.DemiBold }
-                            Label { text: modelData.w + " × " + modelData.h; font.pixelSize: 10; secondary: true } } } }
-                Pressable { width: 140; height: 46; radius: 10; color: hovered ? Theme.t.hover : Theme.t.group; onClicked: win.open("custom", { w: "1600", h: "1200" })
-                    Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Your own size…"; font.pixelSize: 12; font.weight: Font.DemiBold } } }
-        } }
+
     function pickFromList(kind, id) {
         sheet = ""
         if (kind === "gradients") Backend.setOption("gradient", id)
@@ -919,7 +957,9 @@ GlassWindow {
     }
     function finishSheet() {
         var k = sheet, d = sheetData
-        if (k === "custom") { sheet = ""; Backend.newDoc(Number(wBox.text) || 1600, Number(hBox.text) || 1200, Backend.hasDoc ? "#FFFFFF" : startBg.value) }
+        if (k === "custom") { var nw = Number(wBox.text) || 1600, nh = Number(hBox.text) || 1200, nb = Backend.hasDoc ? "#FFFFFF" : startBg.value
+            sheet = ""; replaceDoc(function () { Backend.newDoc(nw, nh, nb) }) }
+        else if (k === "discard") { sheet = ""; if (d.act) d.act() }
         else if (k === "canvas") { sheet = ""; Backend.canvasSize(Number(wBox.text), Number(hBox.text), d.anchor || "c"); view.fit() }
         else if (k === "imagesize") { sheet = ""; Backend.imageSize(Number(wBox.text), Number(hBox.text)); view.fit() }
         else if (k === "filter") { sheet = ""; Backend.applyFilter(d.id, d.v !== undefined ? d.v : 0.4) }
@@ -936,6 +976,6 @@ GlassWindow {
         else if (k === "merge") { if ((d.picked || []).length < 2) return; sheet = ""; Backend.mergePhotos(d.how || "panorama", d.picked); view.fit() }
         else if (k === "batch") { sheet = ""; Backend.batch(d.action, browseAt) }
         else if (k === "save") { if (!saveName.text.trim()) return; sheet = ""; Backend.saveAs(browseAt + "/" + saveName.text.trim()) }
-        else if (k === "export") { if (!saveName.text.trim()) return; sheet = ""; var f = d.format || "png"; Backend.exportAs(browseAt + "/" + saveName.text.trim().replace(/\.[^.]+$/, "") + "." + f, 90) }
+        else if (k === "export") { if (!saveName.text.trim()) return; sheet = ""; var f = d.format || "png"; Backend.exportAs(browseAt + "/" + saveName.text.trim().replace(/\.(png|jpe?g|webp|tiff?|bmp|psd|ora|svg|pdf|gif|easel)$/i, "") + "." + f, 90) }   // (only a picture's own ending comes off: my.photo stays my.photo)
     }
 }

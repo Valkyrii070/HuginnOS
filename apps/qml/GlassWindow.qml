@@ -25,6 +25,9 @@ Window {
     default property alias content: body.data
     property alias islands: over.data         // the floating layer: Island items, anchored to the window
     property bool maximised: visibility === Window.Maximized
+    // Something is being typed into (a text field or box has the keyboard): single keys, and editing keys like Ctrl+Z,
+    // Ctrl+A and Space, belong to it then, not to the app's shortcuts.
+    readonly property bool typingText: activeFocusItem !== null && activeFocusItem.cursorPosition !== undefined && activeFocusItem.readOnly !== true
     // Filled, under the island top bar (Huginn's own compositor): the window reaches up behind the bar, and its top
     // islands sit in the bar's row, beside the shell's. Where those end: AppMenu.bar (the shell keeps it).
     readonly property var barInfo: typeof AppMenu !== "undefined" && AppMenu !== null && AppMenu.bar ? AppMenu.bar : ({})

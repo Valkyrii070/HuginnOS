@@ -90,10 +90,15 @@ def probe(path: str) -> dict:
         try:
             out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", path],
                                  capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):         # no ffprobe to ask: taken as a picture of the usual size
+            return {"kind": "image", "duration": 5.0, "width": 1920, "height": 1080, "fps": 0, "audio": False}
+        try:
             s = (json.loads(out.stdout or "{}").get("streams") or [{}])[0]
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (ValueError, AttributeError, IndexError):
             s = {}
-        return {"kind": "image", "duration": 5.0, "width": int(s.get("width") or 1920), "height": int(s.get("height") or 1080), "fps": 0, "audio": False}
+        if out.returncode != 0 or not s.get("width") or not s.get("height"):     # asked, and it couldn't be read
+            raise ValueError("not a picture that can be read")
+        return {"kind": "image", "duration": 5.0, "width": int(s["width"]), "height": int(s["height"]), "fps": 0, "audio": False}
     try:
         out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
                               "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_tags=rotate:stream_side_data=rotation", "-of", "json", path],
@@ -175,10 +180,20 @@ def peaks(path: str, per_second: int = 20) -> list:
     return out
 
 
+def file_key(path: str) -> str:
+    """What a file is, for the caches made from it: its path, size and when it was last changed (to the nanosecond:
+    a file replaced within the same second isn't taken for the old one)."""
+    try:
+        st = Path(path).stat()
+        stamp = f"{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        stamp = "gone"
+    return hashlib.sha1(f"{path}|{stamp}".encode()).hexdigest()[:16]
+
+
 def proxy_path(path: str) -> Path:
-    st = Path(path).stat()
-    key = hashlib.sha1(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
-    return CACHE / "proxies" / f"{key}.mp4"
+    Path(path).stat()                                     # (a file that isn't there raises, as it always did)
+    return CACHE / "proxies" / f"{file_key(path)}.mp4"
 
 
 def proxy_command(path: str, target: Path) -> list:
@@ -222,6 +237,125 @@ def migrate(old: dict) -> dict:
         n += 1
     p["next"] = n
     return p
+
+
+def _fnum(v, lo: float, hi: float, default: float) -> float:
+    """A number from a project file, inside lo..hi (not a number, or not finite: the default)."""
+    if isinstance(v, bool):
+        return default
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, x)) if math.isfinite(x) else default
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _tidy_timeline(tl: dict, depth: int = 0) -> tuple:
+    """A timeline's tracks and clips (the film's, or a compound's insides) made safe to play: (tracks, clips)."""
+    tracks = []
+    for t in tl.get("tracks") if isinstance(tl.get("tracks"), list) else []:
+        if isinstance(t, dict) and isinstance(t.get("id"), str) and t["id"] and t.get("kind") in ("video", "audio") \
+                and t["id"] not in {x["id"] for x in tracks}:
+            tracks.append(t)
+    ids = {t["id"] for t in tracks}
+    clips, seen = [], set()
+    for c in tl.get("clips") if isinstance(tl.get("clips"), list) else []:
+        if not (isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"] and c.get("track") in ids and c["id"] not in seen):
+            continue
+        kind = c.get("kind", "media")
+        if kind not in ("media", "title", "adjust", "compound", "multicam"):
+            continue
+        base = blank_clip(c["id"], "", c["track"], 0.0, 0.0, 1.0)
+        for key in ("colour", "effects", "transform"):            # a group of settings missing or not a group: the defaults
+            c[key] = {**base[key], **c[key]} if isinstance(c.get(key), dict) else base[key]
+        c["at"] = _fnum(c.get("at"), 0.0, 1e6, 0.0)
+        c["in"] = _fnum(c.get("in"), 0.0, 1e6, 0.0)
+        c["out"] = _fnum(c.get("out"), c["in"] + 0.04, 1e6, c["in"] + 1.0)
+        c["speed"] = _fnum(c.get("speed", 1.0), 0.05, 20.0, 1.0)
+        for key in ("volume", "fadeIn", "fadeOut"):
+            c[key] = _fnum(c.get(key, 0.0), -60.0 if key == "volume" else 0.0, 24.0 if key == "volume" else 3600.0, 0.0)
+        if not isinstance(c.get("keys", {}), dict):
+            c["keys"] = {}
+        c["keys"] = {k: [pt for pt in v if isinstance(pt, (list, tuple)) and len(pt) >= 2 and all(_is_num(q) for q in pt[:2])]
+                     for k, v in c.get("keys", {}).items() if isinstance(v, list)}
+        for key, lo, hi, dflt in (("ramp", 0.05, 20.0, 1.0), ("holds", 0.0, 600.0, 0.0)):   # [where, how fast / how long]
+            if key in c:
+                c[key] = [[float(pt[0]), _fnum(pt[1], lo, hi, dflt)] for pt in (c[key] if isinstance(c[key], list) else [])
+                          if isinstance(pt, (list, tuple)) and len(pt) == 2 and _is_num(pt[0])]
+        span = c["effects"].get("smoothSpan")
+        if span is not None and not (isinstance(span, (list, tuple)) and len(span) == 2 and all(_is_num(q) for q in span)):
+            c["effects"].pop("smoothSpan", None)
+        if kind == "compound":
+            inner = c.get("inner")
+            if depth > 16 or not isinstance(inner, dict):
+                continue
+            inner["tracks"], inner["clips"] = _tidy_timeline(inner, depth + 1)
+            if not isinstance(inner.get("markers", []), list):
+                inner["markers"] = []
+        if kind == "multicam":
+            angles = [a for a in c.get("angles") or [] if isinstance(a, dict) and isinstance(a.get("media"), str)] \
+                if isinstance(c.get("angles"), list) else []
+            if not angles:
+                continue
+            for a in angles:
+                a["offset"] = _fnum(a.get("offset", 0.0), -1e6, 1e6, 0.0)
+            c["angles"] = angles
+            c["audioAngle"] = int(_fnum(c.get("audioAngle", 0), 0, len(angles) - 1, 0))
+            c["cuts"] = [[float(t), int(_fnum(k, 0, len(angles) - 1, 0))] for t, k in
+                         (x for x in (c.get("cuts") if isinstance(c.get("cuts"), list) else []) if isinstance(x, (list, tuple)) and len(x) == 2)
+                         if _is_num(t)] or [[c["in"], 0]]
+        if kind == "title" and not isinstance(c.get("text", ""), str):
+            c["text"] = str(c.get("text"))
+        seen.add(c["id"])
+        clips.append(c)
+    return tracks, clips
+
+
+def tidy_project(p) -> dict:
+    """A project as read from its file, made safe to open: what can't be made sense of is left out, the rest is kept
+    (an older Clips's project is brought up to date first). Anything that isn't a project at all raises ValueError."""
+    if not isinstance(p, dict):
+        raise ValueError("that isn't a Clips project")
+    if p.get("version") != 2:
+        p = migrate(p)
+    fresh = new_project(str(p.get("name") or "My Movie"))
+    p["name"] = str(p.get("name") or "My Movie")[:200]
+    if p.get("size") not in SIZES:
+        p["size"] = "1080p"
+    fps = _fnum(p.get("fps"), 1.0, 240.0, 30.0)
+    p["fps"] = min(RATES, key=lambda r: abs(r - fps))           # (Clips plays at whole frame rates)
+    p["media"] = [m for m in (p.get("media") if isinstance(p.get("media"), list) else [])
+                  if isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("path", ""), str)]
+    for m in p["media"]:
+        m["duration"] = _fnum(m.get("duration", 0), 0.0, 1e7, 0.0)
+        m.setdefault("name", Path(m.get("path", "")).name)
+        m.setdefault("kind", "video")
+    if not isinstance(p.get("bins"), list) or not all(isinstance(b, str) for b in p["bins"]):
+        p["bins"] = ["Footage"]
+    p["tracks"], p["clips"] = _tidy_timeline(p)
+    if not p["tracks"]:                                          # (no tracks at all: the film's own four, and no clips)
+        p["tracks"], p["clips"] = fresh["tracks"], []
+    p["markers"] = [dict(mk, t=_fnum(mk.get("t"), 0.0, 1e6, 0.0)) for mk in (p.get("markers") if isinstance(p.get("markers"), list) else [])
+                    if isinstance(mk, dict) and _is_num(mk.get("t"))]
+    p["duck"], p["loudness"] = bool(p.get("duck")), bool(p.get("loudness"))
+    p["duckBy"] = _fnum(p.get("duckBy", -12), -40.0, 0.0, -12.0)
+    # the next id: past every id there is, whatever the file says (two clips never share one)
+    used = [int(x[1:]) for x in _all_ids(p) if len(x) > 1 and x[1:].isdigit()]
+    p["next"] = max([int(_fnum(p.get("next", 1), 1, 1e9, 1))] + [u + 1 for u in used])
+    return p
+
+
+def _all_ids(tl: dict) -> list:
+    out = [m["id"] for m in tl.get("media", [])]
+    for c in tl.get("clips", []):
+        out.append(c["id"])
+        if c.get("kind") == "compound":
+            out += _all_ids(c.get("inner") or {})
+    return out
 
 
 def blank_clip(cid: str, media: str, track: str, at: float, cin: float, cout: float) -> dict:
@@ -383,16 +517,42 @@ def blade(p: dict, t: float, ids: list = None) -> list:
 
 
 def ripple_delete(p: dict, ids: list) -> None:
-    """Remove clips and close the gaps they leave on their tracks."""
+    """Remove clips and close the gaps they leave on their tracks (never on a locked one)."""
     for cid in ids:
         c = next((x for x in p["clips"] if x["id"] == cid), None)
-        if not c:
+        if not c or track_of(p, c["track"]).get("locked"):
             continue
         gap, start = clip_len(c), c["at"]
         p["clips"].remove(c)
         for other in p["clips"]:
             if other["track"] == c["track"] and other["at"] >= start - EPS:
                 other["at"] = round(max(0.0, other["at"] - gap), 4)
+
+
+def ducked_points(pts: dict, spans: list, length: float, by: float) -> dict:
+    """A music clip's volume points {seconds: dB} with the voice spans (in the clip's own time) taken down by `by`:
+    down over 0.4 s before each one starts, back up over 0.4 s after it ends. A voice already talking when the
+    music starts has it down from its first frame; the clip's own fades and keys are kept, lowered while ducked."""
+    spans = [(a, b) for a, b in spans if b > 0 and a < length]
+    if not spans:
+        return pts
+    items = sorted(pts.items()) or [(0.0, 0.0)]
+
+    def level(t):
+        if t <= items[0][0]:
+            return items[0][1]
+        for (t0, v0), (t1, v1) in zip(items, items[1:]):
+            if t0 <= t <= t1:
+                return v0 + (v1 - v0) * ((t - t0) / (t1 - t0) if t1 > t0 else 1.0)
+        return items[-1][1]
+    out = dict(pts)
+    for t in [0.0, length] + [x for a, b in spans for x in (a - 0.4, a, b, b + 0.4)]:
+        if 0 <= t <= length:
+            out.setdefault(round(t, 4), level(t))
+
+    def inside(t):
+        return any(a - 1e-6 <= t <= b + 1e-6 for a, b in spans)
+    return {t: (v + by if inside(t) and v > -59.9 else v) for t, v in out.items()}
 
 
 def anim(keys: list, fps: int, scale=lambda v: v, fmt="{:.4f}") -> str:
@@ -548,10 +708,13 @@ def dense_times(times: list, fps: int, kind: str) -> list:
 SOUND_FX = {"eq": "EQ", "comp": "Even out loudness", "voice": "Clear voice", "echo": "Echo"}
 
 
-def audio_sync(a: np.ndarray, b: np.ndarray, rate: int) -> float:
+def audio_sync(a: np.ndarray, b: np.ndarray, rate: int, sure: list = None) -> float:
     """How many seconds later the same sound happens in b than in a (cross-correlation of loudness envelopes).
-    Positive: b started recording before a."""
-    if a.size == 0 or b.size == 0:
+    Positive: b started recording before a (so the sound came later on its own clock). `sure`, if given, gets True
+    or False appended: whether the match stood out clearly (no sound, or sound that matches nothing: False)."""
+    if a.size == 0 or b.size == 0 or float(np.abs(a).max(initial=0)) < 1 or float(np.abs(b).max(initial=0)) < 1:
+        if sure is not None:
+            sure.append(False)
         return 0.0
     def env(x):
         x = np.abs(x.astype(np.float32))
@@ -565,6 +728,8 @@ def audio_sync(a: np.ndarray, b: np.ndarray, rate: int) -> float:
         n *= 2
     corr = np.fft.irfft(np.fft.rfft(eb, n) * np.conj(np.fft.rfft(ea, n)), n)
     lag = int(np.argmax(corr))
+    if sure is not None:                                   # the best match, against how well everything else matched
+        sure.append(bool((corr[lag] - corr.mean()) / (corr.std() + 1e-9) > 6.0))
     if lag > n // 2:
         lag -= n
     return lag / 100.0
@@ -663,7 +828,7 @@ def stab_path(media: str, strength: float) -> Path:
     steadied again)."""
     try:
         st = os.stat(media)
-        sig = f"{media}|{st.st_size}|{int(st.st_mtime)}"
+        sig = f"{media}|{st.st_size}|{st.st_mtime_ns}"
     except OSError:
         sig = media
     return STAB / f"{hashlib.sha1(sig.encode()).hexdigest()[:16]}-{int(round(max(0.0, min(1.0, strength)) * 100)):03d}.mp4"
@@ -768,7 +933,7 @@ def whisper_command(tool: dict, wav: str, base: str, language: str = "") -> list
         return [tool["bin"], "-m", tool["model"], "-f", wav, "-osrt", "-of", base, "-l", language or "auto", "-ml", "42", "-sow"]
     code = ("import sys; from faster_whisper import WhisperModel as W; m = W('base', compute_type='int8'); "
             "segs, _ = m.transcribe(sys.argv[1], language=sys.argv[3] or None, vad_filter=True); "
-            "f = lambda t: '%02d:%02d:%02d,%03d' % (t // 3600, t // 60 % 60, t % 60, round(t % 1 * 1000) % 1000); "
+            "f = lambda t: (lambda ms: '%02d:%02d:%02d,%03d' % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000))(int(round(t * 1000))); "
             "open(sys.argv[2] + '.srt', 'w').write('\\n'.join('%d\\n%s --> %s\\n%s\\n' % (n, f(s.start), f(s.end), s.text.strip()) for n, s in enumerate(segs, 1)))")
     import sys as _sys
     return [_sys.executable, "-c", code, wav, base, language, FILLER_PROMPT]
@@ -984,6 +1149,29 @@ SHAPES = {"oval": ("Oval", 0.3), "rect": ("Rectangle", 0.0), "diamond": ("Diamon
 
 
 # ------------------------------------------------------------------ round four: compound clips
+def media_used(tl: dict) -> set:
+    """Every media id a timeline plays, inside compound clips and multicam angles too."""
+    out = set()
+    for c in tl.get("clips", []):
+        if c.get("media"):
+            out.add(c["media"])
+        for a in c.get("angles") or []:
+            if a.get("media"):
+                out.add(a["media"])
+        if c.get("kind") == "compound":
+            out |= media_used(c.get("inner") or {})
+    return out
+
+
+def _on_start_failure(proc, then) -> None:
+    """A helper that couldn't start (not installed any more, not runnable) ends the job, as finishing badly would:
+    nothing is left waiting for it."""
+    def failed(err):
+        if err == QProcess.ProcessError.FailedToStart:
+            then()
+    proc.errorOccurred.connect(failed)
+
+
 def inner_view(root: dict, c: dict) -> dict:
     """A compound clip's insides as a project of their own: its tracks, clips and markers, with the film's media,
     bins and settings (shared, so media added inside are the film's)."""
@@ -1049,17 +1237,25 @@ def onset_envelope(x: np.ndarray, rate: int, hop: int = 128) -> np.ndarray:
     if x.size < n * 2:
         return np.zeros(0)
     x = x.astype(np.float32) / 32768.0
-    frames = np.lib.stride_tricks.sliding_window_view(x, n)[::hop] * np.hanning(n).astype(np.float32)
-    mag = np.log1p(100 * np.abs(np.fft.rfft(frames, axis=1)))
-    rise = np.maximum(0, np.diff(mag, axis=0))
+    view = np.lib.stride_tricks.sliding_window_view(x, n)[::hop]
+    win = np.hanning(n).astype(np.float32)
     freqs = np.fft.rfftfreq(n, 1 / rate)
+    sels = [(freqs >= lo) & (freqs < hi) for lo, hi, _w in BEAT_BANDS]
+    # a few thousand frames at a time (a long song's spectrum all at once would be hundreds of MB): each band's rise
+    bands, prev = [[] for _ in BEAT_BANDS], None
+    for s0 in range(0, len(view), 4096):
+        mag = np.log1p(100 * np.abs(np.fft.rfft(view[s0:s0 + 4096] * win, axis=1))).astype(np.float32)
+        rise = np.maximum(0, np.diff(mag if prev is None else np.vstack([prev, mag]), axis=0))
+        prev = mag[-1:]
+        for j, sel in enumerate(sels):
+            if sel.any():
+                bands[j].append(rise[:, sel].sum(axis=1))
     k = max(1, int(rate / hop * 0.5))
-    env = np.zeros(rise.shape[0], np.float32)
-    for lo, hi, w in BEAT_BANDS:
-        sel = (freqs >= lo) & (freqs < hi)
-        if not sel.any():
+    env = np.zeros(max(0, len(view) - 1), np.float32)
+    for j, (lo, hi, w) in enumerate(BEAT_BANDS):
+        if not bands[j]:
             continue
-        band = rise[:, sel].sum(axis=1)
+        band = np.concatenate(bands[j])
         band = np.maximum(0, band - np.convolve(band, np.ones(2 * k + 1) / (2 * k + 1), mode="same"))   # take away the slow swell
         sd = float(band.std())
         if sd > 1e-9:
@@ -1189,11 +1385,11 @@ def whisper_words_command(tool: dict, wav: str, base: str, language: str = "") -
         return [tool["bin"], "-m", tool["model"], "-f", wav, "-osrt", "-of", base, "-l", language or "auto", "-ml", "1", "-sow", "--prompt", FILLER_PROMPT]
     code = ("import sys; from faster_whisper import WhisperModel as W; m = W('base', compute_type='int8'); "
             "segs, _ = m.transcribe(sys.argv[1], language=sys.argv[3] or None, word_timestamps=True, initial_prompt=sys.argv[4]); "
-            "f = lambda t: '%02d:%02d:%02d,%03d' % (t // 3600, t // 60 % 60, t % 60, round(t % 1 * 1000) % 1000); "
+            "f = lambda t: (lambda ms: '%02d:%02d:%02d,%03d' % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000))(int(round(t * 1000))); "
             "ws = [w for s in segs for w in (s.words or [])]; "
             "open(sys.argv[2] + '.srt', 'w').write('\\n'.join('%d\\n%s --> %s\\n%s\\n' % (n, f(w.start), f(w.end), w.word.strip()) for n, w in enumerate(ws, 1)))")
     import sys as _sys
-    return [_sys.executable, "-c", code, wav, base, language]
+    return [_sys.executable, "-c", code, wav, base, language, FILLER_PROMPT]    # (argv[4]: the prompt, as for whole lines)
 
 
 def word_list(items: list, offset: float = 0.0) -> list:
@@ -1300,7 +1496,7 @@ def heard_path(media: str) -> Path:
     """Where the timed words of a file are kept (they follow the file: a changed file is listened to again)."""
     try:
         st = os.stat(media)
-        sig = f"{media}|{st.st_size}|{int(st.st_mtime)}"
+        sig = f"{media}|{st.st_size}|{st.st_mtime_ns}"
     except OSError:
         sig = media
     return HEARD / f"{hashlib.sha1(sig.encode()).hexdigest()[:16]}.json"
@@ -1326,7 +1522,7 @@ def smooth_path(media: str, factor: int, span) -> Path:
     follow the file)."""
     try:
         st = os.stat(media)
-        sig = f"{media}|{st.st_size}|{int(st.st_mtime)}"
+        sig = f"{media}|{st.st_size}|{st.st_mtime_ns}"
     except OSError:
         sig = media
     lo, hi = (float(span[0]), float(span[1])) if span else (0.0, 0.0)
@@ -1714,14 +1910,7 @@ class Builder:
             pts.setdefault(round(max(0.0, length - fo), 4), base)
             pts[round(length, 4)] = -60.0
         if self.p.get("duck") and track.get("role") == "music":
-            by = float(self.p.get("duckBy", -12))
-            for a, b in duck_spans(self.p):
-                a_rel, b_rel = a - c["at"], b - c["at"]
-                if b_rel <= 0 or a_rel >= length:
-                    continue
-                for t, v in ((a_rel - 0.4, base), (a_rel, base + by), (b_rel, base + by), (b_rel + 0.4, base)):
-                    if 0 <= t <= length:
-                        pts[round(t, 4)] = v
+            pts = ducked_points(pts, [(a - c["at"], b - c["at"]) for a, b in duck_spans(self.p)], length, float(self.p.get("duckBy", -12)))
         if len(pts) > 1 or abs(base) > 1e-3 or abs(gain) > 1e-3:
             items = sorted(pts.items()) if pts else [(0.0, base)]
             out.append(self.filt("volume", {"level": ";".join(f"{int(round(t * fps))}={(v + gain if v > -59.9 else v):.2f}" for t, v in items)}))
@@ -2182,6 +2371,8 @@ class Clips(QObject):
             self._demo_fill()
         else:
             self._load()
+            if self._load_problem:
+                QTimer.singleShot(0, lambda: self.said.emit(self._load_problem, True))
             if target:
                 QTimer.singleShot(0, lambda: self.importFiles([str(target)]))
         self._root, self._path = self._p, []
@@ -2190,15 +2381,34 @@ class Clips(QObject):
 
     # ---------------------------------------------------------------- keeping the project
     def _load(self) -> None:
+        """The project from its file. One that can't be read is kept (as project.json.corrupt, beside it) and said,
+        and a new film starts: never silently written over."""
+        self._load_problem = ""
+        if not self._file.exists():
+            self._p = new_project()
+            return
         try:
             data = json.loads(self._file.read_text(encoding="utf-8"))
-            self._p = migrate(data)
-        except (OSError, ValueError, KeyError, TypeError):
+            self._p = tidy_project(data)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
             self._p = new_project()
+            kept = self._file.with_name(self._file.name + ".corrupt")
+            try:
+                os.replace(self._file, kept)
+                self._load_problem = f"The project couldn't be read ({type(e).__name__}), so a new film was started. The old file is kept as {kept.name}."
+            except OSError:
+                self._load_problem = f"The project couldn't be read ({type(e).__name__}), so a new film was started."
 
     def _keep(self, undoable: bool = True) -> None:
         self._dirty_xml = True
         self._sync()
+        self._save_file()
+        self._picked = [x for x in self._picked if any(c["id"] == x for c in self._p["clips"])]
+        self.changed.emit()
+        self.pickChanged.emit()
+        self._show_frame()
+
+    def _save_file(self) -> None:
         if not self._demo:
             try:
                 STORE.mkdir(parents=True, exist_ok=True)
@@ -2207,10 +2417,6 @@ class Clips(QObject):
                 os.replace(tmp, self._file)
             except OSError as e:
                 self.said.emit(f"Couldn't save the project: {e.strerror or e}", True)
-        self._picked = [x for x in self._picked if any(c["id"] == x for c in self._p["clips"])]
-        self.changed.emit()
-        self.pickChanged.emit()
-        self._show_frame()
 
     def _before(self) -> None:
         self._mixing = None
@@ -2224,18 +2430,26 @@ class Clips(QObject):
         if self._undo:
             self._sync()
             self._redo.append((copy.deepcopy(self._root), list(self._path)))
-            self._root = self._undo.pop()[0]             # where the editing is stays put, as long as it still exists
-            self._view()
-            self._keep()
+            self._restore(self._undo.pop())
 
     @Slot()
     def redo(self) -> None:
         if self._redo:
             self._sync()
             self._undo.append((copy.deepcopy(self._root), list(self._path)))
-            self._root = self._redo.pop()[0]             # where the editing is stays put, as long as it still exists
-            self._view()
-            self._keep()
+            self._restore(self._redo.pop())
+
+    def _restore(self, snap: tuple) -> None:
+        """The film as it was, and the level that was being edited then (inside a compound clip, back inside it, as
+        far as that compound still exists). Kept exactly as it was: it was in step when it was kept."""
+        self._root, self._path = snap[0], list(snap[1])
+        self._view()
+        self._dirty_xml = True
+        self._save_file()
+        self._picked = [x for x in self._picked if any(c["id"] == x for c in self._p["clips"])]
+        self.changed.emit()
+        self.pickChanged.emit()
+        self._show_frame()
 
     def _demo_fill(self) -> None:
         p = new_project("Tromsø, November")
@@ -2305,7 +2519,7 @@ class Clips(QObject):
         threading.Thread(target=go, daemon=True).start()
 
     def _make_thumbs(self, m: dict) -> None:
-        folder = CACHE / "thumbs" / hashlib.sha1(m["path"].encode()).hexdigest()[:16]
+        folder = CACHE / "thumbs" / file_key(m["path"])            # (a different file at the same path: new pictures)
         self._thumbs[m["id"]] = []
 
         def make():
@@ -2329,15 +2543,16 @@ class Clips(QObject):
         self._bg(make, done)
 
     def _make_wave(self, m: dict) -> None:
-        cache = CACHE / "waves" / (hashlib.sha1(m["path"].encode()).hexdigest()[:16] + ".json")
+        cache = CACHE / "waves" / (file_key(m["path"]) + ".json")
         self._waves[m["id"]] = []
 
         def make():
             if cache.exists():
                 return json.loads(cache.read_text())
             got = peaks(m["path"])
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(got))
+            if got:                                           # (nothing read isn't kept: it's tried again next time)
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(got))
             return got
 
         def done(got):
@@ -2519,7 +2734,7 @@ class Clips(QObject):
                 "transition": tr.get("kind", ""), "transitionLength": tr.get("length", 0),
                 "audio": bool(m.get("audio")) and not c.get("mute"), "keys": sum(len(v) for v in (c.get("keys") or {}).values()), "audioTrack": t.get("kind") == "audio",
                 "bands": speed_bands(c) if ramped(c) else [], "keyed": bool((c.get("key") or {}).get("on")), "shaped": bool((c.get("shape") or {}).get("on")),
-                "beats": beats_in(c)[:3000] if c.get("beats") else []}
+                "beats": beats_in(c)[:3000] if c.get("beats") else [], "missing": c["kind"] == "media" and bool(m) and missing(m)}
 
     def _get_tracks(self) -> list:
         vids = [t for t in self._p["tracks"] if t["kind"] == "video"]
@@ -2967,13 +3182,29 @@ class Clips(QObject):
     def removePicked(self, ripple: bool) -> None:
         if not self._picked:
             return
+        free = [x for x in self._picked if not self._held_by_lock(x)]
+        if len(free) < len(self._picked):
+            self.said.emit("Clips on a locked track stay: unlock the track to change them.", True)
+        if not free:
+            return
         self._before()
         if ripple:
-            ripple_delete(self._p, list(self._picked))
+            ripple_delete(self._p, free)
         else:
-            self._p["clips"] = [c for c in self._p["clips"] if c["id"] not in self._picked]
-        self._picked = []
+            self._p["clips"] = [c for c in self._p["clips"] if c["id"] not in free]
+        self._picked = [x for x in self._picked if x not in free]
         self._keep()
+
+    def _held_by_lock(self, cid: str) -> bool:
+        """Is this clip on a locked track (where nothing changes until it's unlocked)?"""
+        c = self._c(cid)
+        return bool(c) and bool(track_of(self._p, c["track"]).get("locked"))
+
+    def _refuse_locked(self, c: dict) -> bool:
+        if c and track_of(self._p, c["track"]).get("locked"):
+            self.said.emit("That track is locked: unlock it to change its clips.", True)
+            return True
+        return False
 
     @Slot()
     def duplicatePicked(self) -> None:
@@ -2981,7 +3212,7 @@ class Clips(QObject):
         self._before()
         for cid in list(self._picked):
             c = self._c(cid)
-            if not c:
+            if not c or self._held_by_lock(cid):
                 continue
             twin = copy.deepcopy(c)
             twin["id"] = f"c{self._p['next']}"
@@ -3003,7 +3234,7 @@ class Clips(QObject):
     def set(self, cid: str, path: str, value) -> None:
         """Change one setting of a clip: "speed", "colour.exposure", "transform.scale", "style.size", "text"…"""
         c = self._c(cid)
-        if not c:
+        if not c or self._refuse_locked(c):
             return
         if hasattr(value, "toVariant"):
             value = value.toVariant()
@@ -3033,6 +3264,11 @@ class Clips(QObject):
                 return
         if path == "text" or path.endswith(".text"):
             value = str(value)[:4000]
+        if path in ("fadeIn", "fadeOut"):                    # the two fades together are never longer than the clip
+            try:
+                value = max(0.0, min(float(value), clip_len(c) - float(c.get("fadeOut" if path == "fadeIn" else "fadeIn") or 0)))
+            except (TypeError, ValueError):
+                return
         if path in ("colour.range.on", "effects.smooth"):
             value = bool(value)
         if path == "reverse":
@@ -3078,7 +3314,7 @@ class Clips(QObject):
     def setKey(self, cid: str, prop: str, value: float) -> None:
         """A keyframe for `prop` (opacity, scale, x, y, volume) at the playhead, inside the clip."""
         c = self._c(cid)
-        if not c:
+        if not c or self._refuse_locked(c):
             return
         t = round(self._head - c["at"], 3)
         if t < -EPS or t > clip_len(c) + EPS:
@@ -3107,6 +3343,10 @@ class Clips(QObject):
         c = self._c(cid)
         if not c:
             return ""
+        if track_of(self._p, c["track"]).get("locked"):
+            return "That track is locked."
+        if kind and kind not in TRANSITIONS:                 # (an unknown kind isn't quietly drawn as a dissolve)
+            return "That isn't a transition Clips has."
         nxt = next((o for o in on_track(self._p, c["track"]) if abs(o["at"] - clip_end(c)) < 0.05), None)
         if kind and not nxt:
             return "A transition needs another clip right after this one, on the same track."
@@ -3248,6 +3488,7 @@ class Clips(QObject):
         self._root, self._path = self._p, []
         self._picked, self._head = [], 0.0
         self._keep()
+        self.said.emit("Started over. Ctrl+Z brings the last film back.", False)
 
     # ---------------------------------------------------------------- looking closely
     @Slot(str, result=str)
@@ -3296,13 +3537,28 @@ class Clips(QObject):
         self.said.emit(self._busy_note, False)
         paths = [media_of(self._p, c["media"])["path"] for c in clips]
 
+        before = [(c["id"], c["media"], c["track"], c["at"], c["in"], c["out"]) for c in clips]
+
         def work():
-            base = sound_of(paths[0])
-            offs = [0.0] + [audio_sync(base, sound_of(q), 8000) for q in paths[1:]]
-            self._back.emit(lambda: self._made_multicam(clips, offs))
+            sure = []
+            try:
+                base = sound_of(paths[0])
+                offs = [0.0] + [audio_sync(base, sound_of(q), 8000, sure) for q in paths[1:]]
+            except Exception as err:                       # noqa: BLE001  (said, not a stuck "Lining up…")
+                why = f"Couldn't line the cameras up: {err}"
+                self._back.emit(lambda: self.said.emit(why, True))
+                return
+            self._back.emit(lambda: self._made_multicam(clips, offs, before, sure))
         threading.Thread(target=work, daemon=True).start()
 
-    def _made_multicam(self, clips: list, offsets: list) -> None:
+    def _made_multicam(self, clips: list, offsets: list, before: list = None, sure: list = None) -> None:
+        # the clips as they are now: changed or gone while their sound was being compared, nothing is made from them
+        if before is not None:
+            now = [self._c(cid) for cid, *_rest in before]
+            if any(c is None or (c["id"], c["media"], c["track"], c["at"], c["in"], c["out"]) != b for c, b in zip(now, before)):
+                self.said.emit("The clips changed while they were being lined up, so no multicam clip was made. Pick them and try again.", True)
+                return
+            clips = now
         first = clips[0]
         # angle k's own time = angle 0's time + offset k (offset from the sound: the same sound comes later by that much)
         angles = [{"media": c["media"], "offset": round(float(off), 3), "name": media_of(self._p, c["media"]).get("name", "")} for c, off in zip(clips, offsets)]
@@ -3319,7 +3575,10 @@ class Clips(QObject):
         self._p["clips"].append(mc)
         self._picked = [mc["id"]]
         self._keep()
-        self.said.emit(f"A multicam clip with {len(angles)} angles. Pick an angle (1–{len(angles)}) at the playhead to cut to it.", False)
+        unsure = [angles[k + 1]["name"] for k, ok in enumerate(sure or []) if not ok]
+        self.said.emit(f"A multicam clip with {len(angles)} angles. Pick an angle (1–{len(angles)}) at the playhead to cut to it."
+                       + (f" {', '.join(unsure)} couldn't be lined up by its sound (too quiet, or nothing in common): check it." if unsure else ""),
+                       bool(unsure))
 
     @Slot(str, int)
     def cutTo(self, cid: str, angle: int) -> None:
@@ -3398,11 +3657,14 @@ class Clips(QObject):
         end = float(c["out"])
         if end - start < 0.2:
             return
+        longest = 300.0                                    # five minutes at a time (each second is ten pictures in memory)
+        capped = end - start > longest
+        end = min(end, start + longest)
         if self._demo:
             boxes = [[round(start + k * 0.1, 3), round(x + 0.01 * k, 4), round(y + 0.004 * k, 4), w, h] for k in range(int((end - start) * 10))]
             self._tracked(cid, boxes)
             return
-        self.said.emit("Following it…", False)
+        self.said.emit("Following it for the next five minutes (track again from there for more)…" if capped else "Following it…", False)
         fps, W = 10, 320
         H = max(2, int(round(W * (m.get("height") or 9) / max(1, m.get("width") or 16) / 2)) * 2)
 
@@ -3410,7 +3672,8 @@ class Clips(QObject):
             try:
                 raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", m["path"], "-t", f"{end - start:.3f}", "-vf", f"fps={fps},scale={W}:{H}",
                                       "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, timeout=600).stdout
-                frames = [np.frombuffer(raw[k:k + W * H], np.uint8).reshape(H, W) for k in range(0, len(raw) - W * H + 1, W * H)]
+                all_ = np.frombuffer(raw, np.uint8)               # (views of the one buffer: the pictures aren't copied)
+                frames = list(all_[:len(all_) // (W * H) * (W * H)].reshape(-1, H, W))
                 path = track_box(frames, (x * W, y * H, max(4, w * W), max(4, h * H)))
                 boxes = [[round(start + k / fps, 3), round(bx / W, 4), round(by / H, 4), round(bw / W, 4), round(bh / H, 4)] for k, (bx, by, bw, bh) in enumerate(path)]
             except Exception as err:                         # noqa: BLE001
@@ -3581,6 +3844,7 @@ class Clips(QObject):
                     self.changed.emit()
             proc.readyReadStandardOutput.connect(read)
             proc.finished.connect(lambda code, _s: then(code))
+            _on_start_failure(proc, lambda: then(-1))
             a = list(args)
             a[1:1] = ["-progress", "pipe:1", "-nostats"]
             proc.start(a[0], a[1:])
@@ -3713,6 +3977,9 @@ class Clips(QObject):
         if not tool:
             self.said.emit("Speech to text needs whisper.cpp with a model, or the faster-whisper package.", True)
             return
+        if self._path:                                     # (the film's sound is heard: its captions go on the film)
+            self.said.emit("Captions are for the whole film: leave the compound clip first.", True)
+            return
         if not shutil.which("melt") or not self._p["clips"]:
             self.said.emit("There's nothing to listen to yet." if shutil.which("melt") else "Listening needs melt (MLT).", True)
             return
@@ -3737,6 +4004,7 @@ class Clips(QObject):
             proc.setWorkingDirectory(str(work))
             self._words["proc"] = proc
             proc.finished.connect(lambda code, _s: next_step(k + 1) if code == 0 else fail(bytes(proc.readAll()).decode(errors="replace")))
+            _on_start_failure(proc, lambda: fail(f"{steps[k][1][0]} couldn't be started"))
             proc.start(steps[k][1][0], steps[k][1][1:])
 
         def fail(log):
@@ -3870,6 +4138,10 @@ class Clips(QObject):
                 m["path"], n = found[m["id"]], n + 1
                 self._thumbs.pop(m["id"], None)
                 self._waves.pop(m["id"], None)
+                self._proxies.pop(m["id"], None)            # (the old file's light copy isn't this file's)
+        if n:
+            self._dirty_xml = True
+            self._refresh_media()
         return n
 
     @Slot()
@@ -3919,10 +4191,10 @@ class Clips(QObject):
             self.said.emit(f"Found {n} of {len(lost)}." if left else ("Found it." if n == 1 else f"Found all {n}."), bool(left))
         self._bg(look, done)
 
-    def _target(self, ext: str) -> Path:
+    def _target(self, ext: str, name: str = None) -> Path:
         folder = Path(QStandardPaths.writableLocation(QStandardPaths.MoviesLocation) or Path.home() / "Videos") / "Clips"
         folder.mkdir(parents=True, exist_ok=True)
-        base = re.sub(r"[\\/:*?\"<>|]+", " ", self._p.get("name") or "My Movie").strip() or "My Movie"
+        base = re.sub(r"[\\/:*?\"<>|]+", " ", (name if name is not None else self._root.get("name")) or "My Movie").strip() or "My Movie"
         out, n = folder / f"{base}{ext}", 2
         while out.exists():
             out, n = folder / f"{base} {n}{ext}", n + 1
@@ -3938,7 +4210,11 @@ class Clips(QObject):
         self._make_video(preset, quality, size, True)
 
     def _make_video(self, preset: str, quality: str, size: str, part: bool) -> None:
-        if preset not in PRESETS or self._export["busy"] or not self._p["clips"]:
+        """The whole film, wherever the editing is (inside a compound clip too): its clips, its media, its name, its
+        captions and chapters."""
+        self._sync()
+        film = self._root
+        if preset not in PRESETS or self._export["busy"] or not film["clips"]:
             return
         if self._demo:
             self.said.emit("Making the video (demo)", False)
@@ -3946,22 +4222,29 @@ class Clips(QObject):
         if not shutil.which("melt"):
             self.said.emit("Making the video needs melt (MLT's command line tool).", True)
             return
-        missing = [m["name"] for m in self._p["media"] if m["kind"] != "title" and not Path(m["path"]).exists() and any(c.get("media") == m["id"] for c in self._p["clips"])]
+        if part and self._path:
+            self.said.emit("Export Part works on the film itself: leave the compound clip first.", True)
+            return
+        if part and not film.get("range"):
+            self.said.emit("Mark where the part starts and ends first (I and O).", True)
+            return
+        used = media_used(film)
+        missing = [m["name"] for m in film["media"] if m["kind"] != "title" and m["id"] in used and not Path(m["path"]).exists()]
         if missing:
             self.said.emit(f"{missing[0]} isn't where it was.", True)
             return
-        W, H = SIZES.get(self._p.get("size"), SIZES["1080p"])[:2]
+        W, H = SIZES.get(film.get("size"), SIZES["1080p"])[:2]
         if size in SIZES:
             W, H = SIZES[size][:2]
         elif size == "half":
             W, H = W // 2 // 2 * 2, H // 2 // 2 * 2
-        target = self._target(PRESETS[preset]["ext"])
+        target = self._target(PRESETS[preset]["ext"], film.get("name"))
         part_file = target.with_name(f".{target.stem}.part{target.suffix}")
         work = CACHE / "export"
         work.mkdir(parents=True, exist_ok=True)
         (work / "project.mlt").write_text(self._xml(W, H, export=True), encoding="utf-8")
-        fps = int(self._p.get("fps", 30))
-        rng = self._p.get("range") if part else None
+        fps = int(film.get("fps", 30))
+        rng = film.get("range") if part else None
         span = (round(rng[0] * fps), max(round(rng[0] * fps), round(rng[1] * fps) - 1)) if rng else None
         args = export_command(str(work / "project.mlt"), str(part_file), preset, quality, W, H, fps, frames=span)
         proc = QProcess(self)
@@ -3983,14 +4266,29 @@ class Clips(QObject):
                 self.changed.emit()
 
                 def mix():
-                    import huginn_iamf
-                    good, why = huginn_iamf.make(str(part_file), str(target), video=str(part_file), title=self._p.get("name") or target.stem)
-                    Path(part_file).unlink(missing_ok=True)
+                    try:
+                        import huginn_iamf
+                        good, why = huginn_iamf.make(str(part_file), str(target), video=str(part_file), title=film.get("name") or target.stem)
+                    except Exception as err:                    # noqa: BLE001  (whatever went wrong, the export finishes)
+                        good, why = False, f"{type(err).__name__}: {err}"
+                    fallback = None
+                    if good:
+                        Path(part_file).unlink(missing_ok=True)
+                    elif Path(part_file).exists():              # the render was good: it's kept, without the IAMF sound
+                        fallback = target.with_name(f"{target.stem} (stereo){target.suffix}")
+                        try:
+                            os.replace(part_file, fallback)
+                        except OSError:
+                            Path(part_file).unlink(missing_ok=True)
+                            fallback = None
 
                     def back():
                         self._export.update(busy=False)
                         if good:
                             saved()
+                        elif fallback is not None:
+                            self._export.update(share=1.0, path=str(fallback))
+                            self.said.emit(f"The Eclipsa Audio sound couldn't be made ({why[:120]}), so the video is saved with stereo sound as {fallback.name}.", True)
                         else:
                             self.said.emit("The video couldn't be made: " + why, True)
                         self.changed.emit()
@@ -4010,7 +4308,7 @@ class Clips(QObject):
 
         def saved():
             self._export.update(share=1.0, path=str(target))
-            items = captions_of(self._p)
+            items = captions_of(film)
             if rng:                                     # only the marked part: its captions, from its start
                 items = [(round(max(0.0, a - rng[0]), 3), round(min(rng[1], b) - rng[0], 3), text)
                          for a, b, text in items if b > rng[0] and a < rng[1]]
@@ -4020,7 +4318,7 @@ class Clips(QObject):
                 except OSError:
                     pass
             said = f"Saved {target.name} in Videos/Clips" + (" with its captions (.srt)" if items else "")
-            chapters = chapter_list(self._p) if self._p.get("chapters", True) is not False else []
+            chapters = chapter_list(film) if film.get("chapters", True) is not False else []
             if rng:                                     # only the marked part: its chapters, from its start
                 lo, hi = rng
                 chapters = [(round(max(0.0, a - lo), 3), round(min(hi, b) - lo, 3), n) for a, b, n in chapters if b > lo + 0.5 and a < hi - 0.5]
@@ -4039,6 +4337,7 @@ class Clips(QObject):
                 self.said.emit(said, False)
         proc.readyReadStandardOutput.connect(read)
         proc.finished.connect(finished)
+        _on_start_failure(proc, lambda: finished(-1, None))
         proc.start(args[0], args[1:])
         self.changed.emit()
 
@@ -4069,6 +4368,7 @@ class Clips(QObject):
                 self.said.emit(said + " (the chapters couldn't be put in; their list is alongside)", False)
             self.changed.emit()
         proc.finished.connect(done)
+        _on_start_failure(proc, lambda: done(-1, None))
         proc.start(args[0], args[1:] + [str(tmp)])
 
     @Slot()
@@ -4105,6 +4405,8 @@ class Clips(QObject):
     # ---------------------------------------------------------------- round four: speed ramps and holds
     def _grow(self, c: dict, change: dict) -> bool:
         """Change a clip's timing. When it gets longer than the room after it, what follows on its track moves along."""
+        if self._refuse_locked(c):
+            return False
         old_len, old_end = clip_len(c), clip_end(c)
         new_len = clip_len(dict(c, **change))
         if new_len < SHORTEST - EPS:
@@ -4386,7 +4688,10 @@ class Clips(QObject):
                 break
             chain.append((level, c))
             level = inner_view(self._root, c)
-        if len(chain) != len(self._path):
+        if len(chain) != len(self._path):                  # the compound being edited isn't in the film any more
+            self._path = [c["id"] for _, c in chain]
+            self._view()
+            self.said.emit("The compound clip being edited isn't in the film any more: you're back where it was.", True)
             return
         _, deepest = chain[-1]
         deepest["inner"] = {"tracks": self._p["tracks"], "clips": self._p["clips"], "markers": self._p["markers"]}
@@ -4748,6 +5053,7 @@ class Clips(QObject):
             proc.setProcessChannelMode(QProcess.MergedChannels)
             proc.setWorkingDirectory(str(work))
             proc.finished.connect(lambda code, _s: next_step(k + 1) if code == 0 else fail(bytes(proc.readAll()).decode(errors="replace")))
+            _on_start_failure(proc, lambda: fail(f"{steps[k][0]} couldn't be started"))
             proc.start(steps[k][0], steps[k][1:])
 
         def fail(log):
@@ -4938,6 +5244,7 @@ class Clips(QObject):
             self.pickChanged.emit()
         proc.readyReadStandardOutput.connect(read)
         proc.finished.connect(done)
+        _on_start_failure(proc, lambda: done(-1, None))
         proc.start(args[0], args[1:])
 
     @Slot(str)
@@ -4965,7 +5272,7 @@ class Clips(QObject):
                 raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{lo:.3f}", "-i", m["path"], "-t", f"{hi - lo:.3f}", "-vn", "-ac", "1", "-ar", str(rate),
                                       "-f", "s16le", "-"], capture_output=True, timeout=600).stdout
                 bpm, beats = beat_times(np.frombuffer(raw[:len(raw) // 2 * 2], np.int16), rate)
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, subprocess.SubprocessError, MemoryError, ValueError):
                 bpm, beats = 0.0, []
             self._back.emit(lambda: self._beats_found(cid, bpm, [lo + b for b in beats]))
         threading.Thread(target=work, daemon=True).start()

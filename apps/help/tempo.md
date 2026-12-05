@@ -23,7 +23,7 @@ The Loops drawer has chord progressions, bass lines, beats and melodies to start
 Fifteen instruments: pianos, organ, pads, strings, leads, basses, guitar, brass and three drum kits. The smart controls shape each one with a few knobs (brightness, attack, release and so on), and each track can have effects: EQ, compressor, drive, chorus, delay and filter.
 
 ## The mixer
-A fader, pan, mute and solo for every track, with meters. Each track sends as much as you like to the shared reverb and echo. Press A to show volume automation: click on a track's line to add a point, drag it, double-click to take it away. A limiter on the output stops the mix clipping.
+A fader, pan, mute and solo for every track, with meters. Each track sends as much as you like to the shared reverb and echo. Press A (or the A button above the tracks) to show volume automation: click on a track's line to add a point, drag it, double-click to take it away. A limiter on the output stops the mix clipping.
 
 ## Sharing
 Export makes WAV, FLAC, MP3, AAC or Ogg in Music/Tempo Exports, or stems (a file for each track) for another studio, or a MIDI file of the notes. MIDI files and sounds can be brought in, too: drop them on the window.
@@ -35,7 +35,7 @@ Mark the parts of your song with + above the bars: Intro, Verse, Chorus and so o
 Ctrl-click the tracks you want together, then press Stack: they play into one stack with its own effects, fader and sends, shown above them. Click the stack's icon to fold its tracks away. Any track can be sent into a stack from Smart Controls (Plays Into).
 
 ## Drawing any knob over time
-Press A for automation lanes. Click the name under a track to pick what its lane draws: volume, pan, the reverb and echo sends, or any knob of its effects (a filter opening up, a delay getting wetter). Click to add a point, drag it, double-click to take it away.
+Press A, or the A button above the tracks, for automation lanes. Click the name under a track to pick what its lane draws: volume, pan, the reverb and echo sends, or any knob of its effects (a filter opening up, a delay getting wetter). Click to add a point, drag it, double-click to take it away.
 
 ## Ducking
 Duck Under… in Smart Controls makes a track dip whenever another plays: the bass under the kick, the music under a voice. Any compressor can listen to another track the same way (Listens To).
@@ -44,10 +44,10 @@ Duck Under… in Smart Controls makes a track dip whenever another plays: the ba
 Pick a recording and the Region bench opens: gain, fades in and out, reverse, transpose (the timing stays), and follow the song's tempo (the pitch stays).
 
 ## Takes and comping
-Turn the cycle on (C) and record: every time round becomes a take. Click a take to hear it, or drag across the best part of each take to comp them together. Keep This and Flatten lets the other takes go.
+Turn the cycle on (C) and record: every time round becomes a take. Click a take to use it (press play to hear it), or drag across the best part of each take to comp them together. Keep This and Flatten lets the other takes go.
 
 ## The sampler
-Drop any sound on Instruments (or on Smart Controls) and play it across the keys: Tempo hears its note, so it stays in tune. Choose Held or One Shot, and trim its start and end. Drop a sound on a drum's name in the drum grid to play your own sound on that drum.
+Drop any sound on Instruments (or on Smart Controls) and play it across the keys: Tempo hears its note, so it stays in tune. Choose Held or One Shot, and trim its start and end with the − and + beside Starts and Ends. Drop a sound on a drum's name in the drum grid to play your own sound on that drum.
 
 ## Arpeggiator and chords
 In Smart Controls, the arpeggiator plays held notes one at a time, in time with the song (up, down, up and down, as played or random, over one to three octaves). The chord trigger turns one finger into a chord: a fixed shape, or the chords of the song's key.
@@ -62,7 +62,7 @@ A track heavy with plugins can be frozen (Smart Controls): its sound is drawn on
 Pick a recording, then Find the Notes: every note sung or played is found and drawn over the line as it was sung. Tune to the Key moves them all toward the song's key by as much as you like; drag a note to put it exactly on a pitch, double-click it to let it follow the key again. Make MIDI puts the notes on an instrument track.
 
 ## Drums to notes
-Pick a drum recording and choose Drums to Notes: its kick, snare and hi-hat are heard (even when they're hit together) and written as notes on a drum track under it, as hard as they were hit. Pick any kit for them, double a thin kick, or mute the recording and keep only the notes. Check them: a hi-hat under a loud snare can hide.
+Pick a drum recording and choose Drums to Notes: its kick, snare and hi-hat are heard (even when they're hit together) and written as notes on a drum track under it, as hard as they were hit. Pick any kit for them: with the recording playing too they double a thin kick, or mute the recording's region to keep only the notes. Check them: a hi-hat under a loud snare can hide.
 
 ## Finding the chords
 Find the Chords (on a recording, or on a region of notes) works out its chords beat by beat, major and minor, and shows them over the region; click one to go to it. Play the Chords puts them on a pad on a new track under it, a low root and the chord held for each: a start for strings, or a bass line.

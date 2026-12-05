@@ -417,6 +417,8 @@ class Editor(QObject):
         self._spec = (0.0, 0.0)
         self._report = {}
         self._measure = {}
+        self._last = None                       # Ctrl+R repeats an effect on this recording, not the last one's
+        self._draw = None
         self._view = (0.0, float(max(SR, doc.length)) * 1.02 if doc else float(SR))
         self.changed.emit()
         self.viewChanged.emit()
@@ -493,6 +495,11 @@ class Editor(QObject):
             self.done()
             return
         if not d.path:
+            self.saveCopy("wav", d.name, "all", 24, 0, 0)
+            return
+        if Path(d.path).suffix.lower() not in ed.WRITES_OVER:      # (AIFF, WMA, WebM…: opened, but not written)
+            self.said.emit(f"Tempo can't write {Path(d.path).suffix or 'that kind of'} files, so the original is left as it was: "
+                           "a WAV copy goes in Music/Tempo Exports.", False)
             self.saveCopy("wav", d.name, "all", 24, 0, 0)
             return
         target, kind = d.path, d.info.get("kind", "wav")
@@ -599,6 +606,8 @@ class Editor(QObject):
         n = float(self._doc.length if self._doc else SR)
         span = max(40.0, min(b - a, max(n, SR) * 1.5))            # from 40 frames across to a bit more than all of it
         a = max(-span * 0.25, min(a, n - span * 0.75))
+        if span >= n and a < 0 <= a + span - n:                   # it all fits: from its start (no gap before it)
+            a = 0.0
         return a, a + span
 
     @Slot(float, float)
@@ -817,43 +826,52 @@ class Editor(QObject):
     def drawBegin(self) -> None:
         if self._doc and not self._busy and not self._rec:
             self._stop_play()
-            self._draw = {"base": self._doc.clip, "points": {}, "last": None}
+            self.drawEnd()                                            # (a stroke left open is kept, not lost)
+            self._draw = {"base": self._doc.clip, "base_v": self._doc.version, "points": {}, "last": {}}
 
     @Slot(float, float, int)
     def drawTo(self, at: float, value: float, channel: int) -> None:
+        """A point of the stroke. Each side keeps what was drawn on it: a stroke that crosses from one lane to the
+        other doesn't take back what it drew on the first."""
         dr = self._draw
         if not dr or not self._doc:
             return
         f, v = int(round(at)), max(-1.0, min(1.0, float(value)))
         if not 0 <= f < self._doc.length:
             return
-        pts = dr["points"]
-        if dr["last"] is not None:                                    # every frame between this and the last
-            f0, v0 = dr["last"]
+        chans = self._doc.channels
+        c = -1 if channel < 0 else min(int(channel), chans - 1)
+        pts = dr["points"].setdefault(c, {})
+        last = dr["last"].get(c)
+        if last is not None:                                          # every frame between this and the last
+            f0, v0 = last
             for k in range(min(f0, f) + 1, max(f0, f)):
                 pts[k] = v0 + (v - v0) * (k - f0) / (f - f0)
         pts[f] = v
-        dr["last"] = (f, v)
-        dr["channel"] = channel
-        a, b = min(pts), max(pts) + 1
+        dr["last"] = {c: (f, v)}                                      # (a new lane starts a new line)
+        a = min(min(q) for q in dr["points"].values() if q)
+        b = max(max(q) for q in dr["points"].values() if q) + 1
         x = dr["base"].read(a, b)
-        chs = range(x.shape[1]) if channel < 0 else [min(channel, x.shape[1] - 1)]
-        for k, val in pts.items():
-            for c in chs:
-                x[k - a, c] = val
+        for side, q in sorted(dr["points"].items()):                  # all sides first, then each side's own
+            cs = range(x.shape[1]) if side < 0 else [side]
+            for k, val in q.items():
+                for ch in cs:
+                    x[k - a, ch] = val
         dr["span"] = (a, b, x)
-        self._doc.clip = dr["base"].splice(a, b, [(ed.Chunk(x), 0, len(x))])     # seen as it's drawn; kept at the end
-        self._doc.version += 1
+        # seen as it's drawn; one undo step when it ends (the version is a new one each time, and goes back at the end)
+        self._doc.clip = dr["base"].splice(a, b, [(ed.Chunk(x), 0, len(x))])
+        self._doc._next_version()
         self.changed.emit()
 
     @Slot()
     def drawEnd(self) -> None:
         dr, self._draw = self._draw, None
-        if not dr or not self._doc or "span" not in dr:
+        if not dr or not self._doc:
             return
-        a, b, x = dr["span"]
-        self._doc.clip = dr["base"]
-        self._doc.replace("Draw", a, b, self._doc.store.pieces(x), None, (a, b))
+        self._doc.clip, self._doc.version = dr["base"], dr["base_v"]
+        if "span" in dr:
+            a, b, x = dr["span"]
+            self._doc.replace("Draw", a, b, self._doc.store.pieces(x), None, (a, b))
         self.changed.emit()
 
     # ---------------------------------------------------------------- playing

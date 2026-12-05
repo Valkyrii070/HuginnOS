@@ -82,7 +82,9 @@ Item {
     component Heading: Label { font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
 
     // ================================================================ keys (the editor's own while it's showing)
-    readonly property bool keys: visible && sheet === ""
+    // (not while a label or recipe name is being typed: Space, R and Ctrl+A are the text's then)
+    readonly property bool keys: visible && sheet === "" && !(host && host.typingText)
+    Shortcut { enabled: edv.visible && edv.sheet !== ""; sequence: "Escape"; onActivated: edv.setSheet("") }
     Shortcut { enabled: edv.keys; sequence: "Space"; onActivated: ed.toggle() }
     Shortcut { enabled: edv.keys; sequence: "R"; onActivated: ed.recording ? ed.stopRecording() : ed.record() }
     Shortcut { enabled: edv.keys; sequences: [StandardKey.SelectAll]; onActivated: ed.selectAll() }
@@ -130,7 +132,7 @@ Item {
             Column { anchors.verticalCenter: parent.verticalCenter; width: 196; leftPadding: 6
                 Text { objectName: "edClock"; text: ed.recording ? "● " + (ed.recInfo.time || "0:00.0") : ed.timeText(ed.playing ? ed.playhead : ed.selA); color: ed.recording ? "#FF6B6B" : edv.lcd
                     font.pixelSize: 19; font.weight: Font.DemiBold; font.family: "monospace"; font.letterSpacing: 0.5 }
-                Label { text: ed.recording ? "Recording into the cursor" : edv.hasSel ? (ed.selInfo.length + " s selected") : ed.info.about || ""; font.pixelSize: 10; secondary: true; width: 190; elide: Text.ElideRight } }
+                Label { text: ed.recording ? (edv.hasSel ? "Recording over the selection" : "Recording into the cursor") : edv.hasSel ? (ed.selInfo.length + " s selected") : ed.info.about || ""; font.pixelSize: 10; secondary: true; width: 190; elide: Text.ElideRight } }
             Meter { visible: ed.recording; width: 70; anchors.verticalCenter: parent.verticalCenter; value: Math.max(0, (ed.recInfo.db || -60) + 60) / 60; fill: (ed.recInfo.db || -60) > -3 ? "#E5484D" : "#4CC38A" }
             Rectangle { width: 1; height: 26; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.islandLine }
             Seg { icon: "undo"; tip: ed.canUndo ? "Undo " + ed.undoName : "Nothing to undo"; enabled: ed.canUndo; opacity: enabled ? 1 : 0.4; onClicked: ed.undo() }
@@ -188,6 +190,10 @@ Item {
         // the waveform (and the spectrogram)
         WaveView { id: wave; objectName: "waveView"; x: 10; y: 68; width: parent.width - 20; height: parent.height - y - labelLane.height - over.height - 14
             editor: edv.ed; mode: edv.mode; waveColor: edv.waveInk; rmsColor: edv.waveSoft; lineColor: Theme.t.dark ? "#22FFFFFF" : "#22000000"
+            // (for a screen reader: the recording; the window's keys select and move in it — Home, End, arrows, Shift+arrows)
+            Accessible.role: Accessible.Graphic
+            Accessible.name: "Recording"
+            Accessible.description: "Home and End go to the start and end; the arrows move the cursor, with Shift they select; Ctrl+A selects it all"
             Rectangle { anchors.fill: parent; z: -1; radius: 8; color: Theme.t.dark ? "#06FFFFFF" : "#05000000" }
             // the stretches labels cover
             Repeater { model: ed.labels
@@ -289,13 +295,15 @@ Item {
             Label { visible: !(ed.report.tiles || []).length; y: 20; width: 300; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                 text: ed.checking ? "Listening to the recording…" : "Open or record something, and Tempo listens for what it needs." }
             // what it found, each with its fix
-            Column { id: findings; objectName: "findings"; x: 320; width: parent.width - 320 - 300; spacing: 4
+            Flickable { x: 320; width: parent.width - 320 - 300; height: parent.height - 10; clip: true; contentHeight: findings.height
+                boundsBehavior: Flickable.StopAtBounds   // (every finding the check made: the list scrolls when there are many)
+            Column { id: findings; objectName: "findings"; width: parent.width; spacing: 4
                 Row { spacing: 8; height: 24
                     Heading { anchors.verticalCenter: parent.verticalCenter; text: "IT'S FOR" }
                     Repeater { model: ed.uses
                         Seg { required property var modelData; anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; on: ed.use === modelData[0]; onClicked: ed.setUse(modelData[0]) } } }
                 Label { visible: !!ed.report.stale || ed.checking; text: ed.checking ? "Listening…" : "The recording has changed since it was checked."; font.pixelSize: 10; secondary: true }
-                Repeater { model: (ed.report.findings || []).slice(0, 6)
+                Repeater { model: ed.report.findings || []
                     Rectangle { required property var modelData; width: findings.width; height: 46; radius: 10; color: Theme.t.dark ? "#0AFFFFFF" : "#06000000"
                         Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4
                             color: modelData.severity === "fix" ? "#F5A524" : modelData.severity === "good" ? "#4CC38A" : Theme.t.text_secondary }
@@ -304,7 +312,7 @@ Item {
                             Label { text: modelData.detail; font.pixelSize: 10; secondary: true; width: parent.width; elide: Text.ElideRight } }
                         Seg { visible: modelData.fx !== ""; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                             text: modelData.fx === "mono" ? "Make Mono" : modelData.fx === "pauses" ? "Shorten" : "Fix"; primary: modelData.severity === "fix"
-                            objectName: "fix-" + modelData.id; onClicked: ed.fix(modelData.id) } } } }
+                            objectName: "fix-" + modelData.id; onClicked: ed.fix(modelData.id) } } } } }
             // all of it in one go
             Rectangle { objectName: "voiceCard"; x: parent.width - 290; width: 290; height: parent.height; radius: 14; color: Qt.alpha(edv.hot, Theme.t.dark ? 0.1 : 0.07); border.width: 1; border.color: Qt.alpha(edv.hot, 0.35)
                 Column { x: 14; y: 12; width: parent.width - 28; spacing: 7
@@ -407,7 +415,7 @@ Item {
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
             Label { x: 24; y: 20; font.pixelSize: 18; font.weight: Font.DemiBold
-                text: edv.sheet === "export" ? "Save a copy" : edv.sheet === "batch" ? "Use a recipe on many files" : "Save the changes to " + ed.name + "?" }
+                text: edv.sheet === "export" ? "Save a copy" : edv.sheet === "batch" ? "Use a recipe on many files" : ed.region ? "Keep the changes in the song?" : "Save the changes to " + ed.name + "?" }
             // ---- export
             Column { visible: edv.sheet === "export"; x: 24; y: 60; width: parent.width - 48; spacing: 10
                 TextBox { id: expName; width: 320; placeholder: ed.name; text: ed.name }
@@ -451,13 +459,13 @@ Item {
                         Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.said; font.pixelSize: 10; secondary: true; width: batchList.width - 220; elide: Text.ElideRight } } } }
             // ---- closing with changes
             Label { visible: edv.sheet === "close"; x: 24; y: 54; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                text: "Saving puts them into " + (ed.info.path ? ed.info.path.split("/").pop() : "a new file in Music/Tempo Exports") + "." }
+                text: ed.region ? "Keeping them puts the edited sound into the song's region." : "Saving puts them into " + (ed.info.path ? ed.info.path.split("/").pop() : "a new file in Music/Tempo Exports") + "." }
             Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                 Btn { visible: edv.sheet === "close"; text: "Don't Save"; danger: true; onClicked: { edv.setSheet(""); ed.close() } }
                 Btn { text: edv.sheet === "batch" && ed.batch.running ? "Stop" : edv.sheet === "batch" && (ed.batch.results || []).length ? "Done" : "Cancel"
                     onClicked: { if (ed.batch.running) ed.stopBatch(); else { ed.clearBatch(); edv.setSheet("") } } }
                 Btn { objectName: "sheetGo"; primary: true; visible: !(edv.sheet === "batch" && (ed.batch.running || (ed.batch.results || []).length))
-                    text: edv.sheet === "export" ? "Save" : edv.sheet === "batch" ? "Start" : "Save"
+                    text: edv.sheet === "export" ? "Save" : edv.sheet === "batch" ? "Start" : ed.region ? "Keep" : "Save"
                     enabled: edv.sheet !== "batch" || edv.batchFiles.length > 0; opacity: enabled ? 1 : 0.45
                     onClicked: {
                         if (edv.sheet === "export") { ed.saveCopy(edv.expKind, expName.text, edv.expWhat, edv.expBits, edv.expRate, edv.expCh); edv.setSheet("") }

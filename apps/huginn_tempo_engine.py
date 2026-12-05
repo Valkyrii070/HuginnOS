@@ -66,6 +66,7 @@ except Exception:                                   # noqa: BLE001  (no plugins:
     lv2 = None
 
 SR = 48000
+LONGEST = 2000.0      # beats: the longest region or note played (a MIDI region is drawn whole)
 BLOCK = 1024
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "tempo"
 SOUNDFONTS = ["/usr/share/sounds/sf2/FluidR3_GM.sf2", "/usr/share/sounds/sf2/default-GM.sf2", "/usr/share/sounds/sf2/TimGM6mb.sf2",
@@ -95,6 +96,86 @@ def s_to_beats(s: float, tempo: float) -> float:
 
 def db(x: float) -> float:
     return 10 ** (x / 20)
+
+
+def _num(v, lo: float, hi: float, default: float) -> float:
+    """A number from a file, inside lo..hi (anything else: the default)."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    if isinstance(v, bool) or not math.isfinite(x):
+        return default
+    return max(lo, min(hi, x))
+
+
+def _sig(v, default=None):
+    """A time signature [beats, note] from a file: 1–32 beats of halves to thirty-second notes, else the default."""
+    try:
+        n, d = int(v[0]), int(v[1])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return default
+    return [n, d] if 1 <= n <= 32 and d in (1, 2, 4, 8, 16, 32) else default
+
+
+def tidy_project(p) -> dict:
+    """A song as read from its project.json, made safe to play: a tempo of 0, a signature over 0, a region a million
+    beats long or a note dict missing its time can't stop it opening (or crash playing it later). What can't be made
+    sense of is left out; anything that isn't a song at all raises ValueError."""
+    if not isinstance(p, dict):
+        raise ValueError("that isn't a Tempo song")
+    p["tempo"] = _num(p.get("tempo", 120), 20.0, 400.0, 120.0)
+    p["sig"] = _sig(p.get("sig"), [4, 4])
+    try:
+        p["key"] = int(p.get("key", 0)) % 12
+    except (TypeError, ValueError):
+        p["key"] = 0
+    if p.get("mode") not in ("major", "minor"):
+        p["mode"] = "major"
+    p["sigChanges"] = [{**c, "beat": _num(c.get("beat"), 0.0, 1e6, 0.0), "sig": _sig(c.get("sig"))} for c in p.get("sigChanges") or []
+                       if isinstance(c, dict) and _sig(c.get("sig")) is not None] if isinstance(p.get("sigChanges"), list) else []
+    p["tempoChanges"] = [{**c, "beat": _num(c.get("beat"), 0.0, 1e6, 0.0), "bpm": _num(c.get("bpm"), 20.0, 400.0, p["tempo"])}
+                         for c in p.get("tempoChanges") or [] if isinstance(c, dict)] if isinstance(p.get("tempoChanges"), list) else []
+    cyc = p.get("cycle") if isinstance(p.get("cycle"), dict) else {}
+    start = _num(cyc.get("start", 0), 0.0, 1e6, 0.0)
+    end = _num(cyc.get("end", start + 16), 0.0, 1e6, start + 16)
+    p["cycle"] = {**cyc, "on": bool(cyc.get("on")) and end > start, "start": start, "end": max(end, start + 0.25)}
+    if not isinstance(p.get("master"), dict):
+        p["master"] = {"volume": 0, "room": 1.8, "effects": []}
+    if not isinstance(p["master"].get("effects", []), list):
+        p["master"]["effects"] = []
+    tracks = []
+    for t in p.get("tracks") if isinstance(p.get("tracks"), list) else []:
+        if isinstance(t, dict) and isinstance(t.get("id"), str) and t["id"] and isinstance(t.get("kind", "instrument"), str):
+            t.setdefault("kind", "instrument")
+            t.setdefault("name", "Track")
+            if not isinstance(t.get("effects", []), list):
+                t["effects"] = []
+            t["effects"] = [f for f in t.get("effects", []) if isinstance(f, dict)]
+            tracks.append(t)
+    ids = {t["id"] for t in tracks}
+    p["tracks"] = [t for i, t in enumerate(tracks) if t["id"] not in {x["id"] for x in tracks[:i]}]
+    regions = []
+    for r in p.get("regions") if isinstance(p.get("regions"), list) else []:
+        if not (isinstance(r, dict) and isinstance(r.get("id"), str) and r.get("track") in ids):
+            continue
+        r["start"] = _num(r.get("start", 0), 0.0, 1e6, 0.0)
+        r["length"] = _num(r.get("length", 4), 1 / 32, LONGEST, 4.0)
+        if "loops" in r:
+            r["loops"] = int(_num(r.get("loops"), 1, 256, 1))
+        if r.get("kind", "midi") != "audio":
+            notes = []
+            for n in r.get("notes") if isinstance(r.get("notes"), list) else []:
+                if not isinstance(n, dict) or not all(k in n for k in ("t", "d", "p")):
+                    continue
+                t0, d0 = _num(n["t"], 0.0, LONGEST, -1.0), _num(n["d"], 1 / 64, LONGEST, -1.0)
+                if t0 < 0 or d0 < 0:
+                    continue
+                notes.append({**n, "t": t0, "d": d0, "p": int(_num(n["p"], 0, 127, 60)), "v": int(_num(n.get("v", 100), 1, 127, 100))})
+            r["notes"] = notes
+        regions.append(r)
+    p["regions"] = regions
+    return p
 
 
 class TempoMap:
@@ -377,13 +458,17 @@ def _gm_samples(program: int) -> dict:
     pitches = list(range(21, 109, 3))                          # every third key: the rest are tuned from neighbours
     hold, gap = 2.0, 3.0
     notes = [(i * gap, hold, p, 100) for i, p in enumerate(pitches)]
-    mid = CACHE / f"gm-{program}.mid"
-    mid.write_bytes(write_midi([{"channel": 0, "program": program, "notes": notes}], 120.0, (4, 4), in_seconds=True))
-    wav = CACHE / f"gm-{program}.wav"
+    mid = CACHE / f"gm-{program}.{os.getpid()}.{threading.get_ident()}.mid"     # (each process its own: never another's half)
+    wav = mid.with_suffix(".wav")
     try:
-        subprocess.run(["fluidsynth", "-ni", "-g", "0.8", "-r", str(SR), "-F", str(wav), sf, str(mid)], capture_output=True, timeout=300)
+        mid.write_bytes(write_midi([{"channel": 0, "program": program, "notes": notes}], 120.0, (4, 4), in_seconds=True))
+        done = subprocess.run(["fluidsynth", "-ni", "-g", "0.8", "-r", str(SR), "-F", str(wav), sf, str(mid)], capture_output=True, timeout=300)
+        if done.returncode != 0:                                # a failed render isn't cached as the instrument
+            raise OSError("fluidsynth couldn't render the instrument")
         audio = read_wav(str(wav)).mean(axis=1)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, subprocess.SubprocessError, ValueError, struct.error):
+        mid.unlink(missing_ok=True)
+        wav.unlink(missing_ok=True)
         _GM[program] = {}
         return {}
     out = {}
@@ -973,21 +1058,22 @@ def render_midi_region(region: dict, inst: dict, tempo, base: Path = None, mfx: 
     cache = region_key(region, inst, tempo, [mfx, key, mode, str(base)] if use_fx or settings(inst).get("engine") in ("sampler", "kit") else None)
     if cache in _REGIONS:
         return _REGIONS[cache]
-    length_s = clock(float(region.get("length", 4)))
+    rlen = max(0.0, min(LONGEST, float(region.get("length", 4))))    # (a region from a file can say anything)
+    length_s = clock(rlen)
     pieces = []
     end = int(length_s * SR)
     notes = groove_notes(region.get("notes") or [], region)
     if use_fx:
         notes = apply_midi_fx(notes, mfx, float(region.get("length", 4)), key, mode)
     cc = region.get("cc") or {}
-    notes = sustained(notes, cc.get("sustain") or [], float(region.get("length", 4)))
+    notes = sustained(notes, cc.get("sustain") or [], rlen)
     bends = bool(cc.get("bend") or cc.get("mod"))
     for nt in notes:
         t = float(nt["t"])
-        if t >= float(region.get("length", 4)) or t < 0:
+        if not t < rlen or t < 0:
             continue
-        d = min(float(nt["d"]), float(region.get("length", 4)) - t)
-        sound = instrument_note(inst, int(nt["p"]), int(nt.get("v", 100)), clock(t + max(0.01, d)) - clock(t), base)
+        d = min(float(nt["d"]), rlen - t)
+        sound = instrument_note(inst, max(0, min(127, int(nt["p"]))), max(1, min(127, int(nt.get("v", 100)))), clock(t + max(0.01, d)) - clock(t), base)
         if bends:
             sound = bend_note(sound, t, clock, cc)
         at = int(clock(t) * SR)
@@ -1008,7 +1094,7 @@ def _plugin_region(region: dict, inst: dict, tempo, mfx: dict, key: int, mode: s
     cache = region_key(region, inst, tempo, [mfx, key, mode, "plugin"])
     if cache in _REGIONS:
         return _REGIONS[cache]
-    length = float(region.get("length", 4))
+    length = max(0.0, min(LONGEST, float(region.get("length", 4))))
     notes = groove_notes(region.get("notes") or [], region)
     if mfx and region.get("kind") != "drummer":
         notes = apply_midi_fx(notes, mfx, length, key, mode)
@@ -1029,6 +1115,7 @@ def _plugin_region(region: dict, inst: dict, tempo, mfx: dict, key: int, mode: s
 
 
 _AUDIO = {}
+AUDIO_BUDGET = 1 << 30                                     # sound files kept read, at most (bytes)
 
 
 def read_wav(path: str) -> np.ndarray:
@@ -1042,6 +1129,8 @@ def read_wav(path: str) -> np.ndarray:
         cid, size = data[pos:pos + 4], struct.unpack("<I", data[pos + 4:pos + 8])[0]
         body = data[pos + 8:pos + 8 + size]
         if cid == b"fmt ":
+            if len(body) < 16:
+                raise ValueError("broken WAV file")
             fmt = struct.unpack("<HHIIHH", body[:16])
         elif cid == b"data":
             raw = body
@@ -1049,6 +1138,8 @@ def read_wav(path: str) -> np.ndarray:
     if fmt is None or raw is None:
         raise ValueError("broken WAV file")
     tag, ch, rate, _, align, bits = fmt
+    if ch < 1 or rate < 1 or (tag != 3 and bits not in (8, 16, 24, 32)):
+        raise ValueError("a WAV file Tempo can't read")
     if tag == 3:
         a = np.frombuffer(raw[:len(raw) // 4 * 4], np.float32)
     elif bits == 16:
@@ -1080,7 +1171,7 @@ def load_audio(path: str) -> np.ndarray:
         with wave.open(path) as w:
             if w.getframerate() == SR:
                 out = read_wav(path)
-    except (wave.Error, EOFError, ValueError, OSError):
+    except (wave.Error, EOFError, ValueError, OSError, struct.error):
         out = None
     if out is None:
         try:
@@ -1099,6 +1190,8 @@ def load_audio(path: str) -> np.ndarray:
         except (OSError, subprocess.SubprocessError):
             out = np.zeros((0, 2), np.float32)
     _AUDIO[key] = out
+    while len(_AUDIO) > 1 and sum(a.nbytes for a in _AUDIO.values()) > AUDIO_BUDGET:   # the oldest read go first
+        _AUDIO.pop(next(iter(_AUDIO)))
     return out
 
 
@@ -1730,11 +1823,19 @@ class Mixer:
 
     def __init__(self, project: dict, audio_dir: Path = None):
         self.audio_dir = audio_dir
+        self._comps = {}                                          # comped regions put together once, not every block
         self.load(project)
         self.levels = {}
         self.pos = 0
 
     def load(self, project: dict) -> None:
+        for _i, _f, fx in [x for fxs in getattr(self, "fx", {}).values() for x in fxs] + list(getattr(self, "master_fx", [])):
+            close = getattr(fx, "close", None)                   # plugins started for the last load are let go
+            if callable(close):
+                try:
+                    close()
+                except Exception:                                 # noqa: BLE001
+                    pass
         self.p = project
         self.tempo = float(project.get("tempo", 120))            # where the song starts (echoes keep time with it)
         self.tm = TempoMap(project)
@@ -1743,9 +1844,11 @@ class Mixer:
             f = t.get("frozen") or {}
             if f.get("file") and f.get("key") == freeze_key(project, t):
                 try:
-                    self.frozen[t["id"]] = load_audio(resolve(f["file"], self.audio_dir))
+                    a = load_audio(resolve(f["file"], self.audio_dir))
                 except Exception:                                 # noqa: BLE001  (gone: played live)
-                    pass
+                    a = None
+                if a is not None and len(a):                      # a missing or empty recording plays live, not silent
+                    self.frozen[t["id"]] = a
         self.fx = {}
         for t in project.get("tracks", []):
             self.fx[t["id"]] = [(i, f, make_effect(f, self.tempo)) for i, f in enumerate(t.get("effects", [])) if f.get("on", True)]
@@ -1759,7 +1862,8 @@ class Mixer:
         if m.get("hearRef") and ref.get("file"):              # the reference song heard in the song's place, as loud as the song
             try:
                 a = load_audio(resolve(ref["file"], self.audio_dir))
-                self.ref = (a if a.ndim == 2 else np.stack([a, a], axis=1)) * db(float(ref.get("match", 0)))
+                if len(a):                                    # a reference that's gone: the song plays, not silence
+                    self.ref = (a if a.ndim == 2 else np.stack([a, a], axis=1)) * db(float(ref.get("match", 0)))
             except Exception:                                 # noqa: BLE001  (gone: the song plays)
                 self.ref = None
 
@@ -1781,23 +1885,15 @@ class Mixer:
         if r.get("kind") == "audio":
             length = int(clock(float(r.get("length", 4))) * SR)
             if r.get("comp") and r.get("takes"):               # a comp: pieces of several takes, crossfaded
-                a = np.zeros((length, 2), np.float32)
-                xf = int(0.005 * SR)
-                for b0, b1, k in r["comp"]:
-                    take = r["takes"][max(0, min(len(r["takes"]) - 1, int(k)))]
-                    src, ratio = self._take_audio(r, take.get("file", ""))
-                    off = int(float(take.get("offset", r.get("offset", 0))) * ratio * SR)
-                    s0, s1 = int(clock(float(b0)) * SR), min(length, int(clock(float(b1)) * SR))
-                    sa, sb = max(0, s0 - xf // 2), min(length, s1 + xf // 2)
-                    piece = src[off + sa:off + sb]
-                    if not len(piece):
-                        continue
-                    env = np.ones(len(piece), np.float32)
-                    if sa > 0:
-                        env[:min(xf, len(env))] = np.linspace(0, 1, min(xf, len(env)))
-                    if sb < length:
-                        env[-min(xf, len(env)):] = np.minimum(env[-min(xf, len(env)):], np.linspace(1, 0, min(xf, len(env))))
-                    a[sa:sa + len(piece)] += piece * env[:, None]
+                key = json.dumps([r.get("id"), round(start, 6), length, r.get("comp"), r.get("takes"), r.get("offset"), r.get("reverse"),
+                                  r.get("transpose"), r.get("follow"), r.get("srcTempo"), r.get("tune")], sort_keys=True, default=str)
+                comps = self.__dict__.setdefault("_comps", {})
+                a = comps.get(key)
+                if a is None:
+                    a = self._comp_audio(r, clock, length)
+                    if len(comps) >= 8:
+                        comps.pop(next(iter(comps)))
+                    comps[key] = a
             else:
                 src, ratio = self._take_audio(r, r.get("file", ""))
                 off = int(float(r.get("offset", 0)) * ratio * SR)
@@ -1815,6 +1911,27 @@ class Mixer:
             return a
         return render_midi_region(r, track.get("instrument") or {"id": "grand"}, self.tm.span_key(start, start + float(r.get("length", 4))),
                                   self.audio_dir, track.get("midiFx"), int(self.p.get("key", 0)), self.p.get("mode", "major"), clock)
+
+    def _comp_audio(self, r: dict, clock, length: int) -> np.ndarray:
+        """A comped region's sound, pieces of its takes crossfaded."""
+        a = np.zeros((length, 2), np.float32)
+        xf = int(0.005 * SR)
+        for b0, b1, k in r["comp"]:
+            take = r["takes"][max(0, min(len(r["takes"]) - 1, int(k)))]
+            src, ratio = self._take_audio(r, take.get("file", ""))
+            off = int(float(take.get("offset", r.get("offset", 0))) * ratio * SR)
+            s0, s1 = int(clock(float(b0)) * SR), min(length, int(clock(float(b1)) * SR))
+            sa, sb = max(0, s0 - xf // 2), min(length, s1 + xf // 2)
+            piece = src[off + sa:off + sb]
+            if not len(piece):
+                continue
+            env = np.ones(len(piece), np.float32)
+            if sa > 0:
+                env[:min(xf, len(env))] = np.linspace(0, 1, min(xf, len(env)))
+            if sb < length:
+                env[-min(xf, len(env)):] = np.minimum(env[-min(xf, len(env)):], np.linspace(1, 0, min(xf, len(env))))
+            a[sa:sa + len(piece)] += piece * env[:, None]
+        return a
 
     def track_block(self, track: dict, s0: int, n: int) -> np.ndarray:
         """One track's sound for samples [s0, s0+n), before its effects: stereo. (A frozen track's, after them.)"""
@@ -2042,7 +2159,29 @@ def render_track(project: dict, tid: str, audio_dir: Path = None, tail: float = 
 
 
 def write_wav(path: str, audio: np.ndarray, bits: int = 24) -> None:
-    a = np.clip(audio, -1, 1)
+    """A stereo WAV, written beside the file and moved into place: a full disk leaves the old file (or none), never
+    half of one."""
+    a = np.asarray(audio, np.float32)
+    if a.ndim == 1:
+        a = a[:, None]
+    if a.ndim != 2 or a.shape[1] not in (1, 2):
+        raise ValueError(f"a sound is frames × 1 or 2 channels, not {a.shape}")
+    if a.shape[1] == 1:
+        a = np.repeat(a, 2, axis=1)
+    a = np.clip(np.nan_to_num(a, nan=0.0, posinf=1.0, neginf=-1.0), -1, 1)
+    part = f"{path}.{os.getpid()}.part"
+    try:
+        _write_wav_to(part, a, bits)
+        os.replace(part, path)
+    except BaseException:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        raise
+
+
+def _write_wav_to(path: str, a: np.ndarray, bits: int) -> None:
     with open(path, "wb") as fh:
         frames = len(a)
         if bits == 16:
@@ -2115,8 +2254,9 @@ def write_midi(tracks: list, tempo: float, sig=(4, 4), in_seconds: bool = False,
         for st, d, p, v in t["notes"]:
             a = int(round(conv(st) * ppq))
             b = int(round(conv(st + d) * ppq))
-            events.append((a, 2, bytes([0x90 | ch, int(p) & 0x7F, max(1, int(v)) & 0x7F])))
-            events.append((max(a + 1, b), 0, bytes([0x80 | ch, int(p) & 0x7F, 0])))
+            p, v = max(0, min(127, int(p))), max(1, min(127, int(v)))      # (clamped: velocity 128 isn't a note-off)
+            events.append((a, 2, bytes([0x90 | ch, p, v])))
+            events.append((max(a + 1, b), 0, bytes([0x80 | ch, p, 0])))
         for st, kind, v in t.get("cc") or []:                   # the pedal, the mod wheel and pitch bend
             tick = int(round(conv(st) * ppq))
             if kind == "sustain":
@@ -2145,10 +2285,12 @@ def read_midi(data: bytes) -> dict:
     """A Standard MIDI File -> {tempo, sig, tempoChanges, sigChanges, tracks: [{name, channel, program, notes:
     [(start, dur, pitch, vel)], cc: {sustain, mod, bend: [[beat, value]]}}]} with times in beats: the first tempo
     and signature, and the changes after them."""
-    if data[:4] != b"MThd":
+    if data[:4] != b"MThd" or len(data) < 14:
         raise ValueError("not a MIDI file")
     _, fmt, ntrk, div = struct.unpack(">IHHH", data[4:14])
     ppq = div if not div & 0x8000 else 480
+    if ppq <= 0:
+        raise ValueError("a MIDI file with no beat length")
     pos = 14
     tempo, sig = 120.0, (4, 4)
     tempos, sigs = [], []                             # (beat, bpm), (beat, (num, den)) wherever they come
@@ -2189,9 +2331,9 @@ def read_midi(data: bytes) -> dict:
                         break
                 body = chunk[i:i + ln]
                 i += ln
-                if kind == 0x51 and ln == 3:
-                    tempos.append((tick / ppq, 60_000_000 / int.from_bytes(body, "big")))
-                elif kind == 0x58 and ln >= 2:
+                if kind == 0x51 and ln == 3 and len(body) == 3 and int.from_bytes(body, "big") > 0:     # (0 µs a beat: left out)
+                    tempos.append((tick / ppq, max(20.0, min(400.0, 60_000_000 / int.from_bytes(body, "big")))))
+                elif kind == 0x58 and ln >= 2 and len(body) >= 2 and 1 <= body[0] <= 32 and body[1] <= 5:
                     sigs.append((tick / ppq, (body[0], 2 ** body[1])))
                 elif kind == 0x03:
                     name = body.decode(errors="replace")
@@ -2328,7 +2470,7 @@ def loop_notes(loop_id: str, key: int = 0, mode: str = "major", beats_per_bar: i
         return []
     _, _, fam, _inst, style, bars = lp
     if fam == "Drums":
-        return drummer(style, 0.55, 0.6, bars, beats_per_bar, fills=0.4, seed=hash(loop_id) & 0xFFFF)
+        return drummer(style, 0.55, 0.6, bars, beats_per_bar, fills=0.4, seed=int(hashlib.sha256(loop_id.encode()).hexdigest()[:4], 16))   # (the same loop every time Tempo starts)
     prog = PROGRESSIONS.get(style if style in PROGRESSIONS else "pop", PROGRESSIONS["pop"])
     notes = []
     for bar in range(bars):

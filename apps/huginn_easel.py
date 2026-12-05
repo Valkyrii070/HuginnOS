@@ -17,7 +17,6 @@ Qt's QPainter does the compositing (blend modes, masks, antialiased shapes); num
 import json
 import math
 import os
-import time
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
@@ -25,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRect, QRectF, QSize, QSizeF, Qt
-from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QLinearGradient, QPageSize, QPainter, QPainterPath, QPainterPathStroker,
+from PySide6.QtGui import (QBrush, QColor, QColorSpace, QFont, QImage, QLinearGradient, QPageSize, QPainter, QPainterPath, QPainterPathStroker,
                            QPdfWriter, QPen, QPolygonF, QRadialGradient, QRegion, QBitmap, QTransform)
 
 try:
@@ -61,6 +60,8 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif")
 
 SIDE_LIMIT = 16384            # the longest side a picture may have (as New Picture allows)
 LOAD_LIMIT = 3 << 30          # bytes of pixels a file may ask for when it opens (every layer at the picture's size)
+EASEL_VERSION = 1             # the newest manifest this Easel reads
+NEW_AREA = 64_000_000       # pixels a new picture may have (an 8000 × 8000 canvas; a stroke on it takes whole copies of it)
 KINDS = ("pixel", "vector", "adjust", "group", "smart")
 
 
@@ -93,11 +94,13 @@ def checked_size(w, h, layers: int = 1) -> tuple:
 
 
 def _number(v, lo: float, hi: float, default: float) -> float:
+    if isinstance(v, bool):                               # (true and false aren't numbers in a file)
+        return default
     try:
         v = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
-    return max(lo, min(hi, v)) if math.isfinite(v) and not isinstance(v, bool) or isinstance(v, bool) else default
+    return max(lo, min(hi, v)) if math.isfinite(v) else default
 
 
 def new_image(w: int, h: int, fill=None) -> QImage:
@@ -148,8 +151,17 @@ def image_to_array(img: QImage) -> np.ndarray:
     return arr.reshape(img.height(), img.width(), 4).copy()
 
 
+def png_size(head: bytes):
+    """(width, height) from the start of a PNG (its IHDR), or None when it isn't one."""
+    if len(head) >= 24 and head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+        return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    return None
+
+
 def array_to_image(arr: np.ndarray) -> QImage:
     arr = np.ascontiguousarray(arr.astype(np.uint8))
+    if arr.ndim != 3 or arr.shape[2] != 4:                 # (four channels or nothing: never read past the end)
+        raise ValueError(f"a picture is height × width × 4, not {arr.shape}")
     h, w = arr.shape[:2]
     img = QImage(arr.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
     return img.convertToFormat(FMT)
@@ -174,8 +186,10 @@ def png_bytes(img: QImage, quick: bool = False) -> bytes:
     data = QByteArray()
     buf = QBuffer(data)
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
-    img.save(buf, "PNG", 70 if quick else -1)
+    good = img.save(buf, "PNG", 70 if quick else -1)
     buf.close()
+    if not good or not data.size():                        # (never a layer saved as nothing)
+        raise OSError("A layer's picture couldn't be packed for saving.")
     return bytes(data)
 
 
@@ -1019,14 +1033,19 @@ def _filter_whole(rgba: np.ndarray, name: str, amount: float) -> np.ndarray:
             k[(n // 2) * n + i] = 1.0
         if n > 5:                                                    # Pillow's kernels stop at 5×5: blur sideways by shifting
             arr = np.asarray(img).astype(np.float32)
+            half = n // 2                                            # (the edge carried on past itself: nothing wraps round)
+            pad = np.pad(arr, ((0, 0), (half, half), (0, 0)), mode="edge")
             acc = np.zeros_like(arr)
-            for i in range(-(n // 2), n // 2 + 1):
-                acc += np.roll(arr, i, axis=1)
+            w = arr.shape[1]
+            for i in range(n):
+                acc += pad[:, i:i + w]
             return np.clip(acc / n, 0, 255).astype(np.uint8)
         img = img.filter(ImageFilter.Kernel((n, n), k, scale=n))
     elif name == "noise":
         arr = np.asarray(img).astype(np.float32)
-        noise = np.random.default_rng(int(time.time())).normal(0, 1, arr.shape[:2] + (1,)) * (4 + amount * 60)
+        # (the same grain every time for the same picture and amount: a smart filter draws the same, and two goes differ)
+        seed = int(arr[::max(1, arr.shape[0] // 16), ::max(1, arr.shape[1] // 16)].sum() * 1000 + amount * 1e6) & 0xFFFFFFFF
+        noise = np.random.default_rng(seed).normal(0, 1, arr.shape[:2] + (1,)) * (4 + amount * 60)
         arr[..., :3] += noise
         return np.clip(arr, 0, 255).astype(np.uint8)
     elif name == "pixelate":
@@ -1189,8 +1208,8 @@ def copy_layer(layer: dict) -> dict:
         out["mask"] = QImage(layer["mask"])
     if "shapes" in layer:
         out["shapes"] = json.loads(json.dumps(layer["shapes"]))
-    if "params" in layer:
-        out["params"] = dict(layer["params"])
+    if "params" in layer:                              # deep: a Curves layer's points are lists inside it, kept apart too
+        out["params"] = json.loads(json.dumps(layer["params"]))
     return out
 
 
@@ -1283,8 +1302,8 @@ class Document:
                         continue
                     if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
                         params[key] = max(-100.0, min(100.0, float(v)))
-                    elif isinstance(v, str) and len(v) < 40 and QColor(v).isValid():
-                        params[key] = v
+                    elif key in ("from", "to") and isinstance(v, str) and len(v) < 40 and QColor(v).isValid():
+                        params[key] = v                  # (colours only where a colour is meant: a gradient map's two ends)
                     elif key == "curves" and isinstance(v, dict):
                         curves = {}
                         for ch, pts in v.items():
@@ -1297,8 +1316,8 @@ class Document:
                 l["params"] = params
             elif l["kind"] == "smart":
                 src = l.get("source")
-                if not isinstance(src, QImage) or src.isNull():
-                    continue
+                if not isinstance(src, QImage) or src.isNull():    # its picture is gone: kept, with a blank one, to mend
+                    l["source"] = new_image(1, 1)
                 pl = l["place"] if isinstance(l.get("place"), dict) else {}
                 place = {"cx": _number(pl.get("cx"), -1e6, 1e6, self.w / 2), "cy": _number(pl.get("cy"), -1e6, 1e6, self.h / 2),
                          "sx": _number(pl.get("sx"), 0.001, 1000, 1.0), "sy": _number(pl.get("sy"), 0.001, 1000, 1.0), "rot": _number(pl.get("rot"), -36000, 36000, 0.0)}
@@ -1347,6 +1366,8 @@ class Document:
         if not any(l["kind"] != "group" for l in good):
             good.append(new_layer("pixel", "Layer 1", self.w, self.h))
         self.layers = more.normalize(good)
+        if not self.layers:                                     # (never a picture with no layers at all)
+            self.layers = [new_layer("pixel", "Layer 1", self.w, self.h)]
         self.active = self.active if isinstance(self.active, str) and any(l["id"] == self.active for l in self.layers) else self.layers[-1]["id"]
         self.guides = [{"axis": g["axis"], "at": round(_number(g.get("at"), -1e5, 1e5, 0.0), 1)} for g in (self.guides if isinstance(self.guides, list) else [])[:200]
                        if isinstance(g, dict) and g.get("axis") in ("x", "y")]
@@ -1369,8 +1390,11 @@ class Document:
 
     # -------------------------------------------------------------- finding layers
     def layer(self, ident: str = None) -> dict:
-        ident = ident or self.active
-        return next((l for l in self.layers if l["id"] == ident), self.layers[-1] if self.layers else None)
+        """The layer with this id (None when there's no such layer: a stale id never edits another one); with no id,
+        the active layer."""
+        if ident:
+            return next((l for l in self.layers if l["id"] == ident), None)
+        return next((l for l in self.layers if l["id"] == self.active), self.layers[-1] if self.layers else None)
 
     def index(self, ident: str) -> int:
         return next((i for i, l in enumerate(self.layers) if l["id"] == ident), -1)
@@ -2030,16 +2054,17 @@ class Document:
     def load_easel(cls, path: str) -> "Document":
         with zipfile.ZipFile(path) as z:
             m = json.loads(z.read("manifest.json"))
-            if m.get("format") != "huginn-easel":
+            if not isinstance(m, dict) or m.get("format") != "huginn-easel" or not isinstance(m.get("layers"), list):
                 raise ValueError("That isn't an Easel picture.")
-            if not isinstance(m, dict) or not isinstance(m.get("layers"), list):
-                raise ValueError("That isn't an Easel picture.")
+            if _number(m.get("version", 1), 0, 1e9, 1) > EASEL_VERSION:
+                raise ValueError("This picture was saved by a newer Easel: update Easel to open it.")
             w, h = checked_size(m.get("w"), m.get("h"), sum(1 for e in m["layers"] if isinstance(e, dict) and e.get("kind") == "pixel") + 1)
             if sum(i.file_size for i in z.infolist()) > 4 << 30:
                 raise ValueError("That file unpacks to more than Easel can open.")
             m["layers"] = [e for e in m["layers"] if isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str)][:2000]
             doc = cls(w, h, None)
-            doc.layers, doc.dpi = [], m.get("dpi", 72)
+            doc.layers, doc.dpi = [], int(_number(m.get("dpi", 72), 1, 10000, 72))
+            doc.damaged = []                                    # layers whose pictures couldn't be read (blank now)
             names = set(z.namelist())
             # every layer's picture unpacked side by side, each on its own core (read from the file one at a time first)
             wanted = []
@@ -2048,9 +2073,27 @@ class Document:
                                  (f"masks/{e['id']}.png", bool(e.get("hasMask")))):
                     if ok and part in names:
                         wanted.append(part)
+                    elif ok and not part.startswith("masks/"):        # a layer whose picture isn't in the file at all
+                        doc.damaged.append(e["id"])
+            # how big each picture says it is, before any is unpacked: a tiny file can unpack to gigabytes
+            total = 0
+            for part in wanted:
+                with z.open(part) as fh:
+                    size = png_size(fh.read(33))
+                if size is not None:
+                    pw, ph = size
+                    if pw > SIDE_LIMIT or ph > SIDE_LIMIT:
+                        raise ValueError(f"A layer in this file is {pw:,} × {ph:,} pixels: more than Easel works with.")
+                    total += pw * ph * 4
+            if total > LOAD_LIMIT:
+                raise ValueError("The layers in this file unpack to more than Easel can open at once.")
             raws = [z.read(part) for part in wanted]
             unpacked = dict(zip(wanted, pool().map(layer_from_png, raws)))
             del raws
+            for part in list(unpacked):                         # a picture that couldn't be read: noted, not silent
+                if unpacked[part].isNull():
+                    del unpacked[part]
+                    doc.damaged.append(part.split("/", 1)[1].rsplit(".", 1)[0])
             for e in m["layers"]:
                 layer = new_layer(e["kind"], e.get("name", "Layer"), doc.w, doc.h)
                 layer.update({k: e[k] for k in ("id", "visible", "locked", "opacity", "blend", "maskOn", "group", "open", "fx", "place", "sfilters") if k in e})
@@ -2118,7 +2161,7 @@ class Document:
             root = ET.fromstring(z.read("stack.xml"))
             w, h = checked_size(root.get("w"), root.get("h"), sum(1 for _ in root.iter("layer")) + 1)
             doc = cls(w, h, None)
-            doc.layers = []
+            doc.layers, doc.damaged, skipped = [], [], []
 
             def walk(stack, hidden=False, group=None):
                 for el in stack:
@@ -2127,10 +2170,24 @@ class Document:
                         g.update(opacity=_number(el.get("opacity", 1), 0.0, 1.0, 1.0), visible=el.get("visibility", "visible") != "hidden",
                                  blend=ops.get(el.get("composite-op", "svg:src-over"), "normal"), group=group)
                         doc.layers.insert(0, g)
-                        walk(el, False, g["id"])
-                    elif el.tag == "layer" and el.get("src", "").lower().endswith(".png"):
-                        img = image_from_bytes(z.read(el.get("src")))
+                        walk(el, False, g["id"])                     # (a hidden group hides its insides itself)
+                    elif el.tag == "layer" and not el.get("src", "").lower().endswith(".png"):
+                        skipped.append(el.get("name", "a layer"))       # (not a PNG layer: said, not silently gone)
+                    elif el.tag == "layer":
+                        try:
+                            with z.open(el.get("src")) as fh:
+                                size = png_size(fh.read(33))
+                        except KeyError:
+                            size = None
+                        if size is not None and (size[0] > SIDE_LIMIT or size[1] > SIDE_LIMIT):
+                            raise ValueError(f"A layer in this file is {size[0]:,} × {size[1]:,} pixels: more than Easel works with.")
+                        try:
+                            img = image_from_bytes(z.read(el.get("src")))
+                        except KeyError:
+                            img = QImage()
                         layer = new_layer("pixel", el.get("name", "Layer"), w, h)
+                        if img.isNull():
+                            doc.damaged.append(layer["id"])
                         p = QPainter(layer["image"])
                         p.drawImage(int(_number(el.get("x", 0), -1e6, 1e6, 0)), int(_number(el.get("y", 0), -1e6, 1e6, 0)), img)
                         p.end()
@@ -2140,6 +2197,7 @@ class Document:
                         layer["group"] = group
                         doc.layers.insert(0, layer)
             walk(root.find("stack") if root.find("stack") is not None else root)
+            doc.skipped = skipped
             import huginn_easel_more as more
             doc.layers = more.normalize(doc.layers)
         if not doc.layers:
@@ -2177,6 +2235,14 @@ class Document:
         img = reader.read()
         if img.isNull():
             raise ValueError(reader.errorString() or "That picture couldn't be read.")
+        # a photo in a wider colour space (Adobe RGB, Display P3) is brought into sRGB, Easel's own, so its colours
+        # look as they should here and come out the same; one with no profile is taken as sRGB already
+        try:
+            cs = img.colorSpace()
+            if cs.isValid() and cs != QColorSpace(QColorSpace.NamedColorSpace.SRgb):
+                img.convertToColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
+        except (AttributeError, RuntimeError, TypeError):
+            pass
         img = img.convertToFormat(FMT)
         doc = cls(img.width(), img.height(), None)
         doc.layers[0]["image"] = img
@@ -2201,6 +2267,10 @@ class Document:
         img = self.flattened(background or ("#FFFFFF" if ext in (".jpg", ".jpeg", ".bmp") else None))
         if ext in (".jpg", ".jpeg"):
             img = img.convertToFormat(QImage.Format.Format_RGB32)
+        img.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))    # (said in the file: its colours are sRGB)
+        dpm = int(round(max(1, int(self.dpi or 72)) / 0.0254))              # and its print size
+        img.setDotsPerMeterX(dpm)
+        img.setDotsPerMeterY(dpm)
         part = str(Path(path).with_name(f".{Path(path).name}.saving{ext}"))
         if not img.save(part, None, quality):
             raise OSError(f"Couldn't write {Path(path).name}.")
@@ -2706,6 +2776,12 @@ def _channel(data: bytes, pos: int, length: int, rows: int, width: int) -> np.nd
     body = pos + 2
     if rows <= 0 or width <= 0:
         return np.zeros((max(rows, 0), max(width, 0)), np.uint8)
+    if rows > SIDE_LIMIT or width > SIDE_LIMIT or rows * width * 4 > LOAD_LIMIT:     # before anything is set aside for it
+        raise ValueError(f"A layer in this Photoshop file is {width:,} × {rows:,} pixels: more than Easel works with.")
+    if length < 2 or pos + length > len(data):                  # its channel runs past the end of the file
+        raise ValueError("This Photoshop file is cut short.")
+    if comp == 1 and length < 2 + rows * 2:
+        raise ValueError("This Photoshop file is damaged.")
     if comp == 0:
         return np.frombuffer(data, np.uint8, rows * width, body).reshape(rows, width).copy()
     if comp == 1:
@@ -2806,6 +2882,10 @@ def read_psd(path: str) -> "Document":
         q = lm_end
         comp = int.from_bytes(data[q:q + 2], "big")
         q += 2
+        if comp not in (0, 1):                                      # (ZIP: refused, as it is for layers, not read as noise)
+            raise ValueError("This Photoshop file packs its pictures in a way Easel can't read yet (ZIP compression).")
+        if channels < (1 if mode == 1 else 3):
+            raise ValueError("This Photoshop file has too few colour channels to read.")
         planes = []
         if comp == 1:
             counts = np.frombuffer(data, ">u2", channels * h, q).astype(int)

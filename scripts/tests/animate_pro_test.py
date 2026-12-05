@@ -168,27 +168,34 @@ def model_checks():
     b = ad.bounds(pw)
     ok("a pressure stroke: thick where pressed, thin at the ends", 20 < b.height() < 28 and ad.hit(pw, 100, 110, 0) and not ad.hit(pw, 158, 110, 0), b)
 
-    # ---- the paint bucket
-    ring = shape("r", "ellipse", x=200, y=150, w=200, h=160, stroke="#000000", sw=6)
-    eye = shape("eye", "ellipse", x=200, y=150, w=40, h=40, stroke="#000000", sw=4)
-    layers = [dict(ad.new_layer("L1", "Lines"), keys=[ad.new_key(0, [ring, eye])])]
-    s, said = af.bucket(400, 300, layers, 0, {}, 130, 150, "#FF0000", "small")
-    ok("the paint bucket: the space between the lines, with the eye left open as a hole", s is not None and s["bucket"] and len(s["subs"]) == 1 and said == "", said)
-    layers[0]["keys"][0]["shapes"].insert(0, dict(s, id="f"))
-    doc2 = dict(ad.new_doc(400, 300), layers=layers)
-    img = ad.frame_image(doc2, 0)
-    ok("…coloured right up under the line (no pale edge) and not in the eye", px(img, 130, 150) == "#ff0000" and px(img, 200, 150) == "#ffffff"
-       and QColor(img.pixel(103, 150)).red() > 200 and QColor(img.pixel(103, 150)).green() < 60, (px(img, 130, 150), px(img, 200, 150), px(img, 103, 150)))
-    gappy = shape("g", "path", x=200, y=150, closed=False, stroke="#000000", sw=4, smooth=False,
-                  pts=[[80 * math.cos(math.radians(a)), 80 * math.sin(math.radians(a))] for a in range(8, 361, 8)])
-    gl = [dict(ad.new_layer("L1", "L"), keys=[ad.new_key(0, [gappy])])]
-    s_none, said_none = af.bucket(400, 300, gl, 0, {}, 200, 150, "#00FF00", "none")
-    s_small, said_small = af.bucket(400, 300, gl, 0, {}, 200, 150, "#00FF00", "medium")
-    ok("…a gap in the lines leaks out to the edges (and says so) unless gaps are closed", s_none is not None and "edges" in said_none and s_small is not None and said_small == "",
-       (said_none, said_small))
-    thick = [dict(ad.new_layer("L1", "L"), keys=[ad.new_key(0, [shape("t", "line", x=200, y=150, dx=300, dy=0, stroke="#000000", sw=30)])])]
-    got, why = af.bucket(400, 300, thick, 0, {}, 200, 150, "#FF0000", "none")
-    ok("…on a line it says so", got is None and "line" in why, why)
+    # ---- the paint bucket (it needs OpenCV: without it, these are passed over and said so, not failed)
+    try:
+        import cv2  # noqa: F401
+        have_cv = True
+    except ImportError:
+        have_cv = False
+        print("skip the paint bucket's checks: OpenCV (python3-opencv) isn't installed")
+    if have_cv:
+        ring = shape("r", "ellipse", x=200, y=150, w=200, h=160, stroke="#000000", sw=6)
+        eye = shape("eye", "ellipse", x=200, y=150, w=40, h=40, stroke="#000000", sw=4)
+        layers = [dict(ad.new_layer("L1", "Lines"), keys=[ad.new_key(0, [ring, eye])])]
+        s, said = af.bucket(400, 300, layers, 0, {}, 130, 150, "#FF0000", "small")
+        ok("the paint bucket: the space between the lines, with the eye left open as a hole", s is not None and s["bucket"] and len(s["subs"]) == 1 and said == "", said)
+        layers[0]["keys"][0]["shapes"].insert(0, dict(s, id="f"))
+        doc2 = dict(ad.new_doc(400, 300), layers=layers)
+        img = ad.frame_image(doc2, 0)
+        ok("…coloured right up under the line (no pale edge) and not in the eye", px(img, 130, 150) == "#ff0000" and px(img, 200, 150) == "#ffffff"
+           and QColor(img.pixel(103, 150)).red() > 200 and QColor(img.pixel(103, 150)).green() < 60, (px(img, 130, 150), px(img, 200, 150), px(img, 103, 150)))
+        gappy = shape("g", "path", x=200, y=150, closed=False, stroke="#000000", sw=4, smooth=False,
+                      pts=[[80 * math.cos(math.radians(a)), 80 * math.sin(math.radians(a))] for a in range(8, 361, 8)])
+        gl = [dict(ad.new_layer("L1", "L"), keys=[ad.new_key(0, [gappy])])]
+        s_none, said_none = af.bucket(400, 300, gl, 0, {}, 200, 150, "#00FF00", "none")
+        s_small, said_small = af.bucket(400, 300, gl, 0, {}, 200, 150, "#00FF00", "medium")
+        ok("…a gap in the lines leaks out to the edges (and says so) unless gaps are closed", s_none is not None and "edges" in said_none and s_small is not None and said_small == "",
+           (said_none, said_small))
+        thick = [dict(ad.new_layer("L1", "L"), keys=[ad.new_key(0, [shape("t", "line", x=200, y=150, dx=300, dy=0, stroke="#000000", sw=30)])])]
+        got, why = af.bucket(400, 300, thick, 0, {}, 200, 150, "#FF0000", "none")
+        ok("…on a line it says so", got is None and "line" in why, why)
 
     # ---- the app
     a = an.Animate()

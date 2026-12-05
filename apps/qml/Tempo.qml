@@ -24,7 +24,10 @@ GlassWindow {
     property string selSection: ""
     property var laneMenu: null                   // the knob menu for an automation lane: { tid, x, y }
     property bool duckMenu: false
-    property bool tempoOn: (Backend.song.tempoChanges || []).length > 0 || (Backend.song.sigChanges || []).length > 0   // the Tempo lane
+    // the Tempo lane: shown when the song has changes, unless the button says otherwise (until another song opens)
+    property var tempoChoice: ({ song: null, on: false })
+    readonly property bool tempoOn: tempoChoice.song === Backend.songId ? tempoChoice.on
+                                    : (Backend.song.tempoChanges || []).length > 0 || (Backend.song.sigChanges || []).length > 0
     property int tempoSel: -1                     // the tempo change picked in it
     property string ccKind: "velocity"            // the piano roll's lane: velocity | sustain | bend | mod
     property bool keyRows: false                  // the piano roll shows the song's key on its rows
@@ -103,18 +106,21 @@ GlassWindow {
     // MIDI files and sounds dropped on the window come in as tracks (loops have a drop area of their own)
     DropArea { anchors.fill: parent; enabled: !win.editing; keys: ["text/uri-list"]; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
 
-    // (the sound editor has keys of its own while it's showing)
-    Shortcut { sequence: "Space"; enabled: win.sheet === "" && !win.editing; onActivated: Backend.toggle() }
-    Shortcut { sequence: "R"; enabled: win.sheet === "" && !win.typing && !win.editing; onActivated: Backend.recording ? Backend.stop() : Backend.record() }
-    Shortcut { sequence: "Return"; enabled: win.sheet === "" && !win.editing; onActivated: Backend.toStart() }
-    Shortcut { sequence: "C"; enabled: win.sheet === "" && !win.typing && !win.editing; onActivated: Backend.setSong("cycle", Object.assign({}, win.song.cycle, { on: !win.song.cycle.on })) }
-    Shortcut { sequence: "K"; enabled: win.sheet === "" && !win.typing && !win.editing; onActivated: Backend.setSong("metronome", !win.song.metronome) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.editing; onActivated: Backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: !win.editing; onActivated: Backend.redo() }
-    Shortcut { sequence: "Ctrl+D"; enabled: !win.editing; onActivated: if (Backend.selectedRegion) Backend.duplicateRegion(Backend.selectedRegion) }
-    Shortcut { sequence: "Delete"; enabled: win.sheet === "" && !win.editing; onActivated: if (Backend.selectedRegion) Backend.removeRegion(Backend.selectedRegion) }
-    Shortcut { sequence: "Ctrl+T"; enabled: !win.editing; onActivated: if (Backend.selectedRegion) Backend.splitRegion(Backend.selectedRegion, Backend.position) }
-    Shortcut { sequence: "Ctrl+K"; enabled: !win.editing; onActivated: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } }
+    // (the sound editor has keys of its own while it's showing; a sheet, or a name being typed, has the keyboard to itself)
+    readonly property bool songKeys: win.sheet === "" && !win.editing && !win.typingText
+    Shortcut { sequence: "Escape"; enabled: win.sheet !== "" && !win.editing && (win.sheet !== "songs" || Backend.hasSong); onActivated: win.sheet = "" }
+    Shortcut { sequence: "Space"; enabled: win.songKeys; onActivated: Backend.toggle() }
+    Shortcut { sequence: "R"; enabled: win.songKeys && !win.typing; onActivated: Backend.recording ? Backend.stop() : Backend.record() }
+    Shortcut { sequence: "Return"; enabled: win.songKeys; onActivated: Backend.toStart() }
+    Shortcut { sequence: "C"; enabled: win.songKeys && !win.typing; onActivated: Backend.setSong("cycle", Object.assign({}, win.song.cycle, { on: !win.song.cycle.on })) }
+    Shortcut { sequence: "A"; enabled: win.songKeys && !win.typing; onActivated: win.autoOn = !win.autoOn }      // automation lanes
+    Shortcut { sequence: "K"; enabled: win.songKeys && !win.typing; onActivated: Backend.setSong("metronome", !win.song.metronome) }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.songKeys; onActivated: Backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.songKeys; onActivated: Backend.redo() }
+    Shortcut { sequence: "Ctrl+D"; enabled: win.songKeys; onActivated: if (Backend.selectedRegion) Backend.duplicateRegion(Backend.selectedRegion) }
+    Shortcut { sequence: "Delete"; enabled: win.songKeys; onActivated: if (Backend.selectedRegion) Backend.removeRegion(Backend.selectedRegion) }
+    Shortcut { sequence: "Ctrl+T"; enabled: win.songKeys; onActivated: if (Backend.selectedRegion) Backend.splitRegion(Backend.selectedRegion, Backend.position) }
+    Shortcut { sequence: "Ctrl+K"; enabled: win.sheet === "" && !win.editing && !win.typingText; onActivated: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } }
     // musical typing: the computer keyboard as a piano while it's on
     Item { id: keyCatcher; focus: win.typing
         Keys.onPressed: function (e) {
@@ -126,7 +132,8 @@ GlassWindow {
 
     function openRecording() { Picker.open("Edit a recording", [["Sounds", "*.wav *.flac *.mp3 *.ogg *.oga *.opus *.m4a *.aac *.aif *.aiff *.wma *.WAV *.MP3 *.FLAC *.M4A"]],
                                            function (p) { if (p.length) { win.sheet = ""; Backend.editor.openFile(p[0]) } }) }
-    function leaveEditor() { if (Backend.editor.dirty && !Backend.editor.region) win.edSheet = "close"; else Backend.editor.close() }
+    // (changes to a song's region are asked about too: Back without Done would otherwise drop them)
+    function leaveEditor() { if (Backend.editor.dirty) win.edSheet = "close"; else Backend.editor.close() }
     toolbar: [
         Seg { visible: !win.editing; icon: "download"; text: "Export"; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
         Seg { visible: !win.editing; objectName: "sfxButton"; icon: "bolt"; text: "Effect"; tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
@@ -196,7 +203,7 @@ GlassWindow {
             Seg { text: "Drummer"; onClicked: Backend.addTrack("drummer", "drums") }
             Seg { icon: "mic"; text: "Voice or Guitar"; onClicked: Backend.addTrack("audio", "") }
             Seg { objectName: "autoBtn"; text: "A"; tip: "Automation: draw any knob over time"; on: win.autoOn; onClicked: win.autoOn = !win.autoOn }
-            Seg { objectName: "tempoBtn"; text: "Tempo"; tip: "Tempo and time signature: changes along the song"; on: win.tempoOn; onClicked: win.tempoOn = !win.tempoOn }
+            Seg { objectName: "tempoBtn"; text: "Tempo"; tip: "Tempo and time signature: changes along the song"; on: win.tempoOn; onClicked: win.tempoChoice = { song: Backend.songId, on: !win.tempoOn } }
             Seg { objectName: "stackBtn"; visible: win.picked.length >= 2; icon: "layers"; text: "Stack " + win.picked.length; tip: "These tracks play into one stack with its own effects and fader"
                 onClicked: { Backend.makeStack(win.picked); win.picked = [] } } }
         Island { objectName: "undoIsland"; color: win.glass; border.color: win.glassLine
@@ -294,14 +301,32 @@ GlassWindow {
                 // the changes: drag along and up and down; pick one to change it
                 Repeater { model: Backend.song.tempoChanges || []
                     Rectangle { id: tc; required property var modelData; required property int index; objectName: "tempoChange" + index
-                        x: modelData.beat * win.ppb - lanes.contentX - 6; y: tlArea.yOf(modelData.bpm) - 6; width: 12; height: 12; radius: 6
+                        property real dragBeat: -1; property real dragBpm: -1       // while dragged: where it is (written when let go)
+                        readonly property real beat: dragBeat >= 0 ? dragBeat : modelData.beat
+                        readonly property real bpm: dragBpm >= 0 ? dragBpm : modelData.bpm
+                        x: beat * win.ppb - lanes.contentX - 6; y: tlArea.yOf(bpm) - 6; width: 12; height: 12; radius: 6
+                        // from the keyboard: Up/Down a beat a minute faster or slower, Left/Right a sixteenth along
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Slider
+                        Accessible.name: "Tempo change at beat " + (Math.round((tc.modelData.beat + 1) * 100) / 100)
+                        Accessible.description: Math.round(tc.modelData.bpm) + " beats a minute"
+                        onActiveFocusChanged: if (activeFocus) win.tempoSel = tc.index
+                        Keys.onPressed: function (e) {
+                            if (e.key === Qt.Key_Up || e.key === Qt.Key_Down) win.tempoSel = Backend.setTempoChange(tc.index, "bpm", tc.modelData.bpm + (e.key === Qt.Key_Up ? 1 : -1))
+                            else if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) win.tempoSel = Backend.setTempoChange(tc.index, "beat", Math.max(1, tc.modelData.beat + (e.key === Qt.Key_Right ? 0.25 : -0.25)))
+                            else return
+                            e.accepted = true }
                         color: win.tempoSel === index ? "#FFFFFF" : win.hot; border.width: 2; border.color: win.hot
-                        Label { x: 14; y: -3; text: Math.round(tc.modelData.bpm) + (tc.modelData.glide ? " ↗" : ""); font.pixelSize: 10; font.weight: Font.DemiBold }
+                        Label { x: 14; y: -3; text: Math.round(tc.bpm) + (tc.modelData.glide ? " ↗" : ""); font.pixelSize: 10; font.weight: Font.DemiBold }
                         MouseArea { anchors.fill: parent; anchors.margins: -5; cursorShape: Qt.SizeAllCursor; preventStealing: true; property point p0; property real b0; property real t0
                             onPressed: function (m) { win.tempoSel = tc.index; p0 = mapToItem(tlArea, m.x, m.y); b0 = tc.modelData.beat; t0 = tc.modelData.bpm }
                             onPositionChanged: function (m) { var p = mapToItem(tlArea, m.x, m.y)
-                                if (Math.abs(p.y - p0.y) > Math.abs(p.x - p0.x)) Backend.setTempoChange(tc.index, "bpm", Math.round(t0 + (p0.y - p.y) / 2))
-                                else Backend.setTempoChange(tc.index, "beat", Math.max(1, b0 + (p.x - p0.x) / win.ppb)) } } } }
+                                if (Math.abs(p.y - p0.y) > Math.abs(p.x - p0.x)) { tc.dragBpm = Math.max(20, Math.min(400, Math.round(t0 + (p0.y - p.y) / 2))); tc.dragBeat = -1 }
+                                else { tc.dragBeat = Math.max(1, Math.round((b0 + (p.x - p0.x) / win.ppb) * 4) / 4); tc.dragBpm = -1 } }
+                            onCanceled: { tc.dragBeat = -1; tc.dragBpm = -1 }
+                            onReleased: { var b = tc.dragBeat, t = tc.dragBpm, i = tc.index; tc.dragBeat = -1; tc.dragBpm = -1
+                                if (t >= 0 && t !== tc.modelData.bpm) win.tempoSel = Backend.setTempoChange(i, "bpm", t)
+                                else if (b >= 0 && b !== tc.modelData.beat) win.tempoSel = Backend.setTempoChange(i, "beat", b) } } } }
                 // signature changes, at their bars
                 Repeater { model: Backend.song.sigChanges || []
                     Rectangle { required property var modelData; x: modelData.beat * win.ppb - lanes.contentX; y: parent.height - 16; width: sigL.width + 10; height: 14; radius: 5
@@ -439,20 +464,37 @@ GlassWindow {
                             readonly property string param: lane.modelData.lane || "volume"
                             readonly property var info: { var l = Backend.automatable(lane.modelData.id); for (var i = 0; i < l.length; i++) if (l[i].param === autoLane.param) return l[i]; return { low: -60, high: 6, value: lane.modelData.volume } }
                             readonly property var pts: (lane.modelData.automation && lane.modelData.automation[param]) || []
+                            property var live: null                  // the points while one is dragged (written when let go)
+                            readonly property var shown: live || pts
                             function yOf(v) { return 2 + (1 - (v - info.low) / (info.high - info.low)) * (height - 4) }
                             function vOf(y) { return Math.max(info.low, Math.min(info.high, info.low + (1 - (y - 2) / (height - 4)) * (info.high - info.low))) }
                             Rectangle { anchors.fill: parent; color: Theme.t.dark ? "#0AFFFFFF" : "#06000000"; radius: 6 }
-                            Canvas { id: autoLine; anchors.fill: parent; property var p: [autoLane.pts, autoLane.info]; onPChanged: requestPaint()
+                            Canvas { id: autoLine; anchors.fill: parent; property var p: [autoLane.shown, autoLane.info]; onPChanged: requestPaint()
                                 onPaint: { var c = getContext("2d"); c.reset(); c.strokeStyle = lane.modelData.colour; c.lineWidth = 1.5; c.beginPath()
-                                    var p = autoLane.pts; if (!p.length) { var y = autoLane.yOf(autoLane.info.value); c.moveTo(0, y); c.lineTo(width, y) }
+                                    var p = autoLane.shown; if (!p.length) { var y = autoLane.yOf(autoLane.info.value); c.moveTo(0, y); c.lineTo(width, y) }
                                     else { c.moveTo(0, autoLane.yOf(p[0][1])); for (var i = 0; i < p.length; i++) c.lineTo(p[i][0] * win.ppb, autoLane.yOf(p[i][1])); c.lineTo(width, autoLane.yOf(p[p.length - 1][1])) }
                                     c.stroke() } }
                             MouseArea { anchors.fill: parent; onClicked: function (m) { var p = autoLane.pts.slice(); p.push([m.x / win.ppb, autoLane.vOf(m.y)]); Backend.setAutomation(lane.modelData.id, autoLane.param, p) } }
                             Repeater { model: autoLane.pts
-                                Rectangle { required property var modelData; required property int index; x: modelData[0] * win.ppb - 5; y: autoLane.yOf(modelData[1]) - 5; width: 10; height: 10; radius: 5
-                                    color: "#FFFFFF"; border.width: 2; border.color: lane.modelData.colour
+                                Rectangle { required property var modelData; required property int index
+                                    readonly property var at: autoLane.live && autoLane.live[index] ? autoLane.live[index] : modelData
+                                    x: at[0] * win.ppb - 5; y: autoLane.yOf(at[1]) - 5; width: 10; height: 10; radius: 5
+                                    color: "#FFFFFF"; border.width: activeFocus ? 3 : 2; border.color: activeFocus ? Theme.t.accent : lane.modelData.colour
+                                    // from the keyboard: Up/Down change its value, Left/Right move it a beat, Delete removes it
+                                    activeFocusOnTab: true
+                                    Accessible.role: Accessible.Slider
+                                    Accessible.name: autoLane.param + " point, beat " + (Math.round((at[0] + 1) * 100) / 100)
+                                    Accessible.description: "Value " + Math.round(at[1] * 10) / 10
+                                    Keys.onPressed: function (e) { var p = autoLane.pts.slice(), q = p[index].slice(), step = (autoLane.info.high - autoLane.info.low) / 40
+                                        if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace) p.splice(index, 1)
+                                        else if (e.key === Qt.Key_Up || e.key === Qt.Key_Down) { q[1] = Math.max(autoLane.info.low, Math.min(autoLane.info.high, q[1] + (e.key === Qt.Key_Up ? step : -step))); p[index] = q }
+                                        else if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) { q[0] = Math.max(0, q[0] + (e.key === Qt.Key_Right ? 1 : -1)); p[index] = q }
+                                        else return
+                                        e.accepted = true; Backend.setAutomation(lane.modelData.id, autoLane.param, p) }
                                     MouseArea { anchors.fill: parent; anchors.margins: -4; preventStealing: true
-                                        onPositionChanged: function (m) { var q = mapToItem(autoLane, m.x, m.y), p = autoLane.pts.slice(); p[index] = [Math.max(0, q.x / win.ppb), autoLane.vOf(q.y)]; Backend.setAutomation(lane.modelData.id, autoLane.param, p) }
+                                        onPositionChanged: function (m) { var q = mapToItem(autoLane, m.x, m.y), p = (autoLane.live || autoLane.pts).slice(); p[index] = [Math.max(0, q.x / win.ppb), autoLane.vOf(q.y)]; autoLane.live = p }
+                                        onReleased: if (autoLane.live) { var p = autoLane.live; autoLane.live = null; Backend.setAutomation(lane.modelData.id, autoLane.param, p) }
+                                        onCanceled: autoLane.live = null
                                         onDoubleClicked: { var p = autoLane.pts.slice(); p.splice(index, 1); Backend.setAutomation(lane.modelData.id, autoLane.param, p) } } } } } } } }
             // the playhead
             Rectangle { objectName: "playhead"; x: Backend.position * win.ppb - 1; width: 2; height: Math.max(lanes.height, lanesCol.height); color: Backend.recording ? "#E5484D" : "#FFFFFF"; z: 20; opacity: 0.9 } }
@@ -512,13 +554,27 @@ GlassWindow {
                     Repeater { model: roll.notes
                         Rectangle { id: nt; required property var modelData
                             property real dx: 0; property real dy: 0; property real dw: 0
+                            // from the keyboard: Tab to a note; arrows move it (a grid step, or a semitone), Shift+Left/Right
+                            // make it shorter or longer, Delete removes it
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: (Backend.noteNames[modelData.p] || ("note " + modelData.p)) + ", beat " + (Math.round((modelData.t + 1) * 100) / 100) + ", " + (Math.round(modelData.d * 100) / 100) + " beats"
+                            Accessible.description: "Arrows move it; Shift with Left or Right changes its length; Delete removes it"
+                            Keys.onPressed: function (e) { var m = nt.modelData
+                                if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace) Backend.removeNote(win.reg.id, m.i)
+                                else if ((e.key === Qt.Key_Left || e.key === Qt.Key_Right) && (e.modifiers & Qt.ShiftModifier)) Backend.resizeNote(win.reg.id, m.i, Math.max(win.grid, m.d + (e.key === Qt.Key_Right ? win.grid : -win.grid)))
+                                else if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) Backend.moveNote(win.reg.id, m.i, Math.max(0, m.t + (e.key === Qt.Key_Right ? win.grid : -win.grid)), m.p)
+                                else if (e.key === Qt.Key_Up || e.key === Qt.Key_Down) Backend.moveNote(win.reg.id, m.i, m.t, Math.max(24, Math.min(roll.topPitch - 1, m.p + (e.key === Qt.Key_Up ? 1 : -1))))
+                                else return
+                                e.accepted = true }
+                            Rectangle { visible: nt.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 5; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
                             x: modelData.t * roll.bpp + dx; y: (roll.topPitch - 1 - modelData.p) * roll.nh + dy + 1; width: Math.max(4, modelData.d * roll.bpp + dw - 1); height: roll.nh - 2; radius: 3
                             color: Qt.rgba(win.hot.r, win.hot.g, win.hot.b, 0.45 + 0.55 * modelData.v / 127); border.width: 1; border.color: "#33000000"
                             MouseArea { anchors.fill: parent; anchors.rightMargin: 6; preventStealing: true; cursorShape: Qt.SizeAllCursor
                                 property point p0
                                 onPressed: function (m) { p0 = mapToItem(rollView.contentItem, m.x, m.y) }
                                 onPositionChanged: function (m) { var p = mapToItem(rollView.contentItem, m.x, m.y); nt.dx = p.x - p0.x; nt.dy = Math.round((p.y - p0.y) / roll.nh) * roll.nh }
-                                onReleased: { var t = Math.max(0, Math.round((nt.modelData.t + nt.dx / roll.bpp) / win.grid) * win.grid), p = nt.modelData.p - Math.round(nt.dy / roll.nh)
+                                onReleased: { var t = Math.max(0, Math.round((nt.modelData.t + nt.dx / roll.bpp) / win.grid) * win.grid), p = Math.max(24, Math.min(roll.topPitch - 1, nt.modelData.p - Math.round(nt.dy / roll.nh)))
                                     nt.dx = 0; nt.dy = 0; if (t !== nt.modelData.t || p !== nt.modelData.p) Backend.moveNote(win.reg.id, nt.modelData.i, t, p) }
                                 onDoubleClicked: Backend.removeNote(win.reg.id, nt.modelData.i) }
                             MouseArea { anchors.right: parent.right; width: 7; height: parent.height; cursorShape: Qt.SizeHorCursor; preventStealing: true
@@ -694,10 +750,13 @@ GlassWindow {
                 Rectangle { visible: win.ccKind === "bend"; y: parent.height / 2; width: parent.width; height: 1; color: Theme.t.text; opacity: 0.15 }
                 // velocity: a bar for each note; drag one up or down
                 Repeater { model: win.ccKind === "velocity" ? (win.reg.notes || []) : []
-                    Rectangle { required property var modelData; x: ccArea.ox + modelData.t * roll.bpp; width: 4; radius: 2; color: win.hot
-                        height: (modelData.v / 127) * (ccArea.height - 6); y: ccArea.height - height - 2
+                    Rectangle { id: velBar; required property var modelData; x: ccArea.ox + modelData.t * roll.bpp; width: 4; radius: 2; color: win.hot
+                        property int dragV: -1                                        // while dragged (written when let go)
+                        height: ((dragV >= 0 ? dragV : modelData.v) / 127) * (ccArea.height - 6); y: ccArea.height - height - 2
                         MouseArea { anchors.fill: parent; anchors.margins: -4; anchors.topMargin: -(ccArea.height - parent.height); preventStealing: true; cursorShape: Qt.SizeVerCursor
-                            onPositionChanged: function (m) { var p = mapToItem(ccArea, m.x, m.y); Backend.setVelocity(win.reg.id, parent.modelData.i, Math.round((1 - p.y / ccArea.height) * 127)) } } } }
+                            onPositionChanged: function (m) { var p = mapToItem(ccArea, m.x, m.y); velBar.dragV = Math.max(1, Math.min(127, Math.round((1 - p.y / ccArea.height) * 127))) }
+                            onCanceled: velBar.dragV = -1
+                            onReleased: { var v = velBar.dragV; velBar.dragV = -1; if (v >= 0 && v !== velBar.modelData.v) Backend.setVelocity(win.reg.id, velBar.modelData.i, v) } } } }
                 // a controller: the line, its points; click or drag to draw
                 Canvas { id: ccCurve; anchors.fill: parent; visible: win.ccKind !== "velocity"
                     property var p: ccLane.pts
@@ -737,8 +796,13 @@ GlassWindow {
                                     onDropped: function (d) { if (d.hasUrls && win.selTrack) { Backend.setPad(win.selTrack.id, dRow.modelData, d.urls[0]); d.accept() } } } }
                             Item { width: 8; height: 1 }
                             Repeater { model: drumGrid.steps
-                                Rectangle { required property int index; readonly property bool hit: (win.reg.notes || []).some(function (n) { return n.p === dRow.modelData && Math.abs(n.t - index / 4) < 1e-3 })
+                                Rectangle { id: step; required property int index; readonly property bool hit: (win.reg.notes || []).some(function (n) { return n.p === dRow.modelData && Math.abs(n.t - index / 4) < 1e-3 })
                                     width: drumGrid.cw - 2; height: 17; radius: 4
+                                    activeFocusOnTab: true                              // Tab along a row; Space or Enter toggles the step
+                                    Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: hit
+                                    Accessible.name: (Backend.drumNames[String(dRow.modelData)] || ("drum " + dRow.modelData)) + ", step " + (index + 1)
+                                    Keys.onPressed: function (e) { if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { Backend.toggleStep(win.reg.id, dRow.modelData, step.index); e.accepted = true } }
+                                    Rectangle { visible: step.activeFocus; anchors.fill: parent; anchors.margins: -2; radius: 5; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
                                     color: hit ? win.hot : (Math.floor(index / 4) % 2 ? (Theme.t.dark ? "#16FFFFFF" : "#0E000000") : (Theme.t.dark ? "#0AFFFFFF" : "#06000000"))
                                     border.width: Math.floor((Backend.position - (win.reg.start || 0)) * 4) === index ? 1 : 0; border.color: "#FFFFFF"
                                     MouseArea { anchors.fill: parent; onClicked: Backend.toggleStep(win.reg.id, dRow.modelData, index) } } } } } } } }
@@ -805,6 +869,18 @@ GlassWindow {
                         Label { objectName: "samplerRoot"; anchors.verticalCenter: parent.verticalCenter; width: 40; horizontalAlignment: Text.AlignHCenter; font.family: Theme.t.fontMono
                             text: parent.parent.sampler ? Backend.noteNames[win.selTrack.instrument.root] : "" }
                         Seg { text: "+"; onClicked: Backend.setSampler(win.selTrack.id, "root", win.selTrack.instrument.root + 1) } }
+                    // its start and end: trimmed in steps of a twentieth of the sound
+                    Row { visible: parent.sampler; spacing: 4; height: 28
+                        readonly property real st: parent.sampler ? (win.selTrack.instrument.start || 0) : 0
+                        readonly property real en: parent.sampler ? (win.selTrack.instrument.end === undefined ? 1 : win.selTrack.instrument.end) : 1
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Starts"; font.pixelSize: 11; secondary: true }
+                        Seg { text: "−"; tip: "Start earlier"; onClicked: Backend.setSampler(win.selTrack.id, "start", parent.st - 0.05) }
+                        Label { objectName: "samplerStart"; anchors.verticalCenter: parent.verticalCenter; width: 34; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 11; text: Math.round(parent.st * 100) + "%" }
+                        Seg { text: "+"; tip: "Start later"; onClicked: Backend.setSampler(win.selTrack.id, "start", parent.st + 0.05) }
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Ends"; font.pixelSize: 11; secondary: true }
+                        Seg { text: "−"; tip: "End sooner"; onClicked: Backend.setSampler(win.selTrack.id, "end", parent.en - 0.05) }
+                        Label { objectName: "samplerEnd"; anchors.verticalCenter: parent.verticalCenter; width: 34; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 11; text: Math.round(parent.en * 100) + "%" }
+                        Seg { text: "+"; tip: "End later"; onClicked: Backend.setSampler(win.selTrack.id, "end", parent.en + 0.05) } }
                     Chips { visible: parent.sampler; width: parent.width; items: [["held", "Held"], ["oneshot", "One shot"]]; current: parent.sampler ? (win.selTrack.instrument.mode || "held") : ""
                         onChosen: function (id) { Backend.setSamplerMode(win.selTrack.id, id) } }
                     Rectangle { width: parent.width; height: 46; radius: 10; color: dropS.containsDrag ? Qt.rgba(win.hot.r, win.hot.g, win.hot.b, 0.25) : "transparent"

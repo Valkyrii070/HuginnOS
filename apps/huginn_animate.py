@@ -20,9 +20,11 @@ The document and what any frame of it shows: huginn_animate_doc (its docstring h
 go, a moment after each change; undo goes back step by step."""
 import copy
 import hashlib
+import itertools
 import json
 import math
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
@@ -36,6 +38,15 @@ import huginn_animate_lipsync as lip
 import huginn_animate_starters as starters
 from huginn_animate_doc import (EASES, FORMAT, bounds, centred, clean, draw_shape, frame_image, hit, key_at, new_doc,  # noqa: F401
                                 render, shape_matrix, shape_path, shapes_at, thin)
+
+RECOVERY = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation) or Path.home() / ".local/share") / "huginn" / "flipbook-recovery"
+
+
+def _local(path: str) -> str:
+    """A file as QML gives it: a file:// URL decoded (spaces and all), anything else as it is."""
+    path = path or ""
+    return QUrl(path).toLocalFile() if path.startswith("file:") else path
+
 
 TOOLS = {"select": "V", "brush": "B", "bucket": "K", "pen": "P", "rect": "R", "ellipse": "O", "line": "N", "text": "T", "eraser": "E",
          "picker": "I", "path": "M", "camera": "C", "hand": "H"}
@@ -277,7 +288,8 @@ class Animate(QObject):
         return [la for la in self._doc["layers"] if la["kind"] == "sound" and la["sound"]["file"]]
 
     def _lip_style(self, sym: dict) -> str:
-        return self._lip["style"] or lip.style_for(len(sym["layers"][0]["keys"]) if sym["layers"] else 0)
+        art = next((x for x in sym["layers"] if x["kind"] == "art"), None)     # (its first drawing layer: a folder has no keys)
+        return self._lip["style"] or lip.style_for(len(art["keys"]) if art else 0)
 
     def _lip_labels(self, sym: dict) -> list:
         """A mouth symbol's drawings: (frame, label) for each keyframe of its first drawing layer."""
@@ -339,7 +351,9 @@ class Animate(QObject):
             return
         sym = self.lib()[m["sym"]]
         frames = [f for f, _ in self._lip_labels(sym)]
-        now = self._lip_map(sym, self._lip_style(sym)).get(shape, frames[0] if frames else 0)
+        if not frames:                                              # a mouth with no drawings: nothing to step through
+            return
+        now = self._lip_map(sym, self._lip_style(sym)).get(shape, frames[0])
         i = frames.index(now) if now in frames else 0
         self._lip["map"][shape] = frames[(i + int(by)) % len(frames)]
         self.changed.emit()
@@ -364,7 +378,7 @@ class Animate(QObject):
             n += 1
         sid = f"y{n}"
         names = {sym["name"] for sym in self.lib().values()}
-        name = "Mouth" if "Mouth" not in names else next(f"Mouth {m}" for m in range(2, 999) if f"Mouth {m}" not in names)
+        name = "Mouth" if "Mouth" not in names else next(f"Mouth {m}" for m in itertools.count(2) if f"Mouth {m}" not in names)
         self._doc.setdefault("symbols", {})[sid] = {"name": name, "length": len(keys), "layers": [dict(ad.new_layer("L1", "Mouths"), keys=keys)]}
         la = ad.new_layer(self._lid(), name)
         inst = {"id": self._sid(), "kind": "symbol", "sym": sid, "x": self._doc["w"] / 2, "y": self._doc["h"] * 0.62, "rot": 0, "sx": 1, "sy": 1,
@@ -398,6 +412,8 @@ class Animate(QObject):
         if not ax.shutil.which("ffmpeg"):
             self.said.emit("Lip sync reads the sound with ffmpeg, which isn't installed.", True)
             return
+        li0, m0 = self._mouth()                                     # the mouth and its layer now: the ones rewritten when it's ready
+        target = (self._layers()[li0]["id"], m0["id"]) if m0 is not None else None
         self._lip["busy"] = True
         self.changed.emit()
         path, fps, style = la["sound"]["file"], self._doc["fps"], view["style"]
@@ -408,6 +424,7 @@ class Animate(QObject):
             if samples is None or not len(samples):
                 self._lipReady.emit([], "", "Couldn't read that sound.")
                 return
+            self._lip_target = target
             self._lipReady.emit(lip.shapes(lip.measure(samples, fps), style, hold), la["id"], "")
         threading.Thread(target=work, daemon=True).start()
 
@@ -417,9 +434,14 @@ class Animate(QObject):
             self.said.emit(problem or "There was nothing to lip-sync in that sound.", True)
             self.changed.emit()
             return
-        li, m = self._mouth()
+        # the mouth chosen when lip sync began, wherever the timeline is now (not whatever is chosen meanwhile)
+        target = getattr(self, "_lip_target", None)
+        li = next((i for i, x in enumerate(self._layers()) if target and x["id"] == target[0]), None) if not self._sym else None
+        m = None
+        if li is not None:
+            m = next((s_ for k in self._layers()[li]["keys"] for s_ in k["shapes"] if s_["id"] == target[1] and s_.get("kind") == "symbol"), None)
         snd = next((x for x in self._sound_layers() if x["id"] == sound_id), None)
-        if m is None or snd is None:
+        if m is None or snd is None or m.get("sym") not in self.lib():
             self.said.emit("The mouth or the sound isn't there any more.", True)
             self.changed.emit()
             return
@@ -432,6 +454,8 @@ class Animate(QObject):
         start = snd["sound"]["start"]
         end = start + len(shapes) - 1
         changes = 0
+        self._doc["length"] = max(self._doc["length"], end + 2)    # (room for the mouth to go back as it was after the line)
+        kept = {k["frame"]: k for k in la["keys"] if start <= k["frame"] <= end + 1}   # what those keyframes said besides the mouth
         la["keys"] = [k for k in la["keys"] if not (start <= k["frame"] <= end + 1)]
         for i, sh in enumerate(shapes + [None]):
             f = start + i
@@ -449,12 +473,18 @@ class Animate(QObject):
                         s["play"], s["first"] = "still", int(mapping.get(sh, 0))
                 new = {"frame": f, "tween": "motion" if k0.get("tween") == "motion" else "", "ease": "linear", "shapes": drawn}
                 changes += 1
+            old = kept.get(f)
+            if old is not None:                                    # a story beat's label, a motion path: kept on the new keyframe
+                for extra in ("label", "path", "orient", "curve"):
+                    if extra in old:
+                        new[extra] = copy.deepcopy(old[extra])
+                if old.get("ease") == "custom" and "curve" in old:
+                    new["ease"] = "custom"
             la["keys"].append(new)
         la["keys"].sort(key=lambda k: k["frame"])
         if la["keys"][0]["frame"] != 0:
             la["keys"].insert(0, ad.new_key(0, _strip(shapes_at(before, 0))))
         self._tidy(la)
-        self._doc["length"] = max(self._doc["length"], end + 1)
         self._layer, self._sel = li, [m["id"]]
         self._done()
         self.said.emit(f"Lip-synced {len(shapes) / self._doc['fps']:.1f} s of “{snd['name']}”: {changes} mouth changes on “{la['name']}”. "
@@ -472,7 +502,7 @@ class Animate(QObject):
         keys = []
         for k in la["keys"]:
             nk = {"frame": k["frame"], "tween": k["tween"], "ease": k.get("ease", "linear"), "shapes": [copy.deepcopy(s) for s in k["shapes"] if s["id"] == iid]}
-            for extra in ("curve", "path", "orient"):
+            for extra in ("curve", "path", "orient", "label"):
                 if extra in k:
                     nk[extra] = copy.deepcopy(k[extra])
             keys.append(nk)
@@ -654,8 +684,11 @@ class Animate(QObject):
             from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
         except ImportError:
             return
+        self._sound_gen = getattr(self, "_sound_gen", 0) + 1          # this start's own number (one waiting from before won't start)
+        states = ad.layer_states(self._doc["layers"])                # (in a hidden folder: not heard, as in the export)
         for la in self._doc["layers"]:
-            if la["kind"] != "sound" or not la["sound"]["file"] or not la["visible"]:
+            shows, op, _locked = states.get(la["id"], (la["visible"], 1.0, False))
+            if la["kind"] != "sound" or not la["sound"]["file"] or not shows:
                 continue
             p = self._players.get(la["id"])
             if p is None:
@@ -664,16 +697,18 @@ class Animate(QObject):
                 p.setAudioOutput(out)
                 p.setSource(QUrl.fromLocalFile(la["sound"]["file"]))
                 self._players[la["id"]] = p
-            p.audioOutput().setVolume(min(1.0, la["sound"]["volume"]))
+            p.audioOutput().setVolume(min(1.0, la["sound"]["volume"] * op))
             at = (self._frame - la["sound"]["start"]) / self._doc["fps"]
             if at >= 0:
                 p.setPosition(int(at * 1000))
                 p.play()
-            else:                                               # (it starts later: it waits that long)
+            else:                                               # (it starts later: it waits that long, if playing still goes on from here)
                 p.stop()
-                QTimer.singleShot(int(-at * 1000), lambda p=p: p.play() if self._play.isActive() else None)
+                gen = getattr(self, "_sound_gen", 0)
+                QTimer.singleShot(int(-at * 1000), lambda p=p, gen=gen: p.play() if self._play.isActive() and gen == self._sound_gen else None)
 
     def _sound_stop(self) -> None:
+        self._sound_gen = getattr(self, "_sound_gen", 0) + 1          # (a sound waiting to start doesn't, after a stop or a seek)
         for p in self._players.values():
             p.stop()
 
@@ -828,6 +863,8 @@ class Animate(QObject):
     def setEase(self, how: str) -> None:
         if how in EASES and self._keyed():
             k, _ = key_at(self._cur(), self._frame)
+            if k.get("ease") == how:
+                return
             self._keep()
             k["ease"] = how
             if how == "custom" and not k.get("curve"):
@@ -863,7 +900,7 @@ class Animate(QObject):
     def setLength(self, n: int) -> None:
         tl = self._tl()
         last = max([k["frame"] for la in tl["layers"] for k in la.get("keys", [])] + [0])
-        n = max(last + 1, min(100000, int(n)))
+        n = max(last + 1, min(ad.LONGEST, int(n)))
         if n != tl["length"]:
             self._keep()
             tl["length"] = n
@@ -960,6 +997,11 @@ class Animate(QObject):
             return
         if self._locked(camera=True):
             return
+        if self._sym:                                               # (never a symbol inside itself, pasted or placed)
+            syms = {s_.get("sym") for k in self._clip["keys"] for s_ in k.get("shapes", []) if s_.get("kind") == "symbol"}
+            if any(sid in self.lib() and self._sym in ad.symbol_ids(self._doc, sid) for sid in syms):
+                self.said.emit("A symbol can't go inside itself.", True)
+                return
         self._keep()
         f, n = self._frame, self._clip["len"]
         self._cut_at(la, f)
@@ -1069,6 +1111,7 @@ class Animate(QObject):
             return
         if a + by < 0:
             by = -a
+        by = min(by, ad.LONGEST - 1 - b)                            # (never past the longest a timeline can be)
         if by == 0:
             return
         self._keep()
@@ -1085,7 +1128,11 @@ class Animate(QObject):
         for k in moving:
             k["frame"] += by
         targets = {k["frame"] for k in moving}
+        lost = sorted(k["frame"] for k in la["keys"] if k["frame"] in targets and (k.get("shapes") or k.get("cam")) and not any(k is m for m in moving))
         la["keys"] = [k for k in la["keys"] if k["frame"] not in targets] + moving
+        if lost:                                                    # (said: a keyframe's drawings went, and how to get them back)
+            self.said.emit(f"Moved onto the keyframe{'s' if len(lost) > 1 else ''} at frame {', '.join(str(f + 1) for f in lost[:4])}: "
+                           f"{'their' if len(lost) > 1 else 'its'} drawings were replaced. Undo brings them back.", False)
         la["keys"].sort(key=lambda x: x["frame"])
         if la["keys"][0]["frame"] != 0:
             la["keys"].insert(0, ad.new_key(0) if la["kind"] == "art" else dict(ad.new_key(0), cam=ad.cam_at(self._doc, 0)))
@@ -1147,11 +1194,17 @@ class Animate(QObject):
             return
         self._keep()
         self._tl()["layers"] = [x for x in L if x["id"] not in gone]
+        for lid in gone:                                            # (a deleted sound's player goes with it)
+            p = self._players.pop(lid, None)
+            if p is not None:
+                p.stop()
         self._layer = min(self._layer, len(self._layers()) - 1)
         self._sel, self._range = [], None
         if la["kind"] == "camera":
             self._cam_view = False
         self._done()
+        if len(gone) > 1:                                           # a folder and what was in it: said, with the way back
+            self.said.emit(f"Deleted the folder “{la['name']}” and the {len(gone) - 1} layer{'s' if len(gone) > 2 else ''} in it. Undo brings them back.", False)
 
     @Slot()
     def duplicateLayer(self) -> None:
@@ -1194,13 +1247,14 @@ class Animate(QObject):
             la = L[i]
             if key == "open" and la["kind"] != "folder":
                 return
+            try:                                                    # (worked out first: a bad value isn't an undo step)
+                new = (str(value).strip()[:80] or la[key]) if key == "name" else max(0.0, min(1.0, float(value))) if key == "opacity" else bool(value)
+            except (TypeError, ValueError):
+                return
+            if new == la.get(key):                                  # (nor is a change to what it already was)
+                return
             self._keep()
-            if key == "name":
-                la[key] = str(value).strip()[:80] or la[key]
-            elif key == "opacity":
-                la[key] = max(0.0, min(1.0, float(value)))
-            else:
-                la[key] = bool(value)
+            la[key] = new
             if key in ("visible", "locked") and i == self._layer:
                 self._sel = []
             if la["kind"] == "camera" and key == "visible" and not value:
@@ -1220,7 +1274,7 @@ class Animate(QObject):
     @Slot(str)
     def addSound(self, path: str) -> None:
         """A sound on a layer of its own, starting here: heard as it plays, mixed into exported video."""
-        path = path[7:] if path.startswith("file://") else path
+        path = _local(path)
         if self._sym:
             self.said.emit("Sound goes on the scene's timeline: leave the symbol first.", True)
             return
@@ -1239,12 +1293,18 @@ class Animate(QObject):
     def setSound(self, i: int, key: str, value) -> None:
         L = self._layers()
         if 0 <= i < len(L) and L[i]["kind"] == "sound" and key in ("start", "volume"):
+            try:
+                new = max(0, min(100000, int(value))) if key == "start" else max(0.0, min(2.0, float(value)))
+            except (TypeError, ValueError, OverflowError):
+                return
+            if new == L[i]["sound"][key]:
+                return
             self._keep()
-            L[i]["sound"][key] = max(0, min(100000, int(value))) if key == "start" else max(0.0, min(2.0, float(value)))
+            L[i]["sound"][key] = new
             self._done(False)
-            for p in self._players.values():
+            p = self._players.pop(L[i]["id"], None)                 # (only this sound starts afresh; the others play on)
+            if p is not None:
                 p.stop()
-            self._players.clear()
 
     _peaksReady = Signal(str, int, "QVariantList")
 
@@ -1284,16 +1344,21 @@ class Animate(QObject):
     def cam_here(self) -> dict:
         return ad.cam_at(self._doc, self._frame) or {"x": self._doc["w"] / 2, "y": self._doc["h"] / 2, "zoom": 1.0, "rot": 0.0}
 
-    def cam_begin(self) -> bool:
+    def cam_begin(self, coalesce: bool = False) -> bool:
+        """The camera about to change: one undo step for it (with `coalesce`, wheel turns close together are one).
+        A locked camera changes nothing, not even which layer is chosen."""
         cam = ad.camera_layer(self._doc)
         if cam is None or self._sym:
             return False
-        self._layer = self._doc["layers"].index(cam)
         if cam["locked"]:
             self.said.emit("The camera is locked: unlock it to move it.", True)
             return False
-        self._keep()
-        self._make_key(cam, self._frame)
+        self._layer = self._doc["layers"].index(cam)
+        now = time.monotonic()
+        if not (coalesce and getattr(self, "_cam_wheel", None) == (self._frame, len(self._undo)) and now - getattr(self, "_cam_wheel_t", 0) < 0.8):
+            self._keep()
+            self._make_key(cam, self._frame)
+        self._cam_wheel, self._cam_wheel_t = (self._frame, len(self._undo)), now
         self._fit_length()
         return True
 
@@ -1421,6 +1486,9 @@ class Animate(QObject):
         self._keep()
         k = self._key_here()
         shape = dict({"rot": 0, "sx": 1, "sy": 1, "opacity": 1}, **shape)
+        for key, (lo, hi, dflt) in ad._SHAPE_NUMS.items():          # (a point off the page, NaN, can't be drawn: as a file would be)
+            if key in shape:
+                shape[key] = ad._num(shape[key], lo, hi, dflt)
         shape["id"] = self._sid()
         if behind:
             k["shapes"].insert(0, shape)
@@ -1777,7 +1845,12 @@ class Animate(QObject):
         if sid not in self.lib():
             return
         self._keep()
+        name = self._doc["symbols"][sid].get("name", "Symbol")
+        used = sum(1 for tl in [self._doc] + list(self.lib().values()) for la in tl["layers"] for k in la.get("keys", [])
+                   for s in k["shapes"] if s["kind"] == "symbol" and s.get("sym") == sid)
         del self._doc["symbols"][sid]
+        if used:
+            self.said.emit(f"Deleted “{name}” and the {used} place{'s' if used != 1 else ''} it was used. Undo brings it back.", False)
         for tl in [self._doc] + list(self.lib().values()):
             for la in tl["layers"]:
                 for k in la.get("keys", []):
@@ -1792,8 +1865,12 @@ class Animate(QObject):
         """How a chosen symbol plays: "play" loop | once | still, and "first", the frame of its own it starts on."""
         if key == "play" and value in ad.PLAYS:
             self._edit(lambda s: s.__setitem__("play", value) if s["kind"] == "symbol" else None)
-        elif key == "first":
-            self._edit(lambda s: s.__setitem__("first", max(0, int(value))) if s["kind"] == "symbol" else None)
+        elif key == "first":                                        # (inside the symbol's own length: never wrapped round)
+            def first(s):
+                if s["kind"] == "symbol":
+                    n = (self.lib().get(s.get("sym")) or {}).get("length", 1)
+                    s["first"] = max(0, min(int(n) - 1, int(value)))
+            self._edit(first)
 
     # ------------------------------------------------------------------ Make It Move
     @Slot(str)
@@ -1850,14 +1927,21 @@ class Animate(QObject):
         }
 
     # ------------------------------------------------------------------ the start screen and tips
-    def _fresh(self, doc: dict) -> None:
-        self.save()
+    def _fresh(self, doc: dict) -> bool:
+        """Another animation in place of the open one: the open one saved first. If it can't be (a full disk, a
+        folder that can't be written), a copy goes beside Flipbook's own files and that's said; if even that can't
+        be written, the open one stays open and nothing is replaced."""
+        if not self._keep_safe():
+            return False
         self._play.stop()
         self._sound_stop()
         self._players.clear()
         self._doc, self._path, self._dirty = doc, None, False
         self._frame, self._layer, self._sel, self._range, self._undo, self._redo = 0, 0, [], None, [], []
         self._sym, self._cam_view = "", False
+        self._clip = None                                           # (frames copied from the last animation don't paste into this one)
+        if isinstance(getattr(self, "_lip", None), dict):           # nor does its lip sync's sound and mapping carry over
+            self._lip.update(sound="", map={})
         self._layer = next((i for i, la in enumerate(doc["layers"]) if la["kind"] == "art"), 0)
         ids = [int(s["id"][1:]) for tl in [doc] + list(doc.get("symbols", {}).values()) for la in tl["layers"] for k in la.get("keys", [])
                for s in k["shapes"] if str(s.get("id", ""))[1:].isdigit()]
@@ -1867,6 +1951,25 @@ class Animate(QObject):
         self.moved.emit()
         self.painted.emit()
         self._read_sounds()
+        return True
+
+    def _keep_safe(self) -> bool:
+        """Saved, or (when saving fails) kept as a recovery copy, or False: then nothing must replace it."""
+        if self.save():
+            return True
+        name = (self._path.stem if self._path else "Untitled Animation") + time.strftime(" (unsaved %Y-%m-%d %H.%M)")
+        for folder in (RECOVERY, Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.TempLocation) or "/tmp")):
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                target = folder / f"{name}.hanim"
+                target.write_text(json.dumps(self._doc), encoding="utf-8")
+                self._dirty = False
+                self.said.emit(f"It couldn't be saved where it was, so a copy is kept: {target}", True)
+                return True
+            except OSError:
+                continue
+        self.said.emit("The animation couldn't be saved anywhere, so it stays open: free some space and save it.", True)
+        return False
 
     @Slot()
     def newDoc(self) -> None:
@@ -1932,21 +2035,29 @@ class Animate(QObject):
 
     @Slot(str)
     def open(self, path: str) -> None:
-        path = path[7:] if path.startswith("file://") else path
+        path = _local(path)
         try:
-            doc = clean(json.loads(Path(path).read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
+            if Path(path).stat().st_size > (256 << 20):
+                raise ValueError("it's far bigger than an animation file")
+            notes = []
+            doc = clean(json.loads(Path(path).read_text(encoding="utf-8")), notes)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError) as err:
             self.said.emit(f"Couldn't open it: {getattr(err, 'strerror', None) or err}", True)
             return
-        self._fresh(doc)
+        if not self._fresh(doc):
+            return
+        if notes:                                                   # (said before anything is saved over it)
+            self.said.emit(f"Opened, but Flipbook left out {notes[0]}" + (f" and {len(notes) - 1} more like it" if len(notes) > 1 else "")
+                           + ". Saving keeps it without them: Save In Another Folder keeps the original.", True)
         self._path = Path(path)
         self._remember()
         self.changed.emit()
 
-    @Slot()
-    def save(self) -> None:
+    @Slot(result=bool)
+    def save(self) -> bool:
+        """Saved (True), or said why not (False). Nothing to save is saved."""
         if self._demo or not self._dirty:
-            return
+            return True
         if self._path is None:
             d = self._docs_dir()
             d.mkdir(parents=True, exist_ok=True)
@@ -1962,7 +2073,10 @@ class Animate(QObject):
             self._remember()
         except OSError as err:
             self.said.emit(f"Couldn't save: {err.strerror or err}", True)
+            self.changed.emit()
+            return False
         self.changed.emit()
+        return True
 
     @Slot(str)
     def rename(self, name: str) -> None:
@@ -1986,13 +2100,30 @@ class Animate(QObject):
             self.said.emit(f"Couldn't rename it: {err.strerror or err}", True)
         self.changed.emit()
 
-    @Slot(str)
-    def saveAs(self, path: str) -> None:
-        path = path[7:] if path.startswith("file://") else path
+    @Slot(str, result=bool)
+    def saveAs(self, path: str) -> bool:
+        """A copy somewhere else, which is then the file being worked on: only once it's written (a folder that
+        can't be written leaves the animation where it was)."""
+        path = _local(path)
         if not path.endswith(".hanim"):
             path += ".hanim"
-        self._path, self._dirty = Path(path), True
-        self.save()
+        target = Path(path)
+        n = 2
+        while target.exists() and target != self._path:            # (never over another animation)
+            target = Path(path).with_name(f"{Path(path).stem} {n}.hanim")
+            n += 1
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".hanim.tmp")
+            tmp.write_text(json.dumps(self._doc), encoding="utf-8")
+            tmp.replace(target)
+        except OSError as err:
+            self.said.emit(f"Couldn't save it there: {err.strerror or err}", True)
+            return False
+        self._path, self._dirty = target, False
+        self._remember()
+        self.changed.emit()
+        return True
 
     # ------------------------------------------------------------------ exporting
     @Slot(str, "QVariant")
@@ -2009,8 +2140,11 @@ class Animate(QObject):
     @Slot(str, str)
     def exportTo(self, kind: str, path: str) -> None:
         """One of huginn_animate_export's kinds, in the background."""
-        path = path[7:] if path.startswith("file://") else path
-        if kind not in ax.KINDS or self._export:
+        path = _local(path)
+        if kind not in ax.KINDS:
+            return
+        if self._export:                                            # (one at a time: said, not a click that does nothing)
+            self.said.emit("An export is already being made: wait for it, or stop it.", True)
             return
         if kind in ax.VIDEO and not ax.shutil.which("ffmpeg"):
             self.said.emit("Exporting video needs ffmpeg, which isn't installed.", True)
@@ -2020,6 +2154,7 @@ class Animate(QObject):
         if self._export_opts["range"] == "chosen" and self._range and not self._sym:
             opts["range"] = [self._range[1], self._range[2]]
         self._export = (kind, 0.0)
+        self._export_cancel = False
         self.changed.emit()
         base = self._path.parent if self._path else None
         threading.Thread(target=self._export_work, args=(doc, kind, Path(path), opts, base), daemon=True).start()
@@ -2028,10 +2163,22 @@ class Animate(QObject):
     _exportStep = Signal(float)
 
     def _export_work(self, doc: dict, kind: str, out: Path, opts: dict, base) -> None:
+        def step(f):
+            if getattr(self, "_export_cancel", False):
+                raise ax.Cancelled()
+            self._exportStep.emit(f)
         try:
-            self._exported.emit(ax.export(doc, kind, out, opts, self._exportStep.emit, base), "")
+            self._exported.emit(ax.export(doc, kind, out, opts, step, base), "")
+        except ax.Cancelled:
+            self._exported.emit(str(out), "stopped")
         except Exception as err:                                    # noqa: BLE001
             self._exported.emit(str(out), str(getattr(err, "strerror", None) or err))
+
+    @Slot()
+    def cancelExport(self) -> None:
+        """Stop the export being made (what it had written is taken away)."""
+        if self._export:
+            self._export_cancel = True
 
     def _export_step(self, f: float) -> None:
         if self._export and f - self._export[1] >= 0.02:
@@ -2041,7 +2188,9 @@ class Animate(QObject):
     def _export_done(self, where: str, problem: str) -> None:
         kind = self._export[0] if self._export else ""
         self._export = None
-        if problem:
+        if problem == "stopped":
+            self.said.emit("The export was stopped.", False)
+        elif problem:
             self.said.emit(f"Couldn't export: {problem}", True)
         elif kind == "sheet":
             self.said.emit(f"Sprite sheet in {Path(where).parent}: the PNG, a JSON of where each frame is, and a Godot SpriteFrames (.tres).", False)
@@ -2057,18 +2206,21 @@ class Animate(QObject):
         name = self._path.stem if self._path else "Untitled Animation"
         ext = {"png": "", "sheet": ".png", "apng": ".png", "webp": ".webp", "svg": ".svg"}.get(kind, "." + kind)
         tail = {"png": " frames", "sheet": " sprite sheet", "apng": " animated"}.get(kind, "")
+        def free(out: Path) -> bool:                                # (a sprite sheet's .json and .tres count too)
+            return not out.exists() and (kind != "sheet" or not (out.with_suffix(".json").exists() or out.with_suffix(".tres").exists()))
         for n in range(1, 1000):
             stem = (name if n == 1 else f"{name} {n}") + tail
             out = folder / (stem + ext)
-            if not out.exists():
+            if free(out):
                 return str(out)
-        return str(folder / f"{name}{tail}{ext}")
+        return str(folder / f"{name}{tail} {time.strftime('%Y-%m-%d %H.%M.%S')}{ext}")   # never the first one again
 
-    @Slot()
-    def leaving(self) -> None:
+    @Slot(result=bool)
+    def leaving(self) -> bool:
+        """The window closing: the animation saved first (or a copy kept). False keeps the window open."""
         self._play.stop()
         self._sound_stop()
-        self.save()
+        return self._keep_safe()
 
 
 # ---------------------------------------------------------------------------------------------- the stage
@@ -2595,7 +2747,7 @@ class AnimStage(QQuickPaintedItem):
         d = e.angleDelta()
         a = self._app
         if a.tool == "camera" and not e.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            if a.cam_begin():
+            if a.cam_begin(coalesce=True):                            # (a turn of the wheel is one undo step, not one a notch)
                 c = a.cam_here()
                 a.cam_set(dict(c, zoom=c["zoom"] * (1.08 if d.y() > 0 else 1 / 1.08)))
                 a.cam_end()
@@ -2652,6 +2804,11 @@ class AnimStage(QQuickPaintedItem):
             e.accept()
             return
         e.ignore()
+
+    def focusOutEvent(self, e) -> None:
+        """The keyboard gone elsewhere (another window, a text box): Space can't be held down here any more."""
+        self._space = False
+        super().focusOutEvent(e)
 
 
 # ---------------------------------------------------------------------------------------------- the demo

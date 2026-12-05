@@ -15,9 +15,11 @@ A plugin that's gone (uninstalled, or a project from another computer) is passed
 """
 import ctypes
 import json
+import math
 import os
 import struct
 import threading
+import urllib.parse
 from ctypes import CFUNCTYPE, POINTER, Structure, c_char_p, c_float, c_int, c_int32, c_uint32, c_void_p, cast, pointer
 from pathlib import Path
 
@@ -112,6 +114,7 @@ class _Host:
 
     def __init__(self):
         self.lock = threading.RLock()
+        self._ulock = threading.Lock()                # the URID map: plugins on two threads can ask for one at once
         self.world = None
         self.uris: dict[str, int] = {}
         self.names: dict[int, ctypes.Array] = {}
@@ -141,11 +144,12 @@ class _Host:
         return ctypes.addressof(buf) if buf is not None else 0
 
     def urid(self, uri: str) -> int:
-        u = self.uris.get(uri)
-        if u is None:
-            u = self.uris[uri] = len(self.uris) + 1
-            self.names[u] = ctypes.create_string_buffer(uri.encode("utf-8"))
-        return u
+        with self._ulock:
+            u = self.uris.get(uri)
+            if u is None:
+                self.names[len(self.uris) + 1] = ctypes.create_string_buffer(uri.encode("utf-8"))
+                u = self.uris[uri] = len(self.uris) + 1
+            return u
 
     def loaded(self):
         """The world, with every installed plugin's description read (a second or two, once)."""
@@ -224,12 +228,17 @@ def _describe(uri: str, p) -> dict | None:
 
 
 def _links_toolkit(path: str) -> bool:
-    """Does a plugin's sound engine bring a toolkit (Qt, GTK) into Tempo? Qt's would fight Tempo's own Qt."""
+    """Does a plugin's sound engine bring a toolkit (Qt, GTK) into Tempo? Qt's would fight Tempo's own Qt. (A library
+    that can't be read, or is far too big to be one, is taken as one that does.)"""
     try:
-        data = Path(path).read_bytes()
+        f = Path(urllib.parse.unquote(path)).resolve()
+        if not f.is_file() or f.stat().st_size > (256 << 20):
+            return True
+        data = f.read_bytes()
     except OSError:
-        return False
-    return any(t in data for t in (b"libQt5Core.so", b"libQt6Core.so", b"libQtCore.so", b"libgtk-3.so", b"libgtk-x11-2.0.so"))
+        return True
+    return any(t in data for t in (b"libQt5Core.so", b"libQt6Core.so", b"libQtCore.so", b"libgtk-3.so", b"libgtk-4.so",
+                                   b"libgtk-x11-2.0.so"))
 
 
 def _stamp() -> str:
@@ -248,7 +257,9 @@ def catalogue(refresh: bool = False) -> list:
     if not refresh:
         try:
             saved = json.loads(cache.read_text())
-            if saved.get("stamp") == stamp:
+            if isinstance(saved, dict) and saved.get("stamp") == stamp and isinstance(saved.get("plugins"), list) \
+                    and all(isinstance(d, dict) and isinstance(d.get("uri"), str) and d.get("kind") in ("instrument", "effect")
+                            and isinstance(d.get("name"), str) for d in saved["plugins"]):
                 return saved["plugins"]
         except (OSError, ValueError, KeyError):
             pass
@@ -282,9 +293,12 @@ def catalogue(refresh: bool = False) -> list:
     found = [d for d in found if not (d["uri"] in seen or seen.add(d["uri"]))]
     found.sort(key=lambda d: (d["kind"], d["name"].lower()))
     try:
-        cache.write_text(json.dumps({"stamp": stamp, "plugins": found, "broken": broken}))
+        part = cache.with_name(f"plugins.{os.getpid()}.part")
+        part.write_text(json.dumps({"stamp": stamp, "plugins": found, "broken": broken}))
+        os.replace(part, cache)
     except OSError:
         pass
+    _RUNNABLE.clear()
     return found
 
 
@@ -438,6 +452,7 @@ class _Instance:
         self.audio_in, self.audio_out, self.atom_in, self.atom_out, self.midi_in = [], [], [], [], None
         self.controls: dict[str, np.ndarray] = {}
         self.defaults: dict[str, float] = {}
+        self.ranges: dict[str, tuple] = {}            # each knob's lowest and highest (a value from a file is kept inside)
         self._keep = []
         w = HOST.loaded()
         midi = w.new_uri(MIDI_EVENT)
@@ -455,6 +470,9 @@ class _Instance:
                 if is_in:
                     self.controls[sym] = buf
                     self.defaults[sym] = v
+                    low, high = _num(lo, float("nan")), _num(hi, float("nan"))
+                    if math.isfinite(low) and math.isfinite(high) and high >= low:
+                        self.ranges[sym] = (low, high)
                 self._connect(i, buf.ctypes.data)
                 self._keep.append(buf)
             elif kind == "atom":
@@ -489,9 +507,14 @@ class _Instance:
             buf = self.controls.get(k)
             if buf is not None:
                 try:
-                    buf[0] = float(v)
+                    x = float(v)
                 except (TypeError, ValueError):
-                    pass
+                    continue
+                if not math.isfinite(x):                 # NaN or infinity never reaches the plugin
+                    continue
+                if k in self.ranges:
+                    x = max(self.ranges[k][0], min(self.ranges[k][1], x))
+                buf[0] = x
 
     def run(self, n: int, events: list = None) -> None:
         """One run of n frames (n ≤ MAX_BLOCK); events: (frame, bytes of a MIDI message) for the MIDI input."""
@@ -499,7 +522,11 @@ class _Instance:
             body = b""
             if buf is self.midi_in and events:
                 for frame, msg in events:
-                    ev = struct.pack("<qII", int(frame), len(msg), self.midi_t) + msg
+                    if len(msg) > SEQ_BYTES - 128:          # (a message bigger than the buffer: left out, not written past it)
+                        continue
+                    ev = struct.pack("<qII", max(0, min(n - 1, int(frame))), len(msg), self.midi_t) + msg
+                    if len(body) + len(ev) + 8 > SEQ_BYTES - 64:
+                        break
                     body += ev + b"\0" * (-len(ev) % 8)
                     if len(body) > SEQ_BYTES - 64:
                         break
@@ -528,10 +555,34 @@ class _Instance:
             pass
 
 
+_RUNNABLE: dict = {}
+
+
+def _broken() -> set:
+    """Plugins the last scan saw take its process down: never started in Tempo's own."""
+    try:
+        return set(json.loads((CACHE / "plugins.json").read_text()).get("broken") or [])
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
 def _make(uri: str, params: dict) -> _Instance | None:
+    """A plugin started, if it's one the browser would offer: a song from another computer can name any plugin, and one
+    the scan leaves out (a toolkit, a sampler that needs its files, one that crashed the scan) isn't run from it either.
+    (Plugins run inside Tempo once started: one that crashes while playing takes Tempo with it. The scan, in a process
+    of its own, is what keeps the known-bad ones out.)"""
     with HOST.lock:
         p = _plugins().get(uri)
-        return _Instance(p, params) if p is not None else None
+        if p is None:
+            return None
+        if uri not in _RUNNABLE:
+            try:
+                _RUNNABLE[uri] = _describe(uri, p) is not None and uri not in _broken()
+            except Exception:                             # noqa: BLE001  (a plugin whose description can't be read)
+                _RUNNABLE[uri] = False
+        if not _RUNNABLE[uri]:
+            return None
+        return _Instance(p, params)
 
 
 class Effect:
@@ -552,7 +603,15 @@ class Effect:
             return
         self.parts = [first]
         if len(first.audio_in) == 1 and len(first.audio_out) == 1:     # mono: one for each side
-            self.parts.append(_make(uri, self.p))
+            try:
+                second = _make(uri, self.p)
+            except Exception:                         # noqa: BLE001
+                second = None
+            if second is None:                        # the second side couldn't start: the effect isn't half there
+                first.close()
+                self.parts, self.missing, self.defaults = [], True, {}
+                return
+            self.parts.append(second)
         self.defaults = dict(first.defaults)
 
     def set(self, params: dict) -> None:
@@ -602,15 +661,19 @@ class Effect:
 def render_notes(uri: str, params: dict, notes: list, seconds: float, tail: float = 2.0, controls: list = None) -> np.ndarray:
     """An instrument playing notes ([start s, length s, pitch, velocity]) from silence: stereo float32, with its tail
     (cut where it has died away). `controls`: other MIDI to send, [(seconds, message)] (pedal, bends, mod wheel)."""
-    inst = _make(uri, params)
+    try:
+        inst = _make(uri, params)
+    except Exception:                                 # noqa: BLE001  (it wouldn't start: heard as silence)
+        inst = None
     if inst is None:
         return np.zeros((int(seconds * SR), 2), np.float32)
     try:
         evs = []
         for start, length, pitch, vel in notes:
             on = max(0, int(start * SR))
-            evs.append((on, 1, bytes([0x90, int(pitch) & 127, max(1, min(127, int(vel)))])))
-            evs.append((on + max(1, int(length * SR)), 0, bytes([0x80, int(pitch) & 127, 0])))
+            pitch = max(0, min(127, int(pitch)))          # out of range: the nearest key, not the far end of the keyboard
+            evs.append((on, 1, bytes([0x90, pitch, max(1, min(127, int(vel)))])))
+            evs.append((on + max(1, int(length * SR)), 0, bytes([0x80, pitch, 0])))
         for at, msg in controls or []:                # controllers before notes at the same moment
             evs.append((max(0, int(at * SR)), -1, bytes(msg)))
         evs.sort(key=lambda e: (e[0], e[1]))           # at the same moment, a note ends before the next begins
@@ -629,6 +692,8 @@ def render_notes(uri: str, params: dict, notes: list, seconds: float, tail: floa
             outs = inst.audio_out
             out[s0:s0 + n, 0] = outs[0][:n]
             out[s0:s0 + n, 1] = outs[1][:n] if len(outs) > 1 else outs[0][:n]
+        if not np.isfinite(out).all():                 # a plugin gone wrong is heard as silence, never cached as noise
+            out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
         # the tail: cut once it's quiet for good
         end = int(seconds * SR)
         loud = np.nonzero(np.abs(out[end:]).max(axis=1) > 1e-4)[0]
