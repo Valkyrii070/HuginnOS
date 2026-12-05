@@ -57,7 +57,7 @@ GlassWindow {
                     Row { spacing: 8
                         Glyph { name: Backend.encryption ? "lock" : "info"; size: 15; ink: Backend.encryption ? Theme.t.accent : Theme.t.danger; anchors.verticalCenter: parent.verticalCenter }
                         Label { width: 390; wrapMode: Text.WordWrap; font.pixelSize: 12
-                            text: Backend.encryption ? "End-to-end encryption is on: new chats are encrypted, and this device's keys are locked with your vault." : "Encryption isn't available (python3-olm is missing), so encrypted chats can't be read here." } }
+                            text: Backend.encryption ? "End-to-end encryption is on: new chats are encrypted, and this device's keys are locked with your vault. Devices aren't verified yet, so a device added to someone's account can read along." : "Encryption isn't available (python3-olm is missing), so encrypted chats can't be read here." } }
                     Row { spacing: 10; Toggle { on: Backend.stayOn; onToggled: function (v) { Backend.setPref("stay", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; text: "Keep getting messages after the window closes" } }
                     Row { spacing: 10; Toggle { on: Backend.preview; onToggled: function (v) { Backend.setPref("preview", v) } }
@@ -187,7 +187,7 @@ GlassWindow {
                     text: win.texting ? "Texts through " + (Backend.current.deviceName || "your phone") + (Backend.current.phoneHere ? "" : " (not in reach: it sends when it is)")
                                         + (Backend.current.members > 2 ? " · " + (Backend.current.members - 1) + " people" : "")
                         : (Backend.current.network && Backend.current.network !== "matrix" ? "On " + Backend.current.networkName + " · " : "")
-                          + (Backend.current.encrypted ? "End-to-end encrypted" : "Not encrypted") + (Backend.current.members > 2 ? " · " + Backend.current.members + " people" : "") } }
+                          + (Backend.current.encrypted ? "End-to-end encrypted (devices not verified)" : "Not encrypted") + (Backend.current.members > 2 ? " · " + Backend.current.members + " people" : "") } }
             Seg { visible: !win.texting; anchors { right: parent.right; verticalCenter: undefined } y: 2; text: "Leave"; onClicked: win.sheet = { kind: "leave" } } }
         ListView { id: river; objectName: "river"; anchors { fill: parent; topMargin: 44 } clip: true; spacing: 3; model: Backend.thread; boundsBehavior: Flickable.StopAtBounds
             onCountChanged: Qt.callLater(positionViewAtEnd)

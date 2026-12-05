@@ -3,6 +3,10 @@ import QtQuick
 // Calendar, "glass month": each day is a pane of glass; what is coming up sits in the island the light comes from.
 GlassWindow {
     id: win
+    // a delete asks for a second press within a few seconds (one click took it for good)
+    property string armed: ""
+    Timer { id: disarm; interval: 4000; onTriggered: win.armed = "" }
+    function twice(key) { if (armed === key) { armed = ""; return true } armed = key; disarm.restart(); return false }
     title: "Calendar"; glow: "bottom"; padTop: 60; padBottom: 62
     readonly property int side: 286
     property string view: startPage === "week" ? "week" : "month"
@@ -103,7 +107,9 @@ GlassWindow {
                             Rectangle { visible: parent.hovered; anchors { right: parent.left; verticalCenter: parent.verticalCenter } width: it.width + 12; height: 20; radius: 6; color: Theme.t.menu_bg; Label { id: it; anchors.centerIn: parent; text: "Invite people"; font.pixelSize: 10 } } }
                         Pressable { visible: !!modelData.repeats && !modelData.reminder; width: 28; height: 28; onClicked: Backend.skip(modelData.id, modelData.date); Glyph { anchors.centerIn: parent; name: "x"; size: 13; ink: Theme.t.text_secondary }
                             Rectangle { visible: parent.hovered; anchors { right: parent.left; verticalCenter: parent.verticalCenter } width: st.width + 12; height: 20; radius: 6; color: Theme.t.menu_bg; Label { id: st; anchors.centerIn: parent; text: "Skip just this day"; font.pixelSize: 10 } } }
-                        Pressable { visible: !modelData.reminder; width: 28; height: 28; onClicked: Backend.remove(modelData.id); Glyph { anchors.centerIn: parent; name: "trash"; size: 14; ink: Theme.t.text_secondary } }
+                        Pressable { visible: !modelData.reminder; width: 28; height: 28; name: win.armed === "rm:" + modelData.id ? "Press again to delete" : "Delete"
+                            onClicked: if (win.twice("rm:" + modelData.id)) Backend.remove(modelData.id)
+                            Glyph { anchors.centerIn: parent; name: "trash"; size: 14; ink: win.armed === "rm:" + modelData.id ? Theme.t.danger : Theme.t.text_secondary } }
                         Glyph { visible: !!modelData.reminder; name: "bell"; size: 14; ink: Theme.t.text_secondary; width: 28; height: 28 } } } }
             Item { width: 1; height: 6 }
             Rectangle { visible: Backend.notice !== ""; width: parent.width; height: nt.height + 16; radius: 10; color: win.wash; border.width: 1; border.color: Theme.t.accent
@@ -119,4 +125,8 @@ GlassWindow {
             Btn { id: add; text: "Add Event"; primary: true; onClicked: { Backend.addRepeating(what.text, when.text, win.repeat); what.text = ""; when.text = ""; win.repeat = "" } }
         }
     }
+    // a save that failed, or a file that couldn't be read (kept aside): said where it can be seen
+    Label { visible: Backend.problem !== ""; z: 40; width: Math.min(parent.width - 60, 640); wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } color: Theme.t.danger; font.pixelSize: 12; text: Backend.problem
+        Accessible.role: Accessible.AlertMessage; Accessible.name: text }
 }

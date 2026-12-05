@@ -39,6 +39,7 @@ import time
 from pathlib import Path
 
 KEEP = 6                     # restore points kept (the oldest go first; one you made yourself is kept over automatic ones)
+MINE_KEEP = 10               # of those you made yourself, at most this many (the oldest go)
 BOOT_KEEP = 3                # of those, how many keep a kernel on a separate /boot (it has 1.5 GB)
 AUTO_GAP = 600               # seconds: apt runs dpkg several times for one change
 STATE = Path("/var/lib/huginn/snapshots.json")
@@ -137,8 +138,11 @@ def prune(top: Path, boot: Path = None, keep: int = KEEP, boot_keep: int = BOOT_
     newest `boot_keep` of them."""
     points = read_points(top)
     autos = [p for p in points if not p["mine"]]
-    while len(points) > keep and autos:
-        gone = autos.pop()                                     # the oldest automatic one
+    mine = [p for p in points if p["mine"]]
+    # automatic ones go first; yours too once there are more than MINE_KEEP of them, oldest first (they were never
+    # taken away, and each one holds the whole system as it was)
+    while len(points) > keep and (autos or len(mine) > MINE_KEEP):
+        gone = autos.pop() if autos else mine.pop()            # the oldest
         points.remove(gone)
         d = top / "@snapshots" / str(gone["n"])
         subvolume_delete(d / "snapshot")
@@ -234,7 +238,13 @@ def undo(n: int, dev: str = "", boot: Path = None, state: Path = STATE, finish_b
             os.rename(top / f"@before-undo-{stamp}", top / "@")         # nothing changed
             raise
         if boot is not None and finish_boot:
-            boot_from(top / "@", boot, n, point.get("kernel", ""))
+            try:
+                boot_from(top / "@", boot, n, point.get("kernel", ""))
+            except (OSError, subprocess.SubprocessError) as err:
+                # /boot full or failing: the swap is put back, so the next start isn't half one system, half another
+                run(["btrfs", "subvolume", "delete", str(top / "@")])
+                os.rename(top / f"@before-undo-{stamp}", top / "@")
+                raise Problem(f"Couldn't make the restore point start ({getattr(err, 'strerror', None) or err}); nothing was changed.")
         points, left = read_points(top), leftovers(top)
     save_state(points, left, state)
     return {"n": n, "restart": True, "kept": f"@before-undo-{stamp}"}

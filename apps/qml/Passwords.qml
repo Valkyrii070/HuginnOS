@@ -7,15 +7,17 @@ GlassWindow {
     title: "Passwords"; width: 980; height: 640; glow: Backend.locked ? "centre" : "bottom"
     property string query: ""
     property string at: ""                     // the entry being shown
-    property var one: ({})                     // its fields, password included, only while shown
+    property var one: ({})                     // its fields (the password only through Backend.secret, when asked)
     property bool editing: false
     property bool shown: false                 // the password is in the open
+    // the password, fetched only while it's shown (it sat in the window, masked, for whichever entry was chosen)
+    readonly property string seen: shown && !editing && at !== "" ? Backend.secret(at) : ""
     property var sheet: null                   // { kind: "delete" | "import" | "export" | "master" }
     property string doorWhy: ""
     property var rows: Backend.entries.filter(function (e) { var q = query.toLowerCase(); return q === "" || (e.title + " " + e.user + " " + e.site).toLowerCase().indexOf(q) >= 0 })
     function open(id) { at = id; one = id === "" ? ({}) : Backend.entry(id); editing = false; shown = false }
     function startNew() { at = ""; one = ({ title: "", user: "", password: Backend.generate(18, true, true), site: "", notes: "" }); editing = true; shown = true; fill() }
-    function fill() { fTitle.text = one.title || ""; fUser.text = one.user || ""; fPass.text = one.password || ""; fSite.text = one.site || ""; fNotes.many = one.notes || "" }
+    function fill() { fTitle.text = one.title || ""; fUser.text = one.user || ""; fPass.text = at === "" ? (one.password || "") : Backend.secret(at); fSite.text = one.site || ""; fNotes.many = one.notes || "" }
     function keep() { var id = Backend.save(at, { title: fTitle.text, user: fUser.text, password: fPass.text, site: fSite.text, notes: fNotes.many }); if (id !== "") open(id) }
     function tryDoor() { doorWhy = Backend.exists ? Backend.unlock(door.text) : Backend.create(door.text, door2.text); door.text = ""; door2.text = "" }
     Connections { target: Backend
@@ -46,11 +48,15 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { id: card; anchors.centerIn: parent; width: 440; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "master" ? 290 : kind === "import" ? 150 + Math.max(1, choices.count) * 34 : 176
+                height: kind === "master" ? 290 : kind === "import" ? 150 + Math.max(1, choices.count) * 34 : kind === "export" ? 262 : 176
                 Label { x: 22; y: 20; width: parent.width - 44; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight
                     text: card.kind === "delete" ? "Delete “" + (win.one.title || "this entry") + "”?" : card.kind === "import" ? "Import passwords" : card.kind === "export" ? "Export every password?" : "Change the master password" }
                 Label { visible: card.kind === "delete" || card.kind === "export"; x: 22; y: 52; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true
                     text: card.kind === "delete" ? "This can't be undone." : "The file is written in the open, so anyone who gets it can read them all. Use it to move to another app, then delete it. It is saved as “Huginn passwords.csv” in Documents." }
+                // every password out in the open asks for the master password again (an unlocked window was enough)
+                Column { visible: card.kind === "export"; x: 22; y: 140; spacing: 6
+                    TextBox { id: eMaster; width: card.width - 44; secret: true; placeholder: "Master password"; onAccepted: exportBtn.clicked() }
+                    Label { visible: !!(win.sheet && win.sheet.why); width: card.width - 44; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.danger; text: win.sheet && win.sheet.why ? win.sheet.why : "" } }
                 Column { visible: card.kind === "import"; x: 16; y: 52; width: parent.width - 32
                     Label { x: 6; height: 24; secondary: true; font.pixelSize: 12; width: parent.width - 12; elide: Text.ElideRight
                         text: choices.count ? "Files a browser or another app exported (.csv):" : "Export your passwords from the browser as a .csv into Downloads, then come back." }
@@ -66,9 +72,10 @@ GlassWindow {
                     Label { width: card.width - 44; wrapMode: Text.WordWrap; font.pixelSize: 12; color: win.sheet && win.sheet.why ? Theme.t.danger : Theme.t.text_secondary
                         text: card.kind === "master" && win.sheet.why ? win.sheet.why : "There is no way to get in without it, so pick one you will remember." } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
-                    Btn { text: "Cancel"; onClicked: { win.sheet = null; mOld.text = ""; mNew.text = ""; mNew2.text = "" } }
+                    Btn { text: "Cancel"; onClicked: { win.sheet = null; mOld.text = ""; mNew.text = ""; mNew2.text = ""; eMaster.text = "" } }
                     Btn { visible: card.kind === "delete"; danger: true; text: "Delete"; onClicked: { var id = win.at; win.sheet = null; win.open(""); Backend.remove(id) } }
-                    Btn { visible: card.kind === "export"; primary: true; text: "Export"; onClicked: { win.sheet = null; Backend.exportCsv(Backend.exportPath) } }
+                    Btn { id: exportBtn; visible: card.kind === "export"; primary: true; text: "Export"
+                        onClicked: { var why = Backend.exportCsvAs(Backend.exportPath, eMaster.text); eMaster.text = ""; if (why === "") win.sheet = null; else win.sheet = { kind: "export", why: why } } }
                     Btn { id: changeBtn; visible: card.kind === "master"; primary: true; text: "Change"
                         onClicked: { var why = Backend.changeMaster(mOld.text, mNew.text, mNew2.text); mOld.text = ""; mNew.text = ""; mNew2.text = ""; if (why === "") win.sheet = null; else win.sheet = { kind: "master", why: why } } } } } }
     ]
@@ -83,6 +90,9 @@ GlassWindow {
         TextBox { id: door; objectName: "door"; width: parent.width; secret: true; placeholder: "Master password"; onAccepted: Backend.exists ? win.tryDoor() : door2.focusIn() }
         TextBox { id: door2; objectName: "door2"; visible: !Backend.exists; width: parent.width; secret: true; placeholder: "Master password again"; onAccepted: win.tryDoor() }
         Label { visible: win.doorWhy !== ""; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.doorWhy }
+        // a damaged vault: the copy kept from the save before can be put back from here (it was only told of)
+        Btn { visible: Backend.hasSpare && win.doorWhy.indexOf("Spare Copy") >= 0; anchors.horizontalCenter: parent.horizontalCenter; text: "Use the Spare Copy"
+            onClicked: { var why = Backend.useSpare(); win.doorWhy = why === "" ? "The spare copy is back: unlock it with its master password." : why } }
         Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: Backend.exists ? "Unlock" : "Create Vault"; onClicked: win.tryDoor() }
     }
 
@@ -127,7 +137,7 @@ GlassWindow {
             Line { visible: !!win.one.user; name: "Name"; value: win.one.user || ""; act: "Copy"; onActed: Backend.copy(win.at, "user") }
             Item { width: parent.width; height: 74
                 Label { text: "Password"; secondary: true; font.pixelSize: 11 }
-                Label { y: 20; width: parent.width - 150; elide: Text.ElideRight; font.pixelSize: 15; font.family: Theme.t.fontMono; text: win.shown ? (win.one.password || "") : "••••••••••••" }
+                Label { y: 20; width: parent.width - 150; elide: Text.ElideRight; font.pixelSize: 15; font.family: Theme.t.fontMono; text: win.shown ? win.seen : "••••••••••••" }
                 Row { anchors.right: parent.right; y: 14; spacing: 2
                     Seg { anchors.verticalCenter: undefined; icon: "eye"; on: win.shown; tip: win.shown ? "Hide" : "Show"; onClicked: win.shown = !win.shown }
                     Seg { anchors.verticalCenter: undefined; text: "Copy"; onClicked: Backend.copy(win.at, "password") } }
@@ -155,7 +165,7 @@ GlassWindow {
                 TextBox { id: fPass; width: parent.width - 232; mono: true; secret: !win.shown; placeholder: "Password" }
                 Seg { anchors.verticalCenter: undefined; y: 3; icon: "eye"; on: win.shown; tip: win.shown ? "Hide" : "Show"; onClicked: win.shown = !win.shown }
                 Btn { y: 3; text: "Random"; onClicked: { fPass.text = Backend.generate(18, true, true); win.shown = true } }
-                Btn { y: 3; text: "Words"; onClicked: { fPass.text = Backend.phrase(4); win.shown = true } } }
+                Btn { y: 3; text: "Words"; onClicked: { fPass.text = Backend.phrase(0); win.shown = true } } }
             Row { spacing: 4
                 Repeater { model: 4; Rectangle { required property int index; width: 38; height: 4; radius: 2; readonly property int s: Backend.strength(fPass.text)
                     color: index < s ? (s < 2 ? Theme.t.danger : Theme.t.accent) : Theme.t.group } }

@@ -417,6 +417,21 @@ def _scrubbed(crash, scrub):
     return crash
 
 
+
+SECRET_WORDS = __import__("re").compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization|bearer)\b(\s*[:=]\s*|\s+)\S+")
+
+
+def plain_scrub(text: str) -> str:
+    """When the full scrubber can't run: your home folder, user name and computer's name replaced at least, and
+    anything written as password=…, token: …, Bearer … (it also runs after the full one)."""
+    import getpass
+    import socket
+    out = text.replace(str(Path.home()), "~")
+    for word in {getpass.getuser(), socket.gethostname()}:
+        if word and len(word) >= 3:                       # (a two-letter name would turn up inside every other word)
+            out = __import__("re").sub(rf"\b{__import__('re').escape(word)}\b", "[name]", out)
+    return SECRET_WORDS.sub(lambda m: m.group(1) + m.group(2) + "[hidden]", out)
+
 def capture(app: str, text: str = "", log: str = "", exe: str = "", core: str = "", pid: int = 0, root: str = "", sig: int = 0, base: Path = None,
             when: float = None) -> dict:
     """A crash report folder in Documents › Bug Reports: report.json (kind "crash", the crash read), crash.txt (what was
@@ -451,9 +466,10 @@ def capture(app: str, text: str = "", log: str = "", exe: str = "", core: str = 
     (folder / "logs").mkdir(exist_ok=True)
     try:                                                  # (as a bug report: your name and addresses replaced, so it can be sent)
         import huginn_report as hr
-        scrub = hr.Scrubber(hr.private_names())
+        full = hr.Scrubber(hr.private_names())
+        scrub = lambda s: plain_scrub(full(s))           # noqa: E731  (passwords and tokens in a game's log too)
     except Exception:                                     # noqa: BLE001
-        scrub = (lambda s: s)
+        scrub = plain_scrub                               # (it went out as it was: home, name, machine and all)
     (folder / "crash.txt").write_text(scrub("\n\n".join(t for t in texts if t)[-2000000:]), encoding="utf-8")
     if log and Path(log).is_file():
         (folder / "logs" / Path(log).name).write_text(scrub(texts[1] if text else texts[0]), encoding="utf-8")

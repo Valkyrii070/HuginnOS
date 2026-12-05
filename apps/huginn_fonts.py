@@ -192,7 +192,8 @@ class Fonts(QObject):
         except OSError:
             self._busy = ""
             self._reload()
-            self.said.emit(then_say, False)
+            if then_say:
+                self.said.emit(then_say, False)
             return
         timer = QTimer(self)
         timer.setInterval(250)
@@ -204,7 +205,8 @@ class Fonts(QObject):
             timer.deleteLater()
             self._busy = ""
             self._reload()
-            self.said.emit(then_say, False)
+            if then_say:
+                self.said.emit(then_say, False)
         timer.timeout.connect(check)
         timer.start()
 
@@ -398,12 +400,16 @@ class Fonts(QObject):
         if self._demo:
             self.said.emit(f"Removed {name} (demo)", False)
             return ""
+        stuck = []
         for path in f["files"]:
             if mine(path):
                 try:
                     os.unlink(path)
-                except OSError:
+                except FileNotFoundError:
                     pass
+                except OSError as err:
+                    stuck.append(f"{Path(path).name} ({err.strerror or err})")
+                    continue
                 parent = Path(path).parent
                 while parent != MINE and mine(str(parent / "x")) and parent.is_dir() and not any(parent.iterdir()):
                     parent.rmdir()
@@ -411,6 +417,9 @@ class Fonts(QObject):
         if name in self._starred:
             self._starred.remove(name)
             self._keep()
+        if stuck:                                  # (it said "Removed" whatever happened)
+            self._recache("")
+            return f"Couldn't remove {', '.join(stuck[:3])}."
         self._open = ""
         self._recache(f"Removed {name}. Apps that are open may keep it until they restart.")
         return ""

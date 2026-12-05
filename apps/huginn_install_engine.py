@@ -35,6 +35,7 @@ Each disk action goes through Engine.run(), so tests can run the same engine aga
 import json
 import os
 import re
+import stat
 import shutil
 import subprocess
 import sys
@@ -302,13 +303,18 @@ def stale_pointers(own_esp: str, fs_uuid: str, prefix: str, log=lambda text: Non
     grub.cfg.before-huginn); one whose system still exists is left alone. Returns the partitions changed."""
     changed = []
     try:
-        rows = run(["lsblk", "-rno", "PATH,FSTYPE,PARTTYPE"], capture_output=True, text=True, timeout=30).stdout.splitlines()
+        rows = run(["lsblk", "-rno", "PATH,FSTYPE,PARTTYPE,RM,TRAN"], capture_output=True, text=True, timeout=30).stdout.splitlines()
         present = set(run(["blkid", "-s", "UUID", "-o", "value"], capture_output=True, text=True, timeout=30).stdout.split())
     except (OSError, subprocess.SubprocessError):
         return changed
     for row in rows:
         part = row.split()
         if len(part) < 3 or part[1] != "vfat" or part[2].lower() != ESP_TYPE or part[0] == own_esp:
+            continue
+        if len(part) >= 4 and (part[3] == "1" or (len(part) >= 5 and part[4] in ("usb", "mmc", "sdio"))):
+            # a disk that goes from computer to computer is left alone: its pointer may name a system on another
+            # machine, which isn't "gone" there
+            log(f"(a boot pointer on {part[0]}, a removable disk, was left as it is)")
             continue
         where = tempfile.mkdtemp(prefix="huginn-esp-")
         try:
@@ -395,10 +401,23 @@ def check_plan(p: dict) -> list:
         if int(p.get("keepBytes") or 0) <= 0:
             problems.append("How much room to leave Windows wasn't chosen.")
     if p.get("mode") == "manual":
-        if not str(p.get("root", "")).startswith("/"):
+        root, efi = str(p.get("root", "")), str(p.get("efi", ""))
+        if not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", root):
             problems.append("No partition for Huginn OS was chosen.")
-        if p.get("firmware") == "uefi" and not str(p.get("efi", "")).startswith("/"):
+        if p.get("firmware") == "uefi" and not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", efi):
             problems.append("No EFI system partition was chosen.")
+        # the engine checks the plan's most destructive parts itself too (it took the app's word for them)
+        if root and root == efi:
+            problems.append("Huginn OS and the EFI system partition can't be the same partition.")
+        for part in (root, efi if p.get("firmware") == "uefi" else ""):
+            if part and re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", part):
+                try:
+                    if not stat.S_ISBLK(os.stat(part).st_mode):
+                        problems.append(f"{part} isn't a partition.")
+                except OSError:
+                    problems.append(f"{part} isn't there.")
+                if part in mounted_devices():
+                    problems.append(f"{part} is in use (mounted); it can't be installed onto.")
         if p.get("encrypt"):
             problems.append("Encryption needs the installer to make the partitions (erase, or use free space).")
     if p.get("tpmPin") and not p.get("encrypt"):
@@ -421,7 +440,22 @@ def check_plan(p: dict) -> list:
         problems.append("The user name can only have small letters, digits, - and _, and must start with a letter.")
     if not u.get("password"):
         problems.append("A password is needed.")
+    elif len(str(u["password"])) < 6:                       # (the system's own rule for passwords; any length went in)
+        problems.append("The password needs at least 6 characters.")
+    if p.get("kernelArgs") and not re.fullmatch(r"[A-Za-z0-9_.,:=/+@ -]{1,400}", str(p["kernelArgs"])):
+        problems.append("The start-up options have characters they can't have.")
+    if p.get("locale") and not re.fullmatch(r"[A-Za-z]{2,3}(_[A-Za-z]{2})?(\.[A-Za-z0-9-]+)?(@[A-Za-z]+)?", str(p["locale"])):
+        problems.append("The language setting isn't one the installer knows.")
+    if p.get("timezone") and not re.fullmatch(r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}", str(p["timezone"])):
+        problems.append("The time zone isn't one the installer knows.")
     return problems
+
+
+def mounted_devices() -> set:
+    try:
+        return {line.split()[0] for line in Path("/proc/mounts").read_text().splitlines() if line.startswith("/dev/")}
+    except OSError:
+        return set()
 
 
 class Engine:
@@ -780,7 +814,7 @@ class Engine:
         # the person
         u = p["user"]
         groups = self.groups(["sudo", "adm", "cdrom", "dip", "plugdev", "lpadmin", "users", "audio", "video", "netdev", "bluetooth", "scanner"])
-        self.run(["useradd", "--create-home", "--shell", "/bin/bash", "--comment", (u.get("realName") or u["name"]).replace(":", " "),
+        self.run(["useradd", "--create-home", "--shell", "/bin/bash", "--comment", re.sub(r"[:,\x00-\x1f\x7f]+", " ", u.get("realName") or u["name"]).strip()[:80],
                   "--groups", ",".join(groups), u["name"]], chroot=True)
         self.run(["chpasswd"], stdin=f"{u['name']}:{u['password']}\n", chroot=True)
         home = t / "home" / u["name"]

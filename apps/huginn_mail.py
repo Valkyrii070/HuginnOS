@@ -591,11 +591,23 @@ def read_message(raw: bytes) -> dict:
             continue
         kind, name = part.get_content_type(), part.get_filename()
         if name or part.get_content_disposition() == "attachment" or kind == "text/calendar":
-            try:
-                data = part.get_payload(decode=True) or b""
-            except Exception:
-                data = b""
-            entry = {"name": header_text(name) or ("invitation.ics" if kind == "text/calendar" else "attachment"), "size": len(data), "kind": kind, "index": index}
+            is_ics = kind in ("text/calendar", "application/ics") or str(name or "").lower().endswith(".ics")
+            raw = part.get_payload(decode=False)
+            raw = raw if isinstance(raw, str) else ""
+            # its size from the encoded text (base64 is four letters for three bytes): every attachment was decoded
+            # whole just to be measured; only an invitation is decoded now, as it's read
+            if (part.get("Content-Transfer-Encoding", "") or "").lower() == "base64":
+                letters = len(raw) - sum(raw.count(c) for c in "\r\n \t")
+                size = letters * 3 // 4 - (2 if raw.rstrip().endswith("==") else 1 if raw.rstrip().endswith("=") else 0)
+            else:
+                size = len(raw)
+            data = b""
+            if is_ics and size < 2_000_000:
+                try:
+                    data = part.get_payload(decode=True) or b""
+                except Exception:
+                    data = b""
+            entry = {"name": header_text(name) or ("invitation.ics" if kind == "text/calendar" else "attachment"), "size": size, "kind": kind, "index": index}
             if kind in ("text/calendar", "application/ics") or str(name or "").lower().endswith(".ics"):
                 invite = invite_of(data)
                 if invite:
@@ -687,6 +699,42 @@ class Store:
 
 
 # ---------------------------------------------------------------------------------------------- the engine
+# Where TLS starts after a plain hello (STARTTLS) rather than at once: the usual ports, and Proton Mail Bridge's
+# (1143 and 1025, which were spoken to in TLS at once and never answered)
+STARTTLS_IMAP = (143, 1143)
+STARTTLS_SMTP = (587, 25, 2525, 1025)
+BRIDGE_CERTS = ("~/.config/protonmail/bridge-v3/cert.pem", "~/.config/protonmail/bridge/cert.pem")
+
+
+def tls_context(host: str) -> ssl.SSLContext:
+    """The usual checks, always. For Proton Mail Bridge on this computer, its own certificate (the one it keeps in
+    its settings folder) is trusted as well: it isn't signed by anyone, so nothing could connect to it."""
+    ctx = ssl.create_default_context()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        for cert in BRIDGE_CERTS:
+            path = os.path.expanduser(cert)
+            if os.path.isfile(path):
+                try:
+                    ctx.load_verify_locations(path)
+                except (ssl.SSLError, OSError):
+                    pass
+    return ctx
+
+
+def private_write(path: Path, data: bytes) -> None:
+    """A file only its owner can read, written whole: drafts and the cards and invitations handed to other apps (they
+    were written readable by anyone, unlike the 0600 message store)."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.part")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 class Engine:
     """One account's conversation with its servers. Every method blocks; Mail runs them on a worker thread."""
     HEADERS = "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE)])"
@@ -694,13 +742,13 @@ class Engine:
     def __init__(self, cfg: dict, secret, store: Store, context: ssl.SSLContext = None):
         """`secret()` gives {"password": ...} or, for a provider sign-in, {"access": a current token}."""
         self.cfg, self._secret, self.store = cfg, secret, store
-        self._context = context or ssl.create_default_context()
+        self._context = context or tls_context(cfg.get("imap_host", ""))
         self._imap, self._selected, self.caps = None, "", set()
 
     # ---- connecting
     def _open(self):
         host, port = self.cfg["imap_host"], int(self.cfg["imap_port"])
-        if port == 143:                                            # plain port: TLS must still start before anything is said
+        if port in STARTTLS_IMAP:                                  # plain port: TLS must still start before anything is said
             conn = imaplib.IMAP4(host, port, timeout=25)
             conn.starttls(self._context)
         else:
@@ -854,8 +902,21 @@ class Engine:
         return len(fresh)
 
     # ---- one message
+    BODY_MOST = 64 * 1024 * 1024        # a message larger than this isn't pulled whole into memory
+
     def fetch_body(self, folder: str, uid: int) -> bool:
         self.select(folder)
+        ok, sized = self.imap().uid("FETCH", str(uid), "(RFC822.SIZE)")
+        flat = []
+        for item in sized or []:
+            flat.extend(item if isinstance(item, tuple) else (item,))
+        m = re.search(rb"RFC822\.SIZE (\d+)", b" ".join(x for x in flat if isinstance(x, bytes))) if ok == "OK" else None
+        if m and int(m.group(1)) > self.BODY_MOST:
+            # (a huge message, a 1 GB attachment say, was read whole into memory, twice if an attachment was saved)
+            note = f"This message is {int(m.group(1)) >> 20} MB, more than Mail opens. Read it in your mail provider's web page."
+            self.store.run("UPDATE messages SET body = ?, was_html = 0, files = '[]', snippet = ? WHERE folder = ? AND uid = ?",
+                           (note, note[:160], folder, uid))
+            return True
         ok, data = self.imap().uid("FETCH", str(uid), "(BODY.PEEK[])")
         raw = next((item[1] for item in data or [] if isinstance(item, tuple) and item[1]), None) if ok == "OK" else None
         if raw is None:
@@ -914,11 +975,11 @@ class Engine:
     # ---- sending
     def send(self, msg: EmailMessage) -> None:
         host, port = self.cfg["smtp_host"], int(self.cfg["smtp_port"])
-        if port in (587, 25, 2525):                                # the ports where TLS starts after hello
+        if port in STARTTLS_SMTP:                                  # the ports where TLS starts after hello
             server = smtplib.SMTP(host, port, timeout=30)
-            server.starttls(context=self._context)                 # no TLS, no sending: this raises if the server can't
+            server.starttls(context=self._context if host == self.cfg.get("imap_host") else tls_context(host))                 # no TLS, no sending: this raises if the server can't
         else:
-            server = smtplib.SMTP_SSL(host, port, context=self._context, timeout=30)
+            server = smtplib.SMTP_SSL(host, port, context=self._context if host == self.cfg.get("imap_host") else tls_context(host), timeout=30)
         began, hand_over = [], server.data
 
         def data(body):                                            # from here on, a dropped line leaves it unknowable
@@ -1440,11 +1501,12 @@ class Mail(QObject):
 
         def work(engine):
             name, data = engine.attachment(folder, uid, int(index))
-            cache.mkdir(parents=True, exist_ok=True)
+            cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(cache, 0o700)
             for old in cache.iterdir():
                 old.unlink(missing_ok=True)
             target = cache / ("card.vcf" if app == "contacts" else "event.ics")
-            target.write_bytes(data[:2_000_000])
+            private_write(target, data[:2_000_000])
             return target
         self._job(work, lambda target: subprocess.Popen([sys.executable, str(Path(__file__).with_name("huginn_app.py")), app, str(target)], start_new_session=True,
                                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -1466,10 +1528,11 @@ class Mail(QObject):
         if not r or not r["from_addr"]:
             return
         cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "mail-handover"
-        cache.mkdir(parents=True, exist_ok=True)
+        cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(cache, 0o700)
         esc = lambda t: re.sub(r"([\\;,])", r"\\\1", str(t)).replace("\n", " ").replace("\r", " ")      # noqa: E731
         name = r["from_name"] or r["from_addr"].split("@")[0]
-        (cache / "card.vcf").write_text(f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{esc(name)}\r\nEMAIL;TYPE=INTERNET:{esc(r['from_addr'])}\r\nEND:VCARD\r\n", encoding="utf-8")
+        private_write(cache / "card.vcf", f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{esc(name)}\r\nEMAIL;TYPE=INTERNET:{esc(r['from_addr'])}\r\nEND:VCARD\r\n".encode("utf-8"))
         subprocess.Popen([sys.executable, str(Path(__file__).with_name("huginn_app.py")), "contacts", str(cache / "card.vcf")], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     hasAccount = Property(bool, lambda self: bool(self._accounts), notify=changed)
@@ -1760,9 +1823,12 @@ class Mail(QObject):
             return
         rows = line.store.run("SELECT from_name, subject FROM messages WHERE folder = 'INBOX' AND seen = 0 ORDER BY stamp DESC LIMIT 1")
         if rows:
-            title = rows[0]["from_name"] if new == 1 else f"{new} new messages"
+            # who it's from, not what it says: a subject (a code, an amount, a diagnosis) shows on the lock screen and
+            # stays in the notification history
+            title = f"New mail from {rows[0]['from_name']}" if new == 1 and rows[0]["from_name"] else "New mail" if new == 1 else f"{new} new messages"
             try:
-                subprocess.Popen(["notify-send", "-a", "Mail", "-i", "mail-unread", title, rows[0]["subject"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["notify-send", "-a", "Mail", "-i", "mail-unread", title, "Open Mail to read it." if new == 1 else "Open Mail to read them."],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
                 pass
 
@@ -1821,6 +1887,9 @@ class Mail(QObject):
 
     def _move_to(self, ident: str, role: str, word: str) -> None:
         folder, uid = self._split(ident)
+        if not self._demo and self._vault.locked():
+            self.failed.emit("Mail is locked: unlock it to move messages.")
+            return
         if self._demo:
             dest = {"trash": "Trash", "archive": "Trash", "junk": "Trash"}[role]
             for m in self._demo_rows:
@@ -1866,6 +1935,10 @@ class Mail(QObject):
         folder, uid = self._split(ident)
         if self._demo or self._role(folder) != "trash":
             return
+        if self._vault.locked():
+            # (it went from the list, nothing was sent to the server, and it came back at the next check)
+            self.failed.emit("Mail is locked: unlock it to delete messages for good.")
+            return
         self._line().store.run("DELETE FROM messages WHERE folder = ? AND uid = ?", (folder, uid))
         if self._open == ident:
             self._open = ""
@@ -1889,7 +1962,11 @@ class Mail(QObject):
                 target = downloads / f"{Path(name).stem} {n}{Path(name).suffix}"
             target.write_bytes(data)
             return target
-        self._job(work, lambda target: self.said.emit(f"Saved “{target.name}” in Downloads."))
+        risky = (".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".js", ".vbs", ".jar", ".sh", ".run", ".bin", ".desktop", ".appimage",
+                 ".deb", ".rpm", ".py", ".pl", ".ps1", ".lnk", ".iso", ".img")
+        self._job(work, lambda target: self.said.emit(
+            f"Saved “{target.name}” in Downloads." + (" It's a program or an installer: open it only if you trust whoever sent it."
+                                                      if target.suffix.lower() in risky else "")))
 
     # ------------------------------------------------------------------ accounts
     @Slot(str, result="QVariantMap")
@@ -2247,7 +2324,7 @@ class Mail(QObject):
                     for k in ("to", "cc", "subject", "body", "files", "replyId", "refs", "replyTo", "title")}
             if clean_event(form.get("event")):
                 kept["event"] = clean_event(form.get("event"))
-            (MAIL_HOME / "unsent.json").write_text(json.dumps(kept), encoding="utf-8")
+            private_write(MAIL_HOME / "unsent.json", json.dumps(kept).encode("utf-8"))   # (0600, as the message store is)
         except (OSError, TypeError):
             pass
 

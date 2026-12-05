@@ -9,6 +9,11 @@ GlassWindow {
     title: "Hangar"; heading: Backend.openId !== "" ? (Backend.current.name || "") : ""; glow: "bottom"; width: 1280; height: 820; minimumWidth: 960; minimumHeight: 620
     property string sheet: ""                  // new
     property string panel: ""                  // snapshots | settings
+    // something that can't be undone (deleting a machine, going back to a snapshot, deleting one) asks for a second
+    // press within a few seconds: one click did it
+    property string armed: ""
+    Timer { id: disarm; interval: 4000; onTriggered: win.armed = "" }
+    function twice(key) { if (armed === key) { armed = ""; return true } armed = key; disarm.restart(); return false }
     property var made: ({ iso: "", name: "", memory: 4096, cpus: 2, disk: 40, tpm: false, share: "", kind: "" })
     readonly property var m: Backend.current
     readonly property bool inside: Backend.openId !== ""
@@ -118,8 +123,10 @@ GlassWindow {
                                 Label { width: parent.width; elide: Text.ElideRight; text: modelData.name; font.pixelSize: 12; font.weight: Font.DemiBold }
                                 Label { text: new Date(modelData.when * 1000).toLocaleString(Qt.locale(), "d MMM, HH:mm"); font.pixelSize: 10; secondary: true } }
                             Row { anchors { right: parent.right; rightMargin: 8; bottom: parent.bottom; bottomMargin: 6 } spacing: 2
-                                Seg { text: "Go Back"; onClicked: Backend.restoreSnapshot(Backend.openId, modelData.tag || modelData.name) }
-                                Seg { icon: "trash"; danger: true; onClicked: Backend.deleteSnapshot(Backend.openId, modelData.tag || modelData.name) } } } } }
+                                Seg { text: win.armed === "back:" + modelData.name ? "Now Is Lost: Sure?" : "Go Back"
+                                    onClicked: if (win.twice("back:" + modelData.name)) Backend.restoreSnapshot(Backend.openId, modelData.tag || modelData.name) }
+                                Seg { icon: "trash"; danger: true; text: win.armed === "del:" + modelData.name ? "Delete?" : ""
+                                    onClicked: if (win.twice("del:" + modelData.name)) Backend.deleteSnapshot(Backend.openId, modelData.tag || modelData.name) } } } } }
                 // settings
                 Column { visible: win.panel === "settings"; width: parent.width; spacing: 10
                     Label { text: "Settings"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -150,8 +157,8 @@ GlassWindow {
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Sound"; font.pixelSize: 12 } }
                     Item { width: 1; height: 8 }
                     Btn { visible: win.on; danger: true; width: parent.width; text: "Turn Off Without Asking"; onClicked: Backend.forceOff(Backend.openId) }
-                    Btn { visible: !win.on; danger: true; width: parent.width; text: "Delete This Machine"
-                        onClicked: { var why = Backend.remove(Backend.openId); if (why) toast.say(why, true); else win.panel = "" } } } } } }
+                    Btn { visible: !win.on; danger: true; width: parent.width; text: win.armed === "delete" ? "Press Again: Its Disk and Snapshots Go for Good" : "Delete This Machine"
+                        onClicked: { if (!win.twice("delete")) return; var why = Backend.remove(Backend.openId); if (why) toast.say(why, true); else win.panel = "" } } } } } }
 
     Toast { id: toast; z: 50; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 30 } }
 

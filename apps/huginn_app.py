@@ -32,7 +32,7 @@ for shell_dir in (HERE.parent / "shell", Path("/usr/share/huginn-shell")):
         sys.path.insert(0, str(shell_dir))
         break
 
-from PySide6.QtCore import Property, QFileSystemWatcher, QMimeData, QMimeDatabase, QObject, QSize, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
+from PySide6.QtCore import Property, QFileSystemWatcher, QLocale, QMimeData, QMimeDatabase, QObject, QSize, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QImage, QImageReader, QPainter,  # noqa: E402
                            QPainterPath, QSyntaxHighlighter, QTextCharFormat)
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
@@ -136,6 +136,9 @@ def move_to_trash(path: str) -> None:
         raise
 
 
+UNPACK_MOST_FILES = 200_000           # files Archives unpacks from one archive
+
+
 def trash_bins() -> list:
     """Every trash this user has: [(folder, top of its drive or None for the home one)]."""
     bins, seen = [(trash_home(), None)], set()
@@ -145,11 +148,16 @@ def trash_bins() -> list:
     except OSError:
         tops = []
     for top in tops:
-        if top.startswith(("/media/", "/run/media/", "/mnt/")) and top not in seen:
+        # every drive move_to_trash can put a trash on (a second disk at /data, a separate /home, /tmp…): the trash
+        # listed only /media, /run/media and /mnt, so things trashed elsewhere were gone from view, for good
+        if top not in seen and not top.startswith(("/proc", "/sys", "/dev", "/run/user/")):
             seen.add(top)
             spot = Path(top) / f".Trash-{_uid()}"
-            if spot.is_dir():
-                bins.append((spot, Path(top)))
+            try:
+                if spot.is_dir() and spot != trash_home():
+                    bins.append((spot, Path(top)))
+            except OSError:
+                continue
     return bins
 
 
@@ -2451,6 +2459,7 @@ def send_by_mail(paths=(), subject: str = "", body: str = "", event: dict = None
 
 class Calendar(QObject):
     changed = Signal()
+    problem = Property(str, lambda self: getattr(self, "_problem", ""), notify=changed)   # a save that failed, a file kept aside
 
     def __init__(self, demo: bool, target: Path = None):
         super().__init__()
@@ -2712,25 +2721,33 @@ class Calendar(QObject):
                 for i, (d, t, n) in enumerate(rows)]
 
     def _load(self) -> list:
+        import huginn_store
         try:
-            data = json.loads(self._file.read_text(encoding="utf-8"))
-            return [e for e in data if isinstance(e, dict) and {"id", "date", "title"} <= e.keys()]
-        except (OSError, ValueError):
+            data = huginn_store.read_json(self._file, [], kind=list)
+        except huginn_store.Damaged as err:
+            # (a damaged calendar was read as an empty one, and the next save made that so)
+            self._problem = "The calendar file couldn't be read" + (f"; it was kept as {Path(err.kept).name}." if err.kept else ".")
             return []
+        except OSError:
+            return []
+        return [e for e in data if isinstance(e, dict) and {"id", "date", "title"} <= e.keys()]
 
     def _save(self) -> None:
         if self._demo:
             return
+        import huginn_store
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
             self._seen = None
             self._absorb()                                         # never write over what another window added meanwhile
-            part = self._file.with_name(".calendar.json.saving")
-            part.write_text(json.dumps(self._events, indent=1), encoding="utf-8")
-            os.replace(part, self._file)
+            huginn_store.write_json(self._file, self._events, indent=1)
             self._seen = self._stamp()
+            if getattr(self, "_problem", "").startswith("Couldn't save"):
+                self._problem = ""
+                self.changed.emit()
         except OSError as err:
-            print(f"Could not save the calendar: {err}", file=sys.stderr)
+            # said in the window, not only on stderr (every change went on as if saved)
+            self._problem = f"Couldn't save the calendar: {err.strerror or err}. Your changes are here until it can be."
+            self.changed.emit()
 
     REPEATS = {"daily": "every day", "weekly": "every week", "monthly": "every month", "yearly": "every year"}
 
@@ -3125,7 +3142,10 @@ class Notes(QObject):
 
     @Slot(str)
     def open(self, path: str) -> None:
-        self.save()
+        if not self.save():
+            # the note in front couldn't be saved: it stays (opening another threw its words away)
+            self.failed.emit("This note couldn't be saved, so it stays open: try again, or copy what you need.")
+            return
         try:
             self._text = Path(path).read_text(encoding="utf-8", errors="replace")
         except OSError as err:
@@ -3174,22 +3194,27 @@ class Notes(QObject):
         self.changed.emit()
 
     @Slot()
-    def save(self) -> None:
+    def save(self) -> bool:
+        """True when the note is on the disk (nothing to save counts)."""
         if not self._dirty or self._path is None:
-            return
+            return True
         try:
-            tmp = self._path.with_name(self._path.name + ".saving")
-            tmp.write_text(self._text, encoding="utf-8")
-            os.replace(tmp, self._path)                 # never leaves a half-written note behind
+            from huginn_office import write_atomic
+            write_atomic(self._path, self._text)            # whole or not at all, flushed, its permissions kept
             self._dirty = False
             self._seen = self._stamp(self._path)
         except OSError as err:
             self.failed.emit(f"Couldn't save: {err.strerror or err}")
+            self.changed.emit()
+            return False
         self.changed.emit()
+        return True
 
     @Slot()
     def create(self) -> None:
-        self.save()
+        if not self.save():
+            self.failed.emit("This note couldn't be saved, so it stays open: try again, or copy what you need.")
+            return
         try:
             self._folder.mkdir(parents=True, exist_ok=True)
             n, path = 1, self._folder / "Untitled.md"
@@ -3207,13 +3232,20 @@ class Notes(QObject):
         known = {str(f) for f in self._files()} | ({str(self._extra)} if self._extra else set()) | ({str(self._path)} if self._path else set())
         if path not in known:                     # only a note this window shows (never a folder, or a file of another app)
             return
-        if self._path and str(self._path) == path:
+        open_one = bool(self._path and str(self._path) == path)
+        if open_one:
             self._saver.stop()
-            self._path, self._text, self._dirty = None, "", False
+            self.save()                           # what's typed goes into the trashed note, not into nothing
         try:
             move_to_trash(path)
         except (OSError, subprocess.SubprocessError) as err:
+            # it stays open, words and all (they were dropped before the trash was even tried)
             self.failed.emit(f"Couldn't move the note to the trash: {err}")
+            if open_one and self._dirty:
+                self._saver.start()
+            return
+        if open_one:
+            self._path, self._text, self._dirty = None, "", False
         if self._extra and str(self._extra) == path:
             self._extra = None
         rest = self._files()
@@ -3228,6 +3260,7 @@ class Photos(QObject):
     """Pictures from the Pictures folder, newest first, with rotate and move-to-trash."""
     changed = Signal()
     failed = Signal(str)
+    said = Signal(str)                                      # (news that isn't a failure: a copy saved)
 
     def __init__(self, target: Path = None):
         super().__init__()
@@ -3326,17 +3359,27 @@ class Photos(QObject):
 
     @Slot(str, int)
     def rotate(self, path: str, degrees: int) -> None:
-        """Turn the picture and save it in place (PNG, JPEG, WebP and BMP)."""
-        from PySide6.QtGui import QImage, QTransform
-        if Path(path).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
-            self.failed.emit("This kind of picture can't be rotated yet.")
+        """Turn the picture: an edit like any other, so the original is kept (Revert to Original brings it back),
+        the camera's details and location stay, and it's written whole or not at all. (It was saved over the
+        original in place: every turn another round of JPEG loss, the EXIF gone, a crash mid-save a broken file.)"""
+        if not any(it["path"] == path for it in self._items):   # only a picture in the library
             return
-        image = QImage(path)
-        if image.isNull() or not image.transformed(QTransform().rotate(degrees)).save(path, quality=95):
-            self.failed.emit("The picture couldn't be saved after rotating.")
+        if self._pe is None:
+            self.failed.emit("Rotating needs numpy and Pillow (python3-numpy, python3-pil).")
             return
-        self._stamp += 1
-        self.changed.emit()
+        if Path(path).suffix.lower() not in self._pe.EDITABLE:
+            self.failed.emit("This kind of picture can't be rotated.")
+            return
+        edit = dict(self._edits.get(path) or self._pe.blank())
+        edit["turns"] = (int(edit.get("turns", 0) or 0) + {90: 1, 180: 2, 270: 3, -90: 3}.get(int(degrees) % 360 if degrees >= 0 else -90, 1)) % 4
+
+        def work():
+            try:
+                done = self._pe.revert(path) and path if self._pe.is_blank(edit) else self._pe.save_edit(path, edit)
+                self._back_call(lambda: self._finished(path, edit, done, False))
+            except (OSError, ValueError) as err:
+                self._back_call(lambda why=str(err): self.failed.emit(f"The picture couldn't be turned: {why}"))
+        threading.Thread(target=work, daemon=True).start()
 
     # ------------------------------------------------------------------ editing (huginn_photoedit does the work)
     editReady = Signal()
@@ -3359,10 +3402,18 @@ class Photos(QObject):
         if Path(path).suffix.lower() not in self._pe.EDITABLE:
             self.failed.emit("This kind of picture can't be edited. JPEG, PNG, WebP, TIFF and BMP can.")
             return
+        if not any(it["path"] == path for it in self._items):   # (as trash has it: a picture in the library only)
+            return
 
         def work():
+            if self._pe.too_large(path):
+                self._back_call(lambda: self.failed.emit(f"This picture is larger than {self._pe.MOST_PIXELS // 1_000_000} megapixels, more than Photos edits."))
+                return
+            if not self._pe.still_ours(path):                 # a different picture at this path now: its old edit goes
+                self._pe.forget_original(path)
+                self._back_call(lambda: self._edits.pop(path, None))
             try:
-                session = self._pe.Session(path, self._edits.get(path))
+                session = self._pe.Session(path, self._edits.get(path) if self._pe.still_ours(path) else None)
             except (OSError, ValueError) as err:
                 self._back_call(lambda why=str(err): self.failed.emit(f"Couldn't open the picture for editing: {why}"))
                 return
@@ -3525,7 +3576,7 @@ class Photos(QObject):
         self.editReady.emit()
         self.changed.emit()
         if copy and written:
-            self.failed.emit(f"Saved as “{Path(written).name}”; the original is unchanged.")
+            self.said.emit(f"Saved as “{Path(written).name}”; the original is unchanged.")
 
     @Slot()
     def revertOriginal(self) -> None:
@@ -3558,7 +3609,10 @@ class Photos(QObject):
         self._items = [it for it in self._items if it["path"] != path]
         if path in self._favs:
             self._favs.discard(path)
-            self._keep()
+        if self._pe is not None:                              # its kept original and its edit go with it (they stayed)
+            self._pe.forget_original(path)
+        self._edits.pop(path, None)
+        self._keep()
         self.changed.emit()
 
 
@@ -3883,13 +3937,20 @@ class Calculator(QObject):
     @staticmethod
     def _spell(text: str) -> str:
         """The sum as typed, as an expression Python's parser reads: 2π → 2*(pi), √9 → sqrt(9), 5! → fact(5), ^ → **."""
-        text = text.replace("×", "*").replace("÷", "/").replace("−", "-").replace(",", "").replace("^", "**").replace("π", "(pi)")
+        text = text.replace("×", "*").replace("÷", "/").replace("−", "-").replace("^", "**").replace("π", "(pi)")
+        # the decimal mark people write here: 1,5 where a comma is one (it was taken for thousands: ten times out)
+        if QLocale().decimalPoint() == ",":
+            text = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", text).replace(",", ".")
+        else:
+            text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
         text = re.sub(r"√\s*(\d+(?:\.\d+)?|\(pi\))", r"sqrt(\1)", text).replace("√", "sqrt")
         for _ in range(8):                                   # 5! and (2+3)! (innermost brackets first)
             new = re.sub(r"(\d+(?:\.\d+)?|(?:[a-z]+)?\((?:[^()]|\([^()]*\))*\))!", r"fact(\1)", text)
             if new == text:
                 break
             text = new
+        # a percent added or taken away is of what it's added to, as on any calculator: 50 + 10% is 55, not 50.1
+        text = re.sub(r"(\d+(?:\.\d+)?|\([^()]*\))\s*([+-])\s*(\d+(?:\.\d+)?)\s*%", r"\1\2(\1)*\3/100", text)
         text = text.replace("%", "/100")
         # a number or a closing bracket straight before a name or an opening bracket multiplies: 2(3+4), 2sin(30), (1+2)(3+4)
         text = re.sub(r"(\d|\))\s*(?=[a-z(])", r"\1*", text)
@@ -4351,11 +4412,31 @@ class Shell(QObject):
         elif text:
             self._send(text.encode("utf-8"))
 
+    BRACKETED = 2004 << 5              # (pyte keeps private modes, DEC ?2004 among them, shifted like this)
+    held = ""                          # several lines waiting for "Paste Them" (see paste)
+
     @Slot()
     def paste(self) -> None:
-        text = QGuiApplication.clipboard().text()
-        if text:
-            self._send(text.replace("\r\n", "\r").replace("\n", "\r").encode("utf-8"))
+        """Paste. When the program asks to be told (bracketed paste: bash, zsh and most others do), it is, so nothing
+        runs until you press Enter. Otherwise several lines wait for a yes: each would run as it arrived. (Every
+        newline ran at once, a command copied from a web page included, whatever it hid.)"""
+        text = QGuiApplication.clipboard().text().replace("\r\n", "\n").replace("\r", "\n")
+        if not text:
+            return
+        if self.BRACKETED in self._screen.mode:
+            body = text.replace("\x1b[201~", "").replace("\x1b[200~", "")
+            self._send(b"\x1b[200~" + body.replace("\n", "\r").encode("utf-8") + b"\x1b[201~")
+        elif "\n" in text.rstrip("\n"):
+            self.held = text
+            self.changed.emit()
+        else:
+            self._send(text.rstrip("\n").encode("utf-8"))      # one line: in, not run (no Enter of its own)
+
+    def paste_held(self, go: bool) -> None:
+        text, self.held = self.held, ""
+        if go and text:
+            self._send(text.replace("\n", "\r").encode("utf-8"))
+        self.changed.emit()
 
     def _text_rows(self) -> list:
         """Every line as plain text: what has scrolled off the top, then the screen (as `lines` lists them)."""
@@ -4514,6 +4595,12 @@ class Terminal(QObject):
     @Slot()
     def paste(self) -> None:
         self._now().paste()
+
+    heldLines = Property(int, lambda self: (self._now().held.rstrip("\n").count("\n") + 1) if self._now() and self._now().held else 0, notify=changed)
+
+    @Slot(bool)
+    def pasteHeld(self, go: bool) -> None:
+        self._now().paste_held(go)
 
     @Slot()
     def copyAll(self) -> None:
@@ -4679,7 +4766,12 @@ class Capture(QObject):
     def nextPath(self) -> str:
         folder = Path(self.folder)
         folder.mkdir(parents=True, exist_ok=True)
-        return str(folder / dt.datetime.now().strftime("Screenshot %Y-%m-%d at %H.%M.%S.png"))
+        base = dt.datetime.now().strftime("Screenshot %Y-%m-%d at %H.%M.%S")
+        path, n = folder / f"{base}.png", 1
+        while path.exists():                                  # (two in one second: the second wrote over the first)
+            n += 1
+            path = folder / f"{base} ({n}).png"
+        return str(path)
 
     @Slot(bool, int)
     def take(self, choose: bool, delay: int) -> None:
@@ -4921,6 +5013,18 @@ class Archives(QObject):
         def wanted(name: str) -> bool:
             name = name[2:] if name.startswith("./") else name
             return not only or name == only or name.startswith(only + "/")
+        # how much it unpacks to, against a limit and the room there is (a small archive could fill the disk:
+        # the half-made folder was removed only after it had)
+        picked = [m for m in self._members if wanted(m["raw"].rstrip("/"))]
+        size, files = sum(m["bytes"] for m in picked), sum(1 for m in picked if not m["dir"])
+        try:
+            room = shutil.disk_usage(self._path.parent).free
+        except OSError:
+            room = 0
+        if files > UNPACK_MOST_FILES or size > room - 256 * 1024 * 1024:
+            self.failed.emit(f"This would unpack {files} files, {human_size(size)}, and there's {human_size(max(0, room))} free there: nothing was unpacked."
+                             if files <= UNPACK_MOST_FILES else f"This archive holds {files} files, more than Archives unpacks at once.")
+            return
         try:
             dest.mkdir(parents=True)
             root, count = dest.resolve(), 0
@@ -4932,6 +5036,8 @@ class Archives(QObject):
                         target = (root / info.filename).resolve()
                         if root != target and root not in target.parents:
                             raise OSError(f"“{info.filename}” points outside the folder")
+                        if info.file_size > 4 * 1024 * 1024 and info.file_size > 400 * max(1, info.compress_size):
+                            raise OSError(f"“{info.filename}” is built to expand far beyond its size")
                         z.extract(info, root)
                         count += not info.is_dir()
             elif tarfile.is_tarfile(self._path):
@@ -4950,9 +5056,14 @@ class Archives(QObject):
                 if r.returncode != 0:
                     raise OSError((r.stderr.strip().splitlines() or ["couldn't unpack"])[-1])
                 count = sum(1 for q in root.rglob("*") if q.is_file())
-        except (OSError, zipfile.BadZipFile, tarfile.TarError) as err:
+        except (OSError, zipfile.BadZipFile, tarfile.TarError, zipfile.LargeZipFile, EOFError, subprocess.SubprocessError) as err:
             shutil.rmtree(dest, ignore_errors=True)
             self.failed.emit(f"Unpacking stopped and nothing was kept: {err}")
+            return
+        except (RuntimeError, NotImplementedError) as err:     # a password, or a kind of packing zipfile can't undo
+            shutil.rmtree(dest, ignore_errors=True)
+            why = "it's protected by a password" if "password" in str(err).lower() or "encrypt" in str(err).lower() else f"it's packed in a way Archives can't read ({err})"
+            self.failed.emit(f"Unpacking stopped and nothing was kept: {why}.")
             return
         self._note, self._last = f"Unpacked {count} file{'s' if count != 1 else ''} into “{dest.name}”", str(dest)
         self.changed.emit()
@@ -6214,14 +6325,8 @@ def main() -> int:
         except Exception:  # noqa: BLE001 — no shell: the window below
             pass
     welcomed = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn-shell" / "welcomed"
-    if args.app == "welcome" and args.first_run:
-        if welcomed.exists():
-            return 0                                     # the tour shows itself once
-        try:
-            welcomed.parent.mkdir(parents=True, exist_ok=True)
-            welcomed.touch()
-        except OSError:
-            pass
+    if args.app == "welcome" and args.first_run and welcomed.exists():
+        return 0                                         # the tour shows itself once (marked once it has shown: below)
     apply_ui_scale()
     app = QGuiApplication(sys.argv[:1])
     if args.app == "installer" and not args.demo and not os.environ.get("QT_SCALE_FACTOR") and app.primaryScreen():
@@ -6292,7 +6397,8 @@ def main() -> int:
         backend = Archives(target)
     elif args.app in ("passwords", "contacts", "weather", "backup", "disks", "camera", "recorder"):
         import huginn_more
-        backend = {"passwords": lambda: huginn_more.Vault(None, args.demo),
+        # (a picture of the window is never of the real vault: --shot alone rendered live passwords and codes)
+        backend = {"passwords": lambda: huginn_more.Vault(None, args.demo or bool(args.shot)),
                    "contacts": lambda: huginn_more.Contacts(args.demo), "weather": lambda: huginn_more.Weather(args.demo),
                    "backup": lambda: huginn_more.Backup(args.demo), "disks": lambda: huginn_more.Disks(args.demo),
                    "camera": lambda: huginn_more.Shelf("camera", args.demo), "recorder": lambda: huginn_more.Shelf("recorder", args.demo)}[args.app]()
@@ -6417,7 +6523,7 @@ def main() -> int:
         backend = huginn_settings.SystemSettings(args.demo, settings)
     elif args.app == "authenticator":
         import huginn_auth
-        backend = huginn_auth.Authenticator(None, args.demo)
+        backend = huginn_auth.Authenticator(None, args.demo or bool(args.shot))
     elif args.app in ("writer", "sheets", "slides"):
         if args.app == "writer":
             import huginn_writer
@@ -6513,6 +6619,15 @@ def main() -> int:
         menu = AppMenu(args.app, title, engine, backend)
     ctx.setContextProperty("AppMenu", menu)              # also: the fill button's layouts (AppMenu.snap)
     engine.load(QUrl.fromLocalFile(str(HERE / "qml" / qml)))
+    if engine.rootObjects() and args.app == "welcome" and args.first_run:
+        # marked now the tour is on screen (it was marked before: a tour that failed to open never came back)
+        def mark_welcomed():
+            try:
+                welcomed.parent.mkdir(parents=True, exist_ok=True)
+                welcomed.touch()
+            except OSError:
+                pass
+        QTimer.singleShot(2000, mark_welcomed)
     if not engine.rootObjects():
         return 1
     if args.shot:

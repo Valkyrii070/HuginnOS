@@ -359,8 +359,11 @@ async def scenario():
     pixel.send("kdeconnect.share.request", {"url": "https://example.org/x"})
     pixel.send("kdeconnect.share.request", {"url": "javascript:alert(1)"})
     check("words shared: copied", await until(lambda: "a note" in desk.copied))
-    check("a web address: opened; anything else only copied", await until(lambda: desk.opened == ["https://example.org/x"] and "javascript:alert(1)" in desk.copied),
-          (desk.opened, desk.copied))
+    # a web address is offered in a notice with Open (it opened by itself: a phone could pop any page onto the
+    # screen); anything else is only copied
+    check("a web address: offered, not opened by itself; anything else only copied",
+          await until(lambda: desk.notes.get(f"url:{pixel.id}", {}).get("target") == "https://example.org/x" and "javascript:alert(1)" in desk.copied)
+          and desk.opened == [], (desk.opened, desk.copied, desk.notes.get(f"url:{pixel.id}")))
     pixel.send("kdeconnect.findmyphone.request", {})
     check("'ring my computer'", await until(lambda: desk.notes.get(f"ring:{pixel.id}", {}).get("urgency") == 2))
 

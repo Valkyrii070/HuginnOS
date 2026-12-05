@@ -11,6 +11,7 @@ import ast
 import configparser
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -47,11 +48,48 @@ def load() -> list:
 
 
 def save(shortcuts: list) -> None:
-    path = files()[0]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(".shortcuts.json.saving")
-    part.write_text(json.dumps({"shortcuts": shortcuts}, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(part, path)
+    """Saved from the app: the commands in them are yours, so they're noted as such (see approved())."""
+    import huginn_store
+    huginn_store.write_json(files()[0], {"shortcuts": shortcuts}, mode=0o600, indent=1)
+    approve([st.get("command", "") for sc in shortcuts for st in sc.get("steps", []) if isinstance(st, dict) and st.get("do") == "command"])
+
+
+# A command runs only if it was put in through Shortcuts itself. The list of those is kept apart from the shortcuts
+# (in the state folder, 0600, as fingerprints): a shortcuts.json put in place some other way (a sync, a "pack"
+# someone was talked into copying) used to run whatever commands it held at the next trigger.
+def _approved_file() -> Path:
+    return STATE_HOME / "shortcuts-commands"
+
+
+def _print(cmd: str) -> str:
+    return hashlib.sha256(cmd.strip().encode("utf-8")).hexdigest()
+
+
+def approved(cmd: str) -> bool:
+    if not _approved_file().exists():
+        # the first time (just updated): the commands already in your shortcuts are yours, as they were before
+        approve([st.get("command", "") for sc in load() for st in sc.get("steps", []) if isinstance(st, dict) and st.get("do") == "command"],
+                make=True)
+    try:
+        return _print(cmd) in set(_approved_file().read_text().split())
+    except OSError:
+        return False
+
+
+def approve(cmds: list, make: bool = False) -> None:
+    try:
+        have = set(_approved_file().read_text().split())
+    except OSError:
+        have = set()
+    want = have | {_print(c) for c in cmds if c and c.strip()}
+    if want != have or (make and not _approved_file().exists()):
+        f = _approved_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f".{f.name}.{os.getpid()}")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write("\n".join(sorted(want)) + "\n")
+        os.replace(tmp, f)
 
 
 def state() -> dict:
@@ -248,6 +286,9 @@ def run_step(step: dict, ctx: dict) -> str:
         subprocess.run([tool, "radio", "wifi", "on" if on else "off"], timeout=15, capture_output=True)
         return "Wi-Fi on." if on else "Wi-Fi off."
     if kind == "command":
+        if not approved(step.get("command", "")):
+            raise RuntimeError("This command wasn't put in through Shortcuts, so it isn't run. Open the shortcut in Shortcuts "
+                               "and save it if it's yours.")
         cmd = fill(step.get("command", ""), ctx).strip()
         if not cmd:
             raise RuntimeError("The command is empty.")

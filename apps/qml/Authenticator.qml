@@ -89,6 +89,9 @@ GlassWindow {
         TextBox { id: door; objectName: "door"; width: parent.width; secret: true; placeholder: "Master password"; onAccepted: Backend.exists ? win.tryDoor() : door2.focusIn() }
         TextBox { id: door2; visible: !Backend.exists; width: parent.width; secret: true; placeholder: "Master password again"; onAccepted: win.tryDoor() }
         Label { visible: win.doorWhy !== ""; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.doorWhy }
+        // a damaged vault: the copy kept from the save before can be put back from here (it was only told of)
+        Btn { visible: Backend.hasSpare && win.doorWhy.indexOf("Spare Copy") >= 0; anchors.horizontalCenter: parent.horizontalCenter; text: "Use the Spare Copy"
+            onClicked: { var why = Backend.useSpare(); win.doorWhy = why === "" ? "The spare copy is back: unlock it with its master password." : why } }
         Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: Backend.exists ? "Unlock" : "Create Vault"; onClicked: win.tryDoor() } }
 
     // ---------------- nothing yet

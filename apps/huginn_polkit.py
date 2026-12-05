@@ -202,6 +202,11 @@ class Agent(QObject):
             return ""
 
     def _on_call(self, conn, sender, path, iface, method, params, invocation):
+        if not self._from_polkit(conn, sender):
+            # only polkit itself asks for a password here (any program could raise a real-looking dialog, with words
+            # of its choosing, at a moment of its choosing)
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Only polkit asks here")
+            return
         if method == "BeginAuthentication":
             action_id, message, icon_name, details, cookie, identities = params.unpack()
             if self._inv is not None:                          # one at a time: polkit asks again later
@@ -213,6 +218,16 @@ class Agent(QObject):
             invocation.return_value(None)
             if cookie == self._cookie:
                 self._finish(False, "cancelled")
+
+    @staticmethod
+    def _from_polkit(conn, sender) -> bool:
+        try:
+            owner = conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+                                   GLib.Variant("(s)", ("org.freedesktop.PolicyKit1",)), GLib.VariantType("(s)"),
+                                   Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        except Exception:                                     # noqa: BLE001  (no polkit on the bus: nobody to answer)
+            return False
+        return owner == sender
 
     # ---------------------------------------------------------------- one request
     def _begin(self, invocation, action_id, message, icon_name, details, cookie, identities) -> None:

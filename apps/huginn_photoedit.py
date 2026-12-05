@@ -207,14 +207,56 @@ def auto_enhance(img: Image.Image) -> dict:
 
 
 # ------------------------------------------------------------------------------------------- keeping originals and edits
+MOST_PIXELS = 120_000_000                 # a picture larger than this isn't edited (each step holds several full copies)
+
+
 def original_of(path: str) -> Path:
     digest = hashlib.sha1(os.path.realpath(path).encode()).hexdigest()[:20]
     return ORIGINALS / (digest + Path(path).suffix.lower())
 
 
+def _mark(path) -> dict:
+    st = os.stat(path)
+    return {"size": st.st_size, "mtime": st.st_mtime_ns}
+
+
+def still_ours(path: str) -> bool:
+    """Is the file at `path` still the one the last edit wrote? (Something else may have put a different picture
+    there since: a sync, Files, another editor. Then the original kept for it belongs to a picture that's gone.)"""
+    keep = original_of(path)
+    note = keep.with_name(keep.name + ".json")
+    if not keep.exists():
+        return True
+    try:
+        return json.loads(note.read_text()) == _mark(path)
+    except (OSError, ValueError):
+        return True                                              # (kept before this check existed: trusted, as it was)
+
+
+def forget_original(path: str) -> None:
+    keep = original_of(path)
+    for f in (keep, keep.with_name(keep.name + ".json")):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
+
+def too_large(path: str) -> bool:
+    try:
+        with Image.open(path) as img:
+            return img.size[0] * img.size[1] > MOST_PIXELS
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return True
+
+
 def save_edit(path: str, edit: dict, as_copy: str = "") -> str:
     """Apply the edit to the full-size original and write it. Returns the file written."""
+    if too_large(path):
+        raise ValueError(f"it's larger than {MOST_PIXELS // 1_000_000} megapixels, more than Photos edits")
     keep = original_of(path)
+    if keep.exists() and not still_ours(path):
+        forget_original(path)                                       # a different picture now: it's the original
     if not as_copy and not keep.exists():
         keep.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, keep)                                    # the first edit: put the original aside
@@ -243,8 +285,14 @@ def save_edit(path: str, edit: dict, as_copy: str = "") -> str:
     if icc:
         kw["icc_profile"] = icc
     part = target.with_name(f".{target.name}.saving{suffix}")
-    out.save(part, **kw)
-    os.replace(part, target)
+    try:
+        out.save(part, **kw)
+        os.replace(part, target)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    if not as_copy:
+        keep.with_name(keep.name + ".json").write_text(json.dumps(_mark(target)))
     return str(target)
 
 
@@ -252,10 +300,14 @@ def revert(path: str) -> bool:
     keep = original_of(path)
     if not keep.exists():
         return False
+    if not still_ours(path):
+        # (the original of an earlier picture was put back over whatever is there now)
+        forget_original(path)
+        raise ValueError("the picture was changed elsewhere since it was edited, so its old original isn't put back over it")
     part = Path(path).with_name(f".{Path(path).name}.reverting")
     shutil.copy2(keep, part)
     os.replace(part, path)
-    keep.unlink()
+    forget_original(path)
     return True
 
 

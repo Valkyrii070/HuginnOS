@@ -2356,9 +2356,10 @@ package of the same app runs on the system's Qt, so it can. The App Store now of
   Apps on KDE's runtime (Qt apps) start on Ubuntu's, the rest on Flathub's; Get on a shelf takes that default. Once an
   app is in, the page says which it came from, the facts strip and Information show that one's, and Open starts it
   from its launcher (`gio launch`). Remove takes away the one that's in, and the store keeps the one left if both were.
-- **Installing and removing** Ubuntu's go through PackageKit (`pkgcli`, which asks for the administrator's password
-  itself; the lists fetched first when old), else apt under the password prompt, in the same queue and with the
-  same progress as Flathub's. Only package names from the catalogue, checked, are ever handed on.
+- **Installing and removing** Ubuntu's go through PackageKit (`pkgcli`; the lists fetched first when old), else apt
+  under the password prompt, in the same queue and with the same progress as Flathub's. Only package names from the
+  catalogue, checked, are ever handed on. (Corrected 2026-12-05: installing Ubuntu-signed packages asks no password
+  for an administrator at this computer, by `50-huginn-software.rules`, as asked for below; removing does ask.)
 - Tested: `store_sources_test.py` (32): the catalogue reader and matching against made-up and Ubuntu's real
   catalogues (VLC, KeePassXC, Kate, Krita and OBS found; Firefox and Thunderbird left to Flathub), and the store
   itself with stand-ins for flatpak, pkgcli and apt-cache: defaults, install, open, remove, the queue, a failure.
@@ -5642,3 +5643,85 @@ pass unchanged.
   work (W-M4) and Replace All as one step (W-L2, needs a runtime check). Rename and trash in the document lists (D-M2),
   backups and crash recovery (D-M8). Grid, Slides and Writer screen-reader names (S-M11, P-M12, W-M15) are a pass of
   their own.
+
+## The everyday apps: the deep dive's findings (2026-12-05)
+
+A static and runtime dive into 44 everyday apps and the framework they share (237 findings: 2 critical, 33 high, 85
+medium, 95 low, 22 polish). The runtime part (ci-smoke 48/48, the suites) found no app bugs beyond what's below. Each
+High was checked against the code and fixed where it was real; the Mediums and Lows that were cheap and clear too.
+New test: `everyday_round1_test.py` (45 checks); `phone_test` follows the link change.
+
+- **The vault (H2, M2, M3, L1–L4, M1, M4).** Two apps changing one login at once: merged field by field (the newer
+  change wins a clash, and a password that loses becomes the previous one); the Authenticator's drawer merged code by
+  code (a code added in one app while another saved used to vanish). A header missing parts, a short token or odd
+  key settings (2^30 rounds, not scrypt) are a plain "damaged", never a crash or a stall. One shortest master
+  password (10). A changed-away password is forgotten after 90 days. Saved through a temporary file of its own, the
+  folder flushed after. Wrong guesses are counted for every app together (a file in the runtime folder), so
+  restarting or switching apps doesn't reset the wait. A session agent that died no longer keeps the vault open: the
+  app's own idle lock applies again.
+- **Passwords (H1, L5, M7, P2, M2).** Words passphrases come from the system's English dictionary (hunspell, about
+  70 bits in five words), or ten from the built-in list where there's none (four of 141 were 29 bits, rated
+  Strong); the meter rates a phrase by its words. Export asks for the master password. A CSV comes in whole or not
+  at all, saved once. The window gets a password only while it's shown or edited. A damaged vault offers its spare
+  copy (Use the Spare Copy), keeping the damaged one beside it.
+- **Authenticator (M5, L7, L9, L10, M6).** Google's exports with MD5 or seven digits come in as they are; a key
+  shorter than 16 letters is refused; one odd entry no longer empties the list; the screen-scan picture is always
+  removed. `--shot` of Passwords or Authenticator is always the demo (it could render live codes).
+- **Mail (MAIL-1…4, 6–8).** Proton Mail Bridge works: its ports start TLS after hello, and on this computer its own
+  certificate is trusted (from its settings folder). The new-mail notice says who, not the subject. Drafts and the
+  cards and invitations handed to other apps are 0600. A message over 64 MB isn't pulled into memory; attachments
+  are measured without being decoded. Deleting or moving while locked is refused (it came back at the next check).
+  A saved program or installer comes with a warning. The Google scope is described as it is.
+- **Messages (MSG-1, 2, 3, 4).** Only https homeservers (or http to this computer): the password and token never
+  travel in the clear. The chat and settings say devices aren't verified yet. Received files past 512 MB aren't
+  downloaded (they're held in memory to decrypt). An account without its own store key gets one, never "huginn".
+- **Phone (PHONE-1, 3, 4, 6, 7, 2).** A pairing request without a time gets the older protocol's code (from the two
+  keys): there is always a code to compare. A file must say its size, within 8 GB and the room there is, at 64 KB/s
+  or better. The pairing prompt and window say what pairing grants (mouse and keyboard, clipboard, texts). A link
+  from the phone is offered with Open, not opened by itself. Long names keep their kind. Sending files from hidden
+  folders in your home or system folders is refused. **PHONE-2, the bus:** any program you run can already read
+  the texts' store and your files directly, so a caller check on the session bus wouldn't be a boundary (and KDE
+  Connect's own API is the same); left as is.
+- **System (H1, H3, H4, H5, M5, M7, M8, L1, L2, M4, M6, M2, M10).** The polkit rule for installing Ubuntu's
+  packages without a password stays (asked for earlier); the App Store now says so instead of "asks for your
+  password". The live session's rule only applies while the computer started from the live medium (casper on the
+  command line), whether or not the installer took it away. The installer no longer rewrites boot pointers on
+  removable disks; the engine checks a manual plan itself (real, distinct, unmounted partitions), the account
+  password (6 or more, the system's rule), the start-up options, language and time zone, and keeps control
+  characters and commas out of the account's full name. The polkit agent answers polkit only; a package name is
+  checked on the apt path too. Restore points you make are capped at ten (oldest go), and undoing to one is put back
+  if /boot fails. A backup's "unchanged" is to the hundredth of a second where the drive keeps that, and only your
+  own backups are listed. **M1 (huginn_pk) checked:** 0 isn't PackageKit's success (1 is), so a transaction that
+  never finished already fails.
+- **Files, Archives, Photos (F-1, A-1, A-2, P-1, P-2, P-3, P-5, P-9, P-10).** The trash lists every drive's (a second
+  disk, a separate /home: things trashed there were gone from view). Unpacking checks the files and size against
+  the room there is and a limit, refuses entries built to expand, and says a password-protected or oddly packed zip
+  instead of crashing with a half-made folder. Photos' Rotate is an edit (original kept, EXIF kept, written whole);
+  an original is tied to the file it was taken from, so a picture put there since is never overwritten by an old
+  edit or revert; pictures over 120 megapixels aren't edited; trashing a picture takes its kept original and edit
+  with it; edits only on pictures in the library; "Saved as a copy" is news, not a failure.
+- **Settings, Disks, Machines, Sharing (SE-1, DK-1, MA-1, MA-2, SH-1).** The hotspot password is three groups of four
+  (about 60 bits). Erase looks at the drive again just before it acts and refuses if it isn't the one chosen.
+  Deleting a machine, going back to a snapshot and deleting one take a second press. Viewer says the first
+  connection trusts what answers (FreeRDP keeps it and refuses a different one later).
+- **Money, Calendar, Notes, Reminders, Terminal (M1, M2, CAL-1, CAL-2, CAL-3, N-1, N-2, R-1, R-2, T1).** A new
+  `huginn_store` (read_json, write_json) writes whole and flushed and never reads a damaged file as an empty one: it
+  moves it aside and the app says so (Money, Calendar, Reminders). Money's import adds two equal transactions on one
+  day as two. Calendar shows a failed save. A note that can't be saved isn't thrown away by opening another or
+  trashing it. Deleting events and reminders takes a second press. Terminal pastes inside bracketed-paste markers
+  when the program asks for them; otherwise several lines wait for "Paste Them". **T2 checked:** `-e` running its
+  command is what every terminal does; it's how the system terminal is used.
+- **Smaller ones.** Calculator reads the local decimal mark and adds percentages as calculators do (50 + 10% is 55).
+  Screenshots in one second get their own names. Fonts says a removal that failed. The welcome tour is marked seen
+  once it has shown. Shortcuts runs a command only if it was put in through Shortcuts (fingerprints kept apart from
+  shortcuts.json; those already there when updating stay yours). Clipboard history doesn't keep text shaped like a
+  key or token and checks the text it stores is the text whose types it checked; its claim says what it does.
+  Crash reports always scrub (a fallback when the full scrubber can't run) and hide password=/token:/Bearer values.
+  The shared `write_whole` uses a temporary file of its own and flushes the folder. Demo data uses astrid.
+- **Not done, and why.** C1, signing the OS update channel: on hold, as decided before. Backup encryption (H2) and
+  making backups read-only (M3) are features of their own. F-01: `--demo` for Notes, Photos, Documents, the office
+  apps and Terminal (they have no demo data; the tests set their own home). SH-1's fingerprint check on first contact
+  needs a confirmation flow. MSG-2's emoji verification, MSG-5/6/7 (deleting, read state on the phone, MMS),
+  PHONE-5's preview setting. Clipboard images and pinned items' age. The Tier-2 apps' remaining Mediums and Lows (Books,
+  Clock's missed alarms, Contacts' second address, .ics truncation notice, and the accessibility pass, X-1) and Tier
+  2B's (Feeds, Maps, Music, Podcasts, Video, Weather), which are low-risk and next on the list.

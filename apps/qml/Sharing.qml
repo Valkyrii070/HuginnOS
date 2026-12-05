@@ -94,6 +94,9 @@ GlassWindow {
             TextBox { id: addr; objectName: "addr"; width: parent.width; placeholder: "Address, like 192.168.1.20"; onAccepted: who.focusIn() }
             TextBox { id: who; width: parent.width; placeholder: "Name to sign in with"; text: "huginn"; onAccepted: pw.focusIn() }
             TextBox { id: pw; width: parent.width; secret: true; placeholder: "Password"; onAccepted: go.clicked() }
+            // (the first connection to a computer trusts the certificate that answers, and later ones must match it: said)
+            Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                text: "The first time, Viewer trusts the computer that answers at this address and remembers it; later, a different one is refused. Make the first connection on a network you trust." }
             Row { spacing: 10; Toggle { on: win.full; onToggled: function (v) { win.full = v } }
                 Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; text: "Full screen (Ctrl+Alt+Enter to leave)" } }
             Label { visible: win.why !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.why }

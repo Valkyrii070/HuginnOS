@@ -4,6 +4,10 @@ import QtQuick
 // like a page of a notebook, with the lists as tabs along its head.
 GlassWindow {
     id: win
+    // a delete asks for a second press within a few seconds (one click took it for good)
+    property string armed: ""
+    Timer { id: disarm; interval: 4000; onTriggered: win.armed = "" }
+    function twice(key) { if (armed === key) { armed = ""; return true } armed = key; disarm.restart(); return false }
     title: "Reminders"; width: 760; height: 720; glow: "top"
     readonly property color pick: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.18)
     property var sheet: null                   // { kind: "edit", row } | { kind: "list" }
@@ -58,7 +62,8 @@ GlassWindow {
                                 onClicked: { Backend.snooze(win.sheet.row.id, modelData[0]); win.sheet = null }
                                 Label { id: sl; anchors.centerIn: parent; text: modelData[1]; font.pixelSize: 11 } } } }
                     Label { id: eWhy; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; visible: text !== "" } }
-                Btn { visible: card.kind === "edit"; x: 22; anchors { bottom: parent.bottom; bottomMargin: 18 } danger: true; text: "Delete"; onClicked: { Backend.remove(win.sheet.row.id); win.sheet = null } }
+                Btn { visible: card.kind === "edit"; x: 22; anchors { bottom: parent.bottom; bottomMargin: 18 } danger: true; text: win.armed === "sheet" ? "Press Again to Delete" : "Delete"
+                    onClicked: { if (!win.twice("sheet")) return; Backend.remove(win.sheet.row.id); win.sheet = null } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { text: "Cancel"; onClicked: win.sheet = null }
                     Btn { id: lMake; visible: card.kind === "list"; primary: true; text: "Create"; onClicked: { lWhy.text = Backend.addList(lName.text); if (lWhy.text === "") { lName.text = ""; win.sheet = null } } }
@@ -108,8 +113,10 @@ GlassWindow {
                 Row { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                     Pressable { width: 30; height: 30; radius: 8; opacity: row.modelData.flag || hit.containsMouse || hovered ? 1 : 0; onClicked: Backend.flag(row.modelData.id)
                         Glyph { anchors.centerIn: parent; name: "star"; size: 15; ink: row.modelData.flag ? Theme.t.accent : Theme.t.text_secondary } }
-                    Pressable { width: 30; height: 30; radius: 8; opacity: hit.containsMouse || hovered ? 1 : 0; onClicked: Backend.remove(row.modelData.id)
-                        Glyph { anchors.centerIn: parent; name: "trash"; size: 14; ink: Theme.t.text_secondary } } } } } }
+                    Pressable { width: 30; height: 30; radius: 8; opacity: win.armed === "rm:" + row.modelData.id || hit.containsMouse || hovered ? 1 : 0
+                        name: win.armed === "rm:" + row.modelData.id ? "Press again to delete" : "Delete"
+                        onClicked: if (win.twice("rm:" + row.modelData.id)) Backend.remove(row.modelData.id)
+                        Glyph { anchors.centerIn: parent; name: "trash"; size: 14; ink: win.armed === "rm:" + row.modelData.id ? Theme.t.danger : Theme.t.text_secondary } } } } } }
 
     // ---------------- a new one, as you'd say it
     Rectangle { id: addBar; anchors { left: parent.left; leftMargin: 18; right: parent.right; rightMargin: 18; bottom: parent.bottom; bottomMargin: 14 } height: 50; radius: 25; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine

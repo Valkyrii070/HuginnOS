@@ -10,6 +10,7 @@ whenever they're missing or more than two days old.
     install(["clangd", "gdb"]) -> ""            or why not, in a sentence
 """
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -44,6 +45,10 @@ def install(pkgs: list, timeout: int = 3600, run=subprocess.run, which=shutil.wh
     """Put these packages in, fetching the package lists first if need be. "" when they're in; else why not."""
     if not pkgs:
         return ""
+    # package names only (the other ways in check this; this one went straight to apt-get as root)
+    bad = [p for p in pkgs if not re.fullmatch(r"[a-z0-9][a-z0-9.+-]{0,99}", str(p))]
+    if bad:
+        return f"“{bad[0]}” isn't a package name."
     env = {**os.environ, "LC_ALL": "C.UTF-8", "DEBIAN_FRONTEND": "noninteractive"}
     refresh = lists_stale() if stale is None else stale
     try:

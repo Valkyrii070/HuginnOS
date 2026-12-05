@@ -2,9 +2,11 @@
 
 It is off until you turn it on (Super+V says how, and Settings › Privacy & Security has the switch). While it's on,
 `wl-paste --watch` runs `huginn_clipboard.py store` each time the clipboard changes; that keeps the newest 50 things
-(and any you pinned) in ~/.local/share/huginn/clipboard, readable only by you. Passwords are never kept: anything
-copied with the password managers' mark (x-kde-passwordManagerHint, which Passwords and Authenticator set, as
-KeePassXC and Bitwarden do) is skipped, and so are copied files (Files keeps those itself).
+(and any you pinned) in ~/.local/share/huginn/clipboard, readable only by you. What a password manager copies with
+its mark (x-kde-passwordManagerHint, which Passwords and Authenticator set, as KeePassXC and Bitwarden do) is never
+kept, and nor is text that looks like a key or token (a private key, a GitHub, Slack, AWS or OpenAI key, one long run
+of mixed letters and digits). A password copied from somewhere that doesn't mark it can still be kept: unpin and
+delete it in the history, or turn history off. Copied files are skipped (Files keeps those itself).
 
     python3 huginn_clipboard.py watch     the watcher (the session starts it)
     python3 huginn_clipboard.py store     one change, the clipboard's content on stdin (wl-paste runs it)
@@ -13,6 +15,7 @@ KeePassXC and Bitwarden do) is skipped, and so are copied files (Files keeps tho
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -355,9 +358,32 @@ def store_from_stdin() -> int:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return 0
-    if text.strip():
-        add(text.encode("utf-8"), "text")
+    if not text.strip() or looks_secret(text):
+        return 0
+    try:                                                              # (the types checked must be this text's own)
+        now = subprocess.run(["wl-paste", "--no-newline", "--type", "text"], capture_output=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        now = None
+    if now is not None and now.rstrip(b"\n") != data.rstrip(b"\n"):
+        return 0                                                      # it changed while being looked at: not kept
+    add(text.encode("utf-8"), "text")
     return 0
+
+
+SECRET_SHAPES = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|xox[abpors]-[A-Za-z0-9-]{20,}"
+                           r"|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20})\b")
+
+
+def looks_secret(text: str) -> bool:
+    """A key or a token, by its shape: one word of 20 to 200 mixed letters and digits (an API key, a recovery code, a
+    generated password), or a known kind of key."""
+    t = text.strip()
+    if SECRET_SHAPES.search(t):
+        return True
+    if " " in t or "\n" in t or not 20 <= len(t) <= 200 or t.startswith(("http://", "https://", "/", "~")):
+        return False
+    kinds = sum(bool(re.search(p, t)) for p in (r"[a-z]", r"[A-Z]", r"\d"))
+    return kinds >= 3 and len(set(t)) >= 12
 
 
 def watch() -> int:

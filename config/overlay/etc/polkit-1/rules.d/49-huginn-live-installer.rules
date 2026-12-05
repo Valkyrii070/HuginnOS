@@ -1,8 +1,15 @@
 // The live system only (the installer deletes this file from the system it installs): the live user may run the
 // installer's engine, and anything else the system would ask a password for (adding a language in Code, putting in
 // an app), without one. The live session's account has no password to type, so a prompt there could never be answered.
+// And only while the computer really did start from the live medium (casper on the kernel's command line): should the
+// installer ever fail to take this file away, an installed system with an account named "huginn" still asks.
 polkit.addRule(function (action, subject) {
     if (subject.user === "huginn" && subject.local && subject.active) {
+        try {
+            polkit.spawn(["/usr/bin/grep", "-qw", "boot=casper", "/proc/cmdline"]);
+        } catch (notLive) {
+            return polkit.Result.NOT_HANDLED;
+        }
         return polkit.Result.YES;
     }
 });

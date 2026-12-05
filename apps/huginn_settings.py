@@ -2072,7 +2072,10 @@ class SystemSettings(QObject):
             self._act("network", lambda: must(["nmcli", "connection", "down", "id", "Huginn Hotspot"], what="Stopping the hotspot") and "", demo_change=lambda s: s.update(hotspot=False))
             return
         import secrets
-        word = "-".join(secrets.choice(["raven", "north", "frost", "amber", "cedar", "river", "ember", "stone", "cloud", "maple"]) for _ in range(2)) + str(secrets.randbelow(90) + 10)
+        # three groups of four from 31 letters and digits that can't be mistaken for one another: about 60 bits (two
+        # words from ten and a number were 9,000 tries, quickly found by anyone in range)
+        letters = "abcdefghjkmnpqrstuvwxyz23456789"
+        word = "-".join("".join(secrets.choice(letters) for _ in range(4)) for _ in range(3))
         self._act("network", lambda: must(["nmcli", "device", "wifi", "hotspot", "con-name", "Huginn Hotspot", "ssid", f"{os.uname().nodename} hotspot", "password", word], None, 30, "Starting the hotspot")
                   and f"Hotspot on: “{os.uname().nodename} hotspot”, password {word}.", demo_change=lambda s: s.update(hotspot=True))
 

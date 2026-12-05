@@ -47,6 +47,15 @@ GlassWindow {
             Seg { icon: "download"; text: "Paste"; onClicked: { Backend.paste(); keys.forceActiveFocus() } }
         }
     ]
+    // several lines pasted where the program can't tell a paste from typing: each would run as it arrived, so ask
+    Rectangle { visible: Backend.heldLines > 0; z: 30; anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 70 }
+        width: Math.min(parent.width - 40, 560); height: 92; radius: 14; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+        Accessible.role: Accessible.AlertMessage; Accessible.name: heldText.text
+        Label { id: heldText; x: 18; y: 14; width: parent.width - 36; wrapMode: Text.WordWrap; font.pixelSize: 12
+            text: "Paste " + Backend.heldLines + " lines? Each runs as a command the moment it arrives. Read them first if they came from a web page." }
+        Row { anchors { right: parent.right; rightMargin: 14; bottom: parent.bottom; bottomMargin: 12 } spacing: 8
+            Btn { text: "Cancel"; onClicked: { Backend.pasteHeld(false); keys.forceActiveFocus() } }
+            Btn { primary: true; text: "Paste Them"; onClicked: { Backend.pasteHeld(true); keys.forceActiveFocus() } } } }
     Label { visible: !Backend.available; anchors.centerIn: parent; width: 380; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; text: "Terminal needs the “pyte” Python library, which isn't installed on this computer." }
     TextMetrics { id: cell; font: probe.font; text: "MMMMMMMMMM" }
     Text { id: probe; visible: false; font.family: Backend.font; font.pixelSize: win.fontPx; text: "M" }

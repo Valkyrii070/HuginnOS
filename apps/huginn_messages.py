@@ -7,7 +7,8 @@ time. Connecting a service is a chat with its bridge's bot ("login"), which asks
 a QR code to scan in the phone app). Discord isn't offered: its rules don't allow programs to use a person's account.
 
 Conversations are end-to-end encrypted when python3-olm is installed (it is, in Huginn OS): new chats are made
-encrypted, and messages in them can only be read on the devices of the people in the chat. The sign-in token and the
+encrypted: only the devices of the people in the chat get the keys. Those devices aren't verified yet (no emoji
+check), so a device added to someone's account gets them too: the chat says so. The sign-in token and the
 key that locks this device's encryption store are kept in the shared vault, next to Passwords and Mail; the password
 itself isn't kept. The Matrix work is done by matrix-nio (python3-matrix-nio) on a thread of its own.
 
@@ -33,6 +34,7 @@ from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Sign
 HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "messages"
 DRAWER = "matrix"
 FILE_LIMIT = 100 * 1024 * 1024
+RECEIVE_LIMIT = 512 * 1024 * 1024        # a file received is downloaded only up to this (it's held in memory to decrypt)
 
 # The services a chat can be on: Matrix itself, or one bridged in. Each bridge's bot and its people's addresses are the
 # mautrix bridges' (@telegrambot, @telegram_123…); a bridged room also says which bridge it is in its state (m.bridge,
@@ -217,15 +219,22 @@ def server_of(user: str) -> str:
     return m.group(1) if m else ""
 
 
+def secure_url(url: str) -> bool:
+    """https://, or http:// to this computer only (a server being tried out): the password and the token never travel
+    in the clear (an http:// homeserver, typed or from a server's .well-known, was taken as it came)."""
+    u = urllib.parse.urlsplit(url.strip())
+    return u.scheme == "https" or (u.scheme == "http" and (u.hostname or "") in ("localhost", "127.0.0.1", "::1"))
+
+
 def find_homeserver(server: str) -> str:
     """Where a Matrix server's client API lives: its .well-known says, or it is the server itself."""
     if re.match(r"https?://", server):
-        return server.rstrip("/")
+        return server.rstrip("/") if secure_url(server) else ""
     try:
         req = urllib.request.Request(f"https://{server}/.well-known/matrix/client", headers={"Accept": "application/json", "User-Agent": "Huginn Messages"})
         with urllib.request.urlopen(req, timeout=10) as r:
             base = json.loads(r.read(100_000)).get("m.homeserver", {}).get("base_url", "")
-            if base.startswith(("https://", "http://")):
+            if secure_url(base):                                # (an http:// one sent the password in the clear)
                 return base.rstrip("/")
     except (OSError, ValueError, AttributeError):
         pass
@@ -360,7 +369,17 @@ class Messages(QObject):
         store = HOME / "store"
         store.mkdir(parents=True, exist_ok=True)
         os.chmod(store, 0o700)
-        config = nio.AsyncClientConfig(store_sync_tokens=False, encryption_enabled=ENCRYPTION_ENABLED, pickle_key=acct.get("pickle", "huginn"))
+        pickle = acct.get("pickle")
+        if not pickle:
+            # never a key everyone knows: an account saved without one gets its own (its old store, locked with the
+            # well-known "huginn", is moved aside; this device's encryption keys start again)
+            pickle = secrets.token_urlsafe(24)
+            if any(store.iterdir()):
+                os.replace(store, HOME / f"store-unsafe-{int(time.time())}")
+                store.mkdir(mode=0o700)
+            fixed = dict(acct, pickle=pickle)
+            self._back.emit(lambda: self._keep_account(fixed))
+        config = nio.AsyncClientConfig(store_sync_tokens=False, encryption_enabled=ENCRYPTION_ENABLED, pickle_key=pickle)
         client = nio.AsyncClient(acct["homeserver"], acct["user_id"], device_id=acct["device_id"], store_path=str(store), config=config)
         client.restore_login(acct["user_id"], acct["device_id"], acct["access_token"])
         self._client = client
@@ -394,6 +413,12 @@ class Messages(QObject):
                     await client.send_to_device_messages()
                 except Exception:
                     pass
+
+    def _keep_account(self, acct: dict) -> None:
+        try:
+            self._vault.set_secret(DRAWER, "account", acct)
+        except (self._hv.VaultError, OSError):
+            pass
 
     def _set(self, state: str, why: str = "") -> None:
         self._state, self._why = state, why
@@ -817,6 +842,9 @@ class Messages(QObject):
 
         def go():
             base = homeserver.strip().rstrip("/") if re.match(r"https?://", homeserver.strip()) else find_homeserver(server)
+            if not base or not secure_url(base):
+                self._set("signin", "That server doesn't use a secure connection (https), so your password isn't sent to it.")
+                return
             loop = asyncio.new_event_loop()
             try:
                 client = nio.AsyncClient(base, user)
@@ -1004,6 +1032,10 @@ class Messages(QObject):
         item = next((r for r in self._timeline.get(self._open, []) if r["id"] == event_id), None)
         if self._demo or not item or not item.get("file") or not item["file"].get("url"):
             return
+        if int(item["file"].get("size") or 0) > RECEIVE_LIMIT:
+            # (it was read whole into memory, whatever its size: a room member could post several gigabytes)
+            self.said.emit(f"That file is {_size(item['file']['size'])}, more than Messages downloads. Get it from another Matrix app.", True)
+            return
         f, client = item["file"], self._client
         folder = Path(QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or Path.home() / "Downloads")
 
@@ -1012,6 +1044,8 @@ class Messages(QObject):
             if not isinstance(resp, nio.DownloadResponse):
                 return resp
             body = resp.body
+            if len(body) > RECEIVE_LIMIT:
+                return OSError("the file is larger than it said")
             if f.get("key"):
                 from nio.crypto import attachments
                 body = attachments.decrypt_attachment(body, f["key"]["k"], f["hash"], f["iv"])

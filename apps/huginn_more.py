@@ -8,6 +8,7 @@ import csv
 import datetime as dt
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -39,9 +40,12 @@ def human_size(n: float) -> str:
 def write_whole(path: Path, data: bytes, mode: int = 0o600) -> None:
     """Write a file so that it is either the old one or the new one, never half of each."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.parent / f".{path.name}.saving"
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    # a temporary file of its own (two saves at once shared one name, and a link left there was followed), and the
+    # folder flushed after the swap so the swap itself is kept
+    import tempfile
+    fd, part = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".saving")
     try:
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as out:
             out.write(data)
             out.flush()
@@ -53,6 +57,14 @@ def write_whole(path: Path, data: bytes, mode: int = 0o600) -> None:
         except OSError:
             pass
         raise
+    try:
+        d = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    except OSError:
+        pass
 
 
 def ago(stamp: float, now: float = None) -> str:
@@ -252,7 +264,7 @@ class Vault(QObject):
 
     @Slot(str, result=str)
     def unlock(self, master: str) -> str:
-        wait = self._wait_until - time.monotonic()
+        wait = max(self._wait_until - time.monotonic(), self._hv.misses_wait())
         if wait > 0:
             return f"Too many tries. Wait {int(wait) + 1} seconds."
         try:
@@ -266,14 +278,40 @@ class Vault(QObject):
             self._misses += 1
             if self._misses >= 5:                                  # slow down someone trying one after another
                 self._wait_until = time.monotonic() + min(300, 5 * 2 ** (self._misses - 5))
+            self._hv.misses_note(True)                             # (and for Authenticator and the next start too)
             return str(err)
         except OSError as err:
             return f"Couldn't read the vault: {err.strerror or err}"
         except (self._hv.VaultError, ValueError, KeyError) as err:
-            return (str(err) if isinstance(err, self._hv.VaultError) else "The vault file is damaged.") + " A spare copy sits beside it (passwords.vault.bak)."
+            spare = Path(str(self._file.path) + ".bak")
+            return (str(err) if isinstance(err, self._hv.VaultError) else "The vault file is damaged.") + (
+                " A spare copy from the save before is kept: Use the Spare Copy puts it back." if spare.is_file() else "")
         self._misses = 0
+        self._hv.misses_note(False)
         self._session.unlocked()
         self._touch()
+        self.changed.emit()
+        return ""
+
+    hasSpare = Property(bool, lambda self: Path(str(self._file.path) + ".bak").is_file() and not self._demo, notify=changed)
+
+    @Slot(result=str)
+    def useSpare(self) -> str:
+        """The vault damaged: the copy kept from the save before goes in its place (the damaged one is kept beside it,
+        as passwords.vault.damaged). It was only told of, never offered: getting it back meant renaming files by hand
+        in a hidden folder."""
+        if self._demo or not self._file.locked():
+            return "The vault is open: nothing to put back."
+        spare, live = Path(str(self._file.path) + ".bak"), self._file.path
+        if not spare.is_file():
+            return "There's no spare copy."
+        try:
+            if live.exists():
+                os.replace(live, str(live) + ".damaged")
+            shutil.copy2(spare, live)
+        except OSError as err:
+            return f"Couldn't put it back: {err.strerror or err}"
+        self._file._header = {}
         self.changed.emit()
         return ""
 
@@ -340,10 +378,20 @@ class Vault(QObject):
         row = next((r for r in self._rows() if r.get("id") == ident), None)
         if not row:
             return {}
-        return {"id": row["id"], "title": row.get("title", ""), "user": row.get("username", ""), "password": row.get("password", ""),
-                "site": (row.get("url") or row.get("place", "")), "notes": row.get("note", ""), "previous": row.get("previous", ""),
+        # (the password itself isn't handed to the window until it's asked to show it, or to edit: secret())
+        return {"id": row["id"], "title": row.get("title", ""), "user": row.get("username", ""), "hasPassword": bool(row.get("password")),
+                "site": (row.get("url") or row.get("place", "")), "notes": row.get("note", ""),
                 "strength": self.strength(row.get("password", "")), "changedText": ago(row["updated"]) if row.get("updated") else "",
                 "usedText": ago(row["used"]) if row.get("used") else ""}
+
+    @Slot(str, result=str)
+    def secret(self, ident: str) -> str:
+        """One entry's password, for showing it (asked for) or editing it."""
+        if self.locked:
+            return ""
+        self._touch()
+        row = next((r for r in self._rows() if r.get("id") == ident), None)
+        return row.get("password", "") if row else ""
 
     @Slot(str, "QVariantMap", result=str)
     def save(self, ident: str, fields) -> str:
@@ -399,17 +447,27 @@ class Vault(QObject):
 
     @Slot(int, result=str)
     def phrase(self, words: int) -> str:
-        """A passphrase: a few plain words, easy to type and hard to guess."""
-        return "-".join(secrets.choice(WORDS) for _ in range(max(3, min(8, words))))
+        """A passphrase: plain words, easy to type and hard to guess. `words` 0: as many as make it strong (about 70
+        bits: five from the system's English dictionary, ten from the short built-in list). Four of the 141 built-in
+        words were 29 bits, rated Strong."""
+        pool = phrase_words()
+        need = math.ceil(70 / math.log2(len(pool)))
+        n = need if words <= 0 else max(need, min(12, words))
+        return "-".join(secrets.choice(pool) for _ in range(n))
 
     @Slot(str, result=int)
     def strength(self, pw: str) -> int:
         """0 (none) to 4 (strong): a plain estimate from length and variety, marked down for the obvious."""
         if not pw:
             return 0
+        parts = re.split(r"[-\s_.]+", pw.strip().lower())
+        pool_words = set(phrase_words())
+        if len(parts) >= 3 and all(w in pool_words for w in parts):
+            # a phrase of known words is as strong as how many words, from how long a list: not its letters
+            bits = len(parts) * math.log2(len(pool_words))
+            return 1 if bits < 36 else 2 if bits < 55 else 3 if bits < 75 else 4
         kinds = sum(bool(re.search(p, pw)) for p in (r"[a-z]", r"[A-Z]", r"\d", r"[^A-Za-z0-9]"))
         pool = {1: 26, 2: 52, 3: 62, 4: 80}[kinds]
-        import math
         bits = len(pw) * math.log2(pool)
         low = pw.lower()
         if len(set(pw)) <= max(2, len(pw) // 4) or any(w in low for w in ("password", "qwerty", "123456", "letmein", "abc123", "iloveyou", "admin")):
@@ -491,7 +549,10 @@ class Vault(QObject):
         self._file.refresh()
         have = {(r.get("url") or r.get("place", ""), r.get("username", ""), r.get("password", "")) for r in self._file.entries}
         added = 0
+        before = list(self._file.entries)
         try:
+            # all in, then saved once: it was saved (encrypted, written, copied) once a row, and a failure part-way
+            # left half of them in
             for row in rows:
                 site, user = pick(row, "url", "login_uri", "website", "origin_url"), pick(row, "username", "login_username", "login", "email")
                 password = pick(row, "password", "login_password")
@@ -499,10 +560,14 @@ class Vault(QObject):
                 if not password and not user or mark in have:
                     continue
                 have.add(mark)
-                self._file.put("", site, user, password, pick(row, "name", "title", "account"), pick(row, "note", "notes", "comment"))
+                self._file.put("", site, user, password, pick(row, "name", "title", "account"), pick(row, "note", "notes", "comment"), save=False)
                 added += 1
+            if added:
+                self._file.save()
         except (hv.VaultError, OSError) as err:
-            self.failed.emit(f"Couldn't save: {getattr(err, 'strerror', None) or err}")
+            self._file.entries = before
+            added = 0
+            self.failed.emit(f"Couldn't save, so nothing was brought in: {getattr(err, 'strerror', None) or err}")
         self._touch()
         self.changed.emit()
         self.said.emit(f"{added} added." + (" That file holds your passwords in the open: delete it once you've checked they're all here." if added else " Nothing new was in that file."))
@@ -527,11 +592,55 @@ class Vault(QObject):
         self.said.emit("Exported. That file is not protected: move it where it's going, then delete it.")
         return True
 
+    @Slot(str, str, result=str)
+    def exportCsvAs(self, path: str, master: str) -> str:
+        """Export, once the master password is given again ("" when done, else why not)."""
+        if self.locked:
+            return "Unlock the vault first."
+        wait = max(self._wait_until - time.monotonic(), self._hv.misses_wait())
+        if wait > 0:
+            return f"Too many tries. Wait {int(wait) + 1} seconds."
+        if not self._demo:
+            try:
+                if self._file.master_key(master) != self._file.key():
+                    return "That isn't the master password."
+            except self._hv.WrongPassword:
+                self._hv.misses_note(True)
+                return "That isn't the master password."
+            except (self._hv.VaultError, OSError) as err:
+                return str(err)
+        return "" if self.exportCsv(path) else "Couldn't write the file."
+
     @Slot(result="QVariantList")
     def importChoices(self):
         return recent_files((".csv",))
 
     exportPath = Property(str, lambda self: str(Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home()) / "Huginn passwords.csv"), constant=True)
+
+
+_PHRASE_WORDS = None
+
+
+def phrase_words() -> list:
+    """Words for passphrases: the system's English dictionary (hunspell, which Huginn OS ships), plain lower-case
+    words of 4 to 8 letters, when it's there; else the short list below."""
+    global _PHRASE_WORDS
+    if _PHRASE_WORDS is None:
+        found = set()
+        for dic in ("/usr/share/hunspell/en_US.dic", "/usr/share/hunspell/en_GB.dic"):
+            try:
+                with open(dic, encoding="utf-8", errors="ignore") as f:
+                    next(f, None)
+                    for line in f:
+                        w = line.split("/", 1)[0].strip()
+                        if 4 <= len(w) <= 8 and w.isascii() and w.isalpha() and w.islower():
+                            found.add(w)
+            except OSError:
+                continue
+            if len(found) > 4000:
+                break
+        _PHRASE_WORDS = sorted(found) if len(found) > 4000 else sorted(set(WORDS))
+    return _PHRASE_WORDS
 
 
 WORDS = ("amber anchor apple arrow autumn badger bamboo banjo basket beacon berry birch biscuit blanket bonfire breeze bridge bronze "
@@ -1285,6 +1394,11 @@ def backup_list(dest: str) -> list:
         except ValueError:
             continue                                               # unfinished ones end in ".inprogress"
         path = backup_root(dest) / name
+        try:                                                       # yours only: one someone else put on a shared drive isn't listed
+            if path.is_symlink() or path.stat().st_uid != os.getuid():
+                continue
+        except OSError:
+            continue
         try:
             info = json.loads((path / ".huginn-backup.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1362,7 +1476,12 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             if last is not None and result["links"] and not os.path.islink(os.path.join(folder, name)):
                 try:
                     old = os.lstat(last / rel)
-                    same = old.st_size == st.st_size and int(old.st_mtime) == int(st.st_mtime) and not os.path.islink(last / rel)
+                    # unchanged: the same size and time, to the hundredth of a second where the drive keeps that much
+                    # (to the second, a file changed twice in one second, to the same size, kept its old contents)
+                    gap = abs(old.st_mtime_ns - st.st_mtime_ns)
+                    fine = old.st_mtime_ns % 1_000_000_000 != 0
+                    same = old.st_size == st.st_size and (gap < 10_000_000 if fine else int(old.st_mtime) == int(st.st_mtime)) \
+                        and not os.path.islink(last / rel)
                 except OSError:
                     same = False
             plan.append((rel, st, same))
@@ -1874,7 +1993,7 @@ class Disks(QObject):
                         {"dev": "/dev/nvme0n1p1", "label": "System start-up", "fs": "vfat", "size": 1 * gb, "mount": "/boot/efi", "used": 0.2 * gb, "free": 0.8 * gb, "system": True, "locked": False},
                         {"dev": "/dev/nvme0n1p2", "label": "Huginn OS", "fs": "ext4", "size": 499 * gb, "mount": "/", "used": 187 * gb, "free": 312 * gb, "system": True, "locked": False}]},
                     {"dev": "/dev/sda", "name": "USB Drive", "detail": "SanDisk Ultra · 64 GB", "removable": True, "system": False, "size": 64 * gb, "parts": [
-                        {"dev": "/dev/sda1", "label": "HOLIDAY", "fs": "exfat", "size": 64 * gb, "mount": "/media/val/HOLIDAY", "used": 21.5 * gb, "free": 42.5 * gb, "system": False, "locked": False}]},
+                        {"dev": "/dev/sda1", "label": "HOLIDAY", "fs": "exfat", "size": 64 * gb, "mount": "/media/astrid/HOLIDAY", "used": 21.5 * gb, "free": 42.5 * gb, "system": False, "locked": False}]},
                     {"dev": "/dev/sdb", "name": "USB Drive", "detail": "WD Elements · 2 TB", "removable": True, "system": False, "size": 2000 * gb, "parts": [
                         {"dev": "/dev/sdb1", "label": "Backup Drive", "fs": "ext4", "size": 2000 * gb, "mount": "", "used": 0, "free": 0, "system": False, "locked": False}]}]
         code, out = self._sh(["lsblk", "-J", "-b", "-p", "-o", "NAME,LABEL,SIZE,MOUNTPOINT,RM,HOTPLUG,FSTYPE,TYPE,MODEL,VENDOR,TRAN,FSUSED,FSAVAIL"], 10)
@@ -2090,6 +2209,16 @@ class Disks(QObject):
             return
         if fs == "vfat":
             label = label.upper()
+        if not self._demo:
+            # looked at again, now: the list was the one from when the sheet opened, and a stick swapped meanwhile
+            # can take the same /dev name; the one it would erase must be the same drive (model, serial and size)
+            was = (d.get("name"), d.get("detail"), d.get("size"), p.get("size"), p.get("fs"), p.get("label"))
+            self._rows = self._read()
+            d2, p2 = self._find(dev)
+            if p2 is None or (d2.get("name"), d2.get("detail"), d2.get("size"), p2.get("size"), p2.get("fs"), p2.get("label")) != was or d2["system"] or p2["system"]:
+                self.changed.emit()
+                self.failed.emit("That drive changed since you chose it (another may be in its place), so nothing was erased. Choose it again.")
+                return
         tool = {"exfat": "mkfs.exfat", "ext4": "mkfs.ext4", "vfat": "mkfs.vfat"}[fs]
         if not shutil.which(tool) and not self._demo and not getattr(self, "_skip_tool_check", False):
             self.failed.emit("The part of the system that makes that format isn't installed.")

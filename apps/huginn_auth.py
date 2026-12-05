@@ -26,14 +26,15 @@ from PySide6.QtGui import QGuiApplication
 import huginn_more
 
 DRAWER = "otp"
-ALGOS = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashlib.sha512}
+ALGOS = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashlib.sha512, "MD5": hashlib.md5}   # (MD5: Google's exports carry it)
+SHORTEST = 16                       # base32 letters in a key (80 bits): a shorter one is a mistyped or cut-off key
 
 
 # ============================================================================================= the codes
 def clean_secret(text: str) -> str:
     """A key as people get it: spaces, dashes, lower case, missing padding. Returns it as plain base32, or ""."""
     key = re.sub(r"[\s\-]", "", str(text or "")).upper().rstrip("=")
-    if not key or not re.fullmatch(r"[A-Z2-7]+", key):
+    if not key or not re.fullmatch(r"[A-Z2-7]+", key) or len(key) < SHORTEST:
         return ""
     try:
         base64.b32decode(key + "=" * (-len(key) % 8))
@@ -138,8 +139,11 @@ def parse_migration(link: str) -> list:
             f = {}
             for n, v in _fields(value):
                 f[n] = v
-            algo = {1: "SHA1", 2: "SHA256", 3: "SHA512"}.get(f.get(4, 1), "SHA1")
-            digits = {1: 6, 2: 8}.get(f.get(5, 1), 6)
+            # (4 is MD5 and 3 is seven digits in Google's export: they fell to SHA1 and six, so the codes never matched)
+            algo = {1: "SHA1", 2: "SHA256", 3: "SHA512", 4: "MD5"}.get(f.get(4, 1), "")
+            digits = {1: 6, 2: 8, 3: 7}.get(f.get(5, 1), 0)
+            if not algo or not digits:
+                raise ValueError(f"one account in it uses a kind of code Huginn doesn't know ({f.get(4)}, {f.get(5)}), so none were added")
             kind = {1: "hotp", 2: "totp"}.get(f.get(6, 2), "totp")
             name = f.get(2, b"").decode("utf-8", "replace")
             issuer = f.get(3, b"").decode("utf-8", "replace")
@@ -254,12 +258,12 @@ class Authenticator(huginn_more.Vault):
             name = f"{e.get('issuer', '')} {e.get('account', '')}".lower()
             if not all(w in name for w in words):
                 continue
-            period = int(e.get("period") or 30)
             try:
+                period = int(e.get("period") or 30)               # (one entry odd in the file is passed over, not all)
                 code = hotp(e["secret"], e.get("counter", 0), e.get("digits", 6), e.get("algo", "SHA1")) if e.get("type") == "hotp" \
                     else totp(e["secret"], now, period, e.get("digits", 6), e.get("algo", "SHA1"))
                 upcoming = "" if e.get("type") == "hotp" else totp(e["secret"], now + period, period, e.get("digits", 6), e.get("algo", "SHA1"))
-            except (ValueError, base64.binascii.Error):
+            except (ValueError, TypeError, OverflowError, struct.error, base64.binascii.Error):
                 continue
             left = 0 if e.get("type") == "hotp" else period - (now % period)
             half = len(code) // 2
@@ -372,11 +376,11 @@ class Authenticator(huginn_more.Vault):
         why = self.addPicture(path)
         if why:
             self.failed.emit(why)
-        if path.startswith(str(Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp"))):
-            try:
+        try:                                                   # (the capture is ours, made for this: always gone)
+            if path:
                 os.unlink(path)
-            except OSError:
-                pass
+        except OSError:
+            pass
 
     # ---- using
     @Slot(str)

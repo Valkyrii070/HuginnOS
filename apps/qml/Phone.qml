@@ -78,7 +78,7 @@ GlassWindow {
                 TextBox { id: words; objectName: "words"; width: parent.width - 88; placeholder: "A note or a web address to send"; onAccepted: { Backend.sendText(text); text = "" } }
                 Btn { width: 80; text: "Send"; onClicked: { Backend.sendText(words.text); words.text = "" } } }
             Label { visible: !win.live && !win.dev.pairing; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
-                text: !win.dev.paired ? "Pairing lets the two trust each other. Both screens show a code to compare; nothing is shared before that." : "Open KDE Connect on the phone and make sure both are on the same network." }
+                text: !win.dev.paired ? "Pairing lets the two trust each other. Both screens show a code to compare; nothing is shared before that. Paired, the phone can send files, links and notifications, use this computer's mouse and keyboard and its clipboard, and its texts come here." : "Open KDE Connect on the phone and make sure both are on the same network." }
             // pairing: the code both screens show, to compare
             Column { visible: !!win.dev.pairing; width: parent.width; spacing: 6
                 Label { anchors.horizontalCenter: parent.horizontalCenter; secondary: true; text: win.dev.pairing === "asking" ? (win.dev.name || "It") + " wants to pair. Check it shows" : "Accept it on " + (win.dev.name || "the phone") + ". Both should show" }

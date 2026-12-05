@@ -22,6 +22,7 @@ import re
 import secrets
 import shutil
 import socket
+import tempfile
 import struct
 import subprocess
 import sys
@@ -42,7 +43,8 @@ except ImportError:                                               # python3-cryp
 
 VAULT_FORMAT = "SafariQt passwords"                                # the browser's first name: kept so every vault still opens
 SCRYPT_PARAMS = {"n": 2 ** 16, "r": 8, "p": 1}
-MIN_MASTER_LENGTH = 8
+MIN_MASTER_LENGTH = 10                     # (the apps asked for 10 and this layer for 8: one rule now)
+PREVIOUS_DAYS = 90                         # a password changed away from is kept this long, then forgotten
 SECOND_LEVEL = {"co", "com", "org", "net", "gov", "ac", "edu", "or", "ne", "go", "gob", "nom", "mil", "sch"}
 
 
@@ -79,8 +81,27 @@ def seal(key: bytes, plaintext: bytes, aad: bytes) -> str:
 
 
 def unseal(key: bytes, token: str, aad: bytes) -> bytes:
-    raw = _b64d(token)
+    try:
+        raw = _b64d(token)
+    except (ValueError, TypeError):
+        raise VaultError("The password file is damaged.") from None
+    if not isinstance(raw, bytes) or len(raw) < 12 + 16:
+        raise VaultError("The password file is damaged.")         # (a short token was a raw ValueError)
     return AESGCM(key).decrypt(raw[:12], raw[12:], aad)
+
+
+def check_kdf(kdf) -> dict:
+    """The key-derivation settings from the file's (unauthenticated) header, only within sane bounds: a file edited to
+    ask for 2^30 rounds, or for something other than scrypt, is refused rather than obeyed."""
+    if not isinstance(kdf, dict) or kdf.get("name", "scrypt") != "scrypt" or not isinstance(kdf.get("salt"), str):
+        raise VaultError("The password file is damaged, or isn't a Huginn vault.")
+    try:
+        n, r, p = int(kdf.get("n", 0)), int(kdf.get("r", 0)), int(kdf.get("p", 0))
+    except (TypeError, ValueError):
+        raise VaultError("The password file is damaged.") from None
+    if not (2 ** 14 <= n <= 2 ** 20 and n & (n - 1) == 0 and 1 <= r <= 16 and 1 <= p <= 4):
+        raise VaultError("The password file asks for key settings Huginn won't use; it may have been tampered with.")
+    return dict(kdf, n=n, r=r, p=p)
 
 
 def login_origin(url: str) -> str:
@@ -120,10 +141,67 @@ def merge3(base: dict, mine: dict, theirs: dict) -> dict:
     out = {}
     for key in set(mine) | set(theirs):
         was, me, them = base.get(key), mine.get(key), theirs.get(key)
-        take = me if me != was else them
+        if me != was and them != was and me != them and me is not None and them is not None:
+            # both changed it: field by field (a password changed in the browser while the title was changed here
+            # used to lose one of the two, the new password perhaps)
+            take = _merge_json(was, me, them)
+        else:
+            take = me if me != was else them
         if take is not None:
             out[key] = take
     return out
+
+
+def _merge_json(was, me, them) -> str:
+    try:
+        b, m, t = (json.loads(x) if isinstance(x, str) else {} for x in (was or "{}", me, them))
+    except ValueError:
+        return me
+    return json.dumps(_merge_value(b, m, t), sort_keys=True)
+
+
+def _merge_value(b, m, t):
+    """Three-way, deeper: dicts key by key, lists of things with ids item by item (so two codes added to the
+    Authenticator's drawer at once both stay); where both changed one value, the later change wins and a password
+    that loses is kept as the previous one."""
+    if m == t:
+        return m
+    if m == b:
+        return t
+    if t == b:
+        return m
+    if isinstance(m, dict) and isinstance(t, dict):
+        bd = b if isinstance(b, dict) else {}
+        later_m = (m.get("updated") or 0) >= (t.get("updated") or 0)
+        out, lost = {}, None
+        for k in set(m) | set(t) | set(bd):
+            bv, mv, tv = bd.get(k), m.get(k), t.get(k)
+            if mv == tv:
+                v = mv
+            elif mv == bv:
+                v = tv
+            elif tv == bv:
+                v = mv
+            elif isinstance(mv, (dict, list)) and isinstance(tv, (dict, list)):
+                v = _merge_value(bv, mv, tv)
+            else:
+                v = mv if later_m else tv
+                if k == "password":
+                    lost = tv if later_m else mv
+            if v is not None:
+                out[k] = v
+        if lost:
+            out["previous"], out["previousAt"] = lost, time.time()
+        return out
+    ids = lambda xs: isinstance(xs, list) and all(isinstance(x, dict) and x.get("id") for x in xs)     # noqa: E731
+    if ids(m) and ids(t) and (b is None or ids(b)):
+        bi = {x["id"]: json.dumps(x, sort_keys=True) for x in (b or [])}
+        mi = {x["id"]: json.dumps(x, sort_keys=True) for x in m}
+        ti = {x["id"]: json.dumps(x, sort_keys=True) for x in t}
+        merged = merge3(bi, mi, ti)
+        order = [x["id"] for x in m] + [x["id"] for x in t]
+        return [json.loads(merged[i]) for i in dict.fromkeys(order) if i in merged]
+    return m
 
 
 class VaultFile:
@@ -178,11 +256,15 @@ class VaultFile:
 
     def master_key(self, master: str) -> bytes:
         header = self._read_header(fresh=True)                     # fresh: another app may have changed the master password
-        kdf = header["kdf"]
+        kdf = check_kdf(header.get("kdf"))
+        if not isinstance(header.get("master"), str):
+            raise VaultError("The password file is damaged.")      # (a missing key was a raw KeyError)
         try:
             return unseal(derive_key(master, _b64d(kdf["salt"]), kdf), header["master"], b"master")
         except InvalidTag:
             raise WrongPassword("That isn't the master password.") from None
+        except (ValueError, TypeError):
+            raise VaultError("The password file is damaged.") from None
 
     def unlock(self, master: str) -> None:
         self.adopt(self.master_key(master))
@@ -196,10 +278,16 @@ class VaultFile:
     def _open(self, key: bytes) -> dict:
         header = self._read_header(fresh=True)
         stamp = self._disk_stamp()
+        if not isinstance(header.get("data"), str):
+            raise VaultError("The password file is damaged.")
         try:
             payload = json.loads(unseal(key, header["data"], b"data"))
         except InvalidTag:
             raise VaultError("The password file is damaged, or was changed by something other than Huginn.") from None
+        except (ValueError, TypeError, UnicodeDecodeError):
+            raise VaultError("The password file is damaged.") from None
+        if not isinstance(payload, dict):
+            raise VaultError("The password file is damaged.")
         self._stamp = stamp
         return payload
 
@@ -261,6 +349,7 @@ class VaultFile:
         order = [e["id"] for e in self.entries] + [e["id"] for e in theirs.entries]
         self.entries = [json.loads(entries[i]) for i in dict.fromkeys(order) if i in entries]
         self.never = set(merge3(base["never"], mine["never"], other["never"]))
+        # drawers merged inside, not each as one blob (see _merge_value)
         self.extras = {k: json.loads(v) for k, v in merge3(base["extras"], mine["extras"], other["extras"]).items()}
 
     def save(self) -> None:
@@ -276,19 +365,40 @@ class VaultFile:
             self._fold_in_disk()
             if getattr(self, "_pending_master", None):
                 self._header.update(self._pending_master)
+            cutoff = time.time() - PREVIOUS_DAYS * 86400
+            for e in self.entries:                                 # an old password isn't kept for ever
+                if e.get("previous"):
+                    e.setdefault("previousAt", time.time())
+                    if e["previousAt"] < cutoff:
+                        e.pop("previous", None)
+                        e.pop("previousAt", None)
             payload = {"entries": self.entries, "never": sorted(self.never), "saved": time.time()}
             if self.extras:
                 payload["extras"] = self.extras
             self._header["data"] = seal(self._key, json.dumps(payload).encode("utf-8"), b"data")
-            tmp = str(self.path) + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self._header, f)
-                f.flush()
-                os.fsync(f.fileno())
-            if self.exists():
-                shutil.copy2(self.path, str(self.path) + ".bak")   # the previous version, in case of a crash
-            os.replace(tmp, self.path)
+            # a temporary file of its own (made new, never through a link someone left at a known name), flushed,
+            # then the folder flushed after the swap so the swap itself survives a power cut
+            fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), prefix=".vault-", suffix=".tmp")
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(self._header, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if self.exists():
+                    shutil.copy2(self.path, str(self.path) + ".bak")   # the previous version, in case of a crash
+                os.replace(tmp, self.path)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+            try:
+                d = os.open(str(self.path.parent), os.O_RDONLY)
+                try:
+                    os.fsync(d)
+                finally:
+                    os.close(d)
+            except OSError:
+                pass
             self._stamp, self._base = self._disk_stamp(), self._snapshot()
         finally:
             lock.close()
@@ -297,7 +407,7 @@ class VaultFile:
     def entry(self, ident: str):
         return next((e for e in self.entries if e.get("id") == ident), None)
 
-    def put(self, ident: str, url: str, username: str, password: str, title: str = "", note: str = "") -> dict:
+    def put(self, ident: str, url: str, username: str, password: str, title: str = "", note: str = "", save: bool = True) -> dict:
         """Add a login (ident "") or change one. The browser's fields, the browser's rules: a changed password keeps
         the one before it."""
         self._require()
@@ -307,13 +417,14 @@ class VaultFile:
             entry = {"id": uuid.uuid4().hex, "url": "", "username": "", "password": "", "title": "", "note": "", "created": now, "updated": now, "used": 0}
             self.entries.append(entry)
         elif entry.get("password") and entry["password"] != password:
-            entry["previous"] = entry["password"]
+            entry["previous"], entry["previousAt"] = entry["password"], now
         entry.update({"url": login_origin(url) if login_origin(url) else "", "username": username, "password": password, "title": title, "note": note, "updated": now})
         if url.strip() and not entry["url"]:
             entry["place"] = url.strip()                            # not a web address ("Wi-Fi at home"): kept as written
         else:
             entry.pop("place", None)
-        self.save()
+        if save:
+            self.save()
         return entry
 
     def delete(self, ident: str) -> None:
@@ -582,13 +693,52 @@ class Session:
         if self.gen is None or self.vault.locked():
             return False
         reply = agent_ask({"do": "get", "touch": False})
-        if not reply or (reply.get("key") and reply.get("gen") == self.gen):
+        if not reply:
+            # no agent any more (it died, its socket went): this app is on its own, and its own idle lock applies
+            # again (it waited on the session's hour for ever, so the vault stayed open)
+            self.gen = None
+            return False
+        if reply.get("key") and reply.get("gen") == self.gen:
             return False
         return not (by_hand_only and reply.get("idled") and not reply.get("key"))
 
     def touch(self) -> None:
         if self.gen is not None:
             agent_ask({"do": "touch"})
+
+
+# ============================================================================================ wrong guesses
+def _misses_file() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"huginn-vault-misses-{os.getuid()}.json"
+
+
+def misses_wait() -> float:
+    """Seconds to wait before another master password may be tried, counted for every Huginn app together (each app
+    kept its own count, and restarting it began again)."""
+    try:
+        until = float(json.loads(_misses_file().read_text()).get("until", 0))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 0.0
+    return max(0.0, until - time.time())
+
+
+def misses_note(wrong: bool) -> None:
+    f = _misses_file()
+    try:
+        n = int(json.loads(f.read_text()).get("n", 0)) if wrong else 0
+    except (OSError, ValueError, AttributeError, TypeError):
+        n = 0
+    if wrong:
+        n += 1
+    try:
+        if not n:
+            f.unlink(missing_ok=True)
+            return
+        fd = os.open(str(f), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as out:
+            json.dump({"n": n, "until": time.time() + (min(300, 5 * 2 ** (n - 5)) if n >= 5 else 0)}, out)
+    except OSError:
+        pass
 
 
 # ============================================================================================ small helpers

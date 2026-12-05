@@ -7,14 +7,13 @@ say what changed, what repeats every month, and how many months of spending your
 import csv
 import datetime as dt
 import io
-import json
 import os
 import re
 import statistics
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import Property, QLocale, QObject, QStandardPaths, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QLocale, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 CATEGORIES = ["Income", "Housing", "Bills", "Groceries", "Eating out", "Transport", "Shopping", "Subscriptions", "Health", "Fun", "Savings", "Transfers", "Other"]
@@ -250,9 +249,16 @@ class Money(QObject):
 
     # ---- keeping (a file only you can read)
     def _load(self) -> None:
+        import huginn_store
         try:
-            data = json.loads(self._file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            data = huginn_store.read_json(self._file, {})
+        except huginn_store.Damaged as err:
+            # (a damaged file was read as "no money yet", and the next change wrote that over it)
+            data = {}
+            where = f" It was kept as {Path(err.kept).name} in {Path(err.kept).parent}." if err.kept else ""
+            msg = "Your Money file couldn't be read, so Money starts empty." + where
+            QTimer.singleShot(0, lambda: self.said.emit(msg, True))
+        except OSError:
             data = {}
         data = data if isinstance(data, dict) else {}
         self._accounts = [a for a in data.get("accounts", []) if isinstance(a, dict) and a.get("id")]
@@ -266,12 +272,9 @@ class Money(QObject):
         if self._demo:
             return
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            part = self._file.with_name(".money.json.saving")
-            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                json.dump({"accounts": self._accounts, "txns": self._txns, "budgets": self._budgets, "goals": self._goals, "rules": self._rules, "symbol": self._symbol}, out)
-            os.replace(part, self._file)
+            import huginn_store
+            huginn_store.write_json(self._file, {"accounts": self._accounts, "txns": self._txns, "budgets": self._budgets, "goals": self._goals,
+                                                 "rules": self._rules, "symbol": self._symbol})
         except OSError as err:
             self.said.emit(f"Couldn't save: {err.strerror or err}", True)
 
@@ -564,13 +567,17 @@ class Money(QObject):
             if not self._accounts:
                 self._accounts.append({"id": uuid.uuid4().hex[:10], "name": "Everyday", "kind": "spending", "opening": 0})
             aid = self._accounts[0]["id"]
-        seen = {(t["account"], t.get("fitid") or f"{t['date']}|{t['amount']}|{t['desc']}") for t in self._txns}
+        # a line already here is passed over, but each one only once: two coffees on one day, of one price, at one
+        # place, are two (they came in as one); the same statement brought in twice still adds nothing
+        from collections import Counter
+        have = Counter((t["account"], t.get("fitid") or f"{t['date']}|{t['amount']}|{t['desc']}") for t in self._txns)
+        coming = Counter()
         added = 0
         for r in rows:
             key = (aid, r.get("fitid") or f"{r['date']}|{r['amount']}|{r['desc']}")
-            if key in seen:
+            coming[key] += 1
+            if coming[key] <= have[key]:
                 continue
-            seen.add(key)
             self._txns.append(dict(r, id=uuid.uuid4().hex[:12], account=aid, category=guess_category(r["desc"], r["amount"], self._rules)))
             added += 1
         self._keep()

@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import struct
@@ -57,6 +58,7 @@ MAX_UNPAIRED = 42                         # devices that aren't paired, connecte
 MAX_ICON = 1024 * 1024
 PAIR_TIMEOUT = 30.0
 CLOCK_SLACK = 1800                        # a pairing request's time may be this far from ours (seconds)
+MOST_RECEIVED = 8 * 1024 ** 3             # a file from the phone, at most (its size must be said)
 ID_OK = re.compile(r"^[A-Za-z0-9_-]{32,38}$")
 NAME_BAD = re.compile(r"[\"',;:.!?()\[\]<>]")
 
@@ -136,7 +138,9 @@ def verification_key(mine: bytes, theirs: bytes, stamp: int) -> str:
     a, b = public_der(mine), public_der(theirs)
     if a < b:
         a, b = b, a
-    return hashlib.sha256(a + b + str(int(stamp)).encode()).hexdigest()[:8].upper()
+    # a request without a time (the protocol before version 8) gets the older code, from the two keys alone: there is
+    # always a code to compare (none was shown, so a request with no time could be paired with nothing checked)
+    return hashlib.sha256(a + b + (str(int(stamp)).encode() if stamp is not None and stamp >= 0 else b"")).hexdigest()[:8].upper()
 
 
 def local_ipv4() -> list:
@@ -848,7 +852,9 @@ class Core:
         elif isinstance(body.get("url"), str):
             url = body["url"].strip()
             if re.match(r"^https?://", url, re.I):
-                self.desk.open(url)
+                # a link from the phone is offered, not opened by itself (a phone could pop any page, a router's
+                # admin page say, onto this screen at will)
+                self.desk.notify(f"url:{dev.id}", f"Link from {dev.name}", url[:200], actions=[("open", "Open")], glyph="link", target=url)
             else:
                 self.desk.copy(url)
                 self.desk.notify(f"text:{dev.id}", f"From {dev.name}", f"Copied: {url[:200]}")
@@ -861,6 +867,14 @@ class Core:
         file beside the destination, and put it in place when it's all there."""
         if not (0 < port < 65536) or not dev.cert_pem:
             return False
+        # a size it says, within reason and the room there is (with none said, it was read until the phone stopped,
+        # however long that took: a disk could be filled)
+        try:
+            room = shutil.disk_usage(dest.parent if dest.parent.exists() else Path.home()).free
+        except OSError:
+            room = 0
+        if size < 0 or size > MOST_RECEIVED or size > room - 256 * 1024 * 1024:
+            return False
         part = dest.with_name(dest.name + ".part")
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -872,15 +886,17 @@ class Core:
             sslobj = writer.get_extra_info("ssl_object")
             if not sslobj or sslobj.getpeercert(binary_form=True) != pem_to_der(dev.cert_pem):
                 return False
-            got = 0
+            got, began = 0, time.monotonic()
             with open(part, "wb") as f:
-                while size < 0 or got < size:
-                    chunk = await asyncio.wait_for(reader.read(1 << 16 if size < 0 else min(1 << 16, size - got)), 60)
+                while got < size:
+                    if time.monotonic() - began > max(600, size / (64 * 1024)):     # (at least 64 KB/s, or it stops)
+                        raise asyncio.TimeoutError()
+                    chunk = await asyncio.wait_for(reader.read(min(1 << 16, size - got)), 60)
                     if not chunk:
                         break
                     f.write(chunk)
                     got += len(chunk)
-            if size >= 0 and got != size:
+            if got != size:
                 part.unlink(missing_ok=True)
                 return False
             os.replace(part, dest)
@@ -922,11 +938,13 @@ class Core:
             dev.link.send("kdeconnect.pair", {"pair": False})
             return
         dev.pairing, dev.pair_stamp = "asking", stamp
-        dev.key = verification_key(self.me.cert_der, dev.link.cert, stamp) if stamp >= 0 else ""
+        dev.key = verification_key(self.me.cert_der, dev.link.cert, stamp)
         dev.pair_timer = self.loop.call_later(PAIR_TIMEOUT, self._pair_timeout, dev)
         self.desk.pair_asked(dev.id, dev.name, dev.key)
         self.desk.notify(f"pair:{dev.id}", f"Pair with {dev.name}?",
-                         (f"Check that it shows {dev.key}. " if dev.key else "") + "Paired, it can send you files and notifications, and you can send to it.",
+                         f"Check that it shows {dev.key}. Paired, it can send you files, notifications and links, use this "
+                         "computer's mouse and keyboard, set its clipboard and control its media; its text messages come here; "
+                         "and you can send to it.",
                          actions=[("accept", "Pair"), ("reject", "Not Now")], urgency=2, glyph="phone")
         self._view()
 
@@ -1059,6 +1077,15 @@ class Core:
         if not dev:
             return False, why
         files = [Path(p) for p in paths if Path(p).is_file()]
+        # keys and secrets aren't sent, whoever asks (the bus is open to every program you run): hidden folders in
+        # your home (.ssh, .gnupg, .config, the vault's), and the system's own
+        home = str(Path.home().resolve())
+        secretish = lambda f: any(part.startswith(".") for part in Path(os.path.relpath(f.resolve(), home)).parts) \
+            if str(f.resolve()).startswith(home + os.sep) else str(f.resolve()).startswith(("/etc/", "/root/", "/var/", "/proc/", "/sys/"))   # noqa: E731
+        kept = [f for f in files if secretish(f)]
+        files = [f for f in files if not secretish(f)]
+        if kept and not files:
+            return False, "Files in hidden or system folders aren't sent."
         if not files:
             return False, "Nothing to send."
         async with dev.sending:
@@ -1150,7 +1177,10 @@ def float_or(value, default: float = 0.0) -> float:
 def safe_filename(name) -> str:
     name = os.path.basename(str(name or "").replace("\\", "/")).strip().lstrip(".")
     name = re.sub(r"[\x00-\x1f/]", "", name)
-    return name[:200]
+    if len(name) > 200:                                    # shortened, keeping its kind (.jpg): the end was cut off
+        stem, dot, ext = name.rpartition(".")
+        name = (stem[:200 - len(ext) - 1] + "." + ext) if dot and 0 < len(ext) <= 12 else name[:200]
+    return name
 
 
 def unique_path(folder: Path, name: str) -> Path:
@@ -1312,6 +1342,11 @@ class Desk:
                 target = self.targets.get(key, "")
                 if target:
                     self.open(Path(target).as_uri() if value != "folder" else Path(target).parent.as_uri())
+                return
+            if key.startswith("url:") and value == "open":          # a link from the phone, opened when asked
+                target = self.targets.get(key, "")
+                if re.match(r"^https?://", target, re.I):
+                    self.open(target)
                 return
         self.core.loop.call_soon_threadsafe(self.core.notice, key, kind, str(value))
 

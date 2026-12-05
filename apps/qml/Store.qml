@@ -291,7 +291,7 @@ GlassWindow {
                     Label { visible: !!win.app.deb && !win.app.web; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; lineHeight: 1.25; maximumLineCount: 3; elide: Text.ElideRight
                         text: (win.app.installed ? (win.app.from === "deb" ? "From Ubuntu. " : "From Flathub. ") : "")
                               + ((win.app.installed ? win.app.from === "deb" : win.source === "deb")
-                                 ? (win.app.qt ? "Ubuntu's own package fits in fully: Huginn's look, and menus in the top bar. Updates with Software Update; installing asks for your password." : "Ubuntu's own package, on the system's libraries. Updates with Software Update; installing asks for your password.")
+                                 ? (win.app.qt ? "Ubuntu's own package fits in fully: Huginn's look, and menus in the top bar. Updates with Software Update; an administrator at this computer puts it in without a password." : "Ubuntu's own package, on the system's libraries. Updates with Software Update; an administrator at this computer puts it in without a password.")
                                  : "From the developer: usually the newest, in its own sandbox. Updates come in the App Store.") } } }
             Row { visible: one.width <= 760; spacing: 10   // a narrow window: the button under the band
                 Get { item: win.app; strong: true; from: win.source; width: 140 }

@@ -724,6 +724,8 @@ class Installer(QObject):
                 return "The user name can have small letters, digits, - and _, and must start with a letter."
             if not u["password"]:
                 return "Choose a password."
+            if len(u["password"]) < 6:
+                return "Use at least 6 characters for the password."
             if u["password"] != u["again"]:
                 return "The two passwords aren't the same."
         return ""

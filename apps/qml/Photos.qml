@@ -30,7 +30,7 @@ GlassWindow {
     readonly property var pic: viewing >= 0 && viewing < shown.length ? shown[viewing] : null
     readonly property var months: { var seen = [], out = []; Backend.items.forEach(function (p) { if (seen.indexOf(p.day) < 0) { seen.push(p.day); out.push(p.day) } }); return out }
     onViewingChanged: zoom = 1
-    Connections { target: Backend; function onFailed(msg) { win.notice = msg; hide.restart() } }
+    Connections { target: Backend; function onFailed(msg) { win.notice = msg; hide.restart() } function onSaid(msg) { win.notice = msg; hide.restart() } }
     // the top bar's Picture menu
     function nextPicture() { if (viewing >= 0 && viewing < shown.length - 1) viewing++ }
     function previousPicture() { if (viewing > 0) viewing-- }

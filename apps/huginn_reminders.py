@@ -8,7 +8,6 @@ what is on disk, item by item, newest change winning, so two windows never undo 
 import calendar as cal
 import datetime as dt
 import fcntl
-import json
 import os
 import re
 import time
@@ -22,10 +21,19 @@ FIRST_LIST = "Reminders"
 
 
 # ------------------------------------------------------------------------------------------------- the store
+problem = ""                     # a damaged file kept aside, said by the window (see Reminders._do)
+
+
 def _read(path: Path = None) -> dict:
+    global problem
+    import huginn_store
     try:
-        data = json.loads((path or FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = huginn_store.read_json(path or FILE, {})
+    except huginn_store.Damaged as err:
+        # (a damaged file was read as "no reminders", and the next change wrote that over it)
+        problem = "The reminders file couldn't be read" + (f"; it was kept as {Path(err.kept).name}." if err.kept else ".")
+        data = {}
+    except OSError:
         data = {}
     if not isinstance(data, dict):
         data = {}
@@ -45,9 +53,8 @@ def change(edit, path: Path = None) -> dict:
         edit(data)
         cutoff = time.time() - 90 * 86400                         # what was deleted is remembered for a while, then forgotten
         data["gone"] = {k: v for k, v in data["gone"].items() if v > cutoff}
-        part = path.with_name(".reminders.json.saving")
-        part.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        os.replace(part, path)
+        import huginn_store
+        huginn_store.write_json(path, data, mode=0o600, indent=1)
     return data
 
 
@@ -251,9 +258,18 @@ if QObject is not None:
             if self._demo:
                 edit(self._data)
             else:
-                self._data = change(edit, self._path)
+                global problem
+                try:
+                    self._data = change(edit, self._path)
+                except OSError as err:
+                    # (it went up through the window as an error, and the change looked made)
+                    self.said.emit(f"Couldn't save: {err.strerror or err}")
+                    return
                 self._seen = self._stamp()
                 self._badge()
+                if problem:
+                    self.said.emit(problem)
+                    problem = ""
             self.changed.emit()
 
         def _badge(self) -> None:
