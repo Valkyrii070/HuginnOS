@@ -142,6 +142,34 @@ class Phone(Worker):
         self.refresh()
         self.bg(lambda: self._call("Refresh"))                    # say hello on the network: phones nearby answer
 
+    def _prefs_file(self):
+        return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn/phone/prefs.json"
+
+    def _previews(self) -> bool:
+        if self._demo:
+            return getattr(self, "_demo_previews", True)
+        try:
+            return bool(json.loads(self._prefs_file().read_text(encoding="utf-8")).get("previews", True))
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    previews = Property(bool, _previews, notify=changed)
+
+    @Slot(bool)
+    def setPreviews(self, on: bool) -> None:
+        """Show what the phone's notifications say here, or only that one came (on a shared or visible screen)."""
+        if self._demo:
+            self._demo_previews = on
+        else:
+            f = self._prefs_file()
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps({"previews": bool(on)}), encoding="utf-8")
+            except OSError as err:
+                self.said.emit(f"Couldn't save that: {err.strerror or err}", True)
+                return
+        self.changed.emit()
+
     @staticmethod
     def _paths(target) -> list:
         text = str(target or "")

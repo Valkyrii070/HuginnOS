@@ -1163,6 +1163,82 @@ class Messages(QObject):
             self.changed.emit()
         self._run(go(), done)
 
+    # ------------------------------------------------------------------ devices: verified by comparing fingerprints
+    @staticmethod
+    def _grouped(key: str) -> str:
+        return " ".join(key[i:i + 4] for i in range(0, min(len(key), 44), 4))
+
+    @Property(str, notify=changed)
+    def myFingerprint(self) -> str:
+        """This device's key, grouped, for the other person to compare (as Element shows it under Sessions)."""
+        try:
+            return self._grouped(self._client.olm.account.identity_keys["ed25519"]) if self._client and self._client.olm else ""
+        except Exception:                                      # noqa: BLE001  (no encryption here)
+            return ""
+
+    @Property("QVariantList", notify=changed)
+    def devices(self):
+        """The devices of the people in the open chat: {user, id, name, key, state: verified|blocked|new}. Messages are
+        shared with each one; comparing its key with what that person's app shows and pressing Verify says it's theirs.
+        (Every device was trusted without a word, so a device added to someone's account read along unnoticed.)"""
+        if self._demo:
+            return [{"user": "@astrid:example.org", "id": "LAPTOPA1", "name": "Laptop", "key": self._grouped("4f2a91c07b3ed815aa02bc9e1d77f340a6c1e2"), "state": "new"}]
+        client, room = self._client, (self._client.rooms.get(self._open) if self._client else None)
+        if not client or not room or not getattr(client, "olm", None):
+            return []
+        out = []
+        for user in sorted(room.users):
+            for dev in client.device_store.active_user_devices(user):
+                if user == client.user_id and dev.id == client.device_id:
+                    continue
+                state = "verified" if dev.verified else "blocked" if dev.blacklisted else "new"
+                out.append({"user": user, "id": dev.id, "name": dev.display_name or dev.id, "key": self._grouped(dev.ed25519), "state": state})
+        return out[:200]
+
+    unverified = Property(int, lambda self: sum(1 for d in self.devices if d["state"] == "new"), notify=changed)
+
+    @Slot(str, str, str)
+    def markDevice(self, user: str, ident: str, how: str) -> None:
+        """how: verify | block | forget (back to unverified)."""
+        if self._demo or how not in ("verify", "block", "forget"):
+            return
+        client = self._client
+
+        async def go():
+            dev = client.device_store[user].get(ident) if user in client.device_store.users else None
+            if dev is None:
+                return False
+            if how == "verify":
+                client.unblacklist_device(dev)
+                client.verify_device(dev)
+            elif how == "block":                           # (it gets no keys from here on)
+                client.unverify_device(dev)
+                client.blacklist_device(dev)
+            else:
+                client.unverify_device(dev)
+                client.unblacklist_device(dev)
+            return True
+        self._run(go(), lambda r: self.changed.emit())
+
+    # ------------------------------------------------------------------ deleting what you sent
+    @Slot(str)
+    def deleteMine(self, event_id: str) -> None:
+        """Take back a message you sent (a Matrix redaction): it goes from the chat for everyone, as far as their apps
+        go. (There was no way to delete; leaving a chat doesn't.)"""
+        item = next((r for r in self._timeline.get(self._open, []) if r["id"] == event_id), None)
+        if not item or not item.get("mine"):
+            return
+        if self._demo:
+            self._timeline[self._open] = [r for r in self._timeline[self._open] if r["id"] != event_id]
+            self.changed.emit()
+            return
+        client, rid = self._client, self._open
+
+        async def go():
+            return await client.room_redact(rid, event_id, reason="Deleted")
+        self._run(go(), lambda r: (self.said.emit("Couldn't delete it: " + _why(r), True) if not isinstance(r, nio.RoomRedactResponse) else
+                                   (self._timeline.__setitem__(rid, [x for x in self._timeline.get(rid, []) if x["id"] != event_id]), self.changed.emit())))
+
     @Slot(str)
     def leave(self, rid: str) -> None:
         if self._demo:

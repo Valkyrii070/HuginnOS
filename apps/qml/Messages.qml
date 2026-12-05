@@ -7,6 +7,10 @@ import QtQuick
 // the right in the app's blue. Writing happens in one floating island at the bottom.
 GlassWindow {
     id: win
+    // something that can't be undone asks for a second press within a few seconds
+    property string armed: ""
+    Timer { id: disarm; interval: 4000; onTriggered: win.armed = "" }
+    function twice(key) { if (armed === key) { armed = ""; return true } armed = key; disarm.restart(); return false }
     title: "Messages"; width: 1040; height: 760; minimumWidth: 720; minimumHeight: 520; glow: "bottom"
     visible: !(typeof startHidden !== "undefined" && startHidden)
     property var sheet: null
@@ -40,10 +44,10 @@ GlassWindow {
             Rectangle { id: card; anchors.centerIn: parent; width: 480; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "new" ? 250 : kind === "files" ? Math.min(win.height - 80, 130 + Math.max(1, files.count) * 38) : kind === "leave" ? 180
-                      : kind === "services" ? Math.min(win.height - 60, svcCol.height + 130) : 360
+                      : kind === "services" ? Math.min(win.height - 60, svcCol.height + 130) : kind === "devices" ? Math.min(win.height - 60, 190 + Backend.devices.length * 62) : 360
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
-                    text: ({ "new": "Start a chat", "account": "Your account", "files": "Send a file", "leave": "Leave “" + (Backend.current.name || "") + "”?",
+                    text: ({ "new": "Start a chat", "account": "Your account", "files": "Send a file", "leave": "Leave “" + (Backend.current.name || "") + "”?", "devices": "Devices in this chat",
                              "services": "Chat services" })[card.kind] || "" }
                 Column { visible: card.kind === "new"; x: 24; y: 56; width: parent.width - 48; spacing: 10
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true
@@ -93,10 +97,25 @@ GlassWindow {
                         Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "file"; size: 15 }
                         Label { x: 36; width: parent.width - 170; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
                         Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where + " · " + modelData.size; secondary: true; font.pixelSize: 11 } } }
+                // each device the chat's keys go to: compare its key with what that person's app shows, then Verify;
+                // Block one that isn't theirs (it gets nothing more)
+                Column { visible: card.kind === "devices"; x: 24; y: 54; width: parent.width - 48; spacing: 8
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                        text: "Messages go to each of these devices. Ask the person to read you their device's key (in their Matrix app's security settings) and compare. Yours: " + (Backend.myFingerprint || "—") }
+                    Repeater { model: Backend.devices
+                        Item { required property var modelData; width: parent.width; height: 54
+                            Label { y: 2; width: parent.width - 150; elide: Text.ElideRight; font.weight: Font.DemiBold; text: modelData.name + " · " + modelData.user }
+                            Label { y: 22; width: parent.width - 150; elide: Text.ElideRight; font.pixelSize: 11; font.family: Theme.t.fontMono; secondary: true; text: modelData.key }
+                            Label { y: 38; font.pixelSize: 10; color: modelData.state === "verified" ? Theme.t.accent : modelData.state === "blocked" ? Theme.t.danger : Theme.t.text_secondary
+                                text: modelData.state === "verified" ? "Verified" : modelData.state === "blocked" ? "Blocked: gets nothing" : "Not verified" }
+                            Row { anchors { right: parent.right; verticalCenter: parent.verticalCenter } spacing: 4
+                                Seg { visible: modelData.state !== "verified"; text: "Verify"; onClicked: Backend.markDevice(modelData.user, modelData.id, "verify") }
+                                Seg { visible: modelData.state !== "blocked"; text: "Block"; danger: true; onClicked: Backend.markDevice(modelData.user, modelData.id, "block") }
+                                Seg { visible: modelData.state !== "new"; text: "Undo"; onClicked: Backend.markDevice(modelData.user, modelData.id, "forget") } } } } }
                 Label { visible: card.kind === "leave"; x: 24; y: 56; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; text: "You'll stop getting its messages. Someone in it can ask you back." }
                 Btn { visible: card.kind === "account"; anchors { left: parent.left; leftMargin: 22; bottom: parent.bottom; bottomMargin: 20 } danger: true; text: "Sign Out"; onClicked: { win.sheet = null; Backend.signOut() } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
-                    Btn { text: card.kind === "account" || card.kind === "files" || card.kind === "services" ? "Done" : "Cancel"; onClicked: { win.sheet = null; win.why = ""; win.connecting = "" } }
+                    Btn { text: card.kind === "account" || card.kind === "files" || card.kind === "services" || card.kind === "devices" ? "Done" : "Cancel"; onClicked: { win.sheet = null; win.why = ""; win.connecting = "" } }
                     Btn { id: newOk; visible: card.kind === "new"; primary: true; text: "Start"; onClicked: { win.why = Backend.startChat(whoBox.text); if (win.why === "") win.sheet = null } }
                     Btn { visible: card.kind === "leave"; danger: true; text: "Leave"; onClicked: { var id = Backend.current.id; win.sheet = null; Backend.leave(id) } } } } }
     ]
@@ -188,7 +207,9 @@ GlassWindow {
                                         + (Backend.current.members > 2 ? " · " + (Backend.current.members - 1) + " people" : "")
                         : (Backend.current.network && Backend.current.network !== "matrix" ? "On " + Backend.current.networkName + " · " : "")
                           + (Backend.current.encrypted ? "End-to-end encrypted (devices not verified)" : "Not encrypted") + (Backend.current.members > 2 ? " · " + Backend.current.members + " people" : "") } }
-            Seg { visible: !win.texting; anchors { right: parent.right; verticalCenter: undefined } y: 2; text: "Leave"; onClicked: win.sheet = { kind: "leave" } } }
+            Seg { visible: !win.texting; anchors { right: parent.right; verticalCenter: undefined } y: 2; text: "Leave"; onClicked: win.sheet = { kind: "leave" } }
+            Seg { visible: !win.texting && !!Backend.current.encrypted; anchors { left: parent.left; verticalCenter: undefined } y: 2
+                text: Backend.unverified > 0 ? "Devices · " + Backend.unverified + " not verified" : "Devices"; onClicked: win.sheet = { kind: "devices" } } }
         ListView { id: river; objectName: "river"; anchors { fill: parent; topMargin: 44 } clip: true; spacing: 3; model: Backend.thread; boundsBehavior: Flickable.StopAtBounds
             onCountChanged: Qt.callLater(positionViewAtEnd)
             header: Item { width: river.width; height: Backend.current.more ? 40 : 0
@@ -211,7 +232,13 @@ GlassWindow {
                         Label { visible: false; text: msg.modelData.time } }
                     Label { anchors { verticalCenter: bubble.verticalCenter } x: msg.modelData.mine ? bubble.x - width - 8 : bubble.x + bubble.width + 8; font.pixelSize: 10; secondary: true; text: msg.modelData.time
                         opacity: tap.containsMouse ? 1 : 0 }
-                    MouseArea { id: tap; anchors.fill: bubble; hoverEnabled: true; acceptedButtons: Qt.NoButton } } } } }
+                    MouseArea { id: tap; anchors.fill: bubble; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                    // what you sent can be taken back (a second press: it goes for everyone)
+                    Pressable { visible: msg.modelData.mine && !win.texting && msg.modelData.kind !== "locked" && (tap.containsMouse || hovered || win.armed === msg.modelData.id)
+                        anchors.verticalCenter: bubble.verticalCenter; x: bubble.x - width - 56; width: 26; height: 26; radius: 8
+                        name: win.armed === msg.modelData.id ? "Press again to delete it for everyone" : "Delete"
+                        onClicked: if (win.twice(msg.modelData.id)) Backend.deleteMine(msg.modelData.id)
+                        Glyph { anchors.centerIn: parent; name: "trash"; size: 13; ink: win.armed === msg.modelData.id ? Theme.t.danger : Theme.t.text_secondary } } } } } }
     Label { visible: win.shown && Backend.rooms.length > 0 && !Backend.current.id; anchors.centerIn: parent; secondary: true; text: "Pick someone along the top" }
 
     // ---------------- writing

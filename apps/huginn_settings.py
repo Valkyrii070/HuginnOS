@@ -48,6 +48,17 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][AB012]|[\x01\x02]")
 
 
 # ---------------------------------------------------------------------------------------------- running the tools
+
+MAC = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
+
+
+def _whole(path: Path, text: str) -> None:
+    """A settings file written whole or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f".{path.name}.{os.getpid()}.saving")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
+
 def run(argv: list, stdin: str = None, timeout: float = 25) -> tuple:
     """(exit code, output, errors) of a tool. A tool that isn't installed gives 127, one that hangs 124."""
     try:
@@ -781,7 +792,7 @@ def save_power(change) -> None:
     rules = power_rules()
     change(rules)
     POWER_FILE.parent.mkdir(parents=True, exist_ok=True)
-    POWER_FILE.write_text(json.dumps(rules, indent=2), encoding="utf-8")
+    _whole(POWER_FILE, json.dumps(rules, indent=2))                # (written in place: a crash mid-write broke it)
     dbus_call("session", "org.huginn.Session", "/org/huginn/Session", "org.huginn.Session.Reload")
 
 
@@ -2025,6 +2036,11 @@ class SystemSettings(QObject):
 
     @Slot(str, str)
     def joinWifi(self, ssid: str, password: str) -> None:
+        if not ssid or ssid.startswith("-") or len(ssid.encode()) > 32 or "\0" in ssid:
+            # (a name starting with "-" was read by nmcli as an option of its own)
+            self.said.emit("That isn't a Wi-Fi network's name.", True)
+            return
+
         def work():
             argv = ["nmcli"] + (["--ask"] if password else []) + ["device", "wifi", "connect", ssid]
             code, out, err = RUN(argv, (password + "\n") if password else None, 60)
@@ -2098,20 +2114,26 @@ class SystemSettings(QObject):
 
     @Slot(str)
     def pair(self, mac: str) -> None:
+        if not MAC.fullmatch(mac or ""):
+            return                                          # (straight to bluetoothctl otherwise: only an address goes)
         def work():
             must(["bluetoothctl", "pair", mac], None, 60, "Pairing")
-            RUN(["bluetoothctl", "trust", mac])
+            RUN(["bluetoothctl", "trust", mac])                    # (trusted: it reconnects by itself, as GNOME's does)
             must(["bluetoothctl", "connect", mac], None, 30, "Connecting")
-            return "Paired and connected."
+            return "Paired and connected. It connects by itself from now on; Forget it to stop that."
         self._act("bluetooth", work, demo_change=lambda s: [d.update(paired=True, trusted=True, connected=True) for d in s["devices"] if d["mac"] == mac])
 
     @Slot(str, bool)
     def setConnected(self, mac: str, on: bool) -> None:
+        if not MAC.fullmatch(mac or ""):
+            return                                          # (straight to bluetoothctl otherwise: only an address goes)
         self._act("bluetooth", lambda: must(["bluetoothctl", "connect" if on else "disconnect", mac], None, 30, "Connecting" if on else "Disconnecting") and "",
                   demo_change=lambda s: [d.update(connected=on) for d in s["devices"] if d["mac"] == mac])
 
     @Slot(str)
     def unpair(self, mac: str) -> None:
+        if not MAC.fullmatch(mac or ""):
+            return                                          # (straight to bluetoothctl otherwise: only an address goes)
         self._act("bluetooth", lambda: must(["bluetoothctl", "remove", mac], what="Forgetting the device") and "Forgotten.",
                   demo_change=lambda s: s.update(devices=[d for d in s["devices"] if d["mac"] != mac]))
 
@@ -2270,7 +2292,7 @@ class SystemSettings(QObject):
         rules = [r for r in rules if r is not old] + ([new] if len(new) > 1 else [])
         try:
             self._rules_file().parent.mkdir(parents=True, exist_ok=True)
-            self._rules_file().write_text(json.dumps(rules, indent=1), encoding="utf-8")
+            _whole(self._rules_file(), json.dumps(rules, indent=1))
         except OSError as err:
             self.said.emit(f"Couldn't keep that: {err.strerror or err}", True)
         self.rulesChanged.emit()
@@ -2279,7 +2301,7 @@ class SystemSettings(QObject):
     def removeWindowRule(self, app: str) -> None:
         rules = [r for r in self._read_rules() if not (r["app"].lower() == app.lower() and not r.get("title"))]
         try:
-            self._rules_file().write_text(json.dumps(rules, indent=1), encoding="utf-8")
+            _whole(self._rules_file(), json.dumps(rules, indent=1))
         except OSError:
             pass
         self.rulesChanged.emit()
@@ -3049,7 +3071,7 @@ class SystemSettings(QObject):
     # -------------------------------------------------------------- privacy and security
     @Slot(bool)
     def setFirewall(self, on: bool) -> None:
-        self._act("privacy", lambda: must(["pkexec", "ufw", "enable" if on else "disable"], None, 130, "The firewall") and
+        self._act("privacy", lambda: must(["pkexec", "ufw", "--force", "enable"] if on else ["pkexec", "ufw", "disable"], None, 130, "The firewall") and
                   ("The firewall is on: nothing from outside can reach this computer unless you allow it." if on else "The firewall is off."),
                   demo_change=lambda s: s.update(firewall=on))
 

@@ -69,7 +69,12 @@ GlassWindow {
             Btn { visible: !Backend.busy && (Backend.dest !== "" || demo); primary: true; text: "Back Up Now"; opacity: Backend.connected ? 1 : 0.5; onClicked: Backend.backUpNow() }
             Btn { visible: !Backend.busy && Backend.dest === "" && !demo; primary: true; text: "Choose a Drive"; onClicked: win.sheet = { kind: "drive", why: "" } }
             Btn { visible: Backend.busy; text: "Stop"; onClicked: Backend.stop() } }
-        Label { anchors.horizontalCenter: parent.horizontalCenter; secondary: true; font.pixelSize: 11; text: "Everything in Home is kept, except caches and the Trash. Only what changed is copied each time." }
+        Label { anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(600, win.width - 80); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+            text: "Everything in Home is kept, except caches, the Trash and things that aren't files (sockets, devices); files that can't be read are counted. Only what changed is copied each time." }
+        // backups are plain copies: on a drive that isn't encrypted anyone who has it can read them (it wasn't said)
+        Label { visible: Backend.encrypted === "no"; anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(600, win.width - 80); horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap; font.pixelSize: 11; color: Theme.t.danger
+            text: "“" + Backend.destName + "” isn't encrypted: anyone who has it can read your files. In Disks, Erase can make it an encrypted drive (with a password)." }
     }
 
     // ---------------- going back: what one backup holds
@@ -80,7 +85,9 @@ GlassWindow {
                 Row { required property var modelData; required property int index; spacing: 2
                     Label { visible: index > 0; text: "›"; secondary: true; y: 7 }
                     Seg { anchors.verticalCenter: undefined; text: modelData.name; onClicked: Backend.openFolder(modelData.rel) } } } }
-        Label { anchors { right: parent.right; rightMargin: 16 } y: 16; secondary: true; font.pixelSize: 12; text: Backend.busy ? Backend.doing : "Bringing something back never replaces what you have now." }
+        Label { anchors { right: checkBtn.left; rightMargin: 12 } y: 16; secondary: true; font.pixelSize: 12; text: Backend.busy ? Backend.doing : "Bringing something back never replaces what you have now." }
+        Seg { id: checkBtn; anchors { right: parent.right; rightMargin: 12 } y: 8; visible: !Backend.busy; text: "Check This Backup"; tip: "Read every file back and compare it with what was written"
+            onClicked: Backend.check(Backend.snapshot) }
         ListView { x: 6; y: 48; width: parent.width - 12; height: parent.height - 54; clip: true; model: Backend.files
             delegate: Pressable { id: rowItem; required property var modelData; width: ListView.view.width; height: 36; radius: 9; opacity: modelData.hidden ? 0.6 : 1
                 onClicked: if (modelData.dir) Backend.openFolder(modelData.rel)

@@ -29,7 +29,9 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtQuick import QQuickPaintedItem
 
 HOME_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "machines"
-RUN_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "huginn-machines"
+# (without a runtime folder it was a shared, guessable /tmp/huginn-machines: the control socket in it runs the machine)
+RUN_DIR = (Path(os.environ["XDG_RUNTIME_DIR"]) / "huginn-machines" if os.environ.get("XDG_RUNTIME_DIR")
+           else Path(f"/tmp/huginn-machines-{os.getuid()}"))
 OVMF_CODE = ["/usr/share/OVMF/OVMF_CODE_4M.ms.fd", "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd"]
 OVMF_VARS = ["/usr/share/OVMF/OVMF_VARS_4M.ms.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd"]
 
@@ -42,6 +44,12 @@ SYSTEMS = [("ubuntu", "Ubuntu", "linux", 4096, 2, 40), ("kubuntu", "Kubuntu", "l
            ("win11", "Windows 11", "windows", 8192, 4, 80), ("windows11", "Windows 11", "windows", 8192, 4, 80),
            ("win10", "Windows 10", "windows", 4096, 2, 64), ("windows10", "Windows 10", "windows", 4096, 2, 64), ("windows", "Windows", "windows", 8192, 4, 80)]
 
+
+
+def qe(path) -> str:
+    """A path inside one of QEMU's comma-separated options: its commas doubled, as QEMU reads them (an ISO named
+    "x,format=raw.iso" added options of its own)."""
+    return str(path).replace(",", ",,")
 
 def recognise(iso: str) -> dict:
     """What an installer probably is, from its file name: name, kind and the settings that suit it."""
@@ -79,15 +87,15 @@ def qemu_command(m: dict, folder: Path, run: Path, kvm: bool, boot_cd: bool) -> 
             "-device", "virtio-balloon-pci" if not win else "VGA", "-pidfile", str(run / "qemu.pid")]
     if m.get("firmware", "uefi") == "uefi" and first(OVMF_CODE):
         vars_ = folder / "vars.qcow2"                     # qcow2, so snapshots can include it
-        args += ["-drive", f"if=pflash,format=raw,readonly=on,file={first(OVMF_CODE)}", "-drive", f"if=pflash,format=qcow2,file={vars_}"]
+        args += ["-drive", f"if=pflash,format=raw,readonly=on,file={qe(first(OVMF_CODE))}", "-drive", f"if=pflash,format=qcow2,file={qe(vars_)}"]
     disk = folder / "disk.qcow2"
     if disk.exists():
         if win:      # Windows has no virtio driver of its own: NVMe it knows
-            args += ["-drive", f"file={disk},if=none,id=hd0,format=qcow2,discard=unmap", "-device", "nvme,drive=hd0,serial=huginn0,bootindex=1"]
+            args += ["-drive", f"file={qe(disk)},if=none,id=hd0,format=qcow2,discard=unmap", "-device", "nvme,drive=hd0,serial=huginn0,bootindex=1"]
         else:
-            args += ["-drive", f"file={disk},if=none,id=hd0,format=qcow2,discard=unmap,cache=writeback", "-device", "virtio-blk-pci,drive=hd0,bootindex=1"]
+            args += ["-drive", f"file={qe(disk)},if=none,id=hd0,format=qcow2,discard=unmap,cache=writeback", "-device", "virtio-blk-pci,drive=hd0,bootindex=1"]
     iso = m.get("iso", "")
-    args += ["-drive", "id=cd0,if=none,media=cdrom,readonly=on" + (f",file={iso}" if iso and os.path.isfile(iso) else ""),
+    args += ["-drive", "id=cd0,if=none,media=cdrom,readonly=on" + (f",file={qe(iso)}" if iso and os.path.isfile(iso) else ""),
              "-device", f"ide-cd,drive=cd0,bus=ide.0{',bootindex=0' if boot_cd else ',bootindex=2'}"]
     if not win:
         args += ["-device", "virtio-vga"]
@@ -98,11 +106,11 @@ def qemu_command(m: dict, folder: Path, run: Path, kvm: bool, boot_cd: bool) -> 
         args += ["-nic", "none"]
     share = m.get("share", "")
     if share and os.path.isdir(share) and not win:
-        args += ["-virtfs", f"local,path={share},mount_tag=hostshare,security_model=mapped-xattr,id=hostshare"]
+        args += ["-virtfs", f"local,path={qe(share)},mount_tag=hostshare,security_model=mapped-xattr,id=hostshare"]
     if m.get("sound", True) and shutil.which("pw-cli"):
         args += ["-audiodev", "pipewire,id=snd0", "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"]
     if m.get("tpm") and shutil.which("swtpm"):
-        args += ["-chardev", f"socket,id=chrtpm,path={run / 'swtpm.sock'}", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-tis,tpmdev=tpm0"]
+        args += ["-chardev", f"socket,id=chrtpm,path={qe(run / 'swtpm.sock')}", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-tis,tpmdev=tpm0"]
     return args
 
 
@@ -570,7 +578,11 @@ class Running(QObject):
         self.m, self.folder, self.owner = m, folder, owner
         self.run = RUN_DIR / m["id"]
         shutil.rmtree(self.run, ignore_errors=True)
-        self.run.mkdir(parents=True, exist_ok=True)
+        RUN_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if RUN_DIR.lstat().st_uid != os.getuid() or RUN_DIR.is_symlink():
+            raise OSError(f"{RUN_DIR} isn't yours")
+        os.chmod(RUN_DIR, 0o700)
+        self.run.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state = "starting"
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -653,14 +665,23 @@ class Machines(QObject):
     # ---- the library
     def _load(self) -> None:
         self._list = []
+        damaged = []
         if HOME_DIR.is_dir():
             for d in sorted(HOME_DIR.iterdir()):
                 try:
                     m = json.loads((d / "machine.json").read_text(encoding="utf-8"))
+                    if not isinstance(m, dict):
+                        raise ValueError("not a machine")
                     m["id"] = d.name
                     self._list.append(m)
-                except (OSError, ValueError):
+                except FileNotFoundError:
                     continue
+                except (OSError, ValueError):
+                    damaged.append(d.name)               # (it vanished from the list without a word)
+        if damaged:
+            QTimer.singleShot(400, lambda: self.said.emit(
+                "These machines' settings are damaged, so they aren't listed; their disks are untouched in "
+                f"{HOME_DIR}: " + ", ".join(damaged[:4]), True))
         self._list.sort(key=lambda m: -float(m.get("used", m.get("created", 0))))
 
     def _save(self, m: dict) -> None:
@@ -668,7 +689,12 @@ class Machines(QObject):
             return
         folder = HOME_DIR / m["id"]
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "machine.json").write_text(json.dumps({k: v for k, v in m.items() if k != "id"}, indent=2), encoding="utf-8")
+        part = folder / ".machine.json.saving"                    # whole or not at all (a crash mid-write lost the machine)
+        with open(part, "w", encoding="utf-8") as f:
+            f.write(json.dumps({k: v for k, v in m.items() if k != "id"}, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, folder / "machine.json")
 
     def _demo_fill(self) -> None:
         now = time.time()
@@ -753,6 +779,17 @@ class Machines(QObject):
         r["tpm"] = r["kind"] == "windows"
         return r
 
+    def _fit(self, key: str, value) -> int:
+        """Memory and processors within what this computer has (the window's presets kept to that; the backend didn't):
+        memory leaves the host 1 GB, processors at most all of them."""
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = 0
+        if key == "memory":
+            return max(512, min(value, max(1024, self._limits["memory"] - 1024)))
+        return max(1, min(value, self._limits["cpus"]))
+
     @Slot("QVariantMap", result=str)
     def create(self, spec) -> str:
         """Make a machine: its folder, a disk that grows as it fills, UEFI variables. Gives the new machine's id, or ""."""
@@ -761,7 +798,8 @@ class Machines(QObject):
         mid = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24] + "-" + uuid.uuid4().hex[:4]
         info = recognise(spec.get("iso", ""))
         m = {"id": mid, "name": name, "system": info["system"], "kind": spec.get("kind") or info["kind"], "iso": spec.get("iso", ""),
-             "memory": int(spec.get("memory") or info["memory"]), "cpus": int(spec.get("cpus") or info["cpus"]), "disk": int(spec.get("disk") or info["disk"]),
+             "memory": self._fit("memory", spec.get("memory") or info["memory"]), "cpus": self._fit("cpus", spec.get("cpus") or info["cpus"]),
+             "disk": max(8, min(4096, int(spec.get("disk") or info["disk"]))),
              "firmware": "uefi" if self._limits["uefi"] else "bios", "tpm": bool(spec.get("tpm", info["kind"] == "windows")),
              "share": spec.get("share", ""), "network": "nat", "sound": True, "created": time.time(), "used": 0, "installed": False, "snapshots": []}
         if self._demo:
@@ -793,7 +831,7 @@ class Machines(QObject):
             return
         value = value.toVariant() if hasattr(value, "toVariant") else value
         if key in ("memory", "cpus"):
-            value = int(value)
+            value = self._fit(key, value)
         if key == "share" and value == "public":                  # share the Public folder (made if it isn't there)
             value = str(Path.home() / "Public")
             if not self._demo:
@@ -803,7 +841,8 @@ class Machines(QObject):
         if key == "iso" and mid in self._running:                # change the disc in a running machine
             r = self._running[mid]
             if value:
-                r.qmp.hmp(f"change cd0 {value}")
+                quoted = '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'   # (a space in the name split it)
+                r.qmp.hmp(f"change cd0 {quoted}")
             else:
                 r.qmp.hmp("eject -f cd0")
         self.changed.emit()
@@ -855,7 +894,11 @@ class Machines(QObject):
         if m.get("tpm") and not self._limits["tpm"]:
             self.said.emit("Windows 11 wants a TPM: install swtpm. Starting without one.", True)
         boot_cd = not m.get("installed") and bool(m.get("iso")) and os.path.isfile(m.get("iso", ""))
-        r = Running(m, HOME_DIR / mid, self)
+        try:
+            r = Running(m, HOME_DIR / mid, self)
+        except OSError as err:
+            self.said.emit(f"Couldn't start it: {err.strerror or err}", True)
+            return
         self._running[mid] = r
         r.start(self._limits["kvm"], boot_cd)
         if m.get("resume"):

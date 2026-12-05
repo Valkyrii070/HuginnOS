@@ -150,13 +150,42 @@ def connections(raw: str) -> list:
 
 # ============================================================================================= keeping
 def _locked(fn):
-    STATE.mkdir(parents=True, exist_ok=True)
-    with open(STATE / ".privacy.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return fn()
+    # the record of when the camera, microphone and screen were used is yours alone: files 0600 (they were left
+    # readable by everyone, as the umask had it)
+    old = os.umask(0o077)
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        with open(STATE / ".privacy.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for f in (LOG, NOW, NET):
+                try:
+                    if f.exists() and f.stat().st_mode & 0o077:
+                        os.chmod(f, 0o600)
+                except OSError:
+                    pass
+            return fn()
+    finally:
+        os.umask(old)
+
+
+FORGOT = STATE / "privacy-forgot"            # when the history was last forgotten: nothing from before it comes back
+
+
+def _forgot_at() -> float:
+    try:
+        return float(FORGOT.read_text().strip() or 0)
+    except (OSError, ValueError):
+        return 0.0
 
 
 def record(event: dict) -> None:
+    # a stretch that began before "Forget the History" counts only from then (the watcher held it open, and wrote
+    # it into the fresh history when it ended)
+    forgot = _forgot_at()
+    if forgot and event.get("end", 0) < forgot:
+        return
+    if forgot and event.get("start", 0) < forgot:
+        event = dict(event, start=round(forgot))
     def go():
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(event) + "\n")
@@ -187,7 +216,13 @@ def prune(now: float) -> None:
             lines = LOG.read_text(encoding="utf-8").splitlines()
         except OSError:
             return
-        kept = [ln for ln in lines if '"end"' in ln and json.loads(ln).get("end", 0) >= cutoff] if lines else []
+        def recent(ln: str) -> bool:                    # (one damaged line stopped the pruning for good: it's dropped)
+            try:
+                e = json.loads(ln)
+                return isinstance(e, dict) and e.get("end", 0) >= cutoff
+            except ValueError:
+                return False
+        kept = [ln for ln in lines if '"end"' in ln and recent(ln)] if lines else []
         if len(kept) != len(lines):
             part = LOG.with_name(".privacy.jsonl.saving")
             part.write_text("".join(ln + "\n" for ln in kept), encoding="utf-8")
@@ -436,12 +471,20 @@ if QObject is not object:
 
         @Slot()
         def forget(self) -> None:
-            """Delete everything the watcher wrote."""
-            for path in (LOG, NET):
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
+            """Delete everything the watcher wrote ("right now" included), and note when, so what the watcher still holds
+            open counts only from now."""
+            def go():
+                for path in (LOG, NET, NOW):
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
+                FORGOT.write_text(str(time.time()))
+            try:
+                _locked(go)
+            except OSError as err:
+                self.said.emit(f"Couldn't forget it all: {err.strerror or err}", True)
+                return
             self.said.emit("The report's history is gone. It starts again from now.", False)
             self.changed.emit()
 

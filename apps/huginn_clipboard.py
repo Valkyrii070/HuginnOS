@@ -60,11 +60,15 @@ def _save(rows: list) -> None:
     os.replace(tmp, DIR / "index.json")
 
 
+MOST_DAYS = 30                       # an unpinned thing copied longer ago than this goes (it stayed for ever)
+
+
 def _trim(rows: list) -> list:
-    """The newest KEEP (pinned ones always stay); the files of the rest go."""
+    """The newest KEEP, and none older than MOST_DAYS (pinned ones always stay); the files of the rest go."""
     kept, n = [], 0
+    cutoff = time.time() - MOST_DAYS * 86400
     for r in rows:
-        if r.get("pinned") or n < KEEP:
+        if r.get("pinned") or (n < KEEP and float(r.get("when") or r.get("at") or time.time()) >= cutoff):
             kept.append(r)
             n += 0 if r.get("pinned") else 1
         else:

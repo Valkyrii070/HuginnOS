@@ -7,6 +7,7 @@ GlassWindow {
     id: win
     title: "Screen Sharing"; width: 1040; height: 700; minimumWidth: 860; minimumHeight: 600; glow: "centre"
     property string why: ""
+    property string firstPrint: ""             // the first time to a computer: its fingerprint, to compare before connecting
     property bool full: false
     function startSharing() { if (!win.on && Backend.canShare) Backend.start() }
     function stopSharing() { if (win.on) Backend.stop() }
@@ -65,6 +66,10 @@ GlassWindow {
                         Seg { anchors { right: parent.right; verticalCenter: undefined } y: 18; text: "Copy"; onClicked: Backend.copy(modelData[1]) } } }
                 Label { visible: Backend.addresses.length > 1; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                     text: "Also reachable at " + Backend.addresses.slice(1).map(function (a) { return a.ip + " (" + a.kind + ")" }).join(", ") }
+                // reach said plainly: a VPN (Tailscale, WireGuard) lets everyone on it ask too, not only this room's network
+                Label { visible: Backend.addresses.some(function (a) { return a.kind === "VPN" }); width: parent.width; wrapMode: Text.WordWrap
+                    font.pixelSize: 11; color: Theme.t.danger
+                    text: "A VPN is on, so anyone on that VPN can ask to connect too, not only people on this network. They still need the password above." }
                 // the certificate's fingerprint, to read out with the address: what their app shows when it first connects
                 Label { visible: Backend.certPrint !== ""; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                     text: "When they first connect, their app may ask about this computer's certificate: its fingerprint (SHA-256) begins " + Backend.certPrint + ". If it doesn't, don't go on." }
@@ -96,12 +101,21 @@ GlassWindow {
             TextBox { id: pw; width: parent.width; secret: true; placeholder: "Password"; onAccepted: go.clicked() }
             // (the first connection to a computer trusts the certificate that answers, and later ones must match it: said)
             Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                text: "The first time, Viewer trusts the computer that answers at this address and remembers it; later, a different one is refused. Make the first connection on a network you trust." }
+                text: "The first time, Viewer shows the other computer's fingerprint to compare; after that only that computer is accepted at this address." }
             Row { spacing: 10; Toggle { on: win.full; onToggled: function (v) { win.full = v } }
                 Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; text: "Full screen (Ctrl+Alt+Enter to leave)" } }
             Label { visible: win.why !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.why }
             Btn { id: go; anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "Connect"
-                onClicked: { win.why = Backend.view(addr.text, who.text, pw.text, win.full); if (win.why === "") pw.text = "" } }
+                onClicked: { var r = Backend.view(addr.text, who.text, pw.text, win.full)
+                    if (r.indexOf("confirm:") === 0) { win.why = ""; win.firstPrint = r.slice(8) } else { win.why = r; if (r === "") pw.text = "" } } }
+            // the first time: the other computer's fingerprint, to compare with what its Screen Sharing (or Windows) shows
+            Column { visible: win.firstPrint !== ""; width: parent.width; spacing: 8
+                Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                    text: "The first time, check it's the right computer: its certificate's fingerprint begins " + win.firstPrint
+                          + ". Does the other computer show the same (Screen Sharing shows it under the password)? If they differ, something else answered: don't connect." }
+                Row { spacing: 8
+                    Btn { text: "Cancel"; onClicked: { Backend.viewCancelled(); win.firstPrint = "" } }
+                    Btn { primary: true; text: "They Match: Connect"; onClicked: { win.why = Backend.viewConfirmed(); win.firstPrint = ""; if (win.why === "") pw.text = "" } } } }
             Label { visible: Backend.recent.length > 0; text: "RECENT"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 6 }
             Repeater { model: Backend.recent
                 Pressable { required property var modelData; width: theirs.width - 48; height: 40; radius: 11; color: hovered ? Theme.t.hover : Theme.t.group

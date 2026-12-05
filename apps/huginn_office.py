@@ -20,6 +20,13 @@ from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Sign
 from PySide6.QtGui import QDesktopServices
 
 
+def demo_folder(kind: str) -> Path:
+    """For --demo (and --shot, which uses it): a folder of its own in /tmp, so a demonstration (or a picture of the
+    window for a mock-up) never shows or changes your real files. These apps had no demo: they opened, and autosaved
+    to, what was really in Documents and Pictures."""
+    return Path(tempfile.mkdtemp(prefix=f"huginn-demo-{kind}-"))
+
+
 def documents_dir() -> Path:
     return Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home() / "Documents")
 
@@ -174,9 +181,16 @@ class FileList(QObject):
     imported = Signal(str, "QVariantList")       # original file name, what could not be carried over
     noteChanged = Signal()
 
-    def __init__(self, target: Path = None):
+    def __init__(self, target: Path = None, demo: bool = False):
         super().__init__()
         self._folder, self._path, self._dirty = documents_dir(), None, False
+        self._demo = demo
+        if demo:
+            self._folder = demo_folder(self.APP)
+            try:
+                self._samples(self._folder)
+            except OSError:
+                pass
         self._saver = QTimer(self)
         self._saver.setSingleShot(True)
         self._saver.setInterval(800)
@@ -339,6 +353,9 @@ class FileList(QObject):
 
     def save(self) -> bool:           # each app writes its own format: True when it's on the disk
         raise NotImplementedError
+
+    def _samples(self, folder: Path) -> None:
+        """Demo files for the list (each app its own)."""
 
     @Slot(str)
     def reveal(self, path: str) -> None:

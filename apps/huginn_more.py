@@ -6,6 +6,7 @@ anything that goes wrong, nothing slow on the window's thread, and files written
 import base64
 import csv
 import datetime as dt
+import hashlib
 import io
 import json
 import math
@@ -1441,6 +1442,8 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
         shutil.rmtree(stale, ignore_errors=True)
     previous = backup_list(dest)
     last = Path(previous[0]["path"]) if previous else None
+    last_sums = read_sums(last) if last is not None else {}
+    sums = {}                       # rel -> [sha-256, mode]: what each file was, to check a backup against later
 
     # can this drive share files between backups? (FAT and exFAT can't)
     probe_a, probe_b = root / ".huginn-probe-a", root / ".huginn-probe-b"
@@ -1520,11 +1523,12 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                         try:
                             os.link(last / rel, target)
                             result["shared"] += 1
+                            # (a backup from before the sums were kept: its file is read once to know it)
+                            sums[rel] = [last_sums[rel][0] if rel in last_sums else file_sha(target), S.S_IMODE(st.st_mode)]
                         except OSError:
-                            shutil.copy2(src, target)
-                            result["copied"] += 1
-                            result["bytes"] += st.st_size
-                    else:
+                            same = False
+                    if not same:
+                        digest = hashlib.sha256()
                         with open(src, "rb") as fin, open(target, "wb") as fout:
                             while True:
                                 if stopped and stopped():
@@ -1533,11 +1537,16 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                                 if not block:
                                     break
                                 fout.write(block)
+                                digest.update(block)
                                 done_bytes += len(block)
                                 if progress:
                                     progress(min(1.0, done_bytes / max(1, need)))
+                        sums[rel] = [digest.hexdigest(), S.S_IMODE(st.st_mode)]
                         try:
                             shutil.copystat(src, target)
+                            # read-only in the backup: a file shared between backups is one file, and changing it
+                            # through one of them (or ransomware doing so) changed it in all
+                            os.chmod(target, S.S_IMODE(st.st_mode) & ~0o222)
                         except OSError:
                             pass
                         result["copied"] += 1
@@ -1559,6 +1568,7 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             except OSError:
                 pass
         result["seconds"] = round(time.time() - began, 1)
+        (work / ".huginn-sums.json").write_text(json.dumps(sums), encoding="utf-8")
         (work / ".huginn-backup.json").write_text(json.dumps({k: result[k] for k in ("files", "copied", "shared", "skipped", "bytes", "seconds", "links")} | {"source": str(source)}), encoding="utf-8")
         final = root / dt.datetime.fromtimestamp(began).strftime(STAMP)
         os.rename(work, final)
@@ -1574,6 +1584,68 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
     for old in backup_list(dest)[keep:]:                           # the oldest make room; files newer backups share stay
         shutil.rmtree(old["path"], ignore_errors=True)
     return result
+
+
+def file_sha(path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_sums(backup) -> dict:
+    """What each file in a backup was (sha-256 and mode), as the backup wrote it down; {} for an older backup."""
+    try:
+        data = json.loads((Path(backup) / ".huginn-sums.json").read_text(encoding="utf-8"))
+        return {k: v for k, v in data.items() if isinstance(v, list) and len(v) == 2} if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def check_backup(backup, stopped=None) -> dict:
+    """Read every file of a backup back and compare it with what was written down: {checked, changed: [rel], gone: [rel],
+    unlisted: bool}. (Nothing checked a backup before: a file gone bad on the drive was found when it was needed.)"""
+    sums, out = read_sums(backup), {"checked": 0, "changed": [], "gone": [], "unlisted": False}
+    if not sums:
+        out["unlisted"] = True
+        return out
+    for rel, (want, _mode) in sums.items():
+        if stopped and stopped():
+            break
+        path = Path(backup) / rel
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as f:
+                for block in iter(lambda: f.read(1024 * 1024), b""):
+                    digest.update(block)
+        except OSError:
+            out["gone"].append(rel)
+            continue
+        out["checked"] += 1
+        if digest.hexdigest() != want:
+            out["changed"].append(rel)
+    return out
+
+
+def drive_encrypted(folder: str):
+    """True when `folder` is on an encrypted drive (LUKS), False when it isn't, None when that can't be told (a network
+    share, say)."""
+    try:
+        best, dev, kind = "", "", ""
+        real = os.path.realpath(folder)
+        for line in Path("/proc/self/mounts").read_text().splitlines():
+            parts = line.split()
+            if len(parts) > 2:
+                spot = parts[1].replace("\\040", " ")
+                if (real == spot or real.startswith(spot.rstrip("/") + "/")) and len(spot) > len(best):
+                    best, dev = spot, parts[0]
+        if not dev.startswith("/dev/"):
+            return None
+        done = subprocess.run(["lsblk", "-nso", "TYPE", dev], capture_output=True, text=True, timeout=10)
+        return "crypt" in done.stdout.split()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def backup_state(update: dict = None) -> dict:
@@ -1652,6 +1724,35 @@ class Backup(QObject):
 
     dest = Property(str, lambda self: self._cfg["dest"], notify=changed)
     destName = Property(str, lambda self: "Backup Drive" if self._demo else (Path(self._cfg["dest"]).name or self._cfg["dest"]), notify=changed)
+    # "yes", "no" or "" (can't tell): whether the backup drive is encrypted (backups are plain copies of your files,
+    # so on a drive that isn't, anyone who has it can read them)
+    def _encrypted(self) -> str:
+        if self._demo:
+            return "yes"
+        dest = self._cfg["dest"]
+        if not dest or not Path(dest).is_dir():
+            return ""
+        seen = getattr(self, "_enc_seen", None)
+        if seen and seen[0] == dest and time.monotonic() - seen[1] < 30:        # (lsblk once in a while, not per redraw)
+            return seen[2]
+        word = {True: "yes", False: "no", None: ""}[drive_encrypted(dest)]
+        self._enc_seen = (dest, time.monotonic(), word)
+        return word
+
+    encrypted = Property(str, _encrypted, notify=changed)
+
+    @Slot(str)
+    def check(self, path: str) -> None:
+        """Read a backup back and compare every file with what was written down when it was made."""
+        if self._busy or self._demo or path not in [b["path"] for b in backup_list(self._cfg["dest"])]:
+            return
+        self._busy, self._progress, self._stop, self._what = True, 0.0, False, "Reading the backup back…"
+        self.changed.emit()
+
+        def work():
+            self._finished.emit({"checked": check_backup(path, lambda: self._stop)})
+        self._worker = threading.Thread(target=work, daemon=True)
+        self._worker.start()
     connected = Property(bool, lambda self: self._demo or bool(self._cfg["dest"]) and Path(self._cfg["dest"]).is_dir(), notify=changed)
     schedule = Property(str, lambda self: self._cfg["schedule"], notify=changed)
     keep = Property(int, lambda self: self._cfg["keep"], notify=changed)
@@ -1751,6 +1852,19 @@ class Backup(QObject):
         result = dict(result)
         if "restored" in result or "restore_error" in result:
             self._after_restore(result)
+            return
+        if "checked" in result:
+            self._busy, self._what = False, ""
+            c = result["checked"]
+            if c["unlisted"]:
+                self.said.emit("This backup was made before Huginn kept a list to check against. The next backup will have one.")
+            elif c["changed"] or c["gone"]:
+                bad = c["changed"] + c["gone"]
+                self.failed.emit(f"{len(bad)} file{'s' if len(bad) != 1 else ''} in this backup aren't as they were written: "
+                                 + ", ".join(Path(b).name for b in bad[:3]) + ("…" if len(bad) > 3 else "") + ". The drive may be failing.")
+            else:
+                self.said.emit(f"All {c['checked']:,} files read back as they were written.")
+            self.changed.emit()
             return
         self._busy, self._what = False, ""
         if result.get("ok"):
@@ -1857,15 +1971,30 @@ class Backup(QObject):
         self._busy, self._progress, self._stop, self._what = True, 0.0, False, f"Bringing back “{src.name}”…"
         self.changed.emit()
 
+        sums = read_sums(self._snap)
+
+        def own_mode(path: Path, rel_path: str) -> None:
+            # back as it was (the backup's copies are read-only): its own permissions, or at least yours to change
+            try:
+                if not path.is_symlink() and path.is_file():
+                    os.chmod(path, int(sums[rel_path][1]) if rel_path in sums else (path.stat().st_mode | 0o200))
+            except (OSError, ValueError, TypeError):
+                pass
+
         def work():
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if src.is_dir() and not src.is_symlink():
                     shutil.copytree(src, target, symlinks=True)    # real copies: changing them can't touch the backup
+                    for folder, _dirs, names in os.walk(target):
+                        for name in names:
+                            here = Path(folder) / name
+                            own_mode(here, os.path.join(rel, os.path.relpath(here, target)))
                 elif src.is_symlink():
                     os.symlink(os.readlink(src), target)
                 else:
                     shutil.copy2(src, target)
+                    own_mode(target, rel)
                 self._finished.emit({"restored": str(target)})
             except OSError as err:
                 if target.is_dir() and not target.is_symlink():
@@ -2079,6 +2208,21 @@ class Disks(QObject):
             return None, None
         return d, p
 
+    def _format_encrypted(self, dev: str, fs: str, label: str, passphrase: str) -> str:
+        """"" when done, else why not."""
+        try:
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            opts = {"label": GLib.Variant("s", label), "update-partition-type": GLib.Variant("b", True),
+                    "encrypt.passphrase": GLib.Variant("s", passphrase), "encrypt.type": GLib.Variant("s", "luks2")}
+            if fs == "ext4":
+                opts["take-ownership"] = GLib.Variant("b", True)
+            bus.call_sync("org.freedesktop.UDisks2", self._object(dev), "org.freedesktop.UDisks2.Block", "Format",
+                          GLib.Variant("(sa{sv})", (fs, opts)), None, Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 3_600_000, None)
+            return ""
+        except Exception as err:                              # noqa: BLE001  (GLib.Error, or no gi here)
+            return self._why(str(getattr(err, "message", err)), "Couldn't erase it. Nothing may have changed; check the drive before using it.")
+
     @staticmethod
     def _object(dev: str) -> str:
         name = "".join(c if c.isalnum() else f"_{ord(c):02x}" for c in os.path.basename(dev))
@@ -2194,6 +2338,18 @@ class Disks(QObject):
     def erase(self, dev: str, fs: str, label: str, sure: bool) -> None:
         """Format: everything on it is erased and it starts empty in the chosen format. `sure` must be true, and the
         drive Huginn runs from is refused whatever is passed."""
+        self._erase(dev, fs, label, sure, "")
+
+    @Slot(str, str, str, bool, str)
+    def eraseEncrypted(self, dev: str, fs: str, label: str, sure: bool, passphrase: str) -> None:
+        """The same, encrypted (LUKS2): the password unlocks it each time it's plugged in. For a backup drive above all:
+        backups are plain copies of your files."""
+        if len(passphrase) < 8:
+            self.failed.emit("Use at least 8 characters for the drive's password.")
+            return
+        self._erase(dev, fs, label, sure, passphrase)
+
+    def _erase(self, dev: str, fs: str, label: str, sure: bool, passphrase: str) -> None:
         d, p = self._allowed(dev)
         if p is None or self._busy:
             return
@@ -2229,6 +2385,16 @@ class Disks(QObject):
                 code, out = self._sh(["udisksctl", "unmount", "-b", dev, "--no-user-interaction"], 120)
                 if code != 0:
                     return "", self._why(out, "Couldn't close it first, so nothing was erased.")
+            if passphrase:
+                # straight to UDisks over D-Bus: the password is never on a command line (where other programs see it)
+                why = self._format_encrypted(dev, fs, label, passphrase)
+                if why:
+                    return "", why
+                inner = self._sh(["lsblk", "-lnpo", "NAME,TYPE", dev], 30)[1].split()
+                clear = next((inner[i - 1] for i in range(1, len(inner)) if inner[i] == "crypt"), "")
+                if clear:
+                    self._sh(["udisksctl", "mount", "-b", clear, "--no-user-interaction"], 60)
+                return f"“{label or 'The drive'}” is erased, encrypted and ready. Its password unlocks it each time it's plugged in.", ""
             options = "{'label': <'%s'>, 'update-partition-type': <true>%s}" % (label.replace("'", ""), ", 'take-ownership': <true>" if fs == "ext4" else "")
             code, out = self._sh(["gdbus", "call", "--system", "--dest", "org.freedesktop.UDisks2", "--object-path", self._object(dev),
                                   "--method", "org.freedesktop.UDisks2.Block.Format", fs, options, "--timeout", "3600"], 3700)

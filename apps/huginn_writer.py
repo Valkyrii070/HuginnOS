@@ -301,8 +301,8 @@ class Writer(FileList):
     reviewChanged = Signal()
     BASE_CSS = "body { font-family: 'Inter', sans-serif; font-size: 11pt; color: #15181C; }"
 
-    def __init__(self, target: Path = None):
-        super().__init__(target)
+    def __init__(self, target: Path = None, demo: bool = False):
+        super().__init__(target, demo)
         self._doc, self._quick, self._pending, self._words, self._chars = None, None, None, 0, 0
         self._setup = default_setup()
         self._speller = Speller()
@@ -540,6 +540,13 @@ class Writer(FileList):
         self.footnotesChanged.emit()
 
     _incoming_setup = None
+
+    def _samples(self, folder: Path) -> None:
+        (folder / "Trip to Tromsø.html").write_text("<html><body><h1>Trip to Tromsø</h1><p>Astrid's plan for February: the northern "
+                                                     "lights from Kvaløya, the Arctic Cathedral, and a day on the fjord.</p>"
+                                                     "<h2>Packing</h2><ul><li>Wool layers</li><li>Head torch</li><li>Crampons</li></ul></body></html>",
+                                                     encoding="utf-8")
+        (folder / "Garden notes.md").write_text("# Garden notes\n\nSow the peas in April; the beans after the last frost.\n", encoding="utf-8")
 
     @Slot(str)
     def open(self, path: str) -> None:

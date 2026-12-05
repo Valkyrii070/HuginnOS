@@ -188,8 +188,8 @@ class Sheets(FileList):
     refused = Signal(str)          # what was typed didn't go in (or went in with a warning): why
     told = Signal(str)             # something done that's worth a word (a sheet deleted: undo brings it back)
 
-    def __init__(self, target: Path = None):
-        super().__init__(target)
+    def __init__(self, target: Path = None, demo: bool = False):
+        super().__init__(target, demo)
         self.book = se.Book()
         self.book.day_first = QLocale.system().dateFormat(QLocale.ShortFormat).lower().startswith("d")
         # 1,5 typed where a comma is the decimal mark is one and a half (it was words that didn't add up)
@@ -1538,6 +1538,12 @@ class Sheets(FileList):
             self.historyChanged.emit()
             self._front(index + 1)
             self.touch()
+
+    def _samples(self, folder: Path) -> None:
+        sh = blank_sheet("Budget")
+        for r, (what, cost) in enumerate([("Item", "Cost"), ("Flights", "4200"), ("Cabin", "6300"), ("Food", "2100"), ("Total", "=SUM(B2:B4)")]):
+            sh["raw"][(r, 0)], sh["raw"][(r, 1)] = what, cost
+        (folder / "Tromsø budget.hsheet").write_text(write_hsheet([sh], 0), encoding="utf-8")
 
     # ------------------------------------------------------------------ files
     @Slot(str)

@@ -35,6 +35,27 @@ PORT = 54235
 GAME_MARK = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "huginn" / "game-playing"
 MODES = ("device", "keys", "sound", "game", "chroma")
 GSI_GAMES = {"730": "cs2", "570": "dota2"}
+TOKEN_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn/lighting-token"
+
+
+def gsi_token() -> str:
+    """The secret the games' config files carry, so only they can tell the lights what's happening (any local
+    program could before). Made once, private to you."""
+    try:
+        t = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if len(t) >= 32:
+            return t
+    except OSError:
+        pass
+    import secrets
+    t = secrets.token_hex(24)
+    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    part = TOKEN_FILE.with_name(f".lighting-token.{os.getpid()}")
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(t)
+    os.replace(part, TOKEN_FILE)
+    return t
 
 # Razer Chroma's keyboard grid (6 rows by 22 columns), which Razer keyboards' own lights follow: key -> (row, col)
 KEYS = {"ESC": (0, 1), **{f"F{i}": (0, 2 + i) for i in range(1, 13)}, "PRINT": (0, 15), "SCROLL": (0, 16), "PAUSE": (0, 17),
@@ -307,6 +328,11 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method: str) -> None:
         if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
             return self._send({"result": 5}, 403)
+        # a web page can reach localhost too: browsers name their page (Origin) and can be pointed here by a
+        # rebound name (Host); games and Chroma apps do neither
+        port = self.server.server_address[1]
+        if self.headers.get("Origin") or (self.headers.get("Host") or "") not in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}:
+            return self._send({"result": 5}, 403)
         path = self.path.split("?", 1)[0].rstrip("/")
         body = self._json() if method in ("POST", "PUT", "DELETE") else {}
         if path == "/razer/chromasdk":
@@ -315,6 +341,10 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 return self._send(self.chroma.open(body))
         if path.startswith("/gsi/") and method == "POST" and self.gsi is not None:
+            import hmac
+            given = str((body.get("auth") or {}).get("token") or "") if isinstance(body.get("auth"), dict) else ""
+            if not hmac.compare_digest(given.encode(), gsi_token().encode()):
+                return self._send({}, 403)
             self.gsi(path[5:], body)
             return self._send({})
         parts = path.split("/")                                          # /sessions/<sid>/chromasdk[/<what>]
@@ -351,6 +381,7 @@ def gsi_config(kind: str) -> str:
             "dota2": ["provider", "map", "player", "hero", "abilities"]}[kind]
     return ('"Huginn lighting"\n{\n'
             f' "uri" "http://127.0.0.1:{PORT}/gsi/{kind}"\n "timeout" "1.0"\n "buffer" "0.05"\n "throttle" "0.05"\n "heartbeat" "10.0"\n'
+            ' "auth"\n {\n' f'  "token" "{gsi_token()}"\n }}\n'
             ' "data"\n {\n' + "".join(f'  "{d}" "1"\n' for d in data) + ' }\n}\n')
 
 

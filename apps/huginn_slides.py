@@ -91,8 +91,8 @@ class Slides(FileList):
     NATIVE, OWN, VIA_BRIDGE, MODERN, STEM = (".hslides",), (".pptx",), (".odp", ".ppt"), "pptx", "Untitled Talk"
     APP = "huginn-slides"
 
-    def __init__(self, target: Path = None):
-        super().__init__(target)
+    def __init__(self, target: Path = None, demo: bool = False):
+        super().__init__(target, demo)
         self._deck = sm.upgrade({"slides": [{"layout": "title"}]})
         self._index = 0
         self._views = {}                      # slide id → (key, the slide as the window shows it)
@@ -340,6 +340,9 @@ class Slides(FileList):
         self._seen = stamp(target)
         self._opened(source, target, dropped)
         self.changed.emit()
+
+    def _samples(self, folder: Path) -> None:
+        (folder / "Northern lights.hslides").write_text(json.dumps(sm.upgrade({"slides": [{"layout": "title"}, {"layout": "content"}]})), encoding="utf-8")
 
     def _clean(self, deck: dict) -> dict:
         """A deck from a file, made safe to show: anything the window reads is there and of the right kind (a file

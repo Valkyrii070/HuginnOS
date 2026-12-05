@@ -97,11 +97,50 @@ def split_address(text: str) -> tuple:
     return text, PORT
 
 
-def viewer_args(host: str, port: int, user: str, password: str, full: bool) -> list:
-    args = [f"/v:{host}:{port}", f"/u:{user}", f"/p:{password}", "/cert:tofu", "/dynamic-resolution", "+clipboard", "/sound", "/t:" + f"{host} · Huginn"]
+def viewer_args(host: str, port: int, user: str, password: str, full: bool, pin: str = "") -> list:
+    """FreeRDP's arguments. `pin`: the SHA-256 of the certificate checked with you (only that one is accepted, as plain
+    hex and as FreeRDP's colon form). Without one, the first certificate is trusted (TOFU) and kept by FreeRDP."""
+    cert = "/cert:tofu"
+    if pin:
+        colons = ":".join(pin[i:i + 2] for i in range(0, len(pin), 2))
+        cert = f"/cert:fingerprint:sha256:{pin},fingerprint:sha256:{colons}"
+    args = [f"/v:{host}:{port}", f"/u:{user}", f"/p:{password}", cert, "/dynamic-resolution", "+clipboard", "/sound", "/t:" + f"{host} · Huginn"]
     if full:
         args.append("/f")
     return args
+
+
+def probe_print(host: str, port: int, timeout: float = 8.0) -> str:
+    """The SHA-256 (hex) of the certificate a Remote Desktop server shows: asked for the way an RDP client starts (an
+    X.224 connection request offering TLS), then its certificate read and the connection closed. Nothing is sent
+    after that, a password least of all. "" when it doesn't answer as a Remote Desktop server does."""
+    import hashlib
+    import ssl
+    import struct
+    neg = struct.pack("<BBHI", 0x01, 0x00, 8, 0x00000003)      # RDP_NEG_REQ: TLS or CredSSP
+    x224 = bytes([6 + len(neg), 0xE0, 0, 0, 0, 0, 0]) + neg
+    try:
+        with socket.create_connection((host, port), timeout) as raw:
+            raw.settimeout(timeout)
+            raw.sendall(struct.pack(">BBH", 3, 0, 4 + len(x224)) + x224)
+            head = raw.recv(4)
+            if len(head) < 4 or head[0] != 3:
+                return ""
+            body = raw.recv(struct.unpack(">H", head[2:4])[0] - 4)
+            if len(body) >= 8 and body[7] == 0x03:                 # RDP_NEG_FAILURE: no TLS offered
+                return ""
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # (only to read the certificate; nothing goes over it)
+            with ctx.wrap_socket(raw) as tls:
+                der = tls.getpeercert(binary_form=True)
+        return hashlib.sha256(der).hexdigest() if der else ""
+    except (OSError, ValueError, struct.error):
+        return ""
+
+
+def short_print(full: str) -> str:
+    d = full.upper()[:16]
+    return " ".join(d[i:i + 4] for i in range(0, len(d), 4))
 
 
 def find_viewer() -> str:
@@ -382,7 +421,8 @@ class Sharing(QObject):
         self.changed.emit()
 
     def _stop_server(self) -> None:
-        if self._on or not self._demo:
+        if not self._demo:
+            # always asked of the compositor, on or not: a start whose answer was lost left _on false while it shared
             self._call("ShareStop", timeout=3000)
         self._on = False
         self._timer.stop()
@@ -415,7 +455,33 @@ class Sharing(QObject):
             return "Type the name to sign in with."
         if not self._viewer:
             return "Looking at other screens needs FreeRDP's viewer (freerdp-sdl). Get it from the App Store."
-        entry = {"host": host, "port": port, "user": user.strip(), "name": next((r.get("name", "") for r in self._recent if r["host"] == host), "")}
+        known = next((r for r in self._recent if r["host"] == host and r.get("port", PORT) == port), {})
+        pin = known.get("print", "")
+        if not self._demo and not pin:
+            # the first time: its certificate is read, and shown to be compared with the one the other computer shows,
+            # before any password goes to it (whatever answered first was trusted, a stranger on the network included)
+            seen = probe_print(host, port)
+            if not seen:
+                return f"No Remote Desktop answered at {host}:{port}. Is sharing on there, and the address right?"
+            self._pending = {"host": host, "port": port, "user": user.strip(), "password": password, "full": full, "print": seen}
+            return "confirm:" + short_print(seen)
+        return self._connect(host, port, user.strip(), password, full, pin)
+
+    @Slot(result=str)
+    def viewConfirmed(self) -> str:
+        """The fingerprint was compared and matches: connect, and remember it (later, only that certificate is taken)."""
+        p, self._pending = getattr(self, "_pending", None), None
+        if not p:
+            return "Type the address again."
+        return self._connect(p["host"], p["port"], p["user"], p["password"], p["full"], p["print"])
+
+    @Slot()
+    def viewCancelled(self) -> None:
+        self._pending = None
+
+    def _connect(self, host: str, port: int, user: str, password: str, full: bool, pin: str) -> str:
+        old = next((r for r in self._recent if r["host"] == host), {})
+        entry = {"host": host, "port": port, "user": user, "name": old.get("name", ""), **({"print": pin} if pin else {})}
         self._recent = [entry] + [r for r in self._recent if r["host"] != host]
         del self._recent[8:]
         self._keep()
@@ -425,7 +491,7 @@ class Sharing(QObject):
         try:
             kid = subprocess.Popen([self._viewer, "/args-from:stdin"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
-            kid.stdin.write(("\n".join(viewer_args(host, port, user.strip(), password, full)) + "\n").encode())
+            kid.stdin.write(("\n".join(viewer_args(host, port, user, password, full, pin)) + "\n").encode())
             kid.stdin.close()
             self._kids.append(kid)
         except OSError as e:
@@ -448,6 +514,6 @@ class Sharing(QObject):
         self.changed.emit()
 
     def leaving(self) -> None:
-        """The window closed: sharing never outlives it."""
-        if self._on:
+        """The window closed: sharing never outlives it (asked to stop even if this window never heard it start)."""
+        if self._on or not self._demo:
             self._stop_server()

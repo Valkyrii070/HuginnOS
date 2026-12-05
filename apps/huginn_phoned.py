@@ -74,6 +74,15 @@ TEXTS_KEPT = 400                          # a conversation's newest messages kep
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+PREFS = CONFIG / "huginn/phone/prefs.json"                # {"previews": bool}: set from the Phone window
+
+
+def previews_on() -> bool:
+    """Whether a phone notification shows here with what it says (on unless turned off in Phone)."""
+    try:
+        return bool(json.loads(PREFS.read_text(encoding="utf-8")).get("previews", True))
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 def log(*words) -> None:
@@ -682,7 +691,14 @@ class Core:
             addrs = [str(a.get("address") or "").strip()[:64] for a in (m.get("addresses") or []) if isinstance(a, dict)]
             if any(addrs):
                 t["addresses"] = [a for a in addrs if a][:20]
-            t["messages"][mid] = {"id": mid, "body": str(m.get("body") or "")[:20000], "date": number(m.get("date")),
+            body = str(m.get("body") or "")[:20000]
+            parts = [a for a in (m.get("attachments") or []) if isinstance(a, dict)]
+            if parts:
+                # a picture or file sent as MMS: said, not dropped (it came as an empty or text-only bubble)
+                kinds = {str(a.get("mime_type") or "").split("/")[0] for a in parts}
+                what = "a picture" if kinds == {"image"} else "a video" if kinds == {"video"} else "an attachment"
+                body = (body + "\n" if body else "") + f"[{what} came with this text: see it on the phone]"
+            t["messages"][mid] = {"id": mid, "body": body, "date": number(m.get("date")),
                                   "mine": number(m.get("type")) == 2, "read": number(m.get("read"), 1) != 0,
                                   "from": addrs[0] if addrs and number(m.get("type")) != 2 else ""}
             if len(t["messages"]) > TEXTS_KEPT:
@@ -828,6 +844,9 @@ class Core:
         actions = [("act:" + str(a), str(a)) for a in (body.get("actions") or []) if isinstance(a, str) and a][:3]
         reply = str(body.get("requestReplyId") or "")
         self.notes[ident] = {"device": dev.id, "key": key, "clearable": bool(body.get("isClearable")), "reply": reply}
+        if not previews_on():
+            # (Phone › Show What They Say off: a code, a bank alert or a text shows here only as "a notification")
+            title, text, image = str(body.get("appName") or dev.name), f"A notification from {dev.name}", ""
         self.desk.notify(ident, title or str(body.get("appName") or ""), text, app=str(body.get("appName") or dev.name), image=image, actions=actions,
                          reply=bool(reply))
 

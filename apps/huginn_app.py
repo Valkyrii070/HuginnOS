@@ -3047,10 +3047,15 @@ class Notes(QObject):
     textLoaded = Signal()
     failed = Signal(str)
 
-    def __init__(self, target: Path = None):
+    def __init__(self, target: Path = None, demo: bool = False):
         super().__init__()
         docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or str(Path.home() / "Documents")
         self._folder = Path(docs) / "Notes"
+        if demo:                                         # (your own notes never in a demonstration, nor written by one)
+            from huginn_office import demo_folder
+            self._folder = demo_folder("notes")
+            (self._folder / "Packing for Tromsø.md").write_text("# Packing for Tromsø\n\n- Wool layers\n- Head torch\n- Spikes for the boots\n", encoding="utf-8")
+            (self._folder / "Book ideas.md").write_text("# Book ideas\n\nA lighthouse keeper who answers letters from ships.\n", encoding="utf-8")
         self._path, self._text, self._dirty, self._extra = None, "", False, None
         self._saver = QTimer(self)
         self._saver.setSingleShot(True)
@@ -3262,10 +3267,24 @@ class Photos(QObject):
     failed = Signal(str)
     said = Signal(str)                                      # (news that isn't a failure: a copy saved)
 
-    def __init__(self, target: Path = None):
+    def __init__(self, target: Path = None, demo: bool = False):
         super().__init__()
         pics = QStandardPaths.writableLocation(QStandardPaths.PicturesLocation) or str(Path.home() / "Pictures")
         self._folder = target.parent if target and target.is_file() else (target if target and target.is_dir() else Path(pics))
+        if demo and not target:                          # (made-up pictures: never your own in a demonstration)
+            from huginn_office import demo_folder
+            from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
+            self._folder = demo_folder("photos")
+            for n, (a, b) in enumerate([("#1B3A5B", "#7CC4FF"), ("#2E5E3A", "#C9E7A1"), ("#5B1B3A", "#FFB3C7"), ("#3A2E5B", "#B9A7FF"),
+                                        ("#5B451B", "#FFE08A"), ("#1B5B57", "#9EF0E4")]):
+                img = QImage(640, 427, QImage.Format_RGB32)
+                g = QLinearGradient(0, 0, 640, 427)
+                g.setColorAt(0, QColor(a))
+                g.setColorAt(1, QColor(b))
+                painter = QPainter(img)
+                painter.fillRect(img.rect(), g)
+                painter.end()
+                img.save(str(self._folder / f"Lofoten {n + 1}.jpg"), "JPG", 88)
         self._first, self._stamp = str(target) if target and target.is_file() else "", 0
         self._file = DATA_HOME / "photos.json"            # which pictures are favourites, and the edits made to pictures
         try:
@@ -3690,8 +3709,22 @@ class Documents(QObject):
     failed = Signal(str)
     textLoaded = Signal()
 
-    def __init__(self, target: Path = None):
+    def __init__(self, target: Path = None, demo: bool = False):
         super().__init__()
+        self._roots = None                               # (demo: a folder of its own, with a made-up PDF)
+        if demo and not target:
+            from huginn_office import demo_folder
+            from PySide6.QtGui import QPageSize, QPainter, QPdfWriter, QFont
+            folder = demo_folder("reader")
+            pdf = QPdfWriter(str(folder / "Tromsø guide.pdf"))
+            pdf.setPageSize(QPageSize(QPageSize.A5))
+            painter = QPainter(pdf)
+            painter.setFont(QFont("Inter", 18))
+            painter.drawText(400, 900, "Tromsø in winter")
+            painter.setFont(QFont("Inter", 10))
+            painter.drawText(400, 1500, "The northern lights, the Arctic Cathedral and the fjords.")
+            painter.end()
+            self._roots = [folder]
         self._current, self._kind = "", ""
         self._text = self._saved = ""
         self._encoding, self._bom, self._crlf, self._mtime, self._read_only, self._why = "utf-8", False, False, 0.0, False, ""
@@ -3703,8 +3736,8 @@ class Documents(QObject):
 
     def _scan(self) -> None:
         rows = []
-        for which in (QStandardPaths.DocumentsLocation, QStandardPaths.DownloadLocation):
-            folder = Path(QStandardPaths.writableLocation(which) or "")
+        roots = self._roots or [Path(QStandardPaths.writableLocation(w) or "") for w in (QStandardPaths.DocumentsLocation, QStandardPaths.DownloadLocation)]
+        for folder in roots:
             if folder.is_dir() and len(rows) <= 500:
                 for p in folder.rglob("*"):
                     # (hidden folders inside it are skipped; the folder's own path may pass through one)
@@ -6375,11 +6408,11 @@ def main() -> int:
     elif args.app == "video":
         backend = Library(VIDEO, Path(sp.writableLocation(sp.MoviesLocation) or Path.home() / "Videos"), args.demo, str(target or ""))
     elif args.app == "notes":
-        backend = Notes(target)
+        backend = Notes(target, args.demo)
     elif args.app == "photos":
-        backend = Photos(target)
+        backend = Photos(target, args.demo)
     elif args.app == "documents":
-        backend = Documents(target)
+        backend = Documents(target, args.demo)
     elif args.app == "calculator":
         backend = Calculator(args.demo)
     elif args.app == "clock":
@@ -6527,13 +6560,13 @@ def main() -> int:
     elif args.app in ("writer", "sheets", "slides"):
         if args.app == "writer":
             import huginn_writer
-            backend = huginn_writer.Writer(target)
+            backend = huginn_writer.Writer(target, args.demo)
         elif args.app == "sheets":
             import huginn_sheets
-            backend = huginn_sheets.Sheets(target)
+            backend = huginn_sheets.Sheets(target, args.demo)
         else:
             import huginn_slides
-            backend = huginn_slides.Slides(target)
+            backend = huginn_slides.Slides(target, args.demo)
     else:
         backend = System()                               # settings and welcome
 

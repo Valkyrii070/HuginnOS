@@ -5725,3 +5725,28 @@ New test: `everyday_round1_test.py` (45 checks); `phone_test` follows the link c
   PHONE-5's preview setting. Clipboard images and pinned items' age. The Tier-2 apps' remaining Mediums and Lows (Books,
   Clock's missed alarms, Contacts' second address, .ics truncation notice, and the accessibility pass, X-1) and Tier
   2B's (Feeds, Maps, Music, Podcasts, Video, Weather), which are low-risk and next on the list.
+- **Left at first, done since (the same day).** *Backups:* each backup writes down every file's SHA-256 and mode
+  (`.huginn-sums.json`); copied files are read-only; "Check This Backup" reads it all back and names what changed or
+  went; restore puts the modes back. Backup says plainly when the drive isn't encrypted. *Disks* can erase to an
+  encrypted drive (LUKS2 through UDisks, the password never on a command line). *Viewer* (SH-1): the first
+  connection shows the computer's fingerprint to compare with the one Screen Sharing shows ("They Match: Connect");
+  later connections are held to it (`/cert:fingerprint`), not to trust on first sight. *Demo isolation* (F-01):
+  Notes, Photos, Documents, Writer, Sheets and Slides use a folder of their own in /tmp with sample files.
+  *Messages:* your devices and other people's can be verified or blocked (with the count of unverified ones on the
+  Devices button), and your own messages deleted (a second press). *Phone:* a switch to show the phone's
+  notifications here without what they say (PHONE-5); a picture or file sent by MMS is said in the text, not an
+  empty bubble (MSG-7); texts keep the phone's read state (MSG-6). *Clipboard:* unpinned things go after 30 days.
+- **System state.** Privacy: the history files are 0600; "Forget the History" deletes "right now" too and notes when,
+  so a stretch the watcher held open counts only from then (PR-1, PR-2); one damaged line no longer stops pruning
+  for good (PR-3). Settings: turning the firewall on uses `ufw --force enable` (it waited on a question nobody could
+  answer, SE-2); pairing says the device reconnects by itself and how to stop that (SE-3; trusting is what GNOME
+  does); power and window-rule files are written whole (SE-4); a Wi-Fi name starting with "-" and anything but an
+  address for bluetoothctl are refused (SE-6). Sharing: stopping always asks the compositor, even if the window
+  never heard the share start (SH-4), and says when a VPN widens who can ask to connect (SH-3; SH-2 was done in the
+  compositor round). Machines: commas in an ISO's or a shared folder's path are doubled for QEMU (MA-3, they added
+  options), a disc changed while running is quoted, memory and processors are kept within the computer's own,
+  machine.json is written whole, damaged ones are said rather than vanishing, and the run folder is private
+  without a runtime folder (MA-4). Devices: polling, idle and low-battery values are only ones the mouse takes
+  (DV-1). Game lighting (DV-2): the games' config files carry a token of this computer's, and messages without it
+  are refused; requests from web pages (an Origin, or a Host other than this computer) are refused; files written
+  before get the token when Devices opens. Tested in `leftovers_round1_test.py` (37 checks).

@@ -18,7 +18,11 @@ GlassWindow {
                 Seg { required property var modelData; text: modelData.name; on: Backend.picked === modelData.id; opacity: modelData.here ? 1 : 0.55; tip: !modelData.paired ? "Not paired" : modelData.here ? "Connected" : "Out of reach"
                     onClicked: Backend.pick(modelData.id) } } },
         Island { anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY; visible: Backend.ready
-            Seg { icon: "history"; tip: "Look again"; onClicked: Backend.refresh() } },
+            Seg { icon: "history"; tip: "Look again"; onClicked: Backend.refresh() }
+            // a phone's notifications here with what they say (a code, a bank alert), or only that one came
+            Seg { icon: "eye"; on: Backend.previews; text: Backend.previews ? "Notices Show What They Say" : "Notices Hidden"
+                tip: Backend.previews ? "The phone's notifications show here in full. Click to show only that one came." : "Only that a notification came is shown. Click to show what they say."
+                onClicked: Backend.setPreviews(!Backend.previews) } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.choosing
             Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.choosing = false } }

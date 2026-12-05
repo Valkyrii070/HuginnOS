@@ -465,6 +465,26 @@ if QObject is not object:
             self._back.connect(lambda fn: fn())
             threading.Thread(target=self._worker, daemon=True).start()
             self.refresh()
+            if not demo and load_config(self.mgr.config).get("lighting", {}).get("gsi"):
+                self._run(lambda: self._gsi_files(True))     # files written before they carried the token get it
+
+        def _gsi_files(self, on: bool) -> list:
+            """The games' own config files for Game State Integration: written (with this computer's token) or taken out."""
+            import huginn_lighting as hl
+            done = []
+            for kind, path in hl.gsi_places(self._games()).items():
+                try:
+                    if on:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        text = hl.gsi_config(kind)
+                        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
+                            path.write_text(text)
+                    else:
+                        path.unlink(missing_ok=True)
+                    done.append({"cs2": "Counter-Strike 2", "dota2": "Dota 2"}[kind])
+                except OSError:
+                    pass
+            return done
 
         def _worker(self) -> None:
             while True:
@@ -590,19 +610,22 @@ if QObject is not object:
 
         @Slot(int)
         def setActive(self, stage: int) -> None:
-            self._set("active", int(stage))
+            # (each kept only within what the mouse takes: the service writes these to it at every plug-in and wake)
+            count = len(self._row().get("settings", {}).get("stages", [])) or 5
+            self._set("active", max(1, min(count, int(stage))))
 
         @Slot(int)
         def setPolling(self, hz: int) -> None:
-            self._set("polling", int(hz))
+            if int(hz) in (125, 250, 500, 1000, 2000, 4000, 8000):
+                self._set("polling", int(hz))
 
         @Slot(int)
         def setIdle(self, seconds: int) -> None:
-            self._set("idle", int(seconds))
+            self._set("idle", max(60, min(900, int(seconds))))
 
         @Slot(int)
         def setLow(self, percent: int) -> None:
-            self._set("low", int(percent))
+            self._set("low", max(5, min(25, int(percent))))
 
         # ---------------- lighting
         @Slot(str)
@@ -757,19 +780,7 @@ if QObject is not object:
         def setGameEvents(self, on: bool) -> None:
             """Counter-Strike 2 and Dota 2 send their game state to Huginn: a small file in each game's own cfg folder,
             taken out again when this is turned off."""
-            import huginn_lighting as hl
-            places = hl.gsi_places(self._games())
-            done = []
-            for kind, path in places.items():
-                try:
-                    if on:
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        path.write_text(hl.gsi_config(kind))
-                    else:
-                        path.unlink(missing_ok=True)
-                    done.append({"cs2": "Counter-Strike 2", "dota2": "Dota 2"}[kind])
-                except OSError:
-                    pass
+            done = self._gsi_files(on)
             self._lt_change(lambda lt: lt.__setitem__("gsi", bool(on)))
             if on:
                 self.said.emit(("Set up for " + " and ".join(done) + ": it starts with the next match.") if done
