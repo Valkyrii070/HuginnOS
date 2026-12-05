@@ -96,17 +96,38 @@ def parse_cell(text: str):
 
 
 def to_date(serial: float) -> dt.datetime:
-    return dt.datetime.combine(EPOCH, dt.time()) + dt.timedelta(days=float(serial))
+    serial = float(serial)
+    if 1 <= serial < 60:
+        # Excel counts 29 Feb 1900, a day that never was (Lotus did): before it, its dates are a day on from ours
+        serial += 1
+    return dt.datetime.combine(EPOCH, dt.time()) + dt.timedelta(days=serial)
 
 
 def from_date(d) -> float:
     if isinstance(d, dt.datetime):
-        return (d - dt.datetime.combine(EPOCH, dt.time())).total_seconds() / 86400
-    return float((d - EPOCH).days)
+        n = (d - dt.datetime.combine(EPOCH, dt.time())).total_seconds() / 86400
+    else:
+        n = float((d - EPOCH).days)
+    return n - 1 if 2 <= n < 61 else n                      # (1 Jan – 28 Feb 1900: Excel's numbers; see to_date)
 
 
 # ------------------------------------------------------------------------------------------------ reading what's typed
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_abbr) if m} | {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
+
+
+DECIMAL = "."            # the decimal mark people type here (Sheets sets it from the system's language: 1,5 in German)
+
+
+def _local_number(s: str) -> str:
+    """A number typed the local way (1.234,56 or 1 234,56 with a decimal comma) as Python reads it; else as it was."""
+    if DECIMAL != ",":
+        return s
+    m = re.fullmatch(r"([+-]?)(\d{1,3}(?:[. \u00a0\u202f]\d{3})+|\d+)(,\d*)?(%?)", s)
+    if not m or (not m.group(3) and not re.search(r"[. \u00a0\u202f]", m.group(2))):
+        return s
+    whole = re.sub(r"[. \u00a0\u202f]", "", m.group(2))
+    frac = m.group(3)[1:] if m.group(3) else ""
+    return m.group(1) + whole + ("." + frac if frac else "") + m.group(4)
 
 
 def literal(text: str, day_first: bool = False):
@@ -119,7 +140,11 @@ def literal(text: str, day_first: bool = False):
         return up == "TRUE", ""
     if up in Err.CODES:
         return Err(up), ""
-    s = t.replace("−", "-")
+    s = t.replace("−", "-").replace("–", "-")             # (a minus sign or an en dash, as from a word processor)
+    acct = re.fullmatch(r"\((.+)\)", s)                       # (1,234): the accountant's way of writing −1,234
+    if acct and re.fullmatch(r"[$€£¥]?\s*[\d.,  ]+", acct.group(1)):
+        s = "-" + acct.group(1)
+    s = _local_number(s)
     cur = ""
     m = re.fullmatch(r"(-?)([$€£¥])\s*(.+)", s) or re.fullmatch(r"(-?)(.+?)\s*([$€£¥])", s)
     if m:
@@ -127,8 +152,8 @@ def literal(text: str, day_first: bool = False):
         sym, body = (m.group(2), m.group(3)) if m.group(2) in "$€£¥" else (m.group(3), m.group(2))
         if re.fullmatch(r"[\d,]*\.?\d+", body):
             cur, s = sym, sign + body
-    num = re.fullmatch(r"([+-]?)(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?([eE][+-]?\d+)?(%?)", s)
-    if num and (num.group(2) or num.group(4)):
+    num = re.fullmatch(r"([+-]?)(\d{1,3}(,\d{3})+|\d+)?(\.\d*)?([eE][+-]?\d+)?(%?)", s)
+    if num and (num.group(2) or (num.group(4) or ".") != "."):
         value = float(s.rstrip("%").replace(",", ""))
         if num.group(6):
             return value / 100, "0%" if "." not in s else "0.00%"
@@ -252,7 +277,11 @@ class Parser:
         if kind == "err":
             return ("err", val.upper())
         if kind == "ref":
-            return ref_node(val)
+            node = ref_node(val)
+            # A0 or a row past the grid is no cell at all: #REF! (it read as an empty cell, hiding the typo)
+            if not (0 <= node[2] <= node[4] < MAX_ROWS and 0 <= node[3] <= node[5] < MAX_COLS):
+                return ("err", "#REF!")
+            return node
         if kind == "name":
             up = val.upper()
             if up in ("TRUE", "FALSE"):
@@ -264,7 +293,7 @@ class Parser:
             args = []
             if not (self.peek()[0] == "op" and self.peek()[1] == ")"):
                 while True:
-                    if self.peek()[0] == "op" and self.peek()[1] in (",", ";"):
+                    if self.peek()[0] == "op" and self.peek()[1] in (",", ";", ")"):     # (an empty one, the last too)
                         args.append(("blank",))
                     else:
                         args.append(self.expr(0))
@@ -394,7 +423,7 @@ def move_refs(src: str, this_sheet: str, target_sheet: str, axis: str, at: int, 
         return v
 
     def fix(sheet, cells):
-        if (sheet or this_sheet) != target_sheet:
+        if (sheet or this_sheet).lower() != target_sheet.lower():          # (Sheet1!A5 and SHEET1!A5 are one cell)
             return cells
         parts = cells.split(":")
         ends = []
@@ -433,6 +462,27 @@ def move_refs(src: str, this_sheet: str, target_sheet: str, axis: str, at: int, 
     return _rewrite_refs(src, fix)
 
 
+def sort_refs(src: str, this_sheet: str, block: tuple, where: dict) -> str:
+    """A formula in a block of rows being sorted: a reference to a cell of the block follows that cell to its new row
+    (`where`: old row -> new row); everything else stays as it is: a rate on another sheet, a fixed $row, a range.
+    (Each formula used to be shifted as if copied, so a reference to a table elsewhere slid down with its row.)"""
+    if not src.startswith("="):
+        return src
+    r0, c0, r1, c1 = block
+
+    def fix(sheet, cells):
+        if sheet is not None and sheet.lower() != this_sheet.lower():
+            return cells
+        m = re.fullmatch(r"(\$?)([A-Za-z]{1,3})(\$?)(\d{1,6})", cells)
+        if not m or m.group(3):
+            return cells
+        r, c = int(m.group(4)) - 1, col_index(m.group(2))
+        if not (r0 <= r <= r1 and c0 <= c <= c1) or r not in where:
+            return cells
+        return f"{m.group(1)}{m.group(2)}{where[r] + 1}"
+    return _rewrite_refs(src, fix)
+
+
 def rename_sheet_refs(src: str, old: str, new: str) -> str:
     if not src.startswith("=") or "!" not in src:
         return src
@@ -444,7 +494,7 @@ def rename_sheet_refs(src: str, old: str, new: str) -> str:
     for kind, val, a, b in toks:
         if kind == "ref":
             sheet, cells = split_ref(val)
-            if sheet == old:
+            if sheet is not None and sheet.lower() == old.lower():
                 out.append(body[last:a] + quote_sheet(new) + "!" + cells)
                 last = b
     out.append(body[last:])
@@ -501,7 +551,21 @@ class Book:
         if not text:
             v = BLANK
         elif text.startswith("=") and len(text) > 1:
+            if _stack is None and not self._warming:
+                try:
+                    return self._top(s, r, c)
+                except RecursionError:
+                    # a long chain of cells, each needing the one before (a running total): worked out from its far
+                    # end first, so no one step goes deep. It used to show #CYCLE!, as if it went round in a circle
+                    self._warm(s, r, c)
+                    try:
+                        return self._top(s, r, c)
+                    except RecursionError:
+                        v = Err("#CYCLE!")
+                        self._cache[key] = v
+                        return v
             stack.add(key)
+            host, self._host = self._host, key
             try:
                 tree = self._parsed.get(text)
                 if tree is None:
@@ -520,15 +584,88 @@ class Book:
                 v = e
             except ZeroDivisionError:
                 v = Err("#DIV/0!")
-            except (ValueError, TypeError, OverflowError, IndexError):
+            except OverflowError:
+                v = Err("#NUM!")                             # (too big a number: Excel's #NUM!, not #VALUE!)
+            except (ValueError, TypeError, IndexError):
                 v = Err("#VALUE!")
             except RecursionError:
+                if _stack is not None:
+                    raise                                     # (to the cell first asked for, which goes about it another way)
                 v = Err("#CYCLE!")
-            stack.discard(key)
+            finally:
+                stack.discard(key)
+                self._host = host
+            if isinstance(v, Err) and v.code in ("#NAME?", "#REF!"):
+                # a function or link Sheets doesn't have: the value Excel last worked out, while the formula is as
+                # it came (it showed the error, and the last value was lost from the file too)
+                kept = self.sheets[s].get("cached", {}).get((r, c))
+                if kept and kept[0] == text:
+                    v = kept[1]
         else:
             v = literal(text, self.day_first)[0] if not text.startswith("'") else text[1:]
         self._cache[key] = v
         return v
+
+    _warming = False
+    _host = None                     # the cell being worked out (ROW() and COLUMN() with nothing in them ask it)
+
+    def _top(self, s, r, c):
+        """value() for a cell asked for from outside: a step too deep anywhere below comes back here."""
+        return self.value(s, r, c, set())
+
+    def _warm(self, s, r, c) -> None:
+        """Work out the cells a formula needs from the far end of the chain first (each then finds the one before it
+        already known), without going deep: a list, not recursion."""
+        formulas = {}
+        for si, sh in enumerate(self.sheets):
+            formulas[si] = [k for k, t in sh["raw"].items() if t.startswith("=")]
+        order, seen, todo = [], set(), [(s, r, c)]
+        while todo and len(seen) < 200000:
+            key = todo.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            order.append(key)
+            text = self.sheets[key[0]]["raw"].get((key[1], key[2]), "")
+            if not text.startswith("="):
+                continue
+            try:
+                tree = self._parsed.get(text) or Parser(text[1:]).parse()
+            except Err:
+                continue
+            nodes = [tree]
+            while nodes:
+                n = nodes.pop()
+                if not isinstance(n, tuple) or not n:
+                    continue
+                if n[0] == "ref":
+                    _, sheet, r0, c0, r1, c1 = n
+                    si = key[0] if sheet is None else self.sheet_index(sheet)
+                    if si is None or si < 0:
+                        continue
+                    if (r1 - r0 + 1) * (c1 - c0 + 1) <= 64:
+                        todo.extend((si, rr, cc) for rr in range(r0, r1 + 1) for cc in range(c0, c1 + 1)
+                                    if self.sheets[si]["raw"].get((rr, cc), "").startswith("="))
+                    else:
+                        todo.extend((si, rr, cc) for rr, cc in formulas[si] if r0 <= rr <= r1 and c0 <= cc <= c1)
+                elif n[0] in ("fn",):
+                    nodes.extend(n[2])
+                elif n[0] in ("op",):
+                    nodes.extend(n[2:])
+                elif n[0] in ("neg", "pct"):
+                    nodes.append(n[1])
+                elif n[0] == "array":
+                    nodes.extend(x for row in n[1] for x in row)
+        self._warming = True
+        try:
+            for key in reversed(order):
+                if key not in self._cache:
+                    try:
+                        self.value(*key, set())
+                    except RecursionError:
+                        pass
+        finally:
+            self._warming = False
 
     # -- the tree
     def eval(self, node, s, stack):
@@ -600,6 +737,82 @@ def num(v) -> float:
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             return float(val)
     raise Err("#VALUE!")
+
+
+TEXT_MOST = 32767        # characters in one value, as in Excel (a REPT of a billion filled the memory)
+
+
+def _capped(t: str) -> str:
+    if len(t) > TEXT_MOST:
+        raise Err("#VALUE!")
+    return t
+
+
+def _rept(t, n):
+    t, k = text(t), int(num(n))
+    if k < 0:
+        raise Err("#VALUE!")
+    if len(t) * k > TEXT_MOST:
+        raise Err("#VALUE!")
+    return t * k
+
+
+def _count_arg(n) -> int:
+    k = int(num(n))
+    if k < 0:
+        raise Err("#VALUE!")                                  # (LEFT("abc", -1) is an error in Excel, not "")
+    return k
+
+
+def _mid(v, s, n):
+    start, k = int(num(s)), int(num(n))
+    if start < 1 or k < 0:
+        raise Err("#VALUE!")
+    return text(v)[start - 1:start - 1 + k]
+
+
+def _char(n):
+    k = int(num(n))
+    if not 1 <= k <= 255:
+        raise Err("#VALUE!")
+    return chr(k) if k < 128 else bytes([k]).decode("cp1252", errors="replace")
+
+
+def _yearfrac(a, b, basis=0.0):
+    a, b = num(a), num(b)
+    if a > b:
+        a, b = b, a
+    basis = int(num(basis))
+    if basis not in (0, 1, 2, 3, 4):
+        raise Err("#NUM!")
+    d1, d2 = to_date(int(a)).date(), to_date(int(b)).date()
+    if basis in (0, 4):                                       # 30/360: US (NASD), or European
+        y1, m1, e1, y2, m2, e2 = d1.year, d1.month, d1.day, d2.year, d2.month, d2.day
+        if basis == 0:
+            last = lambda d: (d + dt.timedelta(days=1)).month != d.month    # noqa: E731
+            if d1.month == 2 and last(d1):
+                if d2.month == 2 and last(d2):
+                    e2 = 30
+                e1 = 30
+            if e2 == 31 and e1 >= 30:
+                e2 = 30
+            if e1 == 31:
+                e1 = 30
+        else:
+            e1, e2 = min(e1, 30), min(e2, 30)
+        return ((y2 - y1) * 360 + (m2 - m1) * 30 + (e2 - e1)) / 360
+    days = (d2 - d1).days
+    if basis == 2:
+        return days / 360
+    if basis == 3:
+        return days / 365
+    # actual/actual: the average length of the years it spans
+    if d1.year == d2.year or (d2.year == d1.year + 1 and (d2.month, d2.day) <= (d1.month, d1.day)):
+        leap = (calendar.isleap(d1.year) and d1 <= dt.date(d1.year, 2, 29)) or (calendar.isleap(d2.year) and d2 >= dt.date(d2.year, 2, 29)) \
+            if d1.year != d2.year else calendar.isleap(d1.year)
+        return days / (366 if leap else 365)
+    years = range(d1.year, d2.year + 1)
+    return days / (sum(366 if calendar.isleap(y) else 365 for y in years) / len(years))
 
 
 def text(v) -> str:
@@ -678,7 +891,7 @@ def binary(op, a, b):
     if op in ("=", "<>", "<", ">", "<=", ">="):
         return compare(op, a, b)
     if op == "&":
-        return text(a) + text(b)
+        return _capped(text(a) + text(b))
     x, y = num(a), num(b)
     if op == "+":
         return x + y
@@ -1039,7 +1252,7 @@ def _rate(nper, pmt, pv, fv=0.0, when=0.0, guess=0.1):
 def _textjoin(sep, skip, *args):
     s, sk = text(sep), truth(skip)
     parts = [text(v) for v in flat(args)]
-    return s.join(p for p in parts if not (sk and p == ""))
+    return _capped(s.join(p for p in parts if not (sk and p == "")))
 
 
 def _proper(v):
@@ -1319,13 +1532,13 @@ FUNCS = {
     # text
     "LEN": lambda v: float(len(text(v))), "UPPER": lambda v: text(v).upper(), "LOWER": lambda v: text(v).lower(), "PROPER": _proper,
     "TRIM": lambda v: " ".join(text(v).split()), "CLEAN": lambda v: "".join(ch for ch in text(v) if ch >= " "),
-    "LEFT": lambda v, n=1.0: text(v)[:max(0, int(num(n)))], "RIGHT": lambda v, n=1.0: text(v)[-int(num(n)):] if int(num(n)) > 0 else "",
-    "MID": lambda v, s, n: text(v)[max(0, int(num(s)) - 1):max(0, int(num(s)) - 1) + max(0, int(num(n)))],
+    "LEFT": lambda v, n=1.0: text(v)[:_count_arg(n)], "RIGHT": lambda v, n=1.0: text(v)[-_count_arg(n):] if _count_arg(n) > 0 else "",
+    "MID": lambda v, s, n: _mid(v, s, n),
     "FIND": lambda a, b, s=1.0: _find(a, b, s, True), "SEARCH": lambda a, b, s=1.0: _find(a, b, s, False),
     "SUBSTITUTE": _substitute, "REPLACE": lambda t, s, n, new: text(t)[:int(num(s)) - 1] + text(new) + text(t)[int(num(s)) - 1 + int(num(n)):],
-    "CONCAT": lambda *a: "".join(text(v) for v in flat(a)), "CONCATENATE": lambda *a: "".join(text(v) for v in a),
-    "TEXTJOIN": _textjoin, "TEXT": _text_fmt, "VALUE": _value, "NUMBERVALUE": _value, "REPT": lambda t, n: text(t) * max(0, int(num(n))),
-    "EXACT": lambda a, b: text(a) == text(b), "CHAR": lambda n: chr(int(num(n))), "CODE": lambda t: float(ord(text(t)[0])) if text(t) else (_ for _ in ()).throw(Err("#VALUE!")),
+    "CONCAT": lambda *a: _capped("".join(text(v) for v in flat(a))), "CONCATENATE": lambda *a: _capped("".join(text(v) for v in a)),
+    "TEXTJOIN": _textjoin, "TEXT": _text_fmt, "VALUE": _value, "NUMBERVALUE": _value, "REPT": _rept,
+    "EXACT": lambda a, b: text(a) == text(b), "CHAR": _char, "CODE": lambda t: float(ord(text(t)[0])) if text(t) else (_ for _ in ()).throw(Err("#VALUE!")),
     "UNICHAR": lambda n: chr(int(num(n))), "UNICODE": lambda t: float(ord(text(t)[0])) if text(t) else (_ for _ in ()).throw(Err("#VALUE!")),
     "T": lambda v: scalar(v) if isinstance(scalar(v), str) else "", "N": lambda v: num(v) if not isinstance(scalar(v), str) else 0.0,
     "DOLLAR": lambda v, d=2.0: format_value(num(v), "$#,##0." + "0" * int(num(d)) if int(num(d)) > 0 else "$#,##0"),
@@ -1340,11 +1553,11 @@ FUNCS = {
     "EDATE": lambda s, m: _edate(s, m), "EOMONTH": lambda s, m: _edate(s, m, True), "DATEDIF": _datedif,
     "DAYS": lambda a, b: float(math.floor(num(a)) - math.floor(num(b))), "NETWORKDAYS": _networkdays, "WORKDAY": _workday,
     "DATEVALUE": lambda t: float(math.floor(_value(t))), "TIMEVALUE": lambda t: _value(t) % 1,
-    "YEARFRAC": lambda a, b, basis=0.0: abs(num(b) - num(a)) / 365.25,
+    "YEARFRAC": _yearfrac,
     # information
     "ISBLANK": lambda v: scalar(v) is BLANK, "ISNUMBER": lambda v: isinstance(scalar(v), (int, float)) and not isinstance(scalar(v), bool),
     "ISTEXT": lambda v: isinstance(scalar(v), str), "ISNONTEXT": lambda v: not isinstance(scalar(v), str), "ISLOGICAL": lambda v: isinstance(scalar(v), bool),
-    "ISERROR": _iserr, "ISERR": lambda v: _iserr(v) and scalar(v) != Err("#N/A"), "ISNA": lambda v: scalar(v) == Err("#N/A") if not isinstance(v, Area) else False,
+    "ISERROR": _iserr, "ISERR": lambda v: _iserr(v) and scalar(v) != Err("#N/A"), "ISNA": lambda v: scalar(v) == Err("#N/A") if not isinstance(v, Area) else False,   # (LAZY has them)
     "ISEVEN": lambda v: int(num(v)) % 2 == 0, "ISODD": lambda v: int(num(v)) % 2 == 1,
     # money
     "PMT": _pmt, "FV": _fv, "PV": _pv, "NPER": _nper, "NPV": _npv, "IRR": _irr, "RATE": _rate,
@@ -1410,9 +1623,34 @@ def _lazy_bool(book, args, s, stack, every):
     return all(vals) if every else any(vals)
 
 
+def _lazy_is(book, args, s, stack, which):
+    """ISERROR, ISERR, ISNA: about what their argument works out to, error included (an error worked out inside it,
+    as in ISERROR(1/0), used to come out as the error itself)."""
+    if len(args) != 1:
+        raise Err("#VALUE!")
+    try:
+        v = book.eval(args[0], s, stack)
+    except Err as e:
+        v = e
+    except ZeroDivisionError:
+        v = Err("#DIV/0!")
+    except OverflowError:
+        v = Err("#NUM!")
+    except (ValueError, TypeError, IndexError):
+        v = Err("#VALUE!")
+    if isinstance(v, Area):
+        v = v.rows[0][0] if v.rows and v.rows[0] else BLANK
+    if which == "NA":
+        return v == Err("#N/A")
+    return isinstance(v, Err) and (which == "ERROR" or v != Err("#N/A"))
+
+
 def _lazy_row(book, args, s, stack, col=False):
     if not args:
-        raise Err("#VALUE!")
+        host = book._host                                    # ROW() alone: the row of the cell it's in
+        if host is None:
+            raise Err("#VALUE!")
+        return float((host[2] if col else host[1]) + 1)
     node = args[0]
     if node[0] != "ref":
         raise Err("#VALUE!")
@@ -1422,7 +1660,9 @@ def _lazy_row(book, args, s, stack, col=False):
 LAZY = {"IF": _lazy_if, "IFS": _lazy_ifs, "IFERROR": _lazy_iferror,
         "IFNA": lambda b, a, s, st: _lazy_iferror(b, a, s, st, "#N/A"),
         "AND": lambda b, a, s, st: _lazy_bool(b, a, s, st, True), "OR": lambda b, a, s, st: _lazy_bool(b, a, s, st, False),
-        "ROW": _lazy_row, "COLUMN": lambda b, a, s, st: _lazy_row(b, a, s, st, True)}
+        "ROW": _lazy_row, "COLUMN": lambda b, a, s, st: _lazy_row(b, a, s, st, True),
+        "ISERROR": lambda b, a, s, st: _lazy_is(b, a, s, st, "ERROR"), "ISERR": lambda b, a, s, st: _lazy_is(b, a, s, st, "ERR"),
+        "ISNA": lambda b, a, s, st: _lazy_is(b, a, s, st, "NA")}
 FUNCS = {k: v for k, v in FUNCS.items() if v is not None}
 NAMES = sorted(set(FUNCS) | set(LAZY))
 

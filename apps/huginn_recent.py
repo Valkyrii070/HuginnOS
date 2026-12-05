@@ -59,9 +59,16 @@ def note(path: str, app: str, command: str) -> None:
         book.add_application(uri, app, command)
         book.set_visited_date_time(uri, GLib.DateTime.new_now_local())
         XBEL.parent.mkdir(parents=True, exist_ok=True)
-        book.to_file(str(XBEL))
+        # whole or not at all (it was written in place, and every app on the desktop reads it): beside it, then
+        # swapped in
+        tmp = XBEL.with_name(f".{XBEL.name}.{os.getpid()}.new")
+        book.to_file(str(tmp))
+        os.replace(tmp, XBEL)
     except (GLib.Error, OSError, TypeError):
-        pass
+        try:
+            XBEL.with_name(f".{XBEL.name}.{os.getpid()}.new").unlink()
+        except OSError:
+            pass
 
 
 def ago(stamp: float) -> str:

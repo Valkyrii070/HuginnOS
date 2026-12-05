@@ -15,6 +15,12 @@ Column {
             color: Backend.current === modelData.path ? Theme.t.hover : (hovered ? Qt.rgba(0.5, 0.5, 0.5, 0.08) : "transparent"); onClicked: Backend.open(modelData.path)
             Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: docs.icon; size: 16; ink: modelData.foreign ? Theme.t.text_secondary : Theme.t.accent }
             Label { x: 36; y: 7; width: parent.width - 46; text: modelData.name; elide: Text.ElideRight; font.weight: Backend.current === modelData.path ? Font.DemiBold : Font.Normal }
-            Label { x: 36; y: 25; text: (modelData.foreign ? modelData.kind + " file · opens as a copy" : modelData.when); secondary: true; font.pixelSize: 11 } } }
+            // (two of one name, Report.html and Report.md, say their kind: they read the same otherwise, to the eye and to a screen reader)
+            readonly property string about: modelData.foreign ? modelData.kind + " file · opens as a copy" : (modelData.same ? modelData.kind + " · " : "") + modelData.when
+            Accessible.name: modelData.name + ", " + about
+            Label { x: 36; y: 25; text: parent.about; secondary: true; font.pixelSize: 11 } } }
     Label { visible: Backend.files.length === 0; leftPadding: 10; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: docs.empty }
+    // the list shows the newest 200: how many more there are is said, not left out without a word
+    Label { visible: Backend.more > 0; leftPadding: 10; topPadding: 6; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+        text: Backend.more + (Backend.more === 1 ? " older file isn't listed" : " older files aren't listed") + " (Files shows them all)" }
 }

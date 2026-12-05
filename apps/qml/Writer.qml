@@ -171,13 +171,19 @@ GlassWindow {
     Timer { id: hide; interval: 7000; onTriggered: { win.notice = ""; win.exported = "" } }
     Timer { id: top; interval: 30; onTriggered: { editor.cursorPosition = 0; scroll.contentY = 0 } }
     Component.onCompleted: { Backend.attach(editor.textDocument); refresh(); top.restart() }
-    onClosing: Backend.save()
+    property bool closeAnyway: false     // (a save that failed keeps the window open, once: closing again closes it)
+    // a link opens only when it goes to the web, an email address or a phone: a file or program link is said, not run
+    function openLink(href) { if (Backend.linkOk(href)) Qt.openUrlExternally(href); else say("This link goes to “" + href.slice(0, 60) + "”, which Writer doesn't open.") }
+    onClosing: function (c) { if (!Backend.save() && !closeAnyway) { c.accepted = false; closeAnyway = true; say("Couldn't save, so it stays open. Close again to close without saving.") } }
     Shortcut { sequence: "Ctrl+F"; enabled: Backend.current !== ""; onActivated: win.find() }
     Shortcut { sequence: "Ctrl+H"; enabled: Backend.current !== ""; onActivated: win.replace() }
     Shortcut { sequence: "Ctrl+P"; enabled: Backend.current !== ""; onActivated: win.printIt() }
     Shortcut { sequence: "Ctrl+K"; enabled: Backend.current !== ""; onActivated: win.link() }
     Shortcut { sequence: "Escape"; enabled: win.pop !== "" || win.sheet !== "" || win.ctx !== null || win.finding
-        onActivated: { if (win.pop) win.pop = ""; else if (win.ctx) win.ctx = null; else if (win.sheet) win.sheet = ""; else { win.finding = false; Backend.findAll("", false, false) } editor.forceActiveFocus() } }
+        onActivated: { if (win.pop) win.pop = ""; else if (win.ctx) win.ctx = null
+            // Esc on a footnote just made takes it away again (it left an empty footnote behind)
+            else if (win.sheet === "footnote") { if (win.sheetData && win.sheetData.fresh) Backend.removeFootnote(win.sheetData.id); win.sheet = "" }
+            else if (win.sheet) win.sheet = ""; else { win.finding = false; Backend.findAll("", false, false) } editor.forceActiveFocus() } }
 
     islands: [
         Island {   // the document: its name, whether it is saved, how long it is, where the cursor is
@@ -185,7 +191,7 @@ GlassWindow {
             Label { text: Backend.title || "Untitled"; font.pixelSize: 12; font.weight: Font.DemiBold; leftPadding: 10; width: Math.min(implicitWidth, 220); elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
             Label { leftPadding: 6; rightPadding: 10; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, Math.max(120, win.width - win.pageX - 560)); elide: Text.ElideMiddle
                 color: win.notice ? Theme.t.danger : Theme.t.text_secondary
-                text: win.notice || (win.exported ? "Exported to " + win.exported : ((Backend.saved ? "Saved" : "Saving…") + "  ·  " + (editor.selectedText !== "" ? Backend.wordsIn(editor.selectionStart, editor.selectionEnd) + " of " : "")
+                text: win.notice || (win.exported ? "Exported to " + win.exported : ((Backend.saved ? "Saved" : Backend.saveProblem ? "Not saved" : "Saving…") + "  ·  " + (editor.selectedText !== "" ? Backend.wordsIn(editor.selectionStart, editor.selectionEnd) + " of " : "")
                       + Backend.words + (Backend.words === 1 ? " word" : " words") + "  ·  page " + win.pageNow + " of " + Backend.pages)) }
             Seg { visible: win.exported !== ""; text: "Show in Files"; onClicked: Backend.reveal(win.exported) }
         },
@@ -215,9 +221,9 @@ GlassWindow {
             TextBox { id: replaceBox; visible: win.replacing; width: 170; height: 30; placeholder: "Replace with"; anchors.verticalCenter: parent.verticalCenter
                 onAccepted: replaceOne.clicked() }
             Seg { id: replaceOne; visible: win.replacing; text: "Replace"; onClicked: {
-                    if (editor.selectedText !== "" && editor.selectedText.toLowerCase() === findBox.text.toLowerCase()) { var end = Backend.replaceAt(editor.selectionStart, editor.selectionEnd, replaceBox.text); editor.cursorPosition = end }
+                    if (editor.selectedText !== "" && (caseBtn.on ? editor.selectedText === findBox.text : editor.selectedText.toLowerCase() === findBox.text.toLowerCase())) { var end = Backend.replaceAt(editor.selectionStart, editor.selectionEnd, replaceBox.text); editor.cursorPosition = end }
                     win.runFind(); win.step(false) } }
-            Seg { visible: win.replacing; text: "All"; onClicked: { var n = Backend.replaceAll(findBox.text, replaceBox.text, caseBtn.on, wholeBtn.on); win.say(n + (n === 1 ? " replaced" : " replaced")); win.runFind() } }
+            Seg { visible: win.replacing; text: "All"; onClicked: { var n = Backend.replaceAll(findBox.text, replaceBox.text, caseBtn.on, wholeBtn.on); win.say(n === 0 ? "Nothing replaced" : n + (n === 1 ? " replacement" : " replacements")); win.runFind() } }
             Seg { icon: "x"; tip: "Close (Esc)"; onClicked: { win.finding = false; Backend.findAll("", false, false); editor.forceActiveFocus() } } },
         // the left: documents, or this one's headings
         Rail { id: docRail; x: 12; y: 64; width: win.railW - 12; maxHeight: win.height - 64 - 14
@@ -453,6 +459,7 @@ GlassWindow {
                 Repeater { model: Backend.pages
                     Rectangle { required property int index; y: index * win.pg.stride; width: win.pg.w; height: win.pg.h; color: "#FFFFFF"; radius: 3
                         border.width: 1; border.color: Theme.t.dark ? "#000000" : "#CBD0D6"
+                        // (the "+ (win.pg.pages >= 0 ? \"\" : \"\")" isn't idle: it works these out again when the pages change)
                         readonly property string head: Backend.headerFor(index + 1) + (win.pg.pages >= 0 ? "" : "")
                         readonly property string foot: Backend.footerFor(index + 1) + (win.pg.pages >= 0 ? "" : "")
                         readonly property string num: Backend.numberFor(index + 1) + (win.pg.pages >= 0 ? "" : "")
@@ -523,7 +530,7 @@ GlassWindow {
                             if (pt.position.x < r.x - 2 && pt.position.x > r.x - 30 && pt.position.y >= r.y - 2 && pt.position.y <= r.y + r.height + 2) { Backend.toggleCheck(s); win.refresh() } } }
                     TapHandler { acceptedButtons: Qt.LeftButton; acceptedModifiers: Qt.ControlModifier
                         onTapped: function (pt) { var href = Backend.linkAt(editor.positionAt(pt.position.x, pt.position.y))
-                            if (href.indexOf("#fn-") === 0) win.editFootnote(href.slice(4)); else if (href) Qt.openUrlExternally(href) } }
+                            if (href.indexOf("#fn-") === 0) win.editFootnote(href.slice(4)); else if (href) win.openLink(href) } }
                     TapHandler { acceptedButtons: Qt.RightButton
                         onTapped: function (pt) { var p = editor.positionAt(pt.position.x, pt.position.y)
                             if (editor.selectedText === "" || p < editor.selectionStart || p > editor.selectionEnd) editor.cursorPosition = p
@@ -544,7 +551,7 @@ GlassWindow {
             CtxItem { visible: !!ctxCol.w.wrong; label: "Add “" + (ctxCol.w.word || "") + "” to the Dictionary"; onClicked: { var w = ctxCol.w.word; win.ctx = null; Backend.learnWord(w) } }
             CtxItem { visible: !!ctxCol.w.wrong; label: "Ignore It Here"; onClicked: { var w = ctxCol.w.word; win.ctx = null; Backend.ignoreWord(w) } }
             Rectangle { visible: !!ctxCol.w.wrong; width: parent.width; height: 1; color: Theme.t.islandLine }
-            CtxItem { visible: !!(win.ctx && win.ctx.href); label: "Open the Link"; onClicked: { var h = win.ctx.href; win.ctx = null; Qt.openUrlExternally(h) } }
+            CtxItem { visible: !!(win.ctx && win.ctx.href); label: "Open the Link"; onClicked: { var h = win.ctx.href; win.ctx = null; win.openLink(h) } }
             CtxItem { visible: !!(win.ctx && win.ctx.footnote); label: "Edit the Footnote…"; onClicked: { var f = win.ctx.footnote; win.ctx = null; win.editFootnote(f) } }
             CtxItem { visible: !!(win.ctx && win.ctx.footnote); label: "Delete the Footnote"; onClicked: { var f = win.ctx.footnote; win.ctx = null; Backend.removeFootnote(f) } }
             CtxItem { label: "Cut"; enabled: editor.selectedText !== ""; onClicked: { win.ctx = null; editor.cut() } }

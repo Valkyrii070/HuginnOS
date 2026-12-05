@@ -15,6 +15,7 @@ import zipfile
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
+import huginn_ooxml as ooxml
 import huginn_sheet_engine as se
 
 S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -624,16 +625,32 @@ def write(book, path, shown=None) -> None:
 
 # ================================================================================================ reading
 def _part(z, name):
+    """A part as XML, from a SafeZip (huginn_ooxml): sizes, DOCTYPE and well-formedness checked there."""
+    return z.xml(name)
+
+
+def _num(v, default: int = 0) -> int:
     try:
-        info = z.getinfo(name)
-    except KeyError:
-        return None
-    if info.file_size > MAX_PART:
-        raise ConvertError("The file is too large to open safely.")
-    data = z.read(info)
-    if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data[:4096]:
-        raise ConvertError("The file contains constructs that aren't allowed in office documents.")
-    return ET.fromstring(data)
+        return int(v)
+    except (TypeError, ValueError):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+
+def _as_text(text: str) -> str:
+    """A cell that's text in the file stays text here, even when it looks like a number, a date, TRUE or a formula
+    (an inline string "=SUM(A1:A2)" came in as a live formula)."""
+    if text and (se.literal(text)[1] or text.upper() in ("TRUE", "FALSE") or text.startswith(("=", "'"))
+                 or not isinstance(se.literal(text)[0], str)):
+        return "'" + text
+    return text
+
+
+THREE_D = re.compile(r"(?:'[^']+'|[A-Za-z_][\w.]*):(?:'[^']+'|[A-Za-z_][\w.]*)!")
+UNION = re.compile(r"(?<![\w.])\(\s*\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?\s*,")
+MEET = re.compile(r"\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?\s+\$?[A-Za-z]{1,3}\$?\d+")
 
 
 def _rels(z, part):
@@ -695,11 +712,23 @@ def _day_first() -> bool:
 
 def read(path) -> tuple:
     """(sheets as Sheets keeps them, dropped notes)."""
+    try:
+        return _read(path)
+    except ConvertError:
+        raise
+    except ooxml.Refused as err:
+        raise ConvertError(str(err))
+    except RecursionError:
+        raise ConvertError("This Excel file is nested too deeply to open.")
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, zipfile.BadZipFile,
+            RuntimeError, ET.ParseError, UnicodeError) as err:
+        raise ConvertError(f"This Excel file is damaged ({type(err).__name__}).")
+
+
+def _read(path) -> tuple:
     from huginn_sheets import blank_sheet
-    if not zipfile.is_zipfile(path):
-        raise ConvertError("This isn't a readable Excel file.")
     dropped = []
-    with zipfile.ZipFile(path) as z:
+    with ooxml.SafeZip(path, "Excel file", MAX_PART) as z:
         wb = _part(z, "xl/workbook.xml")
         if wb is None:
             raise ConvertError("This doesn't look like an Excel workbook.")
@@ -715,23 +744,45 @@ def read(path) -> tuple:
         fmts = _read_styles(styles)
         dxfs = _read_dxfs(styles)
         sheets = []
-        names = set(z.namelist())
+        names = z.names
         unknown = set()
-        lost = {"cf": 0, "dv": 0, "comments": 0, "pictures": 0, "pivots": 0, "merges": 0}
+        lost = {"cf": 0, "dv": 0, "comments": 0, "pictures": 0, "pivots": 0, "merges": 0, "arrays": 0, "links": 0, "shapes3d": 0,
+                "hyperlinks": 0, "outside": 0, "missing": 0}
+        defined = [d.get("name") or "" for d in wb.iter(_q("definedName"))]
+        # (names Excel keeps for itself, a print area say, aren't the person's)
+        named = [n for n in defined if not n.startswith("_xlnm.") and not n.startswith("_")]
+        outside = sum(1 for k in (k for t, k in wrels.values()) if k.endswith("/externalLink"))
         for el in wb.iter(_q("sheet")):
             rid = el.get(_q("id", R))
             target = wrels.get(rid, ("", ""))[0]
             root = _part(z, target)
             if root is None:
+                lost["missing"] += 1                          # (a sheet whose part isn't there: said)
                 continue
             sh = blank_sheet((el.get("name") or f"Sheet {len(sheets) + 1}")[:31])
+            sh["_names"] = named
             _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs, _day_first())
+            sh.pop("_names", None)
             sheets.append(sh)
         if len(sheets) > 64:
             dropped.append(f"{len(sheets) - 64} sheets past the first 64")
             sheets = sheets[:64]
     if unknown:
-        dropped.append("formulas using " + ", ".join(sorted(unknown)[:6]) + (" and others" if len(unknown) > 6 else "") + " (they show #NAME? for now)")
+        dropped.append("formulas using " + ", ".join(sorted(unknown)[:6]) + (" and others" if len(unknown) > 6 else "")
+                       + " (they show Excel's last result, and keep it in files Sheets makes)")
+    if named:
+        dropped.append(f"{len(named)} named range{'' if len(named) == 1 else 's'} (" + ", ".join(sorted(named)[:4]) + (", …" if len(named) > 4 else "")
+                       + "): formulas using them show Excel's last result")
+    if outside or lost["outside"]:
+        dropped.append("links to other workbooks (formulas using them show Excel's last result)")
+    for key, one, many, tail in (
+            ("arrays", "array formula", "array formulas", " (kept, worked out as ordinary formulas; the rest of each array keeps its last values)"),
+            ("shapes3d", "formula with references across sheets or ranges joined by spaces or commas", "formulas with references across sheets or ranges joined by spaces or commas",
+             " (they show Excel's last result)"),
+            ("hyperlinks", "link on a cell", "links on cells", " (the words are kept)"),
+            ("missing", "sheet the file lists but doesn't contain", "sheets the file lists but doesn't contain", "")):
+        if lost[key]:
+            dropped.append(f"{lost[key]} {one if lost[key] == 1 else many}{tail}")
     for key, words in (("cf", "some conditional formatting (icon sets and rules by formula)"), ("dv", "some limits on what cells take (by formula or a named list)"), ("comments", "comments"),
                        ("pictures", "pictures and shapes"), ("pivots", "pivot tables (their last results are kept as values)"),
                        ("merges", "merged cells (shown as separate cells; they're merged again in Excel files Sheets makes)")):
@@ -813,7 +864,7 @@ def _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs=(), d
         if pos is None:
             continue
         r, col = pos
-        s = int(c.get("s", "0") or 0)
+        s = _num(c.get("s", "0") or 0)
         if 0 < s < len(fmts) and fmts[s]:
             sh["fmt"][(r, col)] = dict(fmts[s])
         f = c.find(_q("f"))
@@ -829,28 +880,49 @@ def _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs=(), d
                 elif si in shared:
                     r0, c0, base = shared[si]
                     ftext = se.shift_formula("=" + base, r - r0, col - c0)[1:]
+            if f.get("t") == "array" and ftext:
+                lost["arrays"] += 1
             if ftext:
                 text = _formula_in(ftext)
+                odd = False
                 for name in re.findall(r"([A-Za-z_][\w.]*)\s*\(", ftext):
                     up = re.sub(r"^_XLFN\.|^_XLWS\.", "", name.upper())
                     if up not in se.NAMES:
                         unknown.add(up)
+                        odd = True
+                if "[" in ftext:
+                    lost["outside"] += 1
+                    odd = True
+                if THREE_D.search(ftext) or UNION.search(ftext) or MEET.search(ftext):
+                    lost["shapes3d"] += 1
+                    odd = True
+                if v is not None and v.text is not None:
+                    # Excel's last result, shown while the formula is one Sheets can't work out (an unknown function,
+                    # a named range, another workbook): it was thrown away, and #NAME? or #REF! shown in its place
+                    last = v.text
+                    if t == "b":
+                        last = last == "1"
+                    elif t in ("n", None, ""):
+                        try:
+                            last = float(last)
+                        except ValueError:
+                            pass
+                    elif t == "e":
+                        last = se.Err(last) if last in se.Err.CODES else last
+                    if odd or any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w.(])", ftext, re.I) for n in sh.get("_names", ())):
+                        sh.setdefault("cached", {})[(r, col)] = (text, last)
         if text is None:
             if t == "s" and v is not None and (v.text or "").isdigit():
                 k = int(v.text)
-                text = sst[k] if k < len(sst) else ""
-                if text and (se.literal(text)[1] or text.upper() in ("TRUE", "FALSE")) and not text.startswith("="):
-                    text = "'" + text                 # text that looks like a number stays text
-                elif text.startswith("="):
-                    text = "'" + text
+                text = _as_text(sst[k] if k < len(sst) else "")      # text that looks like a number stays text
             elif t == "inlineStr":
-                text = "".join(x.text or "" for x in c.iter(_q("t")))
+                text = _as_text("".join(x.text or "" for x in c.iter(_q("t"))))
             elif t == "b" and v is not None:
                 text = "TRUE" if v.text == "1" else "FALSE"
             elif t == "e" and v is not None:
                 text = v.text or ""
             elif t == "str" and v is not None:
-                text = v.text or ""
+                text = _as_text(v.text or "")
             elif v is not None and v.text:
                 try:
                     num = float(v.text)
@@ -865,11 +937,15 @@ def _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs=(), d
         except (TypeError, ValueError):
             continue
         if col.get("customWidth") in ("1", "true") or w:
-            for k in range(lo - 1, min(hi, lo + 300)):
+            for k in range(max(0, lo - 1), min(hi, se.MAX_COLS)):
                 sh["widths"][k] = round(w * 7 + 5)
     for row in root.iter(_q("row")):
         if row.get("customHeight") in ("1", "true") and row.get("ht") and row.get("r"):
-            sh["heights"][int(row.get("r")) - 1] = round(float(row.get("ht")) * 96 / 72)
+            try:
+                sh["heights"][int(row.get("r")) - 1] = round(float(row.get("ht")) * 96 / 72)
+            except (TypeError, ValueError, OverflowError):
+                pass
+    lost["hyperlinks"] += sum(1 for _ in root.iter(_q("hyperlink")))
     pane = root.find(f"{_q('sheetViews')}/{_q('sheetView')}/{_q('pane')}")
     if pane is not None and pane.get("state") in ("frozen", "frozenSplit"):
         sh["freeze"] = [int(float(pane.get("ySplit", "0") or 0)), int(float(pane.get("xSplit", "0") or 0))]

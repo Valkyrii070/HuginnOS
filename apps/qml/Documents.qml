@@ -40,6 +40,7 @@ GlassWindow {
         return r === ""
     }
     function go(where) { if (Backend.edited) asking = { what: "leave", then: where }; else carryOn(where) }   // leaving a file with unsaved changes asks first
+    function openDropped(paths) { go(paths[0]) }          // a file dropped on the window asks first too (it didn't)
     function carryOn(where) { asking = null; if (where === "close") { sure = true; close() } else if (where === "new") Backend.newText(); else if (where !== "") Backend.open(where) }
     onClosing: function (c) { if (Backend.edited && !sure) { c.accepted = false; asking = { what: "leave", then: "close" } } }
     function findNext() {                                 // the next place the words appear, starting again from the top at the end
@@ -143,6 +144,11 @@ GlassWindow {
     Rectangle { visible: win.asking !== null; anchors { fill: parent; topMargin: -58; leftMargin: -220 } radius: win.r; color: "#66000000"; z: 30; MouseArea { anchors.fill: parent } }
     Rectangle { visible: win.asking !== null; z: 31; anchors.centerIn: parent; width: 440; height: 168; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         readonly property bool clash: !!win.asking && win.asking.what === "changed"
+        // the keyboard is held here too while it asks: Esc is Cancel, Enter the main choice
+        focus: visible; onVisibleChanged: if (visible) forceActiveFocus()
+        Keys.onEscapePressed: win.asking = null
+        Keys.onReturnPressed: { var t = win.asking.then; if (clash) { if (Backend.save(true) === "") win.carryOn(t); else win.asking = null } else if (win.save(t)) win.carryOn(t) }
+        Accessible.role: Accessible.Dialog; Accessible.name: clash ? "This file was changed by another program" : "Save your changes?"
         Label { x: 22; y: 20; width: parent.width - 44; elide: Text.ElideMiddle; font.pixelSize: 16; font.weight: Font.DemiBold
             text: parent.clash ? "This file was changed by another program" : "Save your changes to “" + Backend.title + "”?" }
         Label { x: 22; y: 50; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true

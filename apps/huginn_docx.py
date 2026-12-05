@@ -12,12 +12,14 @@ import base64
 import html
 import re
 import zipfile
+
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 from PySide6.QtCore import Qt, QUrl
 
+import huginn_ooxml as ooxml
 import huginn_review as rv
 from PySide6.QtGui import QFont, QTextBlockFormat, QTextCharFormat, QTextDocument, QTextFormat, QTextFrameFormat, QTextListFormat
 
@@ -99,7 +101,7 @@ class _Out:
         self.media = {}                # name -> bytes
         self.lists = {}                # QTextList key -> numId
         self.next_num = 2
-        self.pic = 0
+        self.pic = self.lost = 0
         self.review = {"changes": {}, "notes": {}}
         self.note_starts, self.note_ends = {}, {}       # position -> [comment ids]
         self.footnotes, self.fn_ids = {}, {}           # Writer's footnotes (id -> text), and each one's number in Word
@@ -120,6 +122,12 @@ def _run_props(cf: QTextCharFormat, default_family: str) -> str:
         out.append("<w:b/>")
     if cf.fontItalic():
         out.append("<w:i/>")
+    if cf.hasProperty(QTextFormat.FontCapitalization):
+        cap = cf.fontCapitalization()
+        if cap == QFont.AllUppercase:
+            out.append("<w:caps/>")
+        elif cap == QFont.SmallCaps:
+            out.append("<w:smallCaps/>")
     if cf.fontStrikeOut():
         out.append("<w:strike/>")
     if cf.foreground().style() != Qt.NoBrush:
@@ -160,18 +168,24 @@ def _picture(o: _Out, name: str, w: float, h: float, side: str = "") -> str:
     it (Word's "Square")."""
     data, ext = None, "png"
     if name.startswith("data:"):
-        m = re.match(r"data:image/([a-z+]+);base64,(.*)", name, re.S)
+        m = re.match(r"data:image/([a-z0-9+.-]+);base64,(.*)", name, re.S)
         if m:
-            ext = {"jpeg": "jpeg", "jpg": "jpeg", "png": "png", "gif": "gif"}.get(m.group(1), "png")
-            data = base64.b64decode(m.group(2))
+            try:
+                data = base64.b64decode(m.group(2))
+            except ValueError:
+                data = None
     else:
         path = QUrl(name).toLocalFile() if name.startswith("file:") else name
         try:
             data = Path(path).read_bytes()
-            ext = "jpeg" if data[:3] == b"\xff\xd8\xff" else "gif" if data[:3] == b"GIF" else "png"
         except OSError:
             data = None
-    if not data:
+    if data:
+        # in a kind Word shows, by what the bytes are (an SVG was stored as "image.png", which Word can't open)
+        ext, data = _web_picture(data)
+        ext = {"jpeg": "jpeg", "png": "png", "gif": "gif"}.get(ext, "")
+    if not data or not ext:
+        o.lost += 1                                           # (said after the export: it used to be left out silently)
         return ""
     if not (w and h):
         img = o.doc.resource(QTextDocument.ImageResource, QUrl(name))
@@ -298,7 +312,7 @@ def _paragraph(o: _Out, block, default_family: str, in_cell: bool = False) -> st
             info = o.review["changes"].get(ident, {})
             if kind == "del":
                 piece = piece.replace("<w:t ", "<w:delText ").replace("</w:t>", "</w:delText>")
-            piece = f'<w:{kind} w:id="{ident}" w:author="{_attr(info.get("by") or "Huginn Writer")}" w:date="{_word_date(info.get("when", 0))}">{piece}</w:{kind}>'
+            piece = f'<w:{kind} w:id="{ident}" w:author="{_attr(info.get("by") or "Huginn Writer")}"{_word_date(info.get("when", 0))}>{piece}</w:{kind}>'
         start, end = frag.position(), frag.position() + frag.length()
         piece = ("".join(f'<w:commentRangeStart w:id="{i}"/>' for i in o.note_starts.get(start, [])) + piece
                  + "".join(f'<w:commentRangeEnd w:id="{i}"/><w:r><w:commentReference w:id="{i}"/></w:r>' for i in o.note_ends.get(end, [])))
@@ -446,11 +460,13 @@ def _thumbnail(doc: QTextDocument, w_mm: float, h_mm: float, margins) -> bytes:
 
 
 def _word_date(when) -> str:
+    """ w:date="…" for a change or comment that has a time; nothing for one that doesn't (1 Jan 1970 was made up)."""
     import datetime as _dt
     try:
-        return _dt.datetime.fromtimestamp(int(when) or 0, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        n = int(when or 0)
+        return f' w:date="{_dt.datetime.fromtimestamp(n, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}"' if n > 0 else ""
     except (OverflowError, OSError, ValueError, TypeError):
-        return "2026-01-01T00:00:00Z"
+        return ""
 
 
 def _comments_xml(notes: dict, ids) -> str:
@@ -468,7 +484,7 @@ def _comments_xml(notes: dict, ids) -> str:
         body = [f'<w:p>{"<w:r><w:annotationRef/></w:r>" if k == 0 else ""}<w:r><w:t xml:space="preserve">{escape(line)}</w:t></w:r></w:p>'
                 for k, line in enumerate(lines)]
         initials = "".join(w[0] for w in by.split()[:2]).upper() or "H"
-        out.append(f'<w:comment w:id="{ident}" w:author="{_attr(by)}" w:date="{_word_date(n.get("when", 0))}" w:initials="{_attr(initials)}">{"".join(body)}</w:comment>')
+        out.append(f'<w:comment w:id="{ident}" w:author="{_attr(by)}"{_word_date(n.get("when", 0))} w:initials="{_attr(initials)}">{"".join(body)}</w:comment>')
     return f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="{W}">{"".join(out)}</w:comments>'
 
 
@@ -488,7 +504,7 @@ def _footnotes_xml(notes: dict, ids: dict) -> str:
     return f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="{W}">{"".join(out)}</w:footnotes>'
 
 
-def document_to_docx(doc: QTextDocument, setup: dict, path, title: str = "", review: dict = None, footnotes: dict = None) -> None:
+def document_to_docx(doc: QTextDocument, setup: dict, path, title: str = "", review: dict = None, footnotes: dict = None) -> int:
     """Write a QTextDocument and Writer's page setup as a .docx (with its tracked changes and comments, from
     Writer's review: huginn_review, and its footnotes)."""
     o = _Out(doc)
@@ -579,29 +595,37 @@ def document_to_docx(doc: QTextDocument, setup: dict, path, title: str = "", rev
     parts["docProps/core.xml"] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
                                   'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + escape(title) + '</dc:title><dc:creator>Huginn Writer</dc:creator></cp:coreProperties>')
     tmp = Path(str(path) + ".part")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in parts.items():
-            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_STORED if name.startswith("word/media/") else zipfile.ZIP_DEFLATED
-            z.writestr(info, data if isinstance(data, bytes) else data.encode("utf-8"))
-    tmp.replace(path)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in parts.items():
+                info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_STORED if name.startswith("word/media/") else zipfile.ZIP_DEFLATED
+                z.writestr(info, data if isinstance(data, bytes) else data.encode("utf-8"))
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return o.lost                                             # pictures that couldn't be read, so aren't in it
 
 
 # ================================================================================================ reading
-def _part(z: zipfile.ZipFile, name: str):
+def _part(z, name: str):
+    """A part as XML, from a SafeZip (huginn_ooxml): size, DOCTYPE and well-formedness checked there."""
+    return z.xml(name)
+
+
+def _num(v, default: int = 0) -> int:
+    """A whole number from an attribute a file supplies (a non-number is the default, not a crash)."""
     try:
-        info = z.getinfo(name)
-    except KeyError:
-        return None
-    if info.file_size > MAX_PART:
-        raise ConvertError("The file is too large to open safely.")
-    data = z.read(info)
-    if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data[:4096]:
-        raise ConvertError("The file contains constructs that aren't allowed in office documents.")
-    return ET.fromstring(data)
+        return int(v)
+    except (TypeError, ValueError):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError, OverflowError):
+            return default
 
 
-def _rels(z: zipfile.ZipFile, part: str) -> dict:
+def _rels(z, part: str) -> dict:
     folder, _, name = part.rpartition("/")
     root = _part(z, f"{folder}/_rels/{name}.rels" if folder else f"_rels/{name}.rels")
     out = {}
@@ -638,24 +662,71 @@ def _plural(n: int, one: str, many: str = None) -> str:
 
 def docx_to_html(path) -> tuple:
     """(html, setup, dropped): the document as HTML Qt reads (pictures inside), Writer's page setup, and a list of
-    what didn't come across, in plain words."""
-    with zipfile.ZipFile(path) if zipfile.is_zipfile(path) else _bad() as z:
+    what didn't come across, in plain words. Anything wrong with the file is a ConvertError, said in plain words (a
+    damaged part, a bad number in it or nesting thousands deep used to escape as a crash)."""
+    try:
+        return _docx_to_html(path)
+    except ConvertError:
+        raise
+    except ooxml.Refused as err:
+        raise ConvertError(str(err))
+    except RecursionError:
+        raise ConvertError("This Word file is nested too deeply to open.")
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, zipfile.BadZipFile,
+            RuntimeError, ET.ParseError, UnicodeError) as err:
+        raise ConvertError(f"This Word file is damaged ({type(err).__name__}).")
+
+
+def _web_picture(data: bytes) -> tuple:
+    """A picture in a kind Writer shows: (kind, bytes). BMP, TIFF, WebP and the like are turned into PNG when Qt can
+    read them; ("", b"") when it can't (a Windows metafile, say)."""
+    kind = "jpeg" if data[:3] == b"\xff\xd8\xff" else "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "gif" if data[:3] == b"GIF" else ""
+    if kind:
+        return kind, data
+    try:
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QImageReader
+        reader = QImageReader()
+        buf = QBuffer()
+        buf.setData(QByteArray(data))
+        buf.open(QIODevice.ReadOnly)
+        reader.setDevice(buf)
+        size = reader.size()
+        if not size.isValid() or size.width() * size.height() > 60_000_000:
+            return "", b""
+        img = reader.read()
+        if img.isNull():
+            return "", b""
+        out = QBuffer()
+        out.open(QIODevice.WriteOnly)
+        img.save(out, "PNG")
+        return "png", bytes(out.data())
+    except Exception:                                         # noqa: BLE001  (no Qt here: the picture is reported)
+        return "", b""
+
+
+def _docx_to_html(path) -> tuple:
+    with ooxml.SafeZip(path, "Word file", MAX_PART) as z:
         doc = _part(z, "word/document.xml")
         if doc is None:
             raise ConvertError("This doesn't look like a Word document.")
         styles = _part(z, "word/styles.xml")
         numbering = _part(z, "word/numbering.xml")
         rels = _rels(z, "word/document.xml")
-        names = set(z.namelist())
+        names = z.names
+        uris = {}
 
         def media(target: str) -> str:
-            if target not in names or z.getinfo(target).file_size > 40 * 1024 * 1024:
-                return ""
-            data = z.read(target)
-            kind = "jpeg" if data[:3] == b"\xff\xd8\xff" else "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "gif" if data[:3] == b"GIF" else ""
-            if not kind:
-                return ""
-            return f"data:image/{kind};base64," + base64.b64encode(data).decode()
+            """A picture as a data URI, made once however often it's used ("" when it can't be shown)."""
+            if target in uris:
+                return uris[target]
+            uri = ""
+            if target in names and 0 <= z.size(target) <= 40 * 1024 * 1024:
+                kind, data = _web_picture(z.bytes(target, 40 * 1024 * 1024))
+                if kind:
+                    uri = f"data:image/{kind};base64," + base64.b64encode(data).decode()
+            uris[target] = uri
+            return uri
 
         reader = _Reader(doc, styles, numbering, rels, media)
         body = doc.find(_q("body"))
@@ -681,10 +752,6 @@ def docx_to_html(path) -> tuple:
     return "<html><head>" + head + "</head><body>" + markup + "</body></html>", setup, reader.dropped(doc, names) + extra
 
 
-def _bad():
-    raise ConvertError("This isn't a readable Word file.")
-
-
 class _Reader:
     def __init__(self, doc, styles, numbering, rels, media):
         self.doc, self.rels, self.media = doc, rels, media
@@ -692,6 +759,8 @@ class _Reader:
         self.style_rpr = {}             # styleId -> its run properties (font, size, bold...)
         self.style_based = {}
         self.pictures = self.anchored = self.boxes = 0
+        self.hidden = self.inner_links = self.odd_links = self.lost_pictures = self.linked_pictures = 0
+        self.deep_styles = set()
         self.pending_boxes = []                 # text boxes met in a paragraph: (inner html, width px, side)
         self.review, self.ids, self.next_id = {"next": 1, "changes": {}, "notes": {}}, {}, 1
         self.comments, self.open_notes = {}, []
@@ -712,6 +781,8 @@ class _Reader:
                     kind = "title"
                 elif re.fullmatch(r"heading([1-9])", name):
                     kind = "h" + str(min(3, int(name[-1])))
+                    if int(name[-1]) > 3:
+                        self.deep_styles.add(sid)
                 elif "quote" in name:
                     kind = "quote"
                 elif "code" in name or name in ("htmlpreformatted", "plaintext", "macrotext"):
@@ -730,7 +801,7 @@ class _Reader:
                 levels = {}
                 for lvl in an.findall(_q("lvl")):
                     fmt = _val(lvl, "numFmt") or "bullet"
-                    levels[int(lvl.get(_q("ilvl"), "0"))] = (fmt != "bullet" and fmt != "none", fmt)
+                    levels[min(8, max(0, _num(lvl.get(_q("ilvl"), "0"))))] = (fmt != "bullet" and fmt != "none", fmt)
                 abstract[an.get(_q("abstractNumId"))] = levels
             for n in numbering.findall(_q("num")):
                 self.num[n.get(_q("numId"))] = abstract.get(_val(n, "abstractNumId"), {})
@@ -875,7 +946,10 @@ class _Reader:
         if va in ("superscript", "subscript"):
             css.append("vertical-align:" + ("super" if va == "superscript" else "sub"))
         if _on(rpr, "caps"):
-            wrap.append("caps")
+            # shown in capitals, kept as written (the words themselves used to be upper-cased, for good)
+            css.append("text-transform:uppercase")
+        elif _on(rpr, "smallCaps"):
+            css.append("font-variant:small-caps")
         return css, wrap
 
     def runs(self, par, mark=None) -> str:
@@ -896,9 +970,13 @@ class _Reader:
                 rid = child.get(_q("id", R))
                 inner = "".join(self.run(r, mark) for r in child.iter(_q("r")))
                 target = self.rels.get(rid, ("", "", False))
-                if target[2] and re.match(r"^(https?|mailto|ftp):", target[0]):
+                if target[2] and re.match(r"^(https?|mailto|ftp):", target[0], re.I):
                     out.append(f'<a href="{_attr(target[0])}">{inner}</a>')
                 else:
+                    if child.get(_q("anchor")) and not rid:
+                        self.inner_links += 1
+                    elif rid:
+                        self.odd_links += 1
                     out.append(inner)
             elif tag in (_q("smartTag"), _q("sdt"), _q("customXml"), _q("fldSimple")):
                 content = child.find(_q("sdtContent")) if tag == _q("sdt") else child
@@ -909,14 +987,18 @@ class _Reader:
     def run(self, run, mark=None) -> str:
         rpr = run.find(_q("rPr"))
         style_rpr = self.style_rpr.get(_val(rpr, "rStyle") or "") if rpr is not None else None
+        if (_on(rpr, "vanish") if rpr is not None and rpr.find(_q("vanish")) is not None else _on(style_rpr, "vanish")):
+            # hidden text stays hidden: it used to come in as ordinary words, and go out to Word visible
+            if any(c.tag == _q("t") and (c.text or "").strip() for c in run):
+                self.hidden += 1
+            return ""
         css, wrap = self.run_css(style_rpr)
         css2, wrap2 = self.run_css(rpr)
         css += css2
         text = []
         for child in run:
             if child.tag == _q("t") or (child.tag == _q("delText") and mark and mark[0] == "del"):
-                piece = html.escape(child.text or "")
-                text.append(piece.upper() if "caps" in wrap + wrap2 else piece)
+                text.append(html.escape(child.text or ""))
             elif child.tag == _q("tab"):
                 text.append('<span style="white-space:pre">\t</span>')
             elif child.tag in (_q("br"), _q("cr")):
@@ -959,9 +1041,11 @@ class _Reader:
         rid = blip.get(_q("embed", R))
         target = self.rels.get(rid, ("", "", True))
         if target[2]:
+            self.linked_pictures += 1                          # (a picture kept elsewhere, by link: said)
             return ""
         uri = self.media(target[0])
         if not uri:
+            self.lost_pictures += 1                            # (a kind that can't be shown, an EMF say: said)
             return ""
         self.pictures += 1
         ext = next((e for e in el.iter(_q("extent", WP))), None)
@@ -1152,7 +1236,7 @@ class _Reader:
         return "".join(out)
 
     def table(self, tbl) -> str:
-        grid = [int(g.get(_q("w"), "0") or 0) for g in tbl.findall(f"{_q('tblGrid')}/{_q('gridCol')}")]
+        grid = [max(0, _num(g.get(_q("w"), "0") or 0)) for g in tbl.findall(f"{_q('tblGrid')}/{_q('gridCol')}")]
         total = sum(grid) or 1
         rows = tbl.findall(_q("tr"))
         # work out the merged cells: rowspan from vMerge restart/continue
@@ -1232,6 +1316,10 @@ class _Reader:
         cols = sect.find(_q("cols"))
         if cols is not None and (cols.get(_q("num")) or "1").isdigit() and int(cols.get(_q("num")) or 1) > 1:
             extra.append("text in columns (shown as one column)")
+        others = sum(1 for kind in ("header", "footer") for r in sect.findall(_q(f"{kind}Reference")) if r.get(_q("type")) in ("first", "even"))
+        if others:
+            # (Writer has one header and one footer: the first page's own, and even pages', aren't kept; now said)
+            extra.append("a different header or footer on the first page or on even pages (the main ones are kept)")
         for kind in ("header", "footer"):
             ref = next((r for r in sect.findall(_q(f"{kind}Reference")) if r.get(_q("type")) in (None, "default")), None)
             if ref is None:
@@ -1240,6 +1328,8 @@ class _Reader:
             part = _part(z, target[0]) if not target[2] else None
             if part is None:
                 continue
+            if any(True for _ in part.iter(_q("drawing"))) or any(True for _ in part.iter(_q("pict"))) or part.find(f".//{_q('tbl')}") is not None:
+                extra.append(f"pictures or tables in the {kind} (its words are kept)")
             text, number = _band_text(part)
             setup[kind] = text
             if number:
@@ -1269,6 +1359,26 @@ class _Reader:
             out.append(_plural(charts, "chart or diagram", "charts and diagrams"))
         if self.anchored:
             out.append(_plural(self.anchored, "picture placed freely on the page", "pictures placed freely on the page") + " (kept in line with the text)")
+        if self.lost_pictures:
+            out.append(_plural(self.lost_pictures, "picture") + " in a kind Writer can't show (such as a Windows metafile)")
+        if self.linked_pictures:
+            out.append(_plural(self.linked_pictures, "linked picture") + " (kept outside the file, so not brought in)")
+        if self.hidden:
+            out.append(_plural(self.hidden, "piece of hidden text", "pieces of hidden text") + " (left out, as Word hides them)")
+        fields = count("fldSimple") + sum(1 for f in doc.iter(_q("fldChar")) if f.get(_q("fldCharType")) == "begin")
+        if fields:
+            out.append(_plural(fields, "field") + " (a table of contents, date or page reference: its text is kept, but won't update)")
+        marks = sum(1 for b in doc.iter(_q("bookmarkStart")) if not (b.get(_q("name")) or "_").startswith("_"))
+        if marks:
+            out.append(_plural(marks, "bookmark"))
+        if self.inner_links:
+            out.append(_plural(self.inner_links, "link to another place in the document", "links to other places in the document") + " (kept as text)")
+        if self.odd_links:
+            out.append(_plural(self.odd_links, "link") + " of a kind Writer doesn't follow (kept as text)")
+        if self.deep_styles:
+            deep = sum(1 for ps in doc.iter(_q("pStyle")) if ps.get(_q("val")) in self.deep_styles)
+            if deep:
+                out.append(_plural(deep, "heading") + " below level 3 (they're level 3 here)")
         return out
 
 

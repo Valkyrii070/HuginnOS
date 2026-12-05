@@ -101,7 +101,8 @@ GlassWindow {
         function onFailed(msg) { win.say(msg) }
         function onDeckChanged() { win.tick++; win.sel = win.sel.filter(function (id) { return win.item(id) !== null }); if (win.editId && !win.item(win.editId)) win.editId = ""; win.refreshFmt() } }
     Timer { id: hide; interval: 7000; onTriggered: { win.notice = ""; win.exported = "" } }
-    onClosing: { endEdit(); Backend.save() }
+    property bool closeAnyway: false     // (a save that failed keeps the window open, once: closing again closes it)
+    onClosing: function (c) { endEdit(); if (!Backend.save() && !closeAnyway) { c.accepted = false; closeAnyway = true; say("Couldn't save, so it stays open. Close again to close without saving.") } }
     onSelChanged: refreshFmt()
 
     // ------------------------------------------------------------------ actions (the menus call these too)
@@ -294,7 +295,7 @@ GlassWindow {
             visible: !win.browsing && !win.presenting; anchors { left: parent.left; leftMargin: 14; bottom: parent.bottom; bottomMargin: 14 }
             Label { leftPadding: 10; rightPadding: 10; width: Math.min(implicitWidth, Math.max(120, (win.width - strip.width) / 2 - 50)); elide: Text.ElideMiddle; font.pixelSize: 12
                 anchors.verticalCenter: parent.verticalCenter; color: win.notice ? Theme.t.danger : Theme.t.text_secondary
-                text: win.notice || (win.exported ? "Exported to " + win.exported : ((Backend.saved ? "Saved" : "Saving…") + "  ·  " + (Backend.index + 1) + " of " + Backend.count)) }
+                text: win.notice || (win.exported ? "Exported to " + win.exported : ((Backend.saved ? "Saved" : Backend.saveProblem ? "Not saved" : "Saving…") + "  ·  " + (Backend.index + 1) + " of " + Backend.count)) }
             Seg { visible: win.exported !== ""; text: "Show"; onClicked: Backend.reveal(win.exported) } },
         // find and replace
         Island { visible: win.finding && !win.browsing && !win.presenting; y: 60; x: (win.width - width) / 2; z: 9
@@ -950,6 +951,9 @@ GlassWindow {
         onIndexChanged: go()
         Component.onCompleted: last = index
         function go() {
+            // a jump in the middle of a transition stops the one under way first (it could leave half a slide showing)
+            fadeA.stop(); uncoverA.stop(); splitA.stop(); flipAll.stop(); pushAll.stop(); pushA.stop(); wipeA.stop(); zoomAll.stop()
+            under.visible = false; front.x = 0; front.opacity = 1; front.scale = 1; front.width = box.width; front.cx = 0; frontTurn.angle = 0
             var t = st.view.transition || { kind: "none" }
             if (last >= 0 && last !== index && win.forward && t.kind && t.kind !== "none") {
                 under.slide = Backend.slides[last]; under.x = 0; under.z = 0; under.visible = true; underTurn.angle = 0

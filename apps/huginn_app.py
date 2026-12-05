@@ -3651,15 +3651,16 @@ class Documents(QObject):
         rows = []
         for which in (QStandardPaths.DocumentsLocation, QStandardPaths.DownloadLocation):
             folder = Path(QStandardPaths.writableLocation(which) or "")
-            if folder.is_dir():
+            if folder.is_dir() and len(rows) <= 500:
                 for p in folder.rglob("*"):
-                    if p.suffix.lower() == ".pdf" and not any(part.startswith(".") for part in p.parts):
+                    # (hidden folders inside it are skipped; the folder's own path may pass through one)
+                    if p.suffix.lower() == ".pdf" and not any(part.startswith(".") for part in p.relative_to(folder).parts):
                         try:
                             if p.is_file():
                                 rows.append((p.stat().st_mtime, p))
                         except OSError:
                             pass
-                    if len(rows) > 500:
+                    if len(rows) > 500:                           # (for both folders: the second used to go on)
                         break
         if self._extra and Path(self._extra) not in [p for _, p in rows]:
             rows.append((time.time(), Path(self._extra)))
@@ -3733,6 +3734,8 @@ class Documents(QObject):
                 self._kind, self._why = "other", f"“{source.name}” opened in Forge, Huginn's code editor."
             else:
                 data = source.read_bytes()
+                if b"\0" in data:                                # (past the first 8 KB too: saving would mangle it)
+                    raise OSError("This isn't a text file or a PDF, so Documents can't show it.")
                 self._bom = data.startswith(b"\xef\xbb\xbf")
                 try:
                     text = data[3 if self._bom else 0:].decode("utf-8")
@@ -3784,8 +3787,25 @@ class Documents(QObject):
                     tmp.unlink(missing_ok=True)
                 except OSError:
                     pass
-                with open(target, "wb") as f:
-                    f.write(data)
+                # written in place, then, but never left half-written: the file isn't emptied first ("wb" did that,
+                # so a full disk left it truncated), and if the write fails the old words go back into the room
+                # they already had
+                old = target.read_bytes()
+                with open(target, "r+b") as f:
+                    try:
+                        f.write(data)
+                        f.truncate(len(data))
+                        f.flush()
+                        os.fsync(f.fileno())
+                    except OSError as err:
+                        try:
+                            f.seek(0)
+                            f.write(old)
+                            f.truncate(len(old))
+                            f.flush()
+                        except OSError:
+                            raise OSError(err.errno, f"{err.strerror or err}, and the file may be damaged: check it before closing")
+                        raise
             self._saved, self._mtime = self._text, target.stat().st_mtime
         except OSError as err:
             self.failed.emit(f"Couldn't save: {err.strerror or err}")
@@ -3819,7 +3839,8 @@ class Documents(QObject):
         old = getattr(self, "_styler", None)
         if old is not None:
             old.setDocument(None)
-        self._styler = CodeStyler(quick_document.textDocument(), self.language, dict(colours)) if self._kind == "text" else None
+        self._styler = CodeStyler(quick_document.textDocument(), self.language, dict(colours)) \
+            if self._kind == "text" and quick_document is not None else None
 
 
 # ------------------------------------------------------------------------------------------ Calculator

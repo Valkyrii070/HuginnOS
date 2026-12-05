@@ -671,12 +671,18 @@ def fit_scale(item: dict, layout: str, look: dict) -> float:
     inner_w, inner_h = item["w"] - 2 * INSET_X, item["h"] - 2 * INSET_Y
     if not has_text(item) or text_height(item, layout, look, inner_w) <= inner_h + 1:
         return 1.0
-    s = 1.0
-    while s > 0.4:
-        s = round(s - 0.05, 2)
-        if text_height(item, layout, look, inner_w / s) * s <= inner_h + 1:
-            return s
-    return 0.4
+    # the largest of 0.95, 0.90 … 0.40 that fits, found by halving (it tried each in turn: up to 12 layouts of the
+    # whole text per placeholder, and a long one made opening a file hang)
+    steps = [round(1.0 - 0.05 * k, 2) for k in range(1, 13)]
+    fits = lambda s: text_height(item, layout, look, inner_w / s) * s <= inner_h + 1      # noqa: E731
+    lo, hi, best = 0, len(steps) - 1, 0.4
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if fits(steps[mid]):
+            best, hi = steps[mid], mid - 1
+        else:
+            lo = mid + 1
+    return best
 
 
 # ---------------------------------------------------------------------------------------------- drawing (PDF)

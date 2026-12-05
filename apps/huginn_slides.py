@@ -15,7 +15,7 @@ from PySide6.QtCore import Property, QByteArray, QMimeData, QStandardPaths, Qt, 
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImage, QTextCharFormat, QTextCursor
 
 import huginn_slides_model as sm
-from huginn_office import Bridge, FileList, fresh_path, note_recent, write_atomic
+from huginn_office import Bridge, FileList, fresh_path, stamp, write_atomic
 
 MIME = "application/x-huginn-slide-items"
 TRANSITION_KINDS = ("none", "fade", "push", "wipe", "zoom", "cover", "uncover", "split", "flip")
@@ -23,6 +23,7 @@ BUILD_KINDS = ("appear", "fade", "rise", "fly", "wipe", "zoom", "spin", "bounce"
 
 
 GIF_MAX = 40 * 1024 * 1024        # a moving picture is kept as it is, up to this size
+DECK_MOST = 512 * 1024 * 1024     # a Slides file's size it opens (pictures are inside it)
 
 
 def is_gif(raw: bytes) -> bool:
@@ -50,8 +51,45 @@ def picture_uri(path: str, max_side: int = 2400) -> tuple:
     return image_data_uri(path, max_side)
 
 
+def trim_cache(folder: Path, most: int = 512 * 1024 * 1024, days: int = 60) -> None:
+    """The pictures Slides draws from: those unused for two months go, and the oldest past 512 MB (it only grew)."""
+    try:
+        rows = [(e.stat().st_atime, e.stat().st_size, e) for e in folder.iterdir() if e.is_file()]
+    except OSError:
+        return
+    now, total = time.time(), sum(r[1] for r in rows)
+    for when, size, e in sorted(rows, key=lambda r: r[0]):
+        if now - when > days * 86400 or total > most:
+            try:
+                e.unlink()
+                total -= size
+            except OSError:
+                pass
+
+
+def clean_item(it: dict) -> dict:
+    """A thing on a slide made safe to show: its place, size, turn and role of the right kind."""
+    try:
+        it["rot"] = float(it.get("rot", 0) or 0)
+    except (TypeError, ValueError):
+        it["rot"] = 0.0
+    if not isinstance(it.get("role"), str):
+        it["role"] = ""
+    for k in ("x", "y", "w", "h"):
+        try:
+            it[k] = float(it.get(k, 0))
+        except (TypeError, ValueError):
+            it[k] = 0.0
+    if it.get("anim") is not None and not isinstance(it.get("anim"), dict):
+        it["anim"] = None
+    if it.get("group") is not None and not isinstance(it.get("group"), str):
+        it["group"] = None
+    return it
+
+
 class Slides(FileList):
     NATIVE, OWN, VIA_BRIDGE, MODERN, STEM = (".hslides",), (".pptx",), (".odp", ".ppt"), "pptx", "Untitled Talk"
+    APP = "huginn-slides"
 
     def __init__(self, target: Path = None):
         super().__init__(target)
@@ -65,6 +103,7 @@ class Slides(FileList):
         self._clip = None
         self._next = 1
         self._cache = Path(QStandardPaths.writableLocation(QStandardPaths.CacheLocation) or Path.home() / ".cache") / "huginn-slides"
+        trim_cache(self._cache)
         self._rev, self._made = 0, (-1, [])
         self.changed.connect(self._bump)
         self.changed.connect(self.deckChanged)
@@ -269,18 +308,24 @@ class Slides(FileList):
 
     @Slot(str)
     def open(self, path: str) -> None:
-        note_recent(path)
-        if self._dirty:
-            self.save()
+        if not self._leave_ok():                                # (the one in front couldn't be saved: it stays)
+            return
         source, target, dropped = Path(path), Path(path), None
         try:
             if source.suffix.lower() in self.FOREIGN:
                 import huginn_pptx
-                deck, dropped = huginn_pptx.read(self._modern(source))
-                target = fresh_path(source.parent, source.stem, ".hslides")
-            else:
+                deck, dropped = self._read_modern(source, huginn_pptx.read)
+                target = self._copy_place(source, ".hslides")
+            elif source.suffix.lower() in self.NATIVE:
+                if source.stat().st_size > DECK_MOST:
+                    raise ValueError(f"it's {source.stat().st_size >> 20} MB, more than Slides opens")
                 data = json.loads(source.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or not isinstance(data.get("slides", []), list):
+                    raise ValueError("it isn't a presentation")
                 deck = data if data.get("format") == "huginn-slides-2" else sm.upgrade(data)
+            else:
+                # (any JSON dropped on the window used to open as a "deck", and the first edit saved over it)
+                raise ValueError("Slides doesn't open this kind of file")
             deck = self._clean(deck)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
             self.failed.emit(f"Couldn't open “{source.name}”: {getattr(err, 'strerror', None) or err}")
@@ -292,30 +337,45 @@ class Slides(FileList):
         self._undo, self._redo = [], []
         self.historyChanged.emit()
         self._path, self._dirty, self._index = target, False, 0
-        if target != source:
-            self.touch()
-            self.imported.emit(source.name, dropped or [])
+        self._seen = stamp(target)
+        self._opened(source, target, dropped)
         self.changed.emit()
 
     def _clean(self, deck: dict) -> dict:
-        deck.setdefault("theme", "realm")
-        deck.setdefault("size", "16:9")
-        deck.setdefault("look", None)
+        """A deck from a file, made safe to show: anything the window reads is there and of the right kind (a file
+        edited by hand, or damaged, used to open "fine" and then fail in the window, outside open's care)."""
+        if not isinstance(deck.get("theme"), str):
+            deck["theme"] = "realm"
+        if deck.get("size") not in ("16:9", "4:3"):
+            deck["size"] = "16:9"
+        look = deck.get("look")
+        if look is not None and not (isinstance(look, dict) and isinstance(look.get("accents", []), list)
+                                     and all(isinstance(a, str) for a in look.get("accents", []))
+                                     and (look.get("accents") or "accents" not in look)):
+            look = None                                       # (an empty or odd one broke export)
+        deck["look"] = look
         deck["footer"] = sm.clean_footer(deck.get("footer"))
-        slides = [s for s in deck.get("slides", []) if isinstance(s, dict)]
+        slides = [s for s in deck.get("slides", []) if isinstance(s, dict)][:800]
+        item_ids = set()
         for s in slides:
-            s.setdefault("id", "")
-            s.setdefault("layout", "content")
-            s.setdefault("items", [])
-            s.setdefault("notes", "")
+            if not isinstance(s.get("id"), str):
+                s["id"] = ""
+            if not isinstance(s.get("layout"), str):
+                s["layout"] = "content"
+            s["items"] = [it for it in s.get("items", []) if isinstance(it, dict) and isinstance(it.get("kind"), str)] \
+                if isinstance(s.get("items"), list) else []
+            if not isinstance(s.get("notes"), str):
+                s["notes"] = ""
             s.setdefault("bg", None)
-            s.setdefault("transition", {"kind": "none", "ms": 500})
-            s.setdefault("hidden", False)
+            if not isinstance(s.get("transition"), dict):
+                s["transition"] = {"kind": "none", "ms": 500}
+            s["hidden"] = bool(s.get("hidden", False))
             for it in s["items"]:
-                it.setdefault("rot", 0)
-                it.setdefault("role", "")
-                for k in ("x", "y", "w", "h"):
-                    it[k] = float(it.get(k, 0))
+                # each thing on a slide has an id of its own (two of one id moved and built the wrong one)
+                if not isinstance(it.get("id"), str) or not it["id"] or it["id"] in item_ids:
+                    it["id"] = f"i{len(item_ids) + 5000}"
+                item_ids.add(it["id"])
+                clean_item(it)
         seen = set()
         for s in slides:
             if not s["id"] or s["id"] in seen:
@@ -327,27 +387,27 @@ class Slides(FileList):
 
     @Slot()
     def create(self) -> None:
-        if self._dirty:
-            self.save()
+        if not self._leave_ok():
+            return
         try:
             path = fresh_path(self._folder, self.STEM, ".hslides")
             deck = sm.upgrade({"slides": [{"layout": "title"}]})
-            path.write_text(json.dumps(deck), encoding="utf-8")
+            write_atomic(path, json.dumps(deck))
         except OSError as err:
             self.failed.emit(f"Couldn't create a presentation: {err.strerror or err}")
             return
         self.open(str(path))
 
-    @Slot()
-    def save(self) -> None:
+    @Slot(result=bool)
+    def save(self) -> bool:
+        """True when what's open is on the disk (nothing to save counts)."""
         if not self._dirty or self._path is None:
-            return
+            return True
         try:
-            write_atomic(self._path, json.dumps(self._deck, ensure_ascii=False))
-            self._dirty = False
+            write_atomic(self._target(), json.dumps(self._deck, ensure_ascii=False))
         except OSError as err:
-            self.failed.emit(f"Couldn't save: {err.strerror or err}")
-        self.changed.emit()
+            return self._not_saved(err)
+        return self._saved()
 
     @Slot(str, result=str)
     def sendByMail(self, kind: str) -> str:
@@ -367,33 +427,71 @@ class Slides(FileList):
             if kind == "pptx":
                 import huginn_pptx
                 out = fresh_path(self._path.parent, self._path.stem, ".pptx")
-                huginn_pptx.write(self._deck, out)
+                huginn_pptx.write(self._deck, out, self._path.stem)
             elif kind == "odp" and Bridge.available():
                 import huginn_pptx
                 import tempfile
-                tmp = Path(tempfile.mkdtemp(prefix="huginn-slides-")) / (self._path.stem + ".pptx")
-                huginn_pptx.write(self._deck, tmp)
-                made = Bridge.convert(tmp, "odp")
-                out = fresh_path(self._path.parent, self._path.stem, ".odp")
-                made.replace(out)
+                import shutil
+                work = Path(tempfile.mkdtemp(prefix="huginn-slides-"))
+                try:
+                    tmp = work / (self._path.stem + ".pptx")
+                    huginn_pptx.write(self._deck, tmp, self._path.stem)
+                    made = Bridge.convert(tmp, "odp", work)
+                    out = fresh_path(self._path.parent, self._path.stem, ".odp")
+                    shutil.move(str(made), str(out))
+                finally:
+                    shutil.rmtree(work, ignore_errors=True)
             else:
                 out = fresh_path(self._path.parent, self._path.stem, ".pdf")
                 sm.write_pdf(self._deck, str(out), self._path.stem)
         except OSError as err:
             self.failed.emit(f"Couldn't export: {err.strerror or err}")
             return ""
+        except Exception as err:                              # noqa: BLE001  (something in the deck it can't write: said)
+            self.failed.emit(f"Couldn't export: part of this presentation couldn't be written ({type(err).__name__}).")
+            return ""
         return str(out)
 
     # ------------------------------------------------------------------ undo
+    HISTORY_BYTES = 400 << 20          # pictures that only the undo history still holds, at most (then oldest steps go)
+
+    @staticmethod
+    def _big_strings(deck) -> dict:
+        """id → size of the large strings (pictures) in a deck: an undo step shares the unchanged ones with the deck,
+        so only those replaced since cost memory."""
+        out, stack = {}, [deck]
+        while stack:
+            v = stack.pop()
+            if isinstance(v, dict):
+                stack.extend(v.values())
+            elif isinstance(v, list):
+                stack.extend(v)
+            elif isinstance(v, str) and len(v) > 65536:
+                out[id(v)] = len(v)
+        return out
+
+    def _trim_history(self) -> None:
+        live = self._big_strings(self._deck)
+        while len(self._undo) > 1:
+            held = {}
+            for _, _, big in self._undo:
+                held.update(big)
+            if sum(n for k, n in held.items() if k not in live) <= self.HISTORY_BYTES:
+                break
+            del self._undo[0]
     def _keep(self, tag: str = "") -> None:
         """Before a change. A run of the same small change (a drag, typing) is one step."""
         now = time.monotonic()
-        if tag and self._last[0] == tag and now - self._last[1] < 1.2:
+        # (a run is one step for at most a few seconds from its start: it used to last as long as the typing did, so
+        # one undo took away ten minutes of it)
+        if tag and self._last[0] == tag and now - self._last[1] < 1.2 and now - getattr(self, "_run", now) < 4.0:
             self._last = (tag, now)
             return
-        self._last = (tag, now)
-        self._undo.append((copy.deepcopy(self._deck), self._index))
+        self._last, self._run = (tag, now), now
+        snap = copy.deepcopy(self._deck)
+        self._undo.append((snap, self._index, self._big_strings(snap)))
         del self._undo[:-80]
+        self._trim_history()
         self._redo.clear()
         self.historyChanged.emit()
 
@@ -406,8 +504,8 @@ class Slides(FileList):
     @Slot()
     def undo(self) -> None:
         if self._undo:
-            self._redo.append((copy.deepcopy(self._deck), self._index))
-            self._deck, self._index = self._undo.pop()
+            self._redo.append((copy.deepcopy(self._deck), self._index, {}))
+            self._deck, self._index, _ = self._undo.pop()
             self._index = min(self._index, len(self._deck["slides"]) - 1)
             self._last = ("", 0.0)
             self.historyChanged.emit()
@@ -416,8 +514,9 @@ class Slides(FileList):
     @Slot()
     def redo(self) -> None:
         if self._redo:
-            self._undo.append((copy.deepcopy(self._deck), self._index))
-            self._deck, self._index = self._redo.pop()
+            snap = copy.deepcopy(self._deck)
+            self._undo.append((snap, self._index, self._big_strings(snap)))
+            self._deck, self._index, _ = self._redo.pop()
             self._index = min(self._index, len(self._deck["slides"]) - 1)
             self._last = ("", 0.0)
             self.historyChanged.emit()
@@ -951,8 +1050,12 @@ class Slides(FileList):
         if data is not None and data.hasFormat(MIME):
             try:
                 items = json.loads(bytes(data.data(MIME)).decode())
-            except ValueError:
+            except (ValueError, UnicodeError):
                 items = None
+            # anything on the clipboard under this name is checked like a file (another program can put it there,
+            # and a malformed one stopped the paste with an error)
+            items = [clean_item(it) for it in items if isinstance(it, dict) and isinstance(it.get("kind"), str)][:500] \
+                if isinstance(items, list) else None
         if items is None and data is not None and data.hasImage():
             img = data.imageData()
             if isinstance(img, QImage) and not img.isNull():

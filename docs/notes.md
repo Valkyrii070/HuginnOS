@@ -5551,3 +5551,94 @@ the changes; the real-PAM check (`signin_real_check.py`, root, a throwaway syste
   says of NoNewPrivileges. M-8: switching to a text console while locked stays, as in GNOME and KDE: it isn't a way in
   (each console asks for its own sign-in) and it's the way back when something's wrong. M-12: who's listed and the own
   wallpaper stay the defaults (Settings › Sign-In Screen changes them). P-4: Lock.qml is the preview session's only.
+
+## Writer, Sheets, Slides and Documents: the office deep dive's findings (2026-12-05)
+
+A static and runtime dive into the three office apps, the layer they share and the PDF Reader (119 findings: 3
+critical, 30 high, 47 medium, 30 low, 9 polish). Each was checked against the code and fixed where it was real. The
+runtime part found no app bugs (its failures were a test machine without `gi` and `cryptography`). New test:
+`office_round1_test.py` (90 checks); `sheets_grid_test`, `sheets_formula_ui`, `slides_motion_test`, `fuzz_round3_test`
+pass unchanged.
+
+- **Saving never loses work (D-H1, W-H6, P-C1, D-M7, D-L4).** `save()` says whether it worked. A document that couldn't
+  be saved is never replaced by the next one opened or made; closing keeps the window once and says so (closing again
+  closes it). A failed save is tried again in 15 s and the status reads "Not saved", not "Saving…" for ever.
+- **`write_atomic` (D-H3, S-L8, P-L1, W-L7).** A temporary file of its own (two windows on one file no longer share
+  one), flushed to disk before it takes the name, the folder after; the original's permissions kept; through a link to
+  the file it points at. Removed if the save fails.
+- **Another program's changes (D-H4).** The office apps note the file as they read it; if something else writes it
+  meanwhile, what's here is saved beside it as "… (my changes)" and theirs is left alone.
+- **Opening only what each app keeps (W-C1, D-H7, P-H6, D-H5).** Writer reads a text file's encoding (BOM, UTF-8, else
+  Windows-1252); one that isn't UTF-8 opens as a UTF-8 copy, so the original's bytes are never written over. Files over
+  64 MB, or with a NUL, aren't opened as text. Writer, Sheets and Slides open their own kinds and the foreign ones they
+  convert, nothing else (a binary dropped on Writer, a `config.json` dropped on Slides, used to be saved over). PDF
+  Reader's drop asks about unsaved changes like its sidebar does.
+- **Copies of foreign files (D-M4, D-M5, P-P2, D-L1).** Written at once (it existed only in memory until the autosave),
+  into Documents when the original's folder can't be written. The recent list gets the copy, after it's open, under the
+  right app (Sheets and Slides were recorded as Writer). LibreOffice's converted file in /tmp is taken away.
+- **Files from other suites (W-H1, W-H2, W-H3, W-M1, W-M2, S-M6, P-H1, P-H2, P-M1, P-L2).** A new `huginn_ooxml`
+  opens every .docx/.xlsx/.pptx: limits on entries, on the whole archive expanded and what's actually read, and on how
+  far one part may expand; password-protected files said; a DOCTYPE or entity anywhere, in UTF-8 or UTF-16, refused;
+  every damaged part a plain "couldn't open" (ParseError, BadZipFile, RecursionError and bad numbers used to crash).
+  A pictures read once however often it's used; a picture's size read from its header before it's decoded. In a
+  PowerPoint file a damaged slide refuses the file (it used to open with the slide missing); damaged layouts, masters
+  or notes are in the notice. The reader closes the file.
+- **The notice says what didn't come across (W-H4, W-H5, W-H7, W-M5, W-M7, S-H4, S-H5, S-L1, S-L7, P-H3, P-H4, P-H5,
+  P-M2, P-M4, P-M10).** Word: hidden text (now left out, as Word hides it), pictures it can't show (BMP, TIFF, WebP now
+  come in as PNG), linked pictures, fields, bookmarks, links within the document, headings below level 3, first-page
+  and even-page headers, pictures in headers. Excel: array formulas, named ranges, links to other workbooks, links on
+  cells, 3-D references and range unions, sheets listed but missing; column widths now reach the last column.
+  PowerPoint: videos and sounds, several masters (each slide now keeps its own master's shapes: frames were keyed by
+  layout name only), slide sizes other than 16:9 and 4:3, links in text, cropping, slide timings.
+- **Excel's last results (S-M10, S-H5).** For a formula Sheets can't work out (an unknown function, a named range,
+  another workbook, a 3-D reference) the value Excel saved is shown while the formula is as it came, kept in the .hsheet
+  and written back to Excel files.
+- **Sheets undo (S-C1, S-H7, S-M12, S-L12).** Steps are a cell, a sheet or the whole workbook: inserting or deleting rows
+  and columns, a cut from another sheet, and adding, renaming, moving, duplicating or deleting sheets are undone on every
+  sheet. Deleting a sheet is undoable and said. Typing keeps one cell, not a copy of the sheet. A cut follows its sheet
+  when sheets move.
+- **Sort (S-C2, S-M7).** A sorted formula's references to cells of the block follow those cells; everything else (a rate
+  on another sheet, a range, a fixed row) stays. Whether the first row is a header is judged from the data (words over
+  numbers, or bold over plain), not from whether its first cell starts with a digit.
+- **Text that's text (S-H6).** Strings from Excel, inline or shared, that look like numbers, dates, TRUE or formulas stay
+  text (an inline "=SUM(…)" came in as a live formula).
+- **The engine (S-H2, S-H3, S-H8, S-H9, S-M1, S-M2, S-M5, S-M8, S-M9, S-L2…S-L4, S-L9, S-L11).** ISERROR/ISERR/ISNA see
+  errors worked out inside them. A chain of thousands of cells is worked out from its far end instead of showing
+  #CYCLE!. Sheet names in references are matched without regard to case when rows move and sheets are renamed. Text is
+  held to Excel's 32,767 characters (REPT, CONCAT, TEXTJOIN, &). A decimal comma is read where it's the custom; "5.",
+  "(1,234)" and an en dash read as numbers. YEARFRAC has its five bases (30/360 by default). ROW() and COLUMN() alone
+  say where they are. A0 and rows past the grid are #REF!. 1 Jan – 28 Feb 1900 have Excel's numbers. Too big a number
+  is #NUM!. CHAR(0), negative counts and MID from 0 are errors; a last empty argument is allowed. TODAY() and NOW()
+  move on with the clock.
+- **CSV (D-H2, S-L5, S-L6).** A CSV-backed workbook that gets a second sheet is saved as a .hsheet beside it (the CSV
+  stays as it was); Duplicate isn't offered on a CSV. Pasted text keeps its spaces; tab-separated text from Excel keeps
+  quoted tabs and line breaks in their cell; pipes are recognised.
+- **Writer (W-M10…W-M14, W-L1, W-L6, W-L8, W-L9, W-L11, W-P1, P-M7).** Capitals are shown, not typed in (and go back to
+  Word as caps). Page Setup margins are an undo step of their own, and Writer's page follows when they're undone. Esc
+  on a new footnote takes it away. A picture that can't go into a Word file is said after the export, and an SVG is
+  converted rather than labelled PNG. Links go to the web, mail or a phone only (file: and javascript: links aren't
+  made or opened). Replace respects Match Case; "1 replacement". An undated comment has no 1970 date. A PDF that
+  wasn't written isn't reported as exported. Unlinking keeps a colour chosen for the words. Phone photos come in the
+  right way up (Slides too).
+- **Slides (P-H7, P-M3, P-M5, P-M6, P-M8, P-M11, P-L3, P-L5, P-L6, P-P1).** A deck from a file is checked item by item
+  (ids, kinds, numbers, the look) and pasted items the same way. Undo keeps pictures shared between steps (only replaced
+  ones count) with a 400 MB budget; a run of typing is one step for at most four seconds. Exports catch every error.
+  New decks are written atomically. Build durations come from the file; a second effect on one thing is counted. A
+  presenter jump stops a transition under way. Shrink-to-fit finds its size by halving. The exported title is the
+  deck's. The picture cache drops what's unused for two months, or past 512 MB.
+- **The lists and the Reader (D-M1, D-M3, D-M6, D-L2, D-L3, D-L5, D-L6, D-H6, D-M9, D-P1, D-P2).** A file gone mid-list
+  or a deleted launch file no longer breaks the list; the lists follow the folder; two files of one name say their
+  kind; how many more past 200 is known. The shared recent list is written whole. The Reader's in-place save (a folder
+  it can't write) never leaves a half-written file, and refuses a file with a NUL anywhere; its scan stops at 500 across
+  both folders. Its dialog takes Esc and Enter. Dates from another year say the year; a folder that can't be shown says so.
+- **Checked and left (with why).** S-H1: `=-2^2` is 4 in Excel too (negation binds first). P-M9: a hidden slide can be
+  reached by typing its number, as in PowerPoint. P-L4: PowerPoint repeats a field's id on every slide itself. W-P2: the
+  "+ (pages >= 0 ? "" : "")" makes those bindings follow the page count (now commented). W-L10/S-P1: Ctrl+S, Ctrl+O and
+  Ctrl+N are the app menu's.
+- **Not done yet.** Spilling (S-M4): range results still show their first value. Locale-formatted display of numbers,
+  TEXT()'s full format codes (S-M3), whole-row type checks beyond headers, and the filter list past 500 values (S-L10).
+  Word round-trip depth: list restarts (W-M9), table borders (W-M8), footnote formatting and comment replies (W-M6),
+  checklists and quotes as Word styles (W-L4, W-L5), live contents pages (W-L3). Writer's per-keystroke whole-document
+  work (W-M4) and Replace All as one step (W-L2, needs a runtime check). Rename and trash in the document lists (D-M2),
+  backups and crash recovery (D-M8). Grid, Slides and Writer screen-reader names (S-M11, P-M12, W-M15) are a pass of
+  their own.

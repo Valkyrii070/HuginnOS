@@ -18,6 +18,8 @@ import zipfile
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
+import huginn_ooxml as ooxml
+
 import huginn_slides_model as sm
 
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -466,7 +468,7 @@ def lvl_styles(look: dict, role: str, layout: str) -> str:
     return out
 
 
-def write(deck: dict, path) -> None:
+def write(deck: dict, path, title: str = "") -> None:
     look = sm.look_of(deck)
     W = sm.slide_w(deck.get("size", "16:9"))
     files, ct, media = {}, [], {}
@@ -692,7 +694,7 @@ def write(deck: dict, path) -> None:
                                  f'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Huginn Slides</Application>'
                                  f'<Slides>{len(deck["slides"])}</Slides></Properties>')
     files["docProps/core.xml"] = (f'{HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-                                  'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title></dc:title></cp:coreProperties>')
+                                  f'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{escape(title)}</dc:title></cp:coreProperties>')
     content_types = (f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                      '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
@@ -754,18 +756,24 @@ class Read:
     """One PowerPoint file being read: parts, relationships, masters and layouts, the theme."""
 
     def __init__(self, path):
-        self.z = zipfile.ZipFile(path)
-        self.names = set(self.z.namelist())
+        self.z = ooxml.SafeZip(path, "PowerPoint file", 96 * 1024 * 1024)
+        self.names = self.z.names
         self.cache = {}
+        self.broken = set()                # parts the file lists that couldn't be read (damaged, or not allowed)
         self.dropped = {}
         self.foot = {}                     # the footer as the slides show it (dt, ftr, sldNum placeholders)
 
     def part(self, name: str):
         if name not in self.cache:
             try:
-                self.cache[name] = ET.fromstring(self.z.read(name)) if name in self.names else None
-            except ET.ParseError:
+                self.cache[name] = self.z.xml(name) if name in self.names else None
+            except ooxml.TooBig:
+                raise
+            except ooxml.Refused:
+                # a damaged part (or one with a DOCTYPE) is noted, not passed over in silence: a slide refuses the
+                # file, a layout or master is said in the notice
                 self.cache[name] = None
+                self.broken.add(name)
         return self.cache[name]
 
     def rels(self, part: str) -> dict:
@@ -994,14 +1002,32 @@ def _rpr_props(node, theme: Theme, into: dict) -> None:
 
 
 def read(path) -> tuple:
-    """(deck, dropped) from a .pptx."""
-    rd = Read(path)
+    """(deck, dropped) from a .pptx. Anything wrong with the file is a ValueError in plain words."""
+    try:
+        rd = Read(path)
+    except ooxml.Refused as err:
+        raise ValueError(str(err))
+    try:
+        return _read(rd)
+    except ooxml.Refused as err:
+        raise ValueError(str(err))
+    except RecursionError:
+        raise ValueError("This PowerPoint file is nested too deeply to open.")
+    finally:
+        rd.z.close()                                          # (the file was held open as long as Slides ran)
+
+
+def _read(rd) -> tuple:
     pres = rd.part("ppt/presentation.xml")
     if pres is None:
         raise ValueError("this doesn't look like a PowerPoint presentation")
     size_el = pres.find(p_("sldSz"))
     cx, cy = (_int(size_el.get("cx"), 12192000), _int(size_el.get("cy"), 6858000)) if size_el is not None else (12192000, 6858000)
+    cx, cy = max(1, cx), max(1, cy)
     size = "4:3" if abs(cx / cy - 4 / 3) < 0.05 else "16:9"
+    if min(abs(cx / cy - 4 / 3), abs(cx / cy - 16 / 9)) >= 0.05:
+        # 16:10, A4 or a size of its own: shown at the nearer of the two Slides has (it was squashed without a word)
+        rd.drop(f"its slide size ({cx / 360000:.1f} × {cy / 360000:.1f} cm; shown as {size}, so shapes are a little stretched)")
     W = sm.slide_w(size)
     sx, sy = W / cx, sm.SLIDE_H / cy                 # slide units per EMU, each way
     rels = rd.rels("ppt/presentation.xml")
@@ -1043,15 +1069,27 @@ def read(path) -> tuple:
         target = rd.rels(part).get(rid, ("", ""))[0] if rid else ""
         if not target or target not in rd.names:
             return ""
-        data = rd.z.read(target)
         ext = target.rsplit(".", 1)[-1].lower()
         if ext not in ("png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"):
             rd.drop("pictures in a format Slides can't show (" + ext.upper() + ")")
             return ""
+        data = rd.z.bytes(target, 64 * 1024 * 1024, keep=False)
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-        from PySide6.QtGui import QImage
-        img = QImage()
-        if not img.loadFromData(data):
+        from PySide6.QtGui import QImageIOHandler, QImageReader
+        reader = QImageReader()
+        held = QBuffer()
+        held.setData(QByteArray(data))
+        held.open(QIODevice.ReadOnly)
+        reader.setDevice(held)
+        dims = reader.size()
+        # its size is read from its header first: a picture claiming 100,000 pixels square isn't decoded
+        if dims.isValid() and dims.width() * dims.height() > 80_000_000:
+            rd.drop("pictures too large to open")
+            return ""
+        reader.setAutoTransform(True)                          # (a phone photo the right way up)
+        img = reader.read()
+        if img.isNull():
+            rd.drop("pictures that couldn't be read")
             return ""
         if crop is not None and any(_int(crop.get(k)) for k in ("l", "t", "r", "b")):
             l_, t_, r_, b_ = (_int(crop.get(k)) / 100000 for k in ("l", "t", "r", "b"))
@@ -1059,7 +1097,8 @@ def read(path) -> tuple:
                            max(1, round(img.height() * (1 - t_ - b_))))
         elif ext == "gif" and data[:6] in (b"GIF87a", b"GIF89a"):
             return "data:image/gif;base64," + base64.b64encode(data).decode()
-        elif ext in ("png", "jpg", "jpeg") and img.width() <= 3000 and img.height() <= 3000:
+        elif ext == "png" and img.width() <= 3000 and img.height() <= 3000 or \
+                ext in ("jpg", "jpeg") and img.width() <= 3000 and img.height() <= 3000 and reader.transformation() == QImageIOHandler.Transformation.TransformationNone:
             return f"data:image/{'jpeg' if ext in ('jpg', 'jpeg') else 'png'};base64," + base64.b64encode(data).decode()
         if max(img.width(), img.height()) > 3000:
             from PySide6.QtCore import Qt
@@ -1123,6 +1162,12 @@ def read(path) -> tuple:
                 continue
             if tag not in ("sp", "pic", "cxnSp", "graphicFrame"):
                 continue
+            if tag == "pic":
+                media = [el.tag.split("}")[-1] for el in sp.iter() if el.tag.split("}")[-1] in ("videoFile", "audioFile", "quickTimeFile", "wavAudioFile", "media")]
+                if media:
+                    # a video or a sound: its still picture comes in, said (it came in as a picture, without a word)
+                    rd.drop("sounds (their pictures are kept)" if all(m in ("audioFile", "wavAudioFile") for m in media)
+                            else "videos and sounds (their still pictures are kept)")
             ph = sp.find(f".//{p_('nvPr')}/{p_('ph')}")
             kind_ph = ph.get("type", "body" if ph.get("idx") else "obj") if ph is not None else None
             if kind_ph in ("dt", "ftr", "sldNum", "hdr"):
@@ -1191,7 +1236,10 @@ def read(path) -> tuple:
                 continue
             if tag == "pic":
                 blip = sp.find(f"{p_('blipFill')}/{a_('blip')}")
-                src = pic_src(part, blip, sp.find(f"{p_('blipFill')}/{a_('srcRect')}"))
+                crop = sp.find(f"{p_('blipFill')}/{a_('srcRect')}")
+                if crop is not None and any(_int(crop.get(k)) for k in ("l", "t", "r", "b")):
+                    rd.drop("cropping of pictures (each is cut to its crop, which can't be undone here)")
+                src = pic_src(part, blip, crop)
                 if src:
                     out.append(dict(base, kind="picture", src=src, alt=(cnv.get("descr", "") if cnv is not None else "")))
                 elif blip is not None and blip.get(q(R, "link")):
@@ -1416,6 +1464,8 @@ def read(path) -> tuple:
     def text_of_body(txb, chain, kind_ph, theme: Theme, layout_key: str, item: dict, style, colour_over: str = "") -> tuple:
         """The paragraphs of a txBody, every property resolved through the placeholder chain and the master's styles."""
         master = current["master"]
+        if any(True for _ in txb.iter(a_("hlinkClick"))):
+            rd.drop("links in text (the words are kept)")      # (they went without a word)
         style_name = "titleStyle" if kind_ph in ("title", "ctrTitle") else "bodyStyle" if kind_ph is not None else "otherStyle"
         lists = [master.styles.get(style_name)] if master is not None and kind_ph is not None else []
         for c in reversed(chain):
@@ -1483,13 +1533,19 @@ def read(path) -> tuple:
     current["deflist"] = deflist
     LAYOUT_KEYS = {"title": "title", "secHead": "section", "twoObj": "two", "twoTxTwoObj": "two", "twoColTx": "two", "titleOnly": "titleonly",
                    "blank": "blank", "obj": "content", "tx": "content", "txAndObj": "content", "objAndTx": "content", "picTx": "content"}
+    used_masters = set()
     for n, part in enumerate(order[:800]):
         root = rd.part(part)
         if root is None:
+            if part in rd.broken:
+                raise ValueError(f"Slide {n + 1} of this file is damaged, so it isn't opened (nothing in it is lost: the file is as it was).")
+            rd.drop("slides the file lists but doesn't contain")
             continue
         lpart = rd.target(part, "slideLayout")
         lay = layout_of(lpart) if lpart else None
         master = lay.parent if lay is not None else None
+        if master is not None:
+            used_masters.add(master.part)
         theme = (master or lay).theme if (master or lay) else Theme(None, {})
         ovr = root.find(f"{p_('clrMapOvr')}/{a_('overrideClrMapping')}")
         if ovr is not None:
@@ -1536,6 +1592,10 @@ def read(path) -> tuple:
         frame = ""
         if lay is not None:
             fid = lpart.rsplit("/", 1)[-1].replace(".xml", "")
+            if master is not None and current.get("first_master", master.part) != master.part:
+                # another master's layout of the same name is its own frame (it took the first master's logos)
+                fid = master.part.rsplit("/", 1)[-1].replace(".xml", "") + "-" + fid
+            current.setdefault("first_master", master.part if master is not None else "")
             if fid not in current["look"]["frames"]:
                 deco = []
                 show_master = lay.show_master and root.get("showMasterSp", "1") not in ("0", "false")
@@ -1559,6 +1619,8 @@ def read(path) -> tuple:
                 notes = "\n".join("".join(t.text or "" for t in par.iter(a_("t"))) for par in sp.iter(a_("p"))).strip()
         trans = {"kind": "none", "ms": 500}
         tr = root.find(f".//{p_('transition')}")
+        if tr is not None and (tr.get("advTm") or "").isdigit():
+            rd.drop("timings that move slides on by themselves (the show goes on with a click)")
         if tr is not None:
             kinds = [c.tag.split("}")[-1] for c in tr]
             kind = next((k for k in kinds), "")
@@ -1578,6 +1640,13 @@ def read(path) -> tuple:
                        "hidden": root.get("show", "1") in ("0", "false"), "frame": frame})
     if not slides:
         raise ValueError("the presentation has no slides")
+    if len(used_masters) > 1:
+        rd.drop(f"{len(used_masters)} slide masters (each slide keeps its own master's shapes; the colours and fonts are the first one's)")
+    design = [p for p in rd.broken if "/slideLayouts/" in p or "/slideMasters/" in p or "/theme/" in p]
+    if design:
+        rd.drop(f"{len(design)} damaged part{'' if len(design) == 1 else 's'} of the design (those slides take a plain look)")
+    if any("/notesSlides/" in p for p in rd.broken):
+        rd.drop("speaker notes that are damaged in the file")
     look = current["look"]
     if not any(f["items"] for f in look["frames"].values()):
         look["frames"] = {}
@@ -1622,7 +1691,10 @@ def read_timing(root, tree, items: list) -> int:
                 31: "spin", 49: "spin", 26: "bounce"}.get(preset, "fade")
         by_para = ctn.find(f".//{p_('pRg')}") is not None
         if item.get("anim"):
+            other += 1                                        # (a second effect on one thing: counted, not passed over)
             continue
         order += 1
-        item["anim"] = {"kind": kind, "byPara": by_para, "order": order, "ms": 500}
+        # how long it takes, as the file says (every build was half a second)
+        dur = next((_int(c.get("dur"), 0) for c in ctn.iter(p_("cTn")) if c is not ctn and (c.get("dur") or "").isdigit()), 0)
+        item["anim"] = {"kind": kind, "byPara": by_para, "order": order, "ms": max(100, min(10000, dur)) if dur else 500}
     return other

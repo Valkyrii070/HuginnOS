@@ -22,14 +22,14 @@ from pathlib import Path
 
 from PySide6.QtCore import (Property, QBuffer, QByteArray, QDateTime, QIODevice, QLocale, QMarginsF, QObject, QPointF, QRectF, QSizeF, Qt, QTimer,
                             QUrl, Signal, Slot)
-from PySide6.QtGui import (QAbstractTextDocumentLayout, QBrush, QColor, QFont, QFontDatabase, QImage, QPageLayout, QPageSize,
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QBrush, QColor, QFont, QFontDatabase, QPageLayout, QPageSize,
                            QPainter, QPdfWriter, QSyntaxHighlighter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextDocumentWriter, QTextFormat, QTextFrameFormat, QTextImageFormat, QTextLength, QTextListFormat,
                            QTextOption, QTextTableFormat)
 
 import huginn_docx as docx
 import huginn_review as rv
-from huginn_office import FileList, fresh_path, note_recent, write_atomic
+from huginn_office import FileList, fresh_path, read_text_file, stamp, write_atomic
 
 PX_PER_MM = 96 / 25.4
 GAP = 28                       # between two sheets of paper on screen (part of each page's bottom margin)
@@ -156,11 +156,21 @@ def field_text(text: str, page: int, pages: int, title: str) -> str:
 def image_data_uri(path: str, max_side: int = 2400) -> tuple:
     """(data URI, width, height) of a picture file; very large pictures are scaled down, others kept as they are."""
     raw = Path(path).read_bytes()
-    img = QImage()
-    if not img.loadFromData(raw):
+    from PySide6.QtGui import QImageIOHandler, QImageReader
+    buf_in = QBuffer()
+    buf_in.setData(QByteArray(raw))
+    buf_in.open(QIODevice.ReadOnly)
+    reader = QImageReader(buf_in)
+    size = reader.size()
+    if size.isValid() and size.width() * size.height() > 120_000_000:
+        raise OSError("that picture is too large to put in")
+    reader.setAutoTransform(True)                     # (a phone photo the right way up: it showed on its side)
+    img = reader.read()
+    if img.isNull():
         raise OSError("that isn't a picture Writer can read")
+    turned = reader.transformation() != QImageIOHandler.Transformation.TransformationNone
     kind = "jpeg" if raw[:3] == b"\xff\xd8\xff" else "png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else ""
-    if not kind or max(img.width(), img.height()) > max_side:
+    if not kind or turned or max(img.width(), img.height()) > max_side:
         if max(img.width(), img.height()) > max_side:
             img = img.scaled(max_side, max_side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         ba = QByteArray()
@@ -272,6 +282,16 @@ class Marks(QSyntaxHighlighter):
 
 
 # ---------------------------------------------------------------------------------------------- Writer
+LINK_SCHEMES = ("http", "https", "mailto", "ftp", "tel")
+
+
+def link_ok(url: str) -> bool:
+    """A link Writer opens or makes: to the web, an email address, a file transfer or a phone, never a file or a
+    program on this computer (a document from elsewhere can carry file: or javascript: links)."""
+    m = re.match(r"^([a-z][a-z0-9+.-]*):", url.strip(), re.I)
+    return bool(m) and m.group(1).lower() in LINK_SCHEMES or url.startswith("#fn-")
+
+
 class Writer(FileList):
     """Word processor. The live text is the QML editor's document; formatting is applied to it from here."""
     NATIVE, OWN, VIA_BRIDGE, MODERN, STEM = (".html", ".htm", ".md", ".txt"), (".docx",), (".odt", ".rtf", ".doc"), "docx", "Untitled"
@@ -335,6 +355,8 @@ class Writer(FileList):
         """The page size and margins on the live document (the gap between sheets goes into the bottom margin)."""
         if self._doc is None:
             return
+        own_step = getattr(self, "_own_step", False)
+        self._own_step = False
         w, h = paper_px(self._setup)
         top, right, bottom, left = (m * PX_PER_MM for m in self._setup["margins"])
         self._fixing = True
@@ -345,7 +367,19 @@ class Writer(FileList):
         ff.setRightMargin(right)
         ff.setPadding(0)
         ff.setBorder(0)
-        if self._doc.isUndoRedoEnabled() and not self._loading:     # (the room for footnotes changing goes with the edit that changed it)
+        was = self._doc.rootFrame().frameFormat()
+        same = all(abs(a - b) < 0.01 for a, b in ((was.topMargin(), top), (was.rightMargin(), right), (was.leftMargin(), left),
+                                                   (was.bottomMargin(), bottom + GAP + self._room)))
+        if same:
+            pass                                                      # (nothing to change: no undo step that does nothing)
+        elif own_step and self._doc.isUndoRedoEnabled() and not self._loading:
+            # margins set in Page Setup are a step of their own (they were joined to the last typing, so one Ctrl+Z
+            # took both away, and left the margins Writer showed out of step with the page)
+            c = QTextCursor(self._doc)
+            c.beginEditBlock()
+            self._doc.rootFrame().setFrameFormat(ff)
+            c.endEditBlock()
+        elif self._doc.isUndoRedoEnabled() and not self._loading:     # (the room for footnotes changing goes with the edit that changed it)
             c = QTextCursor(self._doc)
             c.joinPreviousEditBlock()
             self._doc.rootFrame().setFrameFormat(ff)
@@ -364,10 +398,31 @@ class Writer(FileList):
         if not self._fixing and self._doc.pageSize().height() <= 0:
             QTimer.singleShot(0, self._apply_page)
             return
+        if not self._fixing and self._margin_steps:
+            # margins undone or redone (Ctrl+Z on a Page Setup step): the page setup that has these margins again
+            ff = self._doc.rootFrame().frameFormat()
+            now = self._margin_key(ff.topMargin(), ff.rightMargin(), ff.leftMargin())
+            if now != self._margin_key(*(self._setup["margins"][k] * PX_PER_MM for k in (0, 1, 3))):
+                for setup in reversed(self._margin_steps):
+                    if self._margin_key(*(setup["margins"][k] * PX_PER_MM for k in (0, 1, 3))) == now:
+                        self._setup = dict(setup, margins=list(setup["margins"]))
+                        self._fixing = True
+                        w, h = paper_px(self._setup)
+                        self._doc.setPageSize(QSizeF(w, h + GAP))
+                        self._fixing = False
+                        self.pageChanged.emit()
+                        self.touch()
+                        break
         n = max(1, self._doc.pageCount())
         if n != self._pages:
             self._pages = n
             self.pageChanged.emit()
+
+    _margin_steps = []                 # page setups whose margins are undo steps (the one before and the one after each)
+
+    @staticmethod
+    def _margin_key(top, right, left) -> tuple:
+        return (round(top, 1), round(right, 1), round(left, 1))
 
     @Property("QVariantMap", notify=pageChanged)
     def paper(self):
@@ -408,6 +463,9 @@ class Writer(FileList):
         s[key] = value
         s = clean_setup(s)
         if s != self._setup:
+            if s["margins"] != self._setup["margins"]:
+                self._margin_steps = (self._margin_steps + [self._setup, s])[-40:]
+                self._own_step = True
             self._setup = s
             self._apply_page()
             self.touch()
@@ -425,6 +483,7 @@ class Writer(FileList):
 
     def _fill(self, kind: str, text: str) -> None:
         self._loading = True
+        self._margin_steps = []
         setup = None
         if kind == "html":
             m = META.search(text)
@@ -484,40 +543,50 @@ class Writer(FileList):
 
     @Slot(str)
     def open(self, path: str) -> None:
-        note_recent(path)
-        if self._dirty:
-            self.save()
+        if not self._leave_ok():                                # (the one in front couldn't be saved: it stays)
+            return
         source = Path(path)
         try:
             kind = source.suffix.lower()
             dropped = None
             if kind in self.FOREIGN:
-                text, setup, dropped = docx.docx_to_html(self._modern(source))
+                text, setup, dropped = self._read_modern(source, docx.docx_to_html)
                 self._incoming_setup = setup
-                kind, target = "html", fresh_path(source.parent, source.stem, ".html")    # edits go to a copy; the original is untouched
-            else:
-                text, target = source.read_text(encoding="utf-8", errors="replace"), source
+                kind, target = "html", self._copy_place(source, ".html")    # edits go to a copy; the original is untouched
+            elif kind in self.NATIVE:
+                text, how = read_text_file(source)
+                target = source
+                if how:
+                    # not UTF-8 (a Windows or Latin-1 file): it opens as a copy, in UTF-8, so the original's bytes are
+                    # never written over by what was read from them (it was decoded with replacements, then saved)
+                    target = self._copy_place(source, source.suffix)
+                    dropped = [f"The file was in {how}; this copy is in UTF-8"]
                 kind = "md" if kind == ".md" else "txt" if kind == ".txt" else "html"
+            else:
+                # not a kind Writer keeps (a binary, a file named oddly): never opened in place, to be saved over
+                raise docx.ConvertError("Writer doesn't open this kind of file.")
         except (OSError, docx.ConvertError) as err:
             self.failed.emit(f"Couldn't open “{source.name}”: {getattr(err, 'strerror', None) or err}")
             return
+        except Exception as err:                              # noqa: BLE001  (a damaged file is said, never a crash)
+            self.failed.emit(f"Couldn't open “{source.name}”: it's damaged or not what its name says ({type(err).__name__}).")
+            return
         self._path, self._dirty = target, False
+        self._seen = stamp(target)
         if self._doc is None:
             self._pending = (kind, text)
         else:
             self._fill(kind, text)
-        if target != source:
-            self.touch()
-            self.imported.emit(source.name, dropped or [])
+        self._opened(source, target, dropped)
         self.changed.emit()
 
     @Slot()
     def create(self) -> None:
-        if self._dirty:
-            self.save()
+        if not self._leave_ok():
+            return
         try:
             path = fresh_path(self._folder, self.STEM, ".html")
-            path.write_text("", encoding="utf-8")
+            write_atomic(path, "")
         except OSError as err:
             self.failed.emit(f"Couldn't create a document: {err.strerror or err}")
             return
@@ -547,18 +616,18 @@ class Writer(FileList):
             meta += f'<meta name="huginn-footnotes" content="{html.escape(json.dumps({"notes": kept, "next": self._foot["next"]}), quote=True)}" />'
         return out.replace("<head>", "<head>" + meta, 1) if "<head>" in out else meta + out
 
-    @Slot()
-    def save(self) -> None:
+    @Slot(result=bool)
+    def save(self) -> bool:
+        """True when what's open is on the disk (nothing to save counts)."""
         if not self._dirty or self._path is None or self._doc is None:
-            return
+            return True
         try:
             kind = self._path.suffix.lower()
             text = self._doc.toMarkdown() if kind == ".md" else self._doc.toPlainText() if kind == ".txt" else self.html_text()
-            write_atomic(self._path, text)
-            self._dirty = False
+            write_atomic(self._target(), text)
         except OSError as err:
-            self.failed.emit(f"Couldn't save: {err.strerror or err}")
-        self.changed.emit()
+            return self._not_saved(err)
+        return self._saved()
 
     # ------------------------------------------------------------------ footnotes
     footnotesChanged = Signal()
@@ -1581,29 +1650,46 @@ class Writer(FileList):
         if self._doc is None:
             return
         url = url.strip()
-        if url and not re.match(r"^[a-z][a-z0-9+.-]*:", url):
+        if url and not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.I):
             url = "https://" + url
+        if url and not link_ok(url):
+            # a web page, an address to write to, a file transfer or a phone number: not a program to run
+            # (file:, javascript: and the like were kept, and opened with Ctrl+click)
+            self.failed.emit("A link goes to a web page (https://…), an email address (mailto:…) or a phone number (tel:…).")
+            return
         c = self._cursor(start, end)
         c.beginEditBlock()
-        fmt = QTextCharFormat()
         if url:
+            fmt = QTextCharFormat()
             fmt.setAnchor(True)
             fmt.setAnchorHref(url)
             fmt.setForeground(QColor("#2361AE"))
             fmt.setFontUnderline(True)
+            if c.hasSelection():
+                c.mergeCharFormat(fmt)
+            else:
+                c.insertText(text or url, fmt)
         else:
-            fmt.setAnchor(False)
-            fmt.setAnchorHref("")
-            fmt.setForeground(QColor("#15181C"))
-            fmt.setFontUnderline(False)
-        if c.hasSelection():
-            c.mergeCharFormat(fmt)
-        else:
-            c.insertText(text or url, fmt)
+            # the link goes, with its own blue and underline; a colour chosen for the words stays (it was reset)
+            for p, n, cf in list(rv.fragments(self._doc)):
+                a, b = max(p, start), min(p + n, end)
+                if a >= b or not cf.isAnchor():
+                    continue
+                cf.setAnchor(False)
+                cf.setAnchorHref("")
+                if cf.foreground().color().name().lower() == "#2361ae":
+                    cf.clearForeground()
+                    cf.setFontUnderline(False)
+                self._cursor(a, b).setCharFormat(cf)
         c.endEditBlock()
+
+    @Slot(str, result=bool)
+    def linkOk(self, url: str) -> bool:
+        return link_ok(url)
 
     @Slot(int, result=str)
     def linkAt(self, position: int) -> str:
+        """The link at a place in the text ("" when none)."""
         if self._doc is None:
             return ""
         c = self._cursor(position, position + 1)
@@ -1941,6 +2027,8 @@ class Writer(FileList):
             out = fresh_path(self._path.parent, self._path.stem, "." + kind)
             if kind == "pdf":
                 self.write_pdf(out)
+                if not out.is_file() or out.stat().st_size == 0:      # (a PDF that wasn't written was said to be)
+                    raise OSError("the PDF couldn't be written there")
             elif kind == "odt":
                 writer = QTextDocumentWriter(str(out), b"odf")
                 if not writer.write(self._print_doc()):
@@ -1953,7 +2041,10 @@ class Writer(FileList):
                 out.write_text(self._doc.toHtml(), encoding="utf-8")
             elif kind == "docx":
                 self._tidy_review()
-                docx.document_to_docx(self._doc, self._setup, out, self.title, self._review, footnotes=self._foot["notes"])
+                lost = docx.document_to_docx(self._doc, self._setup, out, self.title, self._review, footnotes=self._foot["notes"])
+                if lost:
+                    self.failed.emit(f"Exported, but {lost} picture{'' if lost == 1 else 's'} couldn't be read, so "
+                                     f"{'it is' if lost == 1 else 'they are'} not in the Word file.")
             else:
                 return ""
         except (OSError, docx.ConvertError) as err:

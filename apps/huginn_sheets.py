@@ -6,6 +6,7 @@ arithmetic is huginn_sheet_engine's. Files: Huginn's own .hsheet (JSON), CSV, an
 (huginn_xlsx); older formats through LibreOffice (huginn_office.Bridge).
 """
 import copy
+import datetime as dt
 import csv
 import functools
 import io
@@ -14,14 +15,14 @@ import math
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Property, QAbstractTableModel, QLocale, QModelIndex, QObject, Qt, Signal, Slot
+from PySide6.QtCore import Property, QAbstractTableModel, QLocale, QModelIndex, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QFont, QFontMetrics
 
 import huginn_sheet_engine as se
 import huginn_sheet_rules as rules_
 import huginn_sheet_checks as checks_
 import huginn_xlsx as xlsx
-from huginn_office import FileList, fresh_path, note_recent, write_atomic
+from huginn_office import FileList, fresh_path, read_text_file, stamp, write_atomic
 
 COL_W, ROW_H = 100, 26
 PALETTE = ["#4C6EF5", "#F59F00", "#12B886", "#E64980", "#7950F2", "#15AABF", "#FA5252", "#82C91E"]
@@ -178,18 +179,28 @@ def on_grid(command):
 
 class Sheets(FileList):
     NATIVE, OWN, VIA_BRIDGE, MODERN, STEM = (".hsheet", ".csv"), (".xlsx",), (".ods", ".xls"), "xlsx", "Untitled Sheet"
+    APP = "huginn-sheets"
     MAX_SHEETS = 64
     sheetsChanged = Signal()
     gridChanged = Signal()
     chartsChanged = Signal()
     historyChanged = Signal()
     refused = Signal(str)          # what was typed didn't go in (or went in with a warning): why
+    told = Signal(str)             # something done that's worth a word (a sheet deleted: undo brings it back)
 
     def __init__(self, target: Path = None):
         super().__init__(target)
         self.book = se.Book()
         self.book.day_first = QLocale.system().dateFormat(QLocale.ShortFormat).lower().startswith("d")
+        # 1,5 typed where a comma is the decimal mark is one and a half (it was words that didn't add up)
+        se.DECIMAL = "," if str(QLocale.system().decimalPoint()) == "," else "."
         self.book.sheets = [blank_sheet("Sheet 1")]
+        # TODAY() and NOW() move on with the clock: a sheet left open overnight showed yesterday until an edit
+        self._today = dt.date.today()
+        self._clock = QTimer(self)
+        self._clock.setInterval(60000)
+        self._clock.timeout.connect(self._tick)
+        self._clock.start()
         self.looks = rules_.Rules(self.book)
         self._at = 0
         self._undo, self._redo = [], []
@@ -268,6 +279,14 @@ class Sheets(FileList):
         self.heads["r"].reset(fr, -1)
         self.heads["rf"].reset(0, fr)
         self.gridChanged.emit()
+
+    def _tick(self) -> None:
+        now = dt.date.today()
+        uses = lambda t: t.startswith("=") and re.search(r"\b(TODAY|NOW)\s*\(", t, re.I)      # noqa: E731
+        if (now != self._today or any(uses(t) and "NOW" in t.upper() for sh in self.book.sheets for t in sh["raw"].values())) \
+                and any(uses(t) for sh in self.book.sheets for t in sh["raw"].values()):
+            self._refresh()
+        self._today = now
 
     def _refresh(self) -> None:
         self.book.changed()
@@ -456,11 +475,43 @@ class Sheets(FileList):
         return list(got) if got else []
 
     # ------------------------------------------------------------------ undo
-    def _keep(self, what: str = "") -> None:
-        """Before a change: what the sheet in front looks like now, to go back to."""
-        self._undo.append((self._at, copy.deepcopy(self.sh), what))
+    def _keep(self, what: str = "", whole: bool = False, cell=None) -> None:
+        """Before a change: what it changes, as it is now, to go back to. `whole`: a change across the workbook
+        (rows put in or taken out move references on every sheet; sheets added, moved, renamed or deleted), so every
+        sheet is kept: undo used to put back only the sheet in front, leaving the others' formulas shifted. `cell`:
+        one cell typed into, so only that cell is kept (the whole sheet was copied at every Enter)."""
+        kind, key = ("book", None) if whole else ("cell", cell) if cell is not None else ("sheet", None)
+        self._undo.append(self._capture(kind, self._at, key) + (what,))
         del self._undo[:-60]
         self._redo.clear()
+
+    def _capture(self, kind: str, at: int, key=None) -> tuple:
+        if kind == "cell":
+            sh = self.book.sheets[at]
+            return ("cell", at, (key, sh["raw"].get(key), copy.deepcopy(sh["fmt"].get(key))))
+        if kind == "sheet":
+            return ("sheet", at, snap_sheet(self.book.sheets[at]))
+        return ("book", at, [snap_sheet(x) for x in self.book.sheets])
+
+    def _put_back(self, entry: tuple) -> tuple:
+        """One step undone (or redone): the step that reverses it."""
+        kind, at, data, what = entry
+        back = self._capture(kind, min(at, len(self.book.sheets) - 1) if kind != "book" else at, data[0] if kind == "cell" else None) + (what,)
+        if kind == "cell":
+            key, raw, fmt = data
+            sh = self.book.sheets[at]
+            for store, v in ((sh["raw"], raw), (sh["fmt"], fmt)):
+                if v is None:
+                    store.pop(key, None)
+                else:
+                    store[key] = v
+        elif kind == "sheet":
+            self.book.sheets[at] = data
+        else:
+            self.book.sheets = data
+            self._clip = None                                   # (where a cut came from may be gone)
+            self.sheetsChanged.emit()
+        return back
 
     def _done(self) -> None:
         self.historyChanged.emit()
@@ -473,19 +524,17 @@ class Sheets(FileList):
     @Slot()
     def undo(self) -> None:
         if self._undo:
-            at, snap, what = self._undo.pop()
-            self._redo.append((at, copy.deepcopy(self.book.sheets[at]), what))
-            self.book.sheets[at] = snap
-            self._front(at)
+            entry = self._undo.pop()
+            self._redo.append(self._put_back(entry))
+            self._front(entry[1])
             self._done()
 
     @Slot()
     def redo(self) -> None:
         if self._redo:
-            at, snap, what = self._redo.pop()
-            self._undo.append((at, copy.deepcopy(self.book.sheets[at]), what))
-            self.book.sheets[at] = snap
-            self._front(at)
+            entry = self._redo.pop()
+            self._undo.append(self._put_back(entry))
+            self._front(entry[1])
             self._done()
 
     # ------------------------------------------------------------------ typing
@@ -507,7 +556,7 @@ class Sheets(FileList):
                 self.refused.emit("Let in, though: " + why[:1].lower() + why[1:])
             if chk["kind"] == "list" and text.strip():           # the choice as it's spelled in the list
                 text = next((x for x in checks_.choices(self.book, self._at, chk) if x.lower() == text.strip().lower()), text)
-        self._keep("typing")
+        self._keep("typing", cell=(r, c))
         self._set(r, c, text)
         self._done()
 
@@ -578,7 +627,9 @@ class Sheets(FileList):
         cells = {(r - r0, c - c0): (self.sh["raw"].get((r, c), ""), copy.deepcopy(self.sh["fmt"].get((r, c)))) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)}
         lines = ["\t".join(self.shown(r, c) for c in range(c0, c1 + 1)) for r in range(r0, r1 + 1)]
         text = "\n".join(lines)
-        self._clip = {"cells": cells, "h": r1 - r0 + 1, "w": c1 - c0 + 1, "from": (self._at, r0, c0), "cut": cut, "text": text}
+        # (the sheet itself, not its place: sheets moved or deleted before the paste used to clear the wrong one)
+        self._clip = {"cells": cells, "h": r1 - r0 + 1, "w": c1 - c0 + 1, "from": (self._at, r0, c0), "cut": cut, "text": text,
+                      "sheet": self.sh}
         return text
 
     @Slot(int, int, int, int, str, result="QVariantList")
@@ -588,14 +639,17 @@ class Sheets(FileList):
         between cells). A selection that's a whole number of copies wide and tall gets it repeated. Returns the cells
         pasted into [r0, c0, r1, c1]."""
         clip = self._clip if self._clip and (not text or text.replace("\r", "") == self._clip["text"]) else None
-        self._keep("paste")
+        if clip is not None and clip["cut"] and not any(x is clip["sheet"] for x in self.book.sheets):
+            clip = self._clip = None                             # (the sheet it was cut from has gone)
+        # a cut from another sheet changes that one too: the whole workbook is kept for undo
+        self._keep("paste", whole=clip is not None and clip["cut"] and clip["sheet"] is not self.sh)
         if clip is not None:
             h, w = clip["h"], clip["w"]
             reps_r = max(1, (r1 - r + 1) // h) if (r1 - r + 1) % h == 0 else 1
             reps_c = max(1, (c1 - c + 1) // w) if (c1 - c + 1) % w == 0 else 1
             fs, fr, fc = clip["from"]
             if clip["cut"]:
-                src = self.book.sheets[fs]
+                src = clip["sheet"]
                 for (dr, dc) in clip["cells"]:
                     src["raw"].pop((fr + dr, fc + dc), None)
                     src["fmt"].pop((fr + dr, fc + dc), None)
@@ -616,7 +670,7 @@ class Sheets(FileList):
         rows = _table_text(text)
         for dr, row in enumerate(rows):
             for dc, value in enumerate(row):
-                self._set(r + dr, c + dc, value.strip())
+                self._set(r + dr, c + dc, value if value.strip() else "")    # (spaces meant are kept)
         self._done()
         return [r, c, r + max(0, len(rows) - 1), c + max(0, max((len(x) for x in rows), default=1) - 1)]
 
@@ -694,7 +748,7 @@ class Sheets(FileList):
         self._move(axis, max(0, min(se.MAX_ROWS, at)), -max(1, min(10000, count)))
 
     def _move(self, axis: str, at: int, count: int) -> None:
-        self._keep("rows" if axis == "r" else "columns")
+        self._keep("rows" if axis == "r" else "columns", whole=True)
         # every formula in the book that points here moves its references
         name = self.sh["name"]
         for s in self.book.sheets:
@@ -1059,8 +1113,7 @@ class Sheets(FileList):
         sh = blank_sheet(self._fresh_name(f"Summary of {self.sh['name']}")[:31])
         sh["raw"], sh["fmt"], sh["widths"], sh["pivot"] = raw, fmt, widths, spec
         sh["freeze"] = [1, 0]
-        self._undo.clear()
-        self._redo.clear()
+        self._keep("summary", whole=True)
         self.book.sheets.insert(self._at + 1, sh)
         self._front(self._at + 1)
         self._done()
@@ -1158,11 +1211,13 @@ class Sheets(FileList):
             texts = sorted([x for x in filled if order(x)[0] == 1], key=lambda x: str(x[1]).lower(), reverse=True)
             filled = nums + texts
         rows = filled + [x for x in rows if x[1] is se.BLANK or x[1] == ""]
+        where = {src: r0 + n for n, (_, _, src) in enumerate(rows)}
         for n, (cells, _, src) in enumerate(rows):
             tr = r0 + n
             for k, (raw, fmt, note) in enumerate(cells):
                 c = c0 + k
-                self._set(tr, c, se.shift_formula(raw, tr - src, 0) if raw.startswith("=") else raw, guess_format=False)
+                moved = se.sort_refs(raw, self.sh["name"], (r0, c0, r1, c1), where) if raw.startswith("=") else raw
+                self._set(tr, c, moved, guess_format=False)
                 if fmt:
                     self.sh["fmt"][(tr, c)] = fmt
                 else:
@@ -1172,6 +1227,26 @@ class Sheets(FileList):
                 else:
                     self.sh.get("notes", {}).pop((tr, c), None)
         self._done()
+
+    @Slot(int, int, int, int, result=bool)
+    @on_grid
+    def hasHeader(self, r0: int, c0: int, r1: int, c1: int) -> bool:
+        """Whether the block's first row names its columns: words over a column of numbers or dates, or bold over
+        plain. (A header was guessed from whether its first cell read as a number, so "2024 Sales" was sorted in
+        among the data, and a first row of words was taken for a header.)"""
+        if r1 <= r0:
+            return False
+        top = [self.book.value(self._at, r0, c) for c in range(c0, c1 + 1)]
+        if not any(v is not se.BLANK and v != "" for v in top) or any(v is not se.BLANK and not isinstance(v, str) for v in top):
+            return False
+        for k, c in enumerate(range(c0, c1 + 1)):
+            if top[k] is se.BLANK or top[k] == "":
+                continue
+            below = [self.book.value(self._at, r, c) for r in range(r0 + 1, min(r1, r0 + 50) + 1)]
+            if any(v is not se.BLANK and not isinstance(v, str) for v in below):
+                return True
+        bold = lambda r, c: bool((self.sh["fmt"].get((r, c)) or {}).get("b"))          # noqa: E731
+        return any(bold(r0, c) for c in range(c0, c1 + 1)) and not any(bold(r0 + 1, c) for c in range(c0, c1 + 1))
 
     @Slot(int, int, int, int, result="QVariantList")
     @on_grid
@@ -1404,13 +1479,17 @@ class Sheets(FileList):
     def addSheet(self) -> None:
         if self._path is None or self.oneSheetOnly or len(self.book.sheets) >= self.MAX_SHEETS:
             return
+        self._keep("add a sheet", whole=True)
         self.book.sheets.append(blank_sheet(self._fresh_name(f"Sheet {len(self.book.sheets) + 1}")))
+        self.historyChanged.emit()
         self._front(len(self.book.sheets) - 1)
         self.touch()
 
     @Slot(int, str)
     def renameSheet(self, index: int, name: str) -> None:
         if 0 <= index < len(self.book.sheets) and name.strip() and name.strip() != self.book.sheets[index]["name"]:
+            self._keep("rename the sheet", whole=True)
+            self.historyChanged.emit()
             old = self.book.sheets[index]["name"]
             new = self._fresh_name(name, skip=index)
             self.book.sheets[index]["name"] = new
@@ -1427,31 +1506,35 @@ class Sheets(FileList):
     def removeSheet(self, index: int) -> None:
         if len(self.book.sheets) < 2 or not 0 <= index < len(self.book.sheets):
             return
+        # undoable now (it wasn't: a sheet deleted by one click was gone for good within a second, by autosave)
+        self._keep("delete the sheet", whole=True)
+        name = self.book.sheets[index]["name"]
+        full = bool(self.book.sheets[index]["raw"])
         del self.book.sheets[index]
-        self._undo = [u for u in self._undo if u[0] != index]
-        self._undo = [(a - 1 if a > index else a, s, w) for a, s, w in self._undo]
-        self._redo.clear()
+        self.historyChanged.emit()
         self._front(min(self._at if index > self._at else max(0, self._at - 1), len(self.book.sheets) - 1))
         self.touch()
+        if full:
+            self.told.emit(f"Deleted “{name}”. Undo brings it back.")
 
     @Slot(int, int)
     def moveSheet(self, index: int, to: int) -> None:
         n = len(self.book.sheets)
         if 0 <= index < n and 0 <= to < n and index != to:
+            self._keep("move the sheet", whole=True)
             sh = self.book.sheets.pop(index)
             self.book.sheets.insert(to, sh)
-            self._undo, self._redo = [], []
             self.historyChanged.emit()
             self._front(to)
             self.touch()
 
     @Slot(int)
     def duplicateSheet(self, index: int) -> None:
-        if 0 <= index < len(self.book.sheets) and len(self.book.sheets) < self.MAX_SHEETS:
+        if 0 <= index < len(self.book.sheets) and len(self.book.sheets) < self.MAX_SHEETS and not self.oneSheetOnly:
+            self._keep("duplicate the sheet", whole=True)
             sh = copy.deepcopy(self.book.sheets[index])
             sh["name"] = self._fresh_name(sh["name"] + " copy")
             self.book.sheets.insert(index + 1, sh)
-            self._undo, self._redo = [], []
             self.historyChanged.emit()
             self._front(index + 1)
             self.touch()
@@ -1459,65 +1542,79 @@ class Sheets(FileList):
     # ------------------------------------------------------------------ files
     @Slot(str)
     def open(self, path: str) -> None:
-        note_recent(path)
-        if self._dirty:
-            self.save()
+        if not self._leave_ok():                                # (the one in front couldn't be saved: it stays)
+            return
         source = Path(path)
         dropped = []
         try:
             kind, target = source.suffix.lower(), source
             if kind in self.FOREIGN:
-                sheets, dropped = xlsx.read(self._modern(source))
-                target = fresh_path(source.parent, source.stem, ".hsheet")
+                sheets, dropped = self._read_modern(source, xlsx.read)
+                target = self._copy_place(source, ".hsheet")
             elif kind == ".csv":
-                text = source.read_text(encoding="utf-8-sig", errors="replace")
+                text, how = read_text_file(source)
+                if how:                                       # (not UTF-8: a copy, so the original's bytes are kept)
+                    target = self._copy_place(source, ".csv")
+                    dropped = [f"The file was in {how}; this copy is in UTF-8"]
                 sh = blank_sheet("Sheet 1")
                 for r, row in enumerate(_table_text(text)):
                     for c, v in enumerate(row):
                         if v.strip():
                             sh["raw"][(r, c)] = v.strip()
                 sheets = [sh]
-            else:
+            elif kind == ".hsheet":
                 sheets, self._front_hint = read_hsheet(source.read_text(encoding="utf-8"))
+            else:
+                raise ValueError("Sheets doesn't open this kind of file")
         except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error, xlsx.ConvertError) as err:
             self.failed.emit(f"Couldn't open “{source.name}”: {getattr(err, 'strerror', None) or err}")
+            return
+        except Exception as err:                              # noqa: BLE001  (a damaged file is said, never a crash)
+            self.failed.emit(f"Couldn't open “{source.name}”: it's damaged or not what its name says ({type(err).__name__}).")
             return
         self.book.sheets = sheets or [blank_sheet("Sheet 1")]
         front, self._front_hint = getattr(self, "_front_hint", 0), 0
         self._undo, self._redo, self._clip = [], [], None
         self.historyChanged.emit()
         self._path, self._dirty = target, False
+        self._seen = stamp(target)
         self._front(front if 0 <= front < len(self.book.sheets) else 0)
-        if target != source:
-            self.touch()
-            self.imported.emit(source.name, dropped)
+        self._opened(source, target, dropped)
         self.changed.emit()
 
     @Slot()
     def create(self) -> None:
-        if self._dirty:
-            self.save()
+        if not self._leave_ok():
+            return
         try:
             path = fresh_path(self._folder, self.STEM, ".hsheet")
-            path.write_text(write_hsheet([blank_sheet("Sheet 1")], 0), encoding="utf-8")
+            write_atomic(path, write_hsheet([blank_sheet("Sheet 1")], 0))
         except OSError as err:
             self.failed.emit(f"Couldn't create a sheet: {err.strerror or err}")
             return
         self.open(str(path))
 
-    @Slot()
-    def save(self) -> None:
+    @Slot(result=bool)
+    def save(self) -> bool:
+        """True when what's open is on the disk (nothing to save counts)."""
         if not self._dirty or self._path is None:
-            return
+            return True
         try:
-            if self._path.suffix.lower() == ".csv":
-                write_atomic(self._path, self._csv(values=False))
+            if self._path.suffix.lower() == ".csv" and len(self.book.sheets) > 1:
+                # a CSV holds one sheet: with more, the workbook becomes a Sheets file beside it (only the sheet in
+                # front was written before, and the rest went when it closed); the CSV stays as it last was
+                hs = fresh_path(self._path.parent, self._path.stem, ".hsheet")
+                write_atomic(hs, write_hsheet(self.book.sheets, self._at))
+                self.failed.emit(f"A CSV file holds one sheet, so with {len(self.book.sheets)} this is saved as {hs.name} from now on "
+                                 f"({self._path.name} is as it was). Export › CSV makes a CSV of the sheet in front.")
+                self._path = hs
+            elif self._path.suffix.lower() == ".csv":
+                write_atomic(self._target(), self._csv(values=False))
             else:
-                write_atomic(self._path, write_hsheet(self.book.sheets, self._at))
-            self._dirty = False
+                write_atomic(self._target(), write_hsheet(self.book.sheets, self._at))
         except OSError as err:
-            self.failed.emit(f"Couldn't save: {err.strerror or err}")
-        self.changed.emit()
+            return self._not_saved(err)
+        return self._saved()
 
     def _csv(self, values: bool) -> str:
         out = io.StringIO()
@@ -1595,9 +1692,10 @@ def _table_text(text: str) -> list:
     if not text:
         return [[""]]
     if "\t" in text:
-        return [line.split("\t") for line in text.split("\n")]
+        # as Excel puts it on the clipboard: a cell with a tab or a line break inside is in quotes
+        return list(csv.reader(io.StringIO(text), delimiter="\t")) or [[""]]
     try:
-        dialect = csv.Sniffer().sniff(text[:2000], ",;")
+        dialect = csv.Sniffer().sniff(text[:2000], ",;|")
         return list(csv.reader(io.StringIO(text), dialect))
     except csv.Error:
         return [[line] for line in text.split("\n")]
@@ -1632,6 +1730,31 @@ def chart_series(book, s: int, ch: dict) -> dict:
             "series": series, "low": min(0.0, min(flat)), "high": max(0.0, max(flat)), "legend": ch.get("legend", True)}
 
 
+def snap_sheet(sh: dict) -> dict:
+    """A sheet copied for undo: its cells' words shared (they're strings: never changed in place), formats copied one
+    by one, the small rest copied whole. Far cheaper than copying everything deeply, on a sheet of many cells."""
+    out = {}
+    for k, v in sh.items():
+        if k in ("raw", "widths", "heights"):
+            out[k] = dict(v)
+        elif k == "fmt":
+            out[k] = {p: dict(f) if isinstance(f, dict) else f for p, f in v.items()}
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _cached_out(v):
+    return {"error": v.code} if isinstance(v, se.Err) else v
+
+
+def _cached_in(v):
+    if isinstance(v, dict):
+        code = str(v.get("error", "#N/A"))
+        return se.Err(code if code in se.Err.CODES else "#N/A")
+    return v if isinstance(v, (str, float, int, bool)) else ""
+
+
 def write_hsheet(sheets: list, front: int) -> str:
     out = []
     for sh in sheets:
@@ -1643,7 +1766,10 @@ def write_hsheet(sheets: list, front: int) -> str:
                     "freeze": sh["freeze"], "filter": sh.get("filter"), "charts": sh["charts"], "merges": sh.get("merges", []),
                     **({"rules": sh["rules"]} if sh.get("rules") else {}), **({"pivot": sh["pivot"]} if sh.get("pivot") else {}),
                     **({"checks": sh["checks"]} if sh.get("checks") else {}),
-                    **({"notes": {a1(r, c): n for (r, c), n in sorted(sh["notes"].items())}} if sh.get("notes") else {})})
+                    **({"notes": {a1(r, c): n for (r, c), n in sorted(sh["notes"].items())}} if sh.get("notes") else {}),
+                    # Excel's last results for formulas Sheets can't work out, while each is as it came
+                    **({"cached": {a1(r, c): [f, _cached_out(v)] for (r, c), (f, v) in sorted(sh["cached"].items()) if sh["raw"].get((r, c)) == f}}
+                       if sh.get("cached") else {})})
     return json.dumps({"format": "huginn-sheet-3", "front": front, "sheets": out}, indent=1, ensure_ascii=False)
 
 
@@ -1679,6 +1805,11 @@ def read_hsheet(text: str) -> list:
             p, n = se.parse_cell(ref), checks_.clean_note(n)
             if p and n:
                 sh["notes"][p] = n
+        for ref, kept in (entry.get("cached") or {}).items():
+            p = se.parse_cell(ref)
+            if p and isinstance(kept, list) and len(kept) == 2 and isinstance(kept[0], str):
+                v = _cached_in(kept[1])
+                sh.setdefault("cached", {})[p] = (kept[0], float(v) if isinstance(v, int) and not isinstance(v, bool) else v)
         sheets.append(sh)
     return sheets, int(data.get("front", 0) or 0)
 

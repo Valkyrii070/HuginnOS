@@ -249,20 +249,22 @@ GlassWindow {
     function fillRight() { if (c1 > c0) { Backend.fill(r0, c0, r1, c0, r1, c1); tick++ } }
     function today() { Backend.put(ar, ac, Qt.formatDate(new Date(), "yyyy-MM-dd")); tick++ }
     function find() { if (Backend.current !== "") { finding = true; findBox.focusIn() } }
-    function sortBy(desc) { var b = Backend.dataBlock(r0, c0, r1, c1); var header = b[0] === r0 && b[0] < b[2] && isNaN(parseFloat(Backend.raw(b[0], ac)))
+    function sortBy(desc) { var b = Backend.dataBlock(r0, c0, r1, c1); var header = b[0] === r0 && Backend.hasHeader(b[0], b[1], b[2], b[3])
         Backend.sort(b[0], b[1], b[2], b[3], ac, desc, header); tick++ }
     function filter() { Backend.setFilter(r0, c0, r1, c1); tick++ }
 
     Connections { target: Backend
         function onFailed(msg) { win.say(msg) }
         function onRefused(msg) { win.say(msg); if (msg.indexOf("Let in") !== 0) win.refusedNow = true }
+        function onTold(msg) { win.say(msg) }
         function onSheetsChanged() { win.tick++; if (!win.editing) barEdit.text = Backend.raw(win.ar, win.ac) }
         function onGridChanged() { win.fz = Backend.frozen; main.forceLayout(); topPane.forceLayout(); leftPane.forceLayout(); cornerPane.forceLayout()
             colHead.forceLayout(); colHeadF.forceLayout(); rowHead.forceLayout(); rowHeadF.forceLayout() } }
     onArChanged: if (!editing) barEdit.text = Backend.raw(ar, ac)
     onAcChanged: if (!editing) barEdit.text = Backend.raw(ar, ac)
     Timer { id: hide; interval: 7000; onTriggered: { win.notice = ""; win.exported = "" } }
-    onClosing: { endEdit(true); Backend.save() }
+    property bool closeAnyway: false     // (a save that failed keeps the window open, once: closing again closes it)
+    onClosing: function (c) { endEdit(true); if (!Backend.save() && !closeAnyway) { c.accepted = false; closeAnyway = true; say("Couldn't save, so it stays open. Close again to close without saving.") } }
     Component.onCompleted: gridKeys.forceActiveFocus()
     Shortcut { sequence: "Ctrl+F"; enabled: Backend.current !== ""; onActivated: win.find() }
 
