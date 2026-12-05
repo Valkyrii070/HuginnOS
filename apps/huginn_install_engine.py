@@ -14,6 +14,8 @@ disk) and writes one JSON line per step to stdout: {"step", "label", "fraction"}
                   "extras": {"codecs": "download" | "build" | "none", "msfonts", "scripts", "printers", "nvidia", "lhdc"},
                   "apps": {"gamedev", "flathub", "fromWindows": ["discord", …]},
                   "windows": {"part": "/dev/sda3", "user": "Astrid", "folders": ["documents", …], "how": "copy" | "link"},
+                  "windowsStays": true (Windows is on this computer and stays, on this disk or another: the clock is
+                  kept in local time as Windows keeps it, and the boot menu looks for Windows),
                   "safety": {"restorePoints", "firewall", "autoUpdates"}}
     the steps    partition (sfdisk), format (FAT32 for EFI, btrfs with subvolumes @ for the system, @home, @snapshots
                  for restore points and @swap, LUKS2 when encrypted, with a plain ext4 /boot beside it), copy the
@@ -78,6 +80,11 @@ WINDOWS_APPS = {
 }
 WINDOWS_FOLDERS = {"documents": "Documents", "pictures": "Pictures", "music": "Music", "videos": "Videos", "desktop": "Desktop", "downloads": "Downloads"}
 NOT_PEOPLE = {"default", "default user", "public", "all users", "defaultappool", "wdagutilityaccount"}
+
+
+def keeps_windows(plan: dict) -> bool:
+    """Windows stays on this computer: the Installer says so (it looked at every disk), or Huginn OS goes beside it."""
+    return bool(plan.get("windowsStays") or plan.get("shrinkPart") or plan.get("windows"))
 
 
 def first_start_tasks(plan: dict, windows_uuid: str = "") -> dict:
@@ -747,6 +754,7 @@ class Engine:
                 lt.unlink()
             lt.symlink_to(f"/usr/share/zoneinfo/{zone}")
             (t / "etc/timezone").write_text(zone + "\n")
+        self.clock()
         # language
         loc = p.get("locale") or "en_US.UTF-8"
         (t / "etc/default/locale").write_text(f"LANG={loc}\n")
@@ -814,6 +822,17 @@ class Engine:
         self.later()
         self.swapfile()
         self.step("settings", 1)
+
+    def clock(self) -> None:
+        """The computer's own clock: Windows keeps it in local time, Linux in UTC, so with both on one computer each
+        start moved the other's time by the zone's offset. Beside Windows, Huginn OS keeps it as Windows does
+        (Settings › Date & Time can change it); on its own, UTC."""
+        adj = self.t / "etc/adjtime"
+        if keeps_windows(self.p):
+            adj.parent.mkdir(parents=True, exist_ok=True)
+            adj.write_text("0.0 0 0.0\n0\nLOCAL\n")
+        elif adj.exists() and "LOCAL" in adj.read_text(errors="replace"):
+            adj.unlink()                                          # (a copied live system's, if it had one: UTC is the default)
 
     def safety(self) -> None:
         """The firewall, restore points before updates, and updates by themselves, as chosen."""
@@ -941,9 +960,10 @@ class Engine:
             grub.write_text('# GRUB, as the installer set it up. Run update-grub after changing it.\nGRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX=""\n')
         if grub.exists():
             g = grub.read_text()
+            alone = p["mode"] == "erase" and not keeps_windows(p)     # nothing else to start: no menu (Windows on another disk is)
             want = {"GRUB_DISTRIBUTOR": '"Huginn OS"', "GRUB_CMDLINE_LINUX_DEFAULT": f'"quiet splash{(" " + p["kernelArgs"]) if p.get("kernelArgs") else ""}"',
-                    "GRUB_TIMEOUT_STYLE": "hidden" if p["mode"] == "erase" else "menu", "GRUB_TIMEOUT": "0" if p["mode"] == "erase" else "5",
-                    "GRUB_DISABLE_OS_PROBER": "true" if p["mode"] == "erase" else "false"}
+                    "GRUB_TIMEOUT_STYLE": "hidden" if alone else "menu", "GRUB_TIMEOUT": "0" if alone else "5",
+                    "GRUB_DISABLE_OS_PROBER": "true" if alone else "false"}
             for k, v in want.items():
                 g, n = re.subn(rf"^#?\s*{k}=.*$", f"{k}={v}", g, flags=re.M)
                 if not n:

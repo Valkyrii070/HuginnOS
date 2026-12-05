@@ -15,3 +15,8 @@ qt6-speech-speechd-plugin
 speech-dispatcher
 libnotify-bin
 libsecret-tools
+# The system keyring (Secret Service): where Mail, the browser's sync key, Git's credential helper and apps such as
+# Discord keep sign-ins, unlocked by your password at sign-in (the sign-in screen's PAM already asks for it). There
+# was none, so they fell back to files or asked again each time.
+gnome-keyring
+libpam-gnome-keyring

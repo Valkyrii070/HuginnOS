@@ -1164,6 +1164,7 @@ class Installer(QObject):
              "user": {"name": u["name"], "realName": u["realName"].strip(), "password": u["password"], "autologin": u["autologin"]},
              "timezone": self._zone, "locale": self._lang + ".UTF-8", "keyboard": {"layout": self._layout, "variant": ""}}
         p["removable"] = bool(d.get("removable")) or d.get("kind") == "USB drive"
+        p["windowsStays"] = self._windows_here()        # its clock and its place in the boot menu (another disk, too)
         if self._mode == "free":
             p["freeStart"] = d.get("freeStart", 0)
         if self._mode == "shrink":

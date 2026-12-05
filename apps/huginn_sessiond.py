@@ -739,6 +739,8 @@ class Session(QObject):
         self._trash.start()
         QTimer.singleShot(2500, self.night_light)
         QTimer.singleShot(4000, self.keyboard_on_screen)
+        # drives inside the computer opened in Files before (a Steam library on a second SSD): open again, before Steam looks
+        QTimer.singleShot(1000, self.open_kept_drives)
         # the apps that were open, again (Settings › Desktop & Dock), then noting them as they change
         QTimer.singleShot(6000, self.reopen_apps)
         self._apps_timer = QTimer(self, interval=60000, timeout=self.note_apps)
@@ -857,6 +859,21 @@ class Session(QObject):
         removed = empty_trash_older(trash, days)
         if removed:
             print(f"huginn-sessiond: emptied {removed} things from the Trash older than {days} days", file=sys.stderr)
+
+    def open_kept_drives(self) -> None:
+        """Files remembers the drives inside the computer that were opened (Files' own files.json, keepDrives); they
+        are opened again here, in the background, without a password prompt. Encrypted ones wait for Files."""
+        import threading
+        import huginn_drives as hdrives
+        prefs = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn/files.json"
+        if not hdrives.kept(prefs):
+            return
+
+        def work():
+            for uuid, path in hdrives.reopen_kept(prefs):
+                if not path:
+                    print(f"huginn-sessiond: couldn't open the drive {uuid} kept open in Files", file=sys.stderr)
+        threading.Thread(target=work, daemon=True, name="kept-drives").start()
 
     def night_light(self) -> None:
         """Settings › Displays' night light ([NightColor] in kwinrc, which KWin reads too), as a colour temperature for

@@ -5217,3 +5217,51 @@ current one open in place.
   sign-in, a budget added and found by the Tests panel, a Deck paired, close/skip/reopen kept, a non-game folder,
   a new project loaded by Godot (its name, 1280×800, its main scene); the window: the checklist, a step open in
   place (project, Git), all done, Skip.
+
+## A day on the PC: the daily-driver audit (2026-12-05)
+
+A walk through a normal day on a gaming desktop (three screens, a Radeon RX 9070 XT, Steam and Proton, Discord,
+browsing and sync, sleep, Bluetooth audio, printing, Windows still on the computer), fixing what could be fixed
+without the hardware.
+
+- **Drives inside the computer in Files** (`apps/huginn_drives.py`, new; Files and the session use it). Files only
+  listed drives plugged in, so Windows' drive and a second SSD (a Steam library) couldn't be opened at all. lsblk
+  now reads PARTTYPE/PARTLABEL/UUID/MOUNTPOINTS; the EFI, Microsoft reserved and Windows recovery partitions, BIOS
+  boot, swap, small NTFS/FAT ones (OEM recovery), loops and Huginn OS's own (also its encrypted disk) are left out.
+  They show after the places (Backend.internalDrives), locked ones with a lock. Opening one may ask an
+  administrator (udisks' filesystem-mount-system); `/etc/polkit-1/rules.d/50-huginn-drives.rules` lets a sudo-group
+  person at this computer, in the session in front, open and unlock without a password (an encrypted drive still
+  needs its own key). Opened ones are remembered (files.json keepDrives, by UUID) and huginn-sessiond opens them a
+  second after sign-in, in the background, never prompting; × closes one and forgets it.
+  - BitLocker (lsblk "BitLocker"): unlocked through udisks with its password or the 48-digit recovery key, on
+    udisks' input; the sheet says which.
+  - Windows' drive when Windows didn't shut down (Fast Startup, hibernation): ntfs3 refuses it, so it's opened
+    read-only with a line saying how to make it writable. A refused password isn't retried.
+  - The places island goes to icons (names in their tips) when the drives make it wider than the window, then the
+    drives too (FontMetrics, no binding loop).
+  - A clash found on the way: Files already had `_inside` (search inside folders); the drive list is `_internal`.
+- **The clock beside Windows.** Windows keeps the computer's clock in local time and Linux in UTC, so each moved the
+  other's time by the zone's offset. The Installer now says when Windows stays (`windowsStays`: it looks at every
+  disk) and the engine writes /etc/adjtime LOCAL then (Engine.clock(); also for shrink and the Windows import).
+  Settings › Date & Time has "Keep the clock as Windows does" (`timedatectl set-local-rtc`), shown when Windows is
+  found (an NTFS/BitLocker partition or Microsoft's reserved one) or it's already on.
+- **Windows on another disk** was left out of the boot menu: "erase" turned os-prober off and hid the menu whatever
+  else was on the computer. Now only when Windows doesn't stay.
+- **Packages** (Install-Recommends is off, so recommends never came): `steam-devices` (Steam Controller, Deck as a
+  controller, Index, and hidraw for PlayStation and Switch Pro pads in Steam Input), `gnome-keyring` and
+  `libpam-gnome-keyring` (a Secret Service: Mail, the browser's sync key, git-credential-libsecret; the sign-in
+  screen's PAM already had pam_gnome_keyring, optional). Microcode was already there (linux-image-generic depends on
+  both), and VA-API for AMD is in mesa-libgallium now.
+- Tested: `daily_driver_test.py` (56): which drives show (a PC with Windows, a games SSD, a BitLocker drive, a USB
+  stick, a snap; Huginn OS's own encrypted disk; an older lsblk), opening one and its prompts, Fast Startup's
+  read-only fallback, a refused password, kept drives at sign-in (a locked one waits), Files opening, remembering,
+  BitLocker's wrong password and recovery key, closing and locking again; the Installer's clock for five plans and
+  the boot menu with Windows elsewhere; Settings' switch; the package lists; the window narrow and wide. The
+  installer, boot, a11y, Game Mode and update tests and the smoke test still pass.
+- Left for the PC (can't be checked without it): the 9070 XT on Mesa 26 (RDNA 4 needs this kernel's firmware),
+  three screens through sleep and wake, Bluetooth headphones after waking, Discord's screen sharing on the Wayland
+  session (through xdg-desktop-portal-wlr), a real printer, and the keyring at sign-in (with sign-in by itself it
+  asks for the password once).
+- Not changed: Electron apps (Discord, VS Code) don't know the Huginn desktop, so they keep their sign-ins with
+  Electron's basic storage rather than the keyring. Making them use it means XDG_CURRENT_DESKTOP=Huginn:GNOME, which
+  changes more than that (xdg-open, xdg-screensaver, Qt and GTK guesses); left for a decision.

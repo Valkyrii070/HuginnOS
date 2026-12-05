@@ -26,6 +26,9 @@ In a Perforce workspace, or a Git repository whose large files can be locked (Gi
 ## Tabs
 Ctrl+T opens a tab, Ctrl+W closes it, and middle-clicking a folder opens it in a new tab.
 
+## Drives
+A USB stick, SD card or drive you plug in shows above the places; the arrow beside it ejects it so it's safe to unplug. Drives inside the computer show after the places: Windows' drive on a computer that has both, or a second drive for games. Choose one to open it. Once opened, it opens again by itself each time you sign in, so a Steam library on it is there before Steam looks; the × beside it closes it and stops that. A drive locked with BitLocker asks for its password or its 48-digit recovery key, which you'll find in your Microsoft account. Windows' drive opens read-only when Windows didn't fully shut down: turn off Fast Startup in Windows (Control Panel › Power Options › Choose what the power buttons do) and shut Windows down before starting Huginn OS to change files there. Games run best from a drive formatted for Linux; on a drive shared with Windows, Steam's Windows games may not start.
+
 ## Network places
 Choose a network place to connect to a shared folder or server (smb, sftp, ftp, WebDAV or NFS). Its address is remembered.
 

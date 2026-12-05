@@ -49,6 +49,14 @@ GlassWindow {
     Timer { id: hide; interval: 4500; onTriggered: win.notice = "" }
     Timer { id: typing; interval: 900; onTriggered: win.typed = "" }
     Timer { interval: 3000; running: true; repeat: true; onTriggered: Backend.refreshDrives() }
+    // The places island fits the window: with drives inside the computer beside the places (Windows', a games SSD)
+    // it can be wider than a narrow window, so the places go to their icons first (names in their tips), then the drives.
+    FontMetrics { id: segFont; font.family: Theme.t.font; font.pixelSize: 12; font.weight: Font.Medium }
+    function segsWidth(names, labelled) { var w = 0; for (var i = 0; i < names.length; i++) w += (labelled ? segFont.advanceWidth(names[i]) + 15 + 6 + 22 : 30) + 4; return w }
+    readonly property real placesRoom: width - 40 - segsWidth(["Trash · 999"], true) - 24
+    readonly property bool placesTight: segsWidth(Backend.places.map(function (p) { return p.name }), true)
+                                        + segsWidth(Backend.internalDrives.map(function (d) { return d.name }), true) > placesRoom
+    readonly property bool drivesTight: segsWidth(Backend.places, false) + segsWidth(Backend.internalDrives.map(function (d) { return d.name }), true) > placesRoom
     Component.onCompleted: { lastPath = Backend.tab + "|" + Backend.path; pickStart() }
     function pickStart() { if (Backend.startPick !== "") { var i = place(Backend.startPick); if (i >= 0) pick(i, false, false) } }
 
@@ -295,8 +303,18 @@ GlassWindow {
             id: placesIsland
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
             Repeater { model: Backend.places
-                Seg { required property var modelData; icon: modelData.icon; text: modelData.name; on: Backend.path === modelData.path && !win.deep; onClicked: Backend.open(modelData.path)
+                Seg { required property var modelData; icon: modelData.icon; text: win.placesTight ? "" : modelData.name; tip: modelData.name; tipAbove: true
+                    on: Backend.path === modelData.path && !win.deep; onClicked: Backend.open(modelData.path)
                     DropSpot { dest: modelData.path } } }
+            IslandGap { visible: Backend.internalDrives.length > 0 }
+            Repeater { model: Backend.internalDrives       // drives inside the computer: Windows' drive, a second SSD for games
+                Row { required property var modelData; objectName: "inside"; height: parent.height; spacing: 0
+                    Seg { icon: modelData.locked ? "lock" : "drive"; text: win.drivesTight ? "" : modelData.name; on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
+                        tip: (win.drivesTight ? modelData.name + " · " : "") + (modelData.locked ? (modelData.bitlocker ? "Locked with BitLocker" : "Locked") + " · " + modelData.size
+                             : modelData.mounted ? (win.drivesTight ? modelData.size : "") : "Inside this computer · " + modelData.size); tipAbove: true
+                        onClicked: modelData.locked ? win.sheet = { kind: "unlock", dev: modelData.dev, name: "", title: modelData.name, why: "", bitlocker: modelData.bitlocker } : Backend.openDrive(modelData.dev)
+                        DropSpot { dest: modelData.path; on: modelData.mounted } }
+                    Seg { visible: modelData.mounted; icon: "x"; tip: "Close it, and stop opening it at sign-in"; tipAbove: true; onClicked: Backend.closeDrive(modelData.dev) } } }
             IslandGap {}
             Seg { icon: "trash"; text: Backend.trashCount ? "Trash · " + Backend.trashCount : "Trash"; on: win.trash; onClicked: Backend.open("trash:")
                 DropSpot { dest: "trash:" } }
@@ -313,8 +331,8 @@ GlassWindow {
             Seg { visible: Backend.busy; text: "Stop"; onClicked: Backend.stop() }
             Repeater { model: Backend.busy ? [] : Backend.drives
                 Row { required property var modelData; height: parent.height; spacing: 0
-                    Seg { icon: modelData.locked ? "user" : modelData.net ? "wifi" : "disc"; text: modelData.name; on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
-                        onClicked: modelData.locked ? win.sheet = { kind: "unlock", dev: modelData.dev, name: "", title: modelData.name, why: "" } : Backend.openDrive(modelData.dev)
+                    Seg { icon: modelData.locked ? "lock" : modelData.net ? "wifi" : "disc"; text: modelData.name; on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
+                        onClicked: modelData.locked ? win.sheet = { kind: "unlock", dev: modelData.dev, name: "", title: modelData.name, why: "", bitlocker: modelData.bitlocker } : Backend.openDrive(modelData.dev)
                         DropSpot { dest: modelData.path; on: modelData.mounted } }
                     Seg { visible: modelData.mounted; icon: modelData.net ? "x" : "up"; tip: modelData.net ? "Disconnect" : "Eject, so it is safe to unplug"; tipAbove: true; onClicked: Backend.eject(modelData.dev) } } }
             IslandGap { visible: !Backend.busy && Backend.drives.length > 0 && (win.sel.length > 0 || doing.pasting) }
@@ -375,7 +393,7 @@ GlassWindow {
                       : kind === "choice" ? 122 + asked.height : both ? 222 : typing ? 176 : 172
                 function close() { var k = kind; win.sheet = null; nameIn.text = ""; passIn.text = ""; keys.forceActiveFocus(); if (k === "login" || k === "choice") Backend.netCancel() }
                 function done() { win.sheet = null; nameIn.text = ""; passIn.text = ""; keys.forceActiveFocus() }
-                function again(why) { var s = win.sheet; win.sheet = { kind: s.kind, path: s.path, dev: s.dev, title: s.title, name: s.kind === "unlock" ? "" : nameIn.text, dir: s.dir, why: why, again: true } }
+                function again(why) { var s = win.sheet; win.sheet = { kind: s.kind, path: s.path, dev: s.dev, title: s.title, name: s.kind === "unlock" ? "" : nameIn.text, dir: s.dir, why: why, again: true, bitlocker: s.bitlocker } }
                 function accept() {
                     var why
                     if (kind === "rename") { why = Backend.rename(win.sheet.path, nameIn.text)
@@ -415,7 +433,7 @@ GlassWindow {
                             Label { x: 32; width: parent.width - 70; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData; font.pixelSize: 12 }
                             Seg { anchors { right: parent.right; verticalCenter: parent.verticalCenter } icon: "x"; tip: "Forget this address"; onClicked: Backend.forgetServer(modelData) } } } }
                 Label { visible: card.typing; x: 22; y: card.both ? 142 : 98; width: parent.width - 44; elide: Text.ElideRight; font.pixelSize: 12
-                    text: card.typing ? (win.sheet.why || (card.kind === "unlock" || card.kind === "login" ? "The password isn't kept anywhere." : card.kind === "renames" ? "Each gets a number and keeps its ending: " + (nameIn.text.trim() || "Name") + " 1, " + (nameIn.text.trim() || "Name") + " 2…" : "")) : ""; color: card.typing && win.sheet.why && !win.sheet.hint ? Theme.t.danger : Theme.t.text_secondary }
+                    text: card.typing ? (win.sheet.why || (card.kind === "unlock" && win.sheet.bitlocker ? "Its password, or the 48-digit recovery key. Neither is kept anywhere." : card.kind === "unlock" || card.kind === "login" ? "The password isn't kept anywhere." : card.kind === "renames" ? "Each gets a number and keeps its ending: " + (nameIn.text.trim() || "Name") + " 1, " + (nameIn.text.trim() || "Name") + " 2…" : "")) : ""; color: card.typing && win.sheet.why && !win.sheet.hint ? Theme.t.danger : Theme.t.text_secondary }
                 Column { id: detailCol; visible: card.kind === "details"; x: 22; y: 54; width: parent.width - 44; spacing: 0
                     Repeater { model: card.kind === "details" ? win.sheet.data.rows : []
                         Item { required property var modelData; width: detailCol.width; height: Math.max(26, val.height + 8)

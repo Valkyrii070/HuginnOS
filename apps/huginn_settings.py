@@ -1004,8 +1004,29 @@ def load_time(shell_settings=None) -> dict:
         _, out, _ = RUN(["timedatectl", "show"])
         info = parse_kv(out)
     zone = info.get("Timezone") or _local_zone()
+    local = info.get("LocalRTC", "no") == "yes"
     return {"zone": zone, "zoneLabel": zone_label(zone), "ntp": info.get("NTP", "yes") == "yes", "synced": info.get("NTPSynchronized", "no") == "yes",
-            "canNtp": info.get("CanNTP", "yes") == "yes", "available": bool(info)}
+            "canNtp": info.get("CanNTP", "yes") == "yes", "available": bool(info), "localRtc": local, "windows": local or windows_here()}
+
+
+def windows_here() -> bool:
+    """Windows on this computer (an NTFS partition, or Microsoft's reserved one): Date & Time then offers to keep the
+    clock as Windows does. lsblk reads it without root."""
+    if not HAVE("lsblk"):
+        return False
+    _, out, _ = RUN(["lsblk", "-J", "-o", "FSTYPE,PARTTYPE"])
+    try:
+        rows = []
+
+        def walk(nodes):
+            for n in nodes or []:
+                rows.append(n)
+                walk(n.get("children"))
+        walk(json.loads(out).get("blockdevices"))
+    except (ValueError, AttributeError):
+        return False
+    return any((r.get("fstype") or "") in ("ntfs", "BitLocker") or (r.get("parttype") or "").lower() == "e3c9e316-0b5c-4db8-817d-f92df00215ae"
+               for r in rows if isinstance(r, dict))
 
 
 def _local_zone() -> str:
@@ -1601,7 +1622,8 @@ def demo_state() -> dict:
                                {"sys": "event9", "name": "Travel Mouse", "touchpad": False, "tap": False, "natural": False, "left": False, "speed": 0.0, "dwt": False, "canDwt": False, "canTap": False}],
                   "repeat": True, "delay": 450, "rate": 30, "layouts": [{"id": "us", "label": "English (US)"}, {"id": "de", "label": "German"}],
                   "caps": "caps:ctrl_modifier", "compose": True, "capsChoices": [{"id": i, "label": n} for i, n in CAPS]},
-        "time": {"zone": "America/New_York", "zoneLabel": "New York (America)", "ntp": True, "synced": True, "canNtp": True, "available": True},
+        "time": {"zone": "America/New_York", "zoneLabel": "New York (America)", "ntp": True, "synced": True, "canNtp": True, "available": True,
+                 "localRtc": True, "windows": True},
         "language": {"language": "en_US", "languageLabel": locale_label("en_US"), "formats": "en_US", "formatsLabel": locale_label("en_US"), "preview": lp,
                      "choices": [{"id": c, "label": locale_label(c), "installed": c in ("en_US", "de_DE", "en_GB")} for c in LANGUAGES[:14]]},
         "users": {"available": True, "me": {"uid": 1000, "name": "astrid", "full": "Astrid Berg", "admin": True, "picture": "", "path": "/u/1000"},
@@ -2661,6 +2683,13 @@ class SystemSettings(QObject):
     @Slot(bool)
     def setNtp(self, on: bool) -> None:
         self._act("time", lambda: must(["timedatectl", "set-ntp", "true" if on else "false"], None, 130, "Setting the clock") and "", demo_change=lambda s: s.update(ntp=on))
+
+    @Slot(bool)
+    def setLocalRtc(self, on: bool) -> None:
+        """Keep the computer's own clock in local time, as Windows does, or in UTC (Linux's way). With both on one
+        computer and different ways, each start moves the other's clock by the time zone's offset."""
+        self._act("time", lambda: must(["timedatectl", "set-local-rtc", "1" if on else "0"], None, 130, "Changing how the clock is kept") and "",
+                  demo_change=lambda s: s.update(localRtc=on))
 
     @Slot(str)
     def setClock(self, when: str) -> None:

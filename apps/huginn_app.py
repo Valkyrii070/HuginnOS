@@ -280,7 +280,7 @@ class Files(QObject):
         self._nearby, self._scanning = [], False
         self._clip, self._cut = [], False
         self._busy, self._job_text, self._progress, self._stop, self._worker = False, "", 0.0, False, None
-        self._drives = []
+        self._drives, self._internal = [], []
         self._finished.connect(self._after_job)
         board = QGuiApplication.clipboard() if QGuiApplication.instance() else None
         if board:
@@ -2327,84 +2327,93 @@ class Files(QObject):
         except (OSError, subprocess.SubprocessError) as err:
             return 1, str(err)
 
-    def _read_drives(self) -> list:
-        code, out = self._sh(["lsblk", "-J", "-p", "-o", "NAME,LABEL,SIZE,MOUNTPOINT,RM,HOTPLUG,FSTYPE,TYPE"], 8)
-        rows = []
-        try:
-            tree = json.loads(out)["blockdevices"] if code == 0 else []
-        except (ValueError, KeyError, TypeError):
-            tree = []
-
-        def yes(v) -> bool:
-            return v in (True, 1, "1", "true")
-
-        def walk(node, removable, lock="", size=""):
-            removable = removable or yes(node.get("rm")) or yes(node.get("hotplug"))
-            kids = node.get("children") or []
-            spot, fs, dev = node.get("mountpoint") or "", node.get("fstype") or "", node.get("name") or ""
-            size = node.get("size") or size
-            usable = fs and fs not in ("swap", "crypto_LUKS", "LVM2_member", "linux_raid_member", "squashfs")
-            system = spot in LIVE_MOUNTS or spot.startswith(("/run/live", "/usr/lib/live", "/boot/", "/snap/", "/var/"))
-            if removable and fs == "crypto_LUKS" and not kids:      # locked: needs its password before it can be opened
-                rows.append({"dev": dev, "name": node.get("label") or f"{size} Locked Drive".strip(), "path": "", "mounted": False,
-                             "locked": True, "lock": "", "net": False})
-            elif removable and usable and not system and not kids and node.get("type") in ("part", "disk", "rom", "crypt"):
-                rows.append({"dev": dev, "name": node.get("label") or f"{size} Drive".strip(), "path": spot, "mounted": bool(spot),
-                             "locked": False, "lock": lock, "net": False})
-            for kid in kids:
-                walk(kid, removable, dev if fs == "crypto_LUKS" else lock, size)
-        for node in tree:
-            walk(node, False)
-        return rows
+    def _read_drives(self) -> tuple:
+        """(plugged in, inside the computer): see huginn_drives."""
+        import huginn_drives as hdrives
+        return hdrives.read(hdrives.lsblk(self._sh), LIVE_MOUNTS)
 
     drives = Property("QVariantList", lambda self: self._drives, notify=drivesChanged)
+    internalDrives = Property("QVariantList", lambda self: self._internal, notify=drivesChanged)    # Windows' drive, a second SSD
+
+    def _drive(self, dev: str, **want):
+        return next((d for d in self._drives + self._internal if d["dev"] == dev and all(d.get(k) == v for k, v in want.items())), None)
 
     @Slot()
     def refreshDrives(self) -> None:
-        rows = self._read_drives() + self._net_mounts()
-        if rows != self._drives:
-            pulled = [d["path"] for d in self._drives if d["mounted"] and d["path"] and not Path(d["path"]).is_dir()]
-            self._drives = rows
+        plugged, inside = self._read_drives()
+        rows = plugged + self._net_mounts()
+        if rows != self._drives or inside != self._internal:
+            pulled = [d["path"] for d in self._drives + self._internal if d["mounted"] and d["path"] and not Path(d["path"]).is_dir()]
+            self._drives, self._internal = rows, inside
             self.drivesChanged.emit()
             for root in pulled:                                   # a drive was pulled out: no tab stays on it
                 self._all_paths_leave(root)
 
     @Slot(str)
     def openDrive(self, dev: str) -> None:
-        drive = next((d for d in self._drives if d["dev"] == dev), None)
+        import huginn_drives as hdrives
+        drive = self._drive(dev)
         if not drive or drive["locked"]:
             return                                                 # a locked drive is opened with unlock()
+        note = ""
         if not drive["mounted"]:
-            code, out = self._sh(["udisksctl", "mount", "-b", dev, "--no-user-interaction"])
+            _path, note = hdrives.mount(dev, drive["fs"], drive["internal"], run=self._sh)
             self.refreshDrives()
-            drive = next((d for d in self._drives if d["dev"] == dev), None)
-            if code != 0 or not drive or not drive["mounted"]:
-                self.failed.emit("Couldn't open that drive. " + ("It may be damaged or use a format Huginn can't read." if code else ""))
+            drive = self._drive(dev)
+            if not drive or not drive["mounted"]:
+                self.failed.emit(note or "Couldn't open that drive.")
                 return
+        if drive["internal"] and drive["uuid"] and self._prefs_file:   # opened again at sign-in, for a Steam library on it
+            hdrives.keep(self._prefs_file, drive["uuid"], True)
         self._go(Path(drive["path"]))
+        if note:
+            self.said.emit(note)
 
     @Slot(str, str, result=str)
     def unlock(self, dev: str, phrase: str) -> str:
-        """Open a locked (encrypted) drive with its password. The password goes straight to the system's disk service
-        and is not kept or written anywhere. Returns "" when the drive is open, or why not."""
-        drive = next((d for d in self._drives if d["dev"] == dev and d["locked"]), None)
+        """Open a locked (encrypted) drive with its password, or a BitLocker drive with its password or recovery key.
+        It goes straight to the system's disk service and is not kept or written anywhere. Returns "" when the drive
+        is open, or why not."""
+        drive = self._drive(dev, locked=True)
         if not drive:
-            return "That drive is no longer plugged in."
+            return "That drive is no longer there." if drive is None and not self._drive(dev) else "That drive is already open."
         if not phrase:
-            return "Type the drive's password."
-        code, out = self._sh(["udisksctl", "unlock", "-b", dev, "--key-file", "/dev/stdin", "--no-user-interaction"], 60, feed=phrase)
+            return "Type the drive's " + ("password or recovery key." if drive["bitlocker"] else "password.")
+        key = phrase.strip() if drive["bitlocker"] and re.fullmatch(r"[\d\s-]{48,}", phrase.strip()) else phrase
+        args = ["udisksctl", "unlock", "-b", dev, "--key-file", "/dev/stdin"] + ([] if drive["internal"] else ["--no-user-interaction"])
+        code, out = self._sh(args, 60, feed=key)
         self.refreshDrives()
-        inner = next((d for d in self._drives if d["lock"] == dev), None)
+        inner = next((d for d in self._drives + self._internal if d["lock"] == dev), None)
         if code != 0 or not inner:
             low = out.lower()
-            return "That password didn't open it." if "passphrase" in low or "no key available" in low or "failed to activate" in low \
+            if "not authorized" in low:
+                return "Unlocking that drive needs an administrator's password."
+            if drive["bitlocker"] and ("not supported" in low or "unknown" in low):
+                return "This BitLocker drive uses a kind of lock Huginn OS can't open. Unlock it in Windows, or turn BitLocker off there."
+            wrong = "passphrase" in low or "no key available" in low or "failed to activate" in low or "bad" in low
+            return ("That password or recovery key didn't open it." if drive["bitlocker"] else "That password didn't open it.") if wrong \
                 else "Couldn't unlock the drive."
         self.openDrive(inner["dev"])
         return ""
 
     @Slot(str)
+    def closeDrive(self, dev: str) -> None:
+        """A drive inside the computer: close it (unmount, and lock it again if it's encrypted), and stop opening it
+        at sign-in."""
+        import huginn_drives as hdrives
+        drive = self._drive(dev, internal=True)
+        if not drive:
+            return
+        if self._prefs_file and drive["uuid"]:
+            hdrives.keep(self._prefs_file, drive["uuid"], False)
+        if drive["mounted"]:
+            self.eject(dev)
+        else:
+            self.refreshDrives()
+
+    @Slot(str)
     def eject(self, dev: str) -> None:
-        drive = next((d for d in self._drives if d["dev"] == dev), None)
+        drive = self._drive(dev)
         if not drive or not drive["mounted"] or self._busy:
             return
         self._all_paths_leave(drive["path"])
@@ -2418,11 +2427,11 @@ class Files(QObject):
             code, out = self._sh(["udisksctl", "unmount", "-b", dev, "--no-user-interaction"], 120)
             if code != 0:
                 busy = "busy" in out.lower()
-                return "", f"Couldn't eject “{name}”" + (": something on it is still open." if busy else "."), False
+                return "", f"Couldn't {'close' if drive.get('internal') else 'eject'} “{name}”" + (": something on it is still open." if busy else "."), False
             if drive["lock"]:
                 self._sh(["udisksctl", "lock", "-b", drive["lock"], "--no-user-interaction"], 30)
-            return f"“{name}” is safe to unplug.", "", False
-        self._start(("Disconnecting from" if drive.get("net") else "Ejecting") + f" “{name}”", work)
+            return (f"“{name}” is closed." if drive.get("internal") else f"“{name}” is safe to unplug."), "", False
+        self._start(("Disconnecting from" if drive.get("net") else "Closing" if drive.get("internal") else "Ejecting") + f" “{name}”", work)
 
 
 # -------------------------------------------------------------------------------------------- Calendar

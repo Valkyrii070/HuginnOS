@@ -17,7 +17,10 @@ Column {
         SetRow { title: "Set the time automatically"; sub: pg.t.ntp ? (pg.t.synced ? "Kept right by time servers on the internet" : "Waiting to reach a time server") : "You set the clock yourself"
             Toggle { on: pg.t.ntp !== false; onToggled: function (v) { Backend.setNtp(v) } } }
         SetRow { visible: pg.t.ntp === false; title: "Set the clock"
-            Btn { text: "Set…"; onClicked: win.ask("Set the clock", "", [{ key: "when", label: "Date and time", text: Qt.formatDateTime(new Date(), "yyyy-MM-dd HH:mm") }], "Set", function (v) { Backend.setClock(v.when) }) } } }
+            Btn { text: "Set…"; onClicked: win.ask("Set the clock", "", [{ key: "when", label: "Date and time", text: Qt.formatDateTime(new Date(), "yyyy-MM-dd HH:mm") }], "Set", function (v) { Backend.setClock(v.when) }) } }
+        SetRow { visible: pg.t.windows === true; objectName: "localRtc"; title: "Keep the clock as Windows does"
+            sub: pg.t.localRtc ? "Local time in the computer's own clock, so Windows and Huginn OS agree" : "Turn on if Windows' time is off by hours after starting Huginn OS"
+            Toggle { on: pg.t.localRtc === true; onToggled: function (v) { Backend.setLocalRtc(v) } } } }
     SetCard { title: "Clock"
         SetRow { title: "24-hour clock"; sub: Settings.clock24 ? "Shows 17:30" : "Shows 5:30 PM"; Toggle { on: Settings.clock24; onToggled: function (v) { Settings.set("clock24", v ? "true" : "false") } } }
         SetRow { title: "Show the date in the top bar"; Toggle { on: Settings.barDate; onToggled: function (v) { Settings.set("barDate", v ? "true" : "false") } } } }
