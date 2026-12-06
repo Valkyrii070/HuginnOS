@@ -1,23 +1,38 @@
 """Huginn Code's debugger, over the Debug Adapter Protocol (the protocol VS Code's debuggers speak).
 
     Python                  debugpy (python3 -m debugpy.adapter)
-    C, C++, Rust, Go, …     GDB 14 and later (gdb -i dap), on the program you build; Code asks which one, and
-                            remembers it in the project's .huginn-debug file
+    C, C++, Rust, Go, …     GDB 14 and later (gdb -i dap), or LLDB (lldb-dap) when it's the one installed or the
+                            project's launch.json asks for it, on the program you build; Code asks which program,
+                            and remembers it in the project's .huginn-debug file
+    C#                      netcoredbg (Samsung's open-source .NET debugger; Forge fetches it when asked): a Godot
+                            .NET game run by its Godot, or a .NET program's .dll
 
-Code sets breakpoints, starts the program, and when it stops shows where (the call stack), what everything holds
-(variables, opened a level at a time), and lets you step over, into and out, carry on, or type an expression to
-work out in the stopped program. What the program prints shows in the Debug console.
+Code sets breakpoints (with a condition, a hit count, or a message to log instead of stopping; on a function by
+name; on exceptions), starts the program, and when it stops shows where (the call stack, each thread's), what
+everything holds (variables, opened a level at a time, and changed in place), the watched expressions, the values
+beside the code, and lets you step over, into and out, run to a line, carry on, or type an expression to work out in
+the stopped program. What the program prints shows in the Debug console.
 """
+import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
 
 COMPILED = {"C", "C++", "Rust", "Go", "Zig", "Fortran", "D", "Pascal"}
+OBJECT = re.compile(r"<(?:[\w.]+\.)?(\w+) (?:object|instance) at 0x[0-9a-fA-F]+>")
+
+
+def shown(value: str) -> str:
+    """A value as the lists show it: Python's <game.Enemy object at 0x7f…> as Enemy (its contents open below)."""
+    m = OBJECT.fullmatch(value or "")
+    return m.group(1) if m else value
 
 
 def has_debugpy(python: str = "python3") -> bool:
@@ -38,8 +53,39 @@ def gdb_has_dap() -> bool:
         return False
 
 
-def adapter_for(lang: str, file: str, root: Path, program: str = "", python: str = "python3") -> tuple:
-    """(adapter command, launch arguments, name) for a file, or a ValueError saying what's missing."""
+def lldb_dap() -> str:
+    """LLDB's debug adapter (lldb-dap; lldb-vscode before LLVM 18), "" when there is none."""
+    names = ["lldb-dap"] + [f"lldb-dap-{v}" for v in range(30, 17, -1)] + ["lldb-vscode"] + [f"lldb-vscode-{v}" for v in range(17, 10, -1)]
+    for n in names:
+        found = shutil.which(n)
+        if found:
+            return found
+    for p in sorted(Path("/usr/lib").glob("llvm-*/bin/lldb-dap"), reverse=True):
+        if os.access(p, os.X_OK):
+            return str(p)
+    return ""
+
+
+def native_for(program: str, root: Path, prefer: str = "", args: list = (), env: dict = None, stop_at_entry: bool = False) -> tuple:
+    """(adapter command, launch arguments, name) for a compiled program: GDB, or LLDB when asked for (`prefer`
+    "lldb") or when it's the only one installed."""
+    gdb, lldb = gdb_has_dap(), lldb_dap()
+    if lldb and (prefer == "lldb" or not gdb):
+        launch = {"program": program, "args": list(args), "cwd": str(root), "stopOnEntry": bool(stop_at_entry)}
+        if env:
+            launch["env"] = [f"{k}={v}" for k, v in env.items()]
+        return ([lldb], launch, "LLDB")
+    if not gdb:
+        raise ValueError("Debugging compiled programs needs GDB 14 or later (the gdb package), or LLDB (the lldb package).")
+    launch = {"program": program, "args": list(args), "cwd": str(root), "stopAtBeginningOfMainSubprogram": bool(stop_at_entry)}
+    if env:
+        launch["env"] = dict(env)
+    return (["gdb", "-q", "-i", "dap"], launch, "GDB")
+
+
+def adapter_for(lang: str, file: str, root: Path, program: str = "", python: str = "python3", prefer: str = "") -> tuple:
+    """(adapter command, launch arguments, name) for a file, or a ValueError saying what's missing (LookupError
+    "program": which program to debug has to be asked; "netcoredbg": the C# debugger has to be fetched)."""
     if lang == "Python":
         if not has_debugpy(python):
             raise ValueError("Debugging Python needs debugpy (the python3-debugpy package).")
@@ -47,12 +93,124 @@ def adapter_for(lang: str, file: str, root: Path, program: str = "", python: str
                 {"type": "python", "request": "launch", "name": "Huginn Forge", "program": file, "cwd": str(root), "console": "internalConsole",
                  "justMyCode": True, "redirectOutput": True, "showReturnValue": True}, "debugpy")
     if lang in COMPILED:
-        if not gdb_has_dap():
-            raise ValueError("Debugging compiled programs needs GDB 14 or later (the gdb package).")
+        if not gdb_has_dap() and not lldb_dap():
+            raise ValueError("Debugging compiled programs needs GDB 14 or later (the gdb package), or LLDB (the lldb package).")
         if not program:
             raise LookupError("program")
-        return (["gdb", "-q", "-i", "dap"], {"program": program, "args": [], "cwd": str(root), "stopAtBeginningOfMainSubprogram": False}, "GDB")
+        return native_for(program, root, prefer)
+    if lang == "C#":
+        return csharp_for(Path(root), program)
     raise ValueError(f"Forge can't debug {lang or 'this kind of file'} yet. Run it instead (Ctrl+F5).")
+
+
+# ---------------------------------------------------------------- C#: netcoredbg
+def _tools() -> Path:
+    try:
+        import huginn_ship
+        return Path(huginn_ship.TOOLS)
+    except Exception:                                     # noqa: BLE001  (the tools folder as huginn_ship has it)
+        return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "tools"
+
+
+def netcoredbg() -> str:
+    """The C# debugger: the system's, or the one Forge fetched ("" when neither)."""
+    found = shutil.which("netcoredbg")
+    if found:
+        return found
+    mine = _tools() / "netcoredbg" / "netcoredbg"
+    return str(mine) if mine.is_file() and os.access(mine, os.X_OK) else ""
+
+
+NETCOREDBG_URL = "https://github.com/Samsung/netcoredbg/releases/latest/download/netcoredbg-linux-{arch}.tar.gz"
+
+
+def netcoredbg_url() -> str:
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    if not arch:
+        raise OSError(f"netcoredbg isn't made for this computer's processor ({platform.machine()}).")
+    return NETCOREDBG_URL.format(arch=arch)
+
+
+def get_netcoredbg(url: str = "", dest: Path = None, fetch=None) -> str:
+    """netcoredbg from its makers' releases on GitHub, into Huginn's tools folder: its version, or raises OSError.
+    They publish no checksum beside it; it comes over HTTPS from them, nothing in it is run but netcoredbg itself
+    (asked for its version), and a package whose files would land outside its folder is refused."""
+    dest = Path(dest or _tools() / "netcoredbg")
+    if fetch is None:
+        import huginn_ship
+        fetch = huginn_ship._fetch
+    data = fetch(url or netcoredbg_url())
+    part = dest.with_name(dest.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(parents=True)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+            members = t.getmembers()
+            names = [m.name[2:] if m.name.startswith("./") else m.name for m in members]
+            if "netcoredbg/netcoredbg" not in names or any(n.startswith("/") or ".." in Path(n).parts for n in names):
+                raise OSError("what came isn't netcoredbg")
+            t.extractall(part, filter="data")
+    except (tarfile.TarError, EOFError, OSError) as err:
+        shutil.rmtree(part, ignore_errors=True)
+        raise OSError(str(err) if isinstance(err, OSError) and "isn't netcoredbg" in str(err) else f"what came isn't netcoredbg ({err})") from None
+    exe = part / "netcoredbg" / "netcoredbg"
+    os.chmod(exe, 0o755)
+    try:
+        ver = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        ver = None
+    if ver is None or ver.returncode != 0:
+        shutil.rmtree(part, ignore_errors=True)
+        raise OSError("netcoredbg didn't run here")
+    shutil.rmtree(dest, ignore_errors=True)
+    os.replace(part / "netcoredbg", dest)
+    shutil.rmtree(part, ignore_errors=True)
+    first = (ver.stdout or ver.stderr).strip().splitlines()
+    return first[0] if first else "netcoredbg"
+
+
+def guess_dll(root: Path) -> str:
+    """A .NET project's built program: the newest <project>.dll under bin/Debug (then bin/Release)."""
+    best = None
+    for proj in sorted(Path(root).rglob("*.csproj"))[:20]:
+        if any(part in (".godot", "bin", "obj", "node_modules") for part in proj.relative_to(root).parts[:-1]):
+            continue
+        for kind in ("Debug", "Release"):
+            for dll in (proj.parent / "bin" / kind).glob(f"*/{proj.stem}.dll"):
+                try:
+                    if best is None or dll.stat().st_mtime > best.stat().st_mtime:
+                        best = dll
+                except OSError:
+                    continue
+            if best is not None:
+                break
+    return str(best) if best else ""
+
+
+def csharp_for(root: Path, program: str = "", godot: str = "") -> tuple:
+    """(adapter command, launch arguments, name) for C#: a Godot .NET game, run by its Godot (the .NET editor build;
+    netcoredbg follows the game's own .NET as it starts), or a .NET program's .dll. LookupError "netcoredbg" when
+    the debugger has to be fetched first; ValueError when something else is missing."""
+    dbg = netcoredbg()
+    if not dbg:
+        raise LookupError("netcoredbg")
+    root = Path(root)
+    if (root / "project.godot").is_file():
+        if not godot:
+            import huginn_build as hb
+            godot = hb.godot_command(root)
+        import shlex
+        parts = shlex.split(godot) if godot else []
+        if not parts:
+            raise ValueError("Debugging a Godot C# game needs Godot .NET: add it in Godot Manager.")
+        if parts[0] == "flatpak":
+            raise ValueError("Godot from Flathub can't be debugged from outside its sandbox: add Godot .NET in Godot Manager.")
+        return ([dbg, "--interpreter=vscode"], {"type": "coreclr", "request": "launch", "program": parts[0], "args": parts[1:] + ["--path", str(root)],
+                                                 "cwd": str(root), "stopAtEntry": False}, "netcoredbg")
+    dll = program if program.endswith(".dll") else guess_dll(root)
+    if not dll:
+        raise ValueError("Build the project first (Ctrl+Shift+B): Forge debugs the .dll the build makes.")
+    return ([dbg, "--interpreter=vscode"], {"type": "coreclr", "request": "launch", "program": dll, "args": [], "cwd": str(root), "stopAtEntry": False}, "netcoredbg")
 
 
 # ---------------------------------------------------------------- games: Godot through its editor, Unreal under GDB
@@ -224,8 +382,8 @@ class DapClient(QObject):
         self.proc = QProcess(self)
         self.proc.setWorkingDirectory(cwd)
         self.proc.readyReadStandardOutput.connect(self._read)
-        self.proc.finished.connect(lambda *_: self.gone.emit())
-        self.proc.errorOccurred.connect(lambda e: self.gone.emit() if e == QProcess.ProcessError.FailedToStart else None)
+        self.proc.finished.connect(lambda *_: self._went())
+        self.proc.errorOccurred.connect(lambda e: self._went() if e == QProcess.ProcessError.FailedToStart else None)
         self._buf, self._seq, self._waiting = b"", 1, {}
         self.proc.start(argv[0], argv[1:])
 
@@ -270,7 +428,18 @@ class DapClient(QObject):
         data = json.dumps(msg).encode("utf-8")
         self.proc.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
 
+    def _went(self) -> None:
+        try:
+            self.gone.emit()
+        except RuntimeError:                                          # (stopped and let go of already)
+            pass
+
     def stop(self) -> None:
+        for sig in (self.proc.finished, self.proc.errorOccurred, self.proc.readyReadStandardOutput):
+            try:
+                sig.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         if self.proc.state() != QProcess.ProcessState.NotRunning:
             self.proc.kill()
             self.proc.waitForFinished(1500)
@@ -282,6 +451,7 @@ class Debugger(QObject):
     printed = Signal()
     said = Signal(str, bool)
     landed = Signal(str, int)                 # file, line (0-based): show it in the editor
+    hovered = Signal(str, str)                # an expression under the pointer, what it holds
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -291,8 +461,17 @@ class Debugger(QObject):
         self._frames, self._frame, self._thread = [], -1, 0
         self._rows, self._open = [], set()
         self._console = []
-        self._breakpoints = {}                # path -> sorted 0-based lines
+        self._breakpoints = {}                # path -> {0-based line: {"condition", "hit", "log", "on"}}
         self._verified = {}                   # path -> {line: verified}
+        self._bp_ids = {}                     # the adapter's id for a breakpoint -> (path, line)
+        self._functions = []                  # breakpoints on a function by name: [{"name", "condition", "on"}]
+        self._exc_choice = {}                 # exception filter id -> on (the person's choices, kept with the project)
+        self._exc_filters = []                # what this debugger offers: [{"filter", "label", "on", "about"}]
+        self._watch, self._watch_rows = [], []
+        self._threads, self._exception, self._temp = [], "", None
+        self._caps, self._told = {}, set()
+        self._hover = ("", "")
+        self._building, self._keep_console = None, False
         self._where = ("", -1)
         self._launch = None
         self._configured = False
@@ -310,30 +489,304 @@ class Debugger(QObject):
     output = Property("QVariantList", lambda self: self._console[-600:], notify=printed)       # the same, for QML (where "console" is taken)
     whereFile = Property(str, lambda self: self._where[0], notify=changed)
     whereLine = Property(int, lambda self: self._where[1], notify=changed)
+    threads = Property("QVariantList", lambda self: self._threads if len(self._threads) > 1 else [], notify=changed)
+    thread = Property(int, lambda self: self._thread, notify=changed)
+    exception = Property(str, lambda self: self._exception, notify=changed)
+    watches = Property("QVariantList", lambda self: self._watch_rows, notify=changed)
+    exceptionFilters = Property("QVariantList", lambda self: self._exc_filters, notify=changed)
+    functionBreakpoints = Property("QVariantList", lambda self: [dict(f, index=i) for i, f in enumerate(self._functions)], notify=changed)
+    canSetValue = Property(bool, lambda self: bool(self._caps.get("supportsSetVariable")), notify=changed)
+    hoverExpression = Property(str, lambda self: self._hover[0], notify=changed)
+    hoverValue = Property(str, lambda self: self._hover[1], notify=changed)
+
+    # -------------------------------------------------------------- breakpoints
+    @staticmethod
+    def _entry(raw) -> dict:
+        raw = raw if isinstance(raw, dict) else {}
+        return {"condition": str(raw.get("condition") or "")[:500], "hit": str(raw.get("hit") or "")[:60], "log": str(raw.get("log") or "")[:500],
+                "on": raw.get("on", True) is not False}
 
     def lines_for(self, path: str) -> list:
-        return list(self._breakpoints.get(path, []))
+        return sorted(self._breakpoints.get(path, {}))
+
+    def marks_for(self, path: str) -> list:
+        """The breakpoints of a file as the gutter draws them: [{line, kind ("stop", "condition", "log", "off"),
+        verified (False when the running debugger couldn't place it), condition, hit, log}]."""
+        seen = self._verified.get(path, {}) if self._client is not None and self._configured else {}
+        out = []
+        for line, b in sorted(self._breakpoints.get(path, {}).items()):
+            kind = "off" if not b["on"] else "log" if b["log"] else "condition" if b["condition"] or b["hit"] else "stop"
+            out.append({"line": line, "kind": kind, "verified": seen.get(line, True) if b["on"] else True, "condition": b["condition"], "hit": b["hit"], "log": b["log"]})
+        return out
 
     def all_breakpoints(self) -> dict:
-        return {k: list(v) for k, v in self._breakpoints.items() if v}
+        """For keeping with the project: a plain breakpoint as its line, one with more to it as a map."""
+        out = {}
+        for path, lines in self._breakpoints.items():
+            if lines:
+                out[path] = [line if b == self._entry({}) else dict(b, line=line) for line, b in sorted(lines.items())]
+        return out
 
     def set_all(self, saved: dict) -> None:
-        self._breakpoints = {k: sorted(set(int(x) for x in v)) for k, v in (saved or {}).items() if v}
+        self._breakpoints = {}
+        for path, rows in (saved or {}).items():
+            got = {}
+            for row in rows if isinstance(rows, list) else []:
+                try:
+                    if isinstance(row, dict):
+                        got[int(row["line"])] = self._entry(row)
+                    else:
+                        got[int(row)] = self._entry({})
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if got:
+                self._breakpoints[str(path)] = got
 
-    def toggle(self, path: str, line: int) -> list:
-        lines = set(self._breakpoints.get(path, []))
-        lines ^= {line}
-        self._breakpoints[path] = sorted(lines)
+    def saved(self) -> dict:
+        """The rest of the debugger's set-up kept with the project: watched expressions, exception choices, function
+        breakpoints."""
+        return {"watch": list(self._watch), "exceptions": dict(self._exc_choice), "functions": [dict(f) for f in self._functions]}
+
+    def restore(self, saved: dict) -> None:
+        saved = saved if isinstance(saved, dict) else {}
+        self._watch = [str(w)[:300] for w in saved.get("watch", []) if isinstance(w, str) and w.strip()][:100]
+        self._exc_choice = {str(k): bool(v) for k, v in (saved.get("exceptions") or {}).items()} if isinstance(saved.get("exceptions"), dict) else {}
+        self._functions = [{"name": str(f.get("name", ""))[:200], "condition": str(f.get("condition") or "")[:500], "on": f.get("on", True) is not False}
+                           for f in saved.get("functions", []) if isinstance(f, dict) and str(f.get("name", "")).strip()][:100]
+        self._watch_rows = [{"expr": w, "value": "", "error": "", "ref": 0, "depth": 0, "open": False, "watch": i} for i, w in enumerate(self._watch)]
+        self.changed.emit()
+
+    def _changed_breakpoints(self, path: str) -> None:
         if self._client and self._configured:
             self._send_breakpoints(path)
         self.changed.emit()
-        return self._breakpoints[path]
+
+    def toggle(self, path: str, line: int) -> list:
+        lines = self._breakpoints.setdefault(path, {})
+        if line in lines:
+            del lines[line]
+        else:
+            lines[line] = self._entry({})
+        self._changed_breakpoints(path)
+        return self.lines_for(path)
+
+    def edit(self, path: str, line: int, condition: str = "", hit: str = "", log: str = "") -> None:
+        """A breakpoint's condition (stops only when it's true), hit count (stops on that hit: 5, >= 5, % 5) or
+        message (a logpoint: prints the message, {expressions} worked out, and carries on). Made if not there."""
+        self._breakpoints.setdefault(path, {})[line] = self._entry({"condition": condition.strip(), "hit": hit.strip(), "log": log.strip(), "on": True})
+        self._changed_breakpoints(path)
+
+    def enable(self, path: str, line: int, on: bool) -> None:
+        b = self._breakpoints.get(path, {}).get(line)
+        if b is not None and b["on"] != bool(on):
+            b["on"] = bool(on)
+            self._changed_breakpoints(path)
+
+    def remove(self, path: str, line: int) -> None:
+        if self._breakpoints.get(path, {}).pop(line, None) is not None:
+            self._changed_breakpoints(path)
+
+    def every(self) -> list:
+        """Every breakpoint, for the Breakpoints list: [{path, line, kind, condition, hit, log, on}]."""
+        out = []
+        for path in sorted(self._breakpoints):
+            for m in self.marks_for(path):
+                out.append(dict(m, path=path, on=m["kind"] != "off"))
+        return out
+
+    @Slot(bool)
+    def enableAll(self, on: bool) -> None:
+        for path, lines in self._breakpoints.items():
+            for b in lines.values():
+                b["on"] = bool(on)
+            if self._client and self._configured:
+                self._send_breakpoints(path)
+        for f in self._functions:
+            f["on"] = bool(on)
+        if self._client and self._configured:
+            self._send_functions()
+        self.changed.emit()
+
+    @Slot()
+    def removeAll(self) -> None:
+        paths = list(self._breakpoints)
+        self._breakpoints, self._functions = {}, []
+        if self._client and self._configured:
+            for path in paths:
+                self._send_breakpoints(path)
+            self._send_functions()
+        self.changed.emit()
 
     def shift(self, path: str, at_line: int, delta: int) -> None:
         """Lines were added or removed in a file: breakpoints below keep pointing at the same code."""
         if not delta or path not in self._breakpoints:
             return
-        self._breakpoints[path] = sorted({l + delta if l > at_line else l for l in self._breakpoints[path] if not (delta < 0 and at_line < l <= at_line - delta)})
+        self._breakpoints[path] = {(l + delta if l > at_line else l): b for l, b in self._breakpoints[path].items()
+                                   if not (delta < 0 and at_line < l <= at_line - delta)}
+
+    # function breakpoints: stop when a function by that name is entered
+    @Slot(str)
+    def addFunction(self, name: str) -> None:
+        name = name.strip()
+        if name and not any(f["name"] == name for f in self._functions):
+            self._functions.append({"name": name[:200], "condition": "", "on": True})
+            if self._client and self._configured:
+                self._send_functions()
+            self.changed.emit()
+
+    @Slot(int, bool)
+    def enableFunction(self, i: int, on: bool) -> None:
+        if 0 <= i < len(self._functions):
+            self._functions[i]["on"] = bool(on)
+            if self._client and self._configured:
+                self._send_functions()
+            self.changed.emit()
+
+    @Slot(int)
+    def removeFunction(self, i: int) -> None:
+        if 0 <= i < len(self._functions):
+            self._functions.pop(i)
+            if self._client and self._configured:
+                self._send_functions()
+            self.changed.emit()
+
+    # exceptions: which the program stops on (the debugger's own choices: raised, uncaught, C++'s throw and catch…)
+    @Slot(str, bool)
+    def chooseException(self, filter_id: str, on: bool) -> None:
+        self._exc_choice[filter_id] = bool(on)
+        for f in self._exc_filters:
+            if f["filter"] == filter_id:
+                f["on"] = bool(on)
+        if self._client and self._configured:
+            self._send_exceptions()
+        self.changed.emit()
+
+    # -------------------------------------------------------------- watched expressions
+    @Slot(str)
+    def addWatch(self, expression: str) -> None:
+        expression = expression.strip()
+        if not expression or expression in self._watch:
+            return
+        self._watch.append(expression[:300])
+        self._rebuild_watch()
+
+    @Slot(int, str)
+    def editWatch(self, i: int, expression: str) -> None:
+        if 0 <= i < len(self._watch):
+            if expression.strip():
+                self._watch[i] = expression.strip()[:300]
+            else:
+                self._watch.pop(i)
+            self._rebuild_watch()
+
+    @Slot(int)
+    def removeWatch(self, i: int) -> None:
+        if 0 <= i < len(self._watch):
+            self._watch.pop(i)
+            self._rebuild_watch()
+
+    def _rebuild_watch(self) -> None:
+        self._watch_rows = [{"expr": w, "value": "", "error": "", "ref": 0, "depth": 0, "open": False, "watch": i} for i, w in enumerate(self._watch)]
+        self._evaluate_watch()
+        self.changed.emit()
+
+    def _evaluate_watch(self) -> None:
+        if self._client is None or self._state != "stopped":
+            for row in self._watch_rows:
+                row.update(value="", error="", ref=0)
+            return
+        for i, expr in enumerate(self._watch):
+            def got(body, error, i=i, expr=expr):
+                if self._client is None:
+                    return
+                row = next((r for r in self._watch_rows if r.get("watch") == i and r["expr"] == expr), None)
+                if row is None:
+                    return
+                row.update(value="" if error else str(body.get("result", ""))[:300], shown="" if error else shown(str(body.get("result", ""))[:300]), error=str(error)[:200] if error else "",
+                           ref=0 if error else int(body.get("variablesReference", 0) or 0), type=body.get("type", "") if not error else "")
+                self.changed.emit()
+            args = {"expression": expr, "context": "watch"}
+            if self._frame >= 0:
+                args["frameId"] = self._frame
+            self._client.request("evaluate", args, got)
+
+    @Slot(int)
+    def expandWatch(self, i: int) -> None:
+        """Open (or close) what a watched value holds."""
+        at = next((k for k, r in enumerate(self._watch_rows) if r.get("watch") == i and r["depth"] == 0), -1)
+        if at < 0 or self._client is None or not self._watch_rows[at].get("ref"):
+            return
+        self._tree("_watch_rows", at)
+
+    # -------------------------------------------------------------- a value under the pointer
+    @Slot(str)
+    def hover(self, expression: str) -> None:
+        """What an expression under the pointer holds, while the program is paused (hoverValue, once it's known)."""
+        expression = expression.strip()
+        if self._client is None or self._state != "stopped" or not expression or len(expression) > 200:
+            if self._hover != ("", ""):
+                self._hover = ("", "")
+                self.changed.emit()
+            return
+
+        def got(body, error):
+            self._hover = (expression, "" if error else str(body.get("result", ""))[:600])
+            self.hovered.emit(*self._hover)
+            self.changed.emit()
+        args = {"expression": expression, "context": "hover" if self._caps.get("supportsEvaluateForHovers", True) else "repl"}
+        if self._frame >= 0:
+            args["frameId"] = self._frame
+        self._client.request("evaluate", args, got)
+
+    def local_values(self) -> dict:
+        """The current frame's first scope (its locals) as name -> value, for the values shown beside the code."""
+        out, inside = {}, False
+        for row in self._rows:
+            if row["depth"] == 0:
+                if inside:
+                    break
+                inside = row.get("open", False)
+                continue
+            if inside and row["depth"] == 1:
+                out[row["name"]] = row["value"]
+        return out
+
+    # -------------------------------------------------------------- threads, running to a line, changing a value
+    @Slot(int)
+    def pickThread(self, thread_id: int) -> None:
+        if self._client is None or self._state != "stopped" or thread_id == self._thread:
+            return
+        self._thread = thread_id
+        self._fetch_stack()
+        self.changed.emit()
+
+    def run_to(self, path: str, line: int) -> bool:
+        """Carry on to a line (a breakpoint there for this once), while paused."""
+        if self._client is None or self._state != "stopped":
+            return False
+        self._temp = (path, line)
+        self._send_breakpoints(path)
+        self._go("continue")
+        return True
+
+    @Slot(int, str, str)
+    def setValue(self, parent: int, name: str, value: str) -> None:
+        """Give a variable another value in the paused program (where the debugger can)."""
+        if self._client is None or self._state != "stopped" or not self._caps.get("supportsSetVariable"):
+            self._say("This debugger can't change a variable's value." if self._caps and not self._caps.get("supportsSetVariable") else "Pause the program first.", "error")
+            return
+
+        def got(body, error):
+            if error:
+                self._say(f"Couldn't set {name}: {error}", "error")
+                return
+            for row in self._rows:
+                if row.get("parent") == parent and row["name"] == name:
+                    row["value"] = str(body.get("value", value))[:300]
+            self._say(f"{name} = {body.get('value', value)}", "result")
+            self._evaluate_watch()
+            self.changed.emit()
+        self._client.request("setVariable", {"variablesReference": int(parent), "name": name, "value": value}, got)
 
     def _say(self, text: str, kind: str = "console") -> None:
         for line in text.rstrip("\n").split("\n"):
@@ -347,8 +800,10 @@ class Debugger(QObject):
         ssh that runs the program on another computer); `after` are commands for the debugger's own prompt once it
         has joined (GDB's "set substitute-path …"). `paths` is (there, here): two functions turning a file's path
         on this computer into its path where the debugger runs (another computer, a container) and back."""
+        keep, self._keep_console = getattr(self, "_keep_console", False), False
         self.stop(quiet=True)
-        self._console, self._frames, self._rows, self._open = [], [], [], set()
+        self._console, self._frames, self._rows, self._open = (self._console if keep else []), [], [], set()
+        self._caps, self._told, self._bp_ids, self._verified, self._temp, self._threads, self._exception = {}, set(), {}, {}, None, [], ""
         self._adapter, self._state, self._reason, self._configured = name, "starting", "", False
         self._launch = (argv, launch, name, cwd, request, what, None, tuple(after), paths)
         self._there, self._here = paths or ((lambda p: p), (lambda p: p))
@@ -366,6 +821,14 @@ class Debugger(QObject):
         if error:
             self._fail(f"The debugger didn't start: {error}")
             return
+        self._caps = body if isinstance(body, dict) else {}
+        self._exc_filters = []
+        for f in self._caps.get("exceptionBreakpointFilters") or []:
+            if isinstance(f, dict) and f.get("filter"):
+                fid = str(f["filter"])
+                self._exc_filters.append({"filter": fid, "label": str(f.get("label") or fid), "about": str(f.get("description") or ""),
+                                          "on": self._exc_choice.get(fid, bool(f.get("default", False)))})
+        self.changed.emit()
         attach = self._request == "attach"
 
         def started(body, error):
@@ -378,30 +841,134 @@ class Debugger(QObject):
         self._client.request(self._request, self._launch[1], started)
 
     def _configure(self) -> None:
+        self._configured = True                                         # (before sending: run_to's and the gutter's checks)
         for path in list(self._breakpoints):
             self._send_breakpoints(path)
+        self._send_functions()
+        self._send_exceptions()
         self._client.request("configurationDone", {}, lambda b, e: None)
-        self._configured = True
         self._state = "running"
         self.changed.emit()
 
+    def _tell_once(self, what: str, text: str) -> None:
+        if what not in self._told:
+            self._told.add(what)
+            self._say(text, "info")
+
     def _send_breakpoints(self, path: str) -> None:
-        lines = self._breakpoints.get(path, [])
+        entries = self._breakpoints.get(path, {})
+        caps, sent = self._caps, []
+        for line, b in sorted(entries.items()):
+            if not b["on"]:
+                continue
+            item = {"line": line + 1}
+            if b["log"]:
+                if not caps.get("supportsLogPoints"):
+                    # (a logpoint that stopped instead would be a breakpoint nobody asked for: it's left out)
+                    self._tell_once("log", f"{self._adapter} can't log messages at breakpoints, so logpoints are left out while it runs.")
+                    continue
+                item["logMessage"] = b["log"]
+            if b["condition"]:
+                if caps.get("supportsConditionalBreakpoints"):
+                    item["condition"] = b["condition"]
+                else:
+                    self._tell_once("condition", f"{self._adapter} can't check conditions: breakpoints with one stop every time.")
+            if b["hit"]:
+                if not caps.get("supportsHitConditionalBreakpoints"):
+                    self._tell_once("hit", f"{self._adapter} can't count hits: breakpoints with a hit count stop every time.")
+                elif self._adapter == "GDB":
+                    # GDB takes the number as how many times to pass by first (5 stops on the sixth); VS Code's 5 is
+                    # the fifth, as debugpy and LLDB count. Only a plain number is understood there.
+                    n = re.fullmatch(r"\s*(?:==\s*)?(\d+)\s*", b["hit"])
+                    if n:
+                        item["hitCondition"] = str(max(0, int(n.group(1)) - 1))
+                    else:
+                        self._tell_once("hit-form", "GDB counts hits only as a plain number (5: the fifth time); a breakpoint with another kind of count stops every time.")
+                else:
+                    item["hitCondition"] = b["hit"]
+            sent.append(item)
+        temp = self._temp if self._temp and self._temp[0] == path else None
+        if temp and not any(i["line"] == temp[1] + 1 for i in sent):
+            sent.append({"line": temp[1] + 1})
+        asked = [i["line"] - 1 for i in sent]
 
         def got(body, error):
-            if not error:
-                self._verified[path] = {b.get("line", 0) - 1: bool(b.get("verified")) for b in body.get("breakpoints", [])}
-                self.changed.emit()
-        self._client.request("setBreakpoints", {"source": {"path": self._there(path) or path, "name": Path(path).name}, "breakpoints": [{"line": l + 1} for l in lines],
-                                                "lines": [l + 1 for l in lines]}, got)
+            if error or self._client is None:
+                return
+            seen = {}
+            for line, b in zip(asked, body.get("breakpoints", [])):
+                seen[line] = bool(b.get("verified"))
+                if b.get("id") is not None:
+                    self._bp_ids[b["id"]] = (path, line)
+            self._verified[path] = seen
+            self.changed.emit()
+        self._client.request("setBreakpoints", {"source": {"path": self._there(path) or path, "name": Path(path).name}, "breakpoints": sent,
+                                                "lines": [i["line"] for i in sent]}, got)
+
+    def _send_functions(self) -> None:
+        if self._client is None:
+            return
+        on = [f for f in self._functions if f["on"]]
+        if not self._caps.get("supportsFunctionBreakpoints"):
+            if on:
+                self._tell_once("functions", f"{self._adapter} can't stop at a function by name: those breakpoints wait for another debugger.")
+            return
+        rows = [dict({"name": f["name"]}, **({"condition": f["condition"]} if f["condition"] and self._caps.get("supportsConditionalBreakpoints") else {})) for f in on]
+        self._client.request("setFunctionBreakpoints", {"breakpoints": rows}, lambda b, e: self._say(f"Function breakpoints: {e}", "error") if e else None)
+
+    def _send_exceptions(self) -> None:
+        if self._client is None or not self._exc_filters:
+            return
+        self._client.request("setExceptionBreakpoints", {"filters": [f["filter"] for f in self._exc_filters if f["on"]]}, lambda b, e: None)
 
     def _fail(self, text: str) -> None:
         self._say(text, "error")
         self.said.emit(text, True)
         self.stop(quiet=True)
 
+    def build_first(self, argv: list, cwd: str, what: str, then) -> None:
+        """Build before debugging (C#'s dotnet build): its output in the console; `then` once it has worked."""
+        self.stop(quiet=True)
+        self._console, self._state, self._adapter = [], "starting", ""
+        self._reason = f"Building {what}…"
+        self._say("Building first: " + " ".join(argv), "info")
+        proc = QProcess(self)
+        proc.setWorkingDirectory(cwd)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+
+        def out():
+            for line in bytes(proc.readAllStandardOutput()).decode("utf-8", "replace").splitlines():
+                if line.strip():
+                    self._say(line, "error" if ": error " in line else "out")
+
+        def done(code, _status=None):
+            if self._building is not proc:
+                return                                              # (stopped while it built)
+            self._building = None
+            proc.deleteLater()
+            if code == 0:
+                self._keep_console = True
+                self._state, self._reason = "idle", ""
+                then()
+            else:
+                self._say("The build failed: the errors are above. Fix them, then press F5 again.", "error")
+                self.said.emit("The build failed: see the Debug console.", True)
+                self._idle()
+        proc.readyReadStandardOutput.connect(out)
+        proc.finished.connect(done)
+        proc.errorOccurred.connect(lambda e: done(127) if e == QProcess.ProcessError.FailedToStart else None)
+        self._building = proc
+        proc.start(argv[0], argv[1:])
+        self.changed.emit()
+
     @Slot()
     def stop(self, quiet: bool = False) -> None:
+        building, self._building = getattr(self, "_building", None), None
+        if building is not None:
+            building.kill()
+            building.waitForFinished(1500)
+            if not quiet:
+                self._say("Stopped the build.", "info")
         if self._client is not None:
             client, self._client = self._client, None
             client.gone.disconnect()
@@ -415,7 +982,12 @@ class Debugger(QObject):
             if not quiet:
                 self._say("Detached: the program is still running." if getattr(self, "_request", "launch") == "attach" else "Stopped.", "info")
         self._end_helper()
+        self._idle()
+
+    def _idle(self) -> None:
         self._state, self._frames, self._rows, self._where, self._frame = "idle", [], [], ("", -1), -1
+        self._threads, self._exception, self._hover, self._temp = [], "", ("", ""), None
+        self._evaluate_watch()
         self.changed.emit()
 
     @Slot()
@@ -441,8 +1013,7 @@ class Debugger(QObject):
             self._client.deleteLater()
             self._client = None
             self._say("The program finished.", "info")
-        self._state, self._frames, self._rows, self._where, self._frame = "idle", [], [], ("", -1), -1
-        self.changed.emit()
+        self._idle()
 
     # -------------------------------------------------------------- what the program tells us
     def _event(self, name: str, body: dict) -> None:
@@ -461,16 +1032,40 @@ class Debugger(QObject):
                 self.changed.emit()
                 return
             self._state = "stopped"
+            reason = body.get("reason", "")
             self._reason = {"breakpoint": "Paused at a breakpoint", "step": "Paused after a step", "exception": "Paused on an exception",
-                            "pause": "Paused", "entry": "Paused at the start", "function breakpoint": "Paused at a breakpoint"}.get(body.get("reason", ""), "Paused")
+                            "pause": "Paused", "entry": "Paused at the start", "function breakpoint": "Paused at a function",
+                            "goto": "Paused at the line"}.get(reason, "Paused")
             if body.get("text") or body.get("description"):
                 self._reason += ": " + (body.get("text") or body.get("description"))
             self._thread = body.get("threadId") or self._thread or 1
+            if self._temp is not None:                                 # (run to a line: its one-time breakpoint goes)
+                path, self._temp = self._temp[0], None
+                self._send_breakpoints(path)
+            self._exception = ""
+            if reason == "exception":
+                self._exception = str(body.get("text") or body.get("description") or "An exception")[:400]
+                if self._caps.get("supportsExceptionInfoRequest"):
+                    def info(b, e):
+                        if not e and self._client is not None:
+                            what = b.get("exceptionId") or ""
+                            said = b.get("description") or (b.get("details") or {}).get("message") or ""
+                            self._exception = (f"{what}: {said}" if what and said and what not in said else said or what or self._exception)[:400]
+                            self.changed.emit()
+                    self._client.request("exceptionInfo", {"threadId": self._thread}, info)
             self._fetch_stack()
+            self._fetch_threads()
             self.changed.emit()
         elif name == "continued":
-            self._state, self._frames, self._rows, self._where = "running", [], [], ("", -1)
+            self._state, self._frames, self._rows, self._where, self._exception, self._hover = "running", [], [], ("", -1), "", ("", "")
+            self._evaluate_watch()
             self.changed.emit()
+        elif name == "breakpoint":
+            b = body.get("breakpoint") or {}
+            place = self._bp_ids.get(b.get("id"))
+            if place is not None and "verified" in b:
+                self._verified.setdefault(place[0], {})[place[1]] = bool(b.get("verified"))
+                self.changed.emit()
         elif name == "output":
             cat = body.get("category", "console")
             if cat != "telemetry" and body.get("output"):
@@ -484,10 +1079,17 @@ class Debugger(QObject):
                     client.gone.disconnect()
                     client.stop()
                     client.deleteLater()
-                self._state, self._frames, self._rows, self._where, self._frame = "idle", [], [], ("", -1), -1
-                self.changed.emit()
+                self._idle()
         elif name == "thread" and body.get("reason") == "started" and not self._thread:
             self._thread = body.get("threadId", 1)
+
+    def _fetch_threads(self) -> None:
+        def got(body, error):
+            if error or self._client is None:
+                return
+            self._threads = [{"id": t.get("id"), "name": str(t.get("name") or f"Thread {t.get('id')}")[:80]} for t in body.get("threads", []) if t.get("id") is not None][:200]
+            self.changed.emit()
+        self._client.request("threads", {}, got)
 
     def _fetch_stack(self) -> None:
         def got(body, error):
@@ -530,6 +1132,7 @@ class Debugger(QObject):
                     self.expand(row["ref"])
                     break
         self._client.request("scopes", {"frameId": frame_id}, got)
+        self._evaluate_watch()
         self.changed.emit()
 
     @Slot(int)
@@ -538,29 +1141,38 @@ class Debugger(QObject):
         if self._client is None or ref <= 0:
             return
         at = next((i for i, r in enumerate(self._rows) if r["ref"] == ref), -1)
-        if at < 0:
-            return
-        row = self._rows[at]
-        if row["open"]:                                              # close: drop everything deeper that follows
+        if at >= 0:
+            self._tree("_rows", at)
+
+    def _tree(self, which: str, at: int) -> None:
+        """Open or close row `at` of a list of rows (which: "_rows", the variables, or "_watch_rows"): what it
+        holds is fetched and put under it, a level deeper."""
+        rows = getattr(self, which)
+        row = rows[at]
+        put = lambda new: setattr(self, which, new)                   # noqa: E731
+        if row.get("open"):                                          # close: drop everything deeper that follows
             end = at + 1
-            while end < len(self._rows) and self._rows[end]["depth"] > row["depth"]:
+            while end < len(rows) and rows[end]["depth"] > row["depth"]:
                 end += 1
-            self._rows = self._rows[:at + 1] + self._rows[end:]
             row["open"] = False
+            put(rows[:at + 1] + rows[end:])
             self.changed.emit()
             return
+        ref = row.get("ref", 0)
 
         def got(body, error):
             if error or self._client is None:
                 return
-            i = next((k for k, r in enumerate(self._rows) if r["ref"] == ref), -1)
+            current = getattr(self, which)
+            i = next((k for k, r in enumerate(current) if r is row), -1)
             if i < 0:
                 return
-            kids = [{"ref": v.get("variablesReference", 0), "name": v.get("name", ""), "value": str(v.get("value", ""))[:300], "type": v.get("type", ""),
-                     "depth": self._rows[i]["depth"] + 1, "scope": False, "expandable": v.get("variablesReference", 0) > 0, "open": False}
+            kids = [{"ref": v.get("variablesReference", 0), "name": v.get("name", ""), "value": str(v.get("value", ""))[:300], "shown": shown(str(v.get("value", ""))[:300]), "type": v.get("type", ""),
+                     "depth": row["depth"] + 1, "scope": False, "expandable": v.get("variablesReference", 0) > 0, "open": False, "parent": ref,
+                     "expr": v.get("evaluateName") or v.get("name", ""), "error": ""}
                     for v in body.get("variables", []) if not (v.get("name", "").startswith("__") and v.get("name", "").endswith("__")) and v.get("name") != "special variables"]
-            self._rows[i]["open"] = True
-            self._rows = self._rows[:i + 1] + kids[:500] + self._rows[i + 1:]
+            row["open"] = True
+            put(current[:i + 1] + kids[:500] + current[i + 1:])
             self.changed.emit()
         self._client.request("variables", {"variablesReference": ref}, got)
 

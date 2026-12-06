@@ -74,6 +74,7 @@ GlassWindow {
     property int curLine: 1
     property int curCol: 1
     property var menuFor: null
+    property bool bpEditing: false                       // a breakpoint's condition is being typed (Escape closes that first)
     property string browseAt: Backend.home
     readonly property int sideW: !side ? 0 : panel === "ai" ? Math.max(300, Math.min(440, width * 0.3)) : panel === "game" || panel === "bugs" ? 300 : 240
     readonly property int foot: zen ? 12 : 52              // room under the panels: the status islands
@@ -218,6 +219,18 @@ GlassWindow {
         { name: "Step Into", key: "F11", run: function () { win.dbg.stepIn() } },
         { name: "Step Out", key: "Shift+F11", run: function () { win.dbg.stepOut() } },
         { name: "Toggle Breakpoint", key: "F9", run: function () { var v = win.view(); if (v) { var lc = v.lineCol(); Backend.toggleBreakpoint(Backend.current, lc[0]) } } },
+        { name: "Debug: Run to Cursor", key: "Ctrl+F10", run: function () { var v = win.view(); if (v) Backend.runToCursor(Backend.current, v.lineCol()[0]) } },
+        { name: "Debug: Add Conditional Breakpoint…", key: "", run: function () { var v = win.view(); if (v) v.editBreakpoint(v.lineCol()[0], "condition") } },
+        { name: "Debug: Add Logpoint…", key: "", run: function () { var v = win.view(); if (v) v.editBreakpoint(v.lineCol()[0], "log") } },
+        { name: "Debug: Edit Breakpoint…", key: "", run: function () { var v = win.view(); if (v) v.editBreakpoint(v.lineCol()[0]) } },
+        { name: "Debug: Add a Function Breakpoint…", key: "", run: function () { win.ask("fnbreak") } },
+        { name: "Debug: Add to Watch", key: "", run: function () { var v = win.view(); if (!v) return; var w = v.selected() || Backend.wordAt(Backend.current, v.lineCol()[0], v.lineCol()[1])
+            if (w) { win.dbg.addWatch(w); Backend.keepDebug(); win.bottom = "debug"; win.term = true } } },
+        { name: "Debug: Turn All Breakpoints Off", key: "", run: function () { win.dbg.enableAll(false); Backend.refreshMarks() } },
+        { name: "Debug: Turn All Breakpoints On", key: "", run: function () { win.dbg.enableAll(true); Backend.refreshMarks() } },
+        { name: "Debug: Remove All Breakpoints", key: "", run: function () { win.sure({ title: "Remove every breakpoint?", text: "In every file of the project, and the function breakpoints too.", button: "Remove All", danger: true,
+                                                                                         act: function () { win.dbg.removeAll(); Backend.refreshMarks(); return "" } }) } },
+        { name: "Debug: Show the Breakpoints", key: "", run: function () { win.bottom = "debug"; win.term = true; dbgPanel.leftShows = "bps" } },
         { name: "Rename Symbol…", key: "F2", run: function () { var v = win.view(); if (v) v.renameHere() } },
         { name: "Find All References", key: "Shift+F12", run: function () { var v = win.view(); if (v) v.referencesHere() } },
         { name: "Split the Editor", key: "Ctrl+\\", run: function () { win.toggleSplit() } },
@@ -411,6 +424,9 @@ GlassWindow {
                 win.lastCurrent = Backend.current }
             if (win.split && (win.otherTab < 0 || win.otherTab >= Backend.tabs.length || win.otherTab === Backend.current)) win.split = false }
         function onAskProgram(guess) { win.ask("debugprog", { now: guess }) }
+        function onAskNetcoredbg() { win.sure({ title: "Debugging C# needs netcoredbg", button: "Fetch It",
+            text: "netcoredbg is Samsung's open-source .NET debugger (MIT licence). Forge fetches it from its releases on GitHub, about 10 MB, into Huginn's tools folder. Then press F5 again.",
+            act: function () { Backend.getNetcoredbg(); return "" } }) }
         function onAskAttach(config) { win.attachAsk(config) }
         function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) }
         function onAskShip() { win.shipping = true }
@@ -578,6 +594,7 @@ GlassWindow {
     Shortcut { sequence: "Shift+F5"; enabled: win.free("Shift+F5"); onActivated: win.dbg.stop() }
     Shortcut { sequence: "F6"; enabled: win.free("F6"); onActivated: win.dbg.pause() }
     Shortcut { sequence: "F10"; enabled: win.free("F10"); onActivated: win.dbg.stepOver() }
+    Shortcut { sequence: "Ctrl+F10"; enabled: win.free("Ctrl+F10"); onActivated: { var v = win.view(); if (v) Backend.runToCursor(Backend.current, v.lineCol()[0]) } }
     Shortcut { sequence: "F11"; enabled: win.free("F11"); onActivated: win.dbg.stepIn() }
     Shortcut { sequence: "Shift+F11"; enabled: win.free("Shift+F11"); onActivated: win.dbg.stepOut() }
     Shortcut { sequence: "Ctrl+\\"; enabled: win.free("Ctrl+\\"); onActivated: win.toggleSplit() }
@@ -593,7 +610,7 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+PgUp"; enabled: win.free("Ctrl+PgUp") && win.term && win.bottom === "terminal"; onActivated: win.nextTerm(-1) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.free("Ctrl+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current + 1) % Backend.tabs.length) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.free("Ctrl+Shift+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current - 1 + Backend.tabs.length) % Backend.tabs.length) }
-    Shortcut { sequence: "Escape"; enabled: !!win.bug || win.shipping || aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen
+    Shortcut { sequence: "Escape"; enabled: !win.bpEditing && (!!win.bug || win.shipping || aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen)
         onActivated: { if (win.sheet) { if (win.sheet.kind === "sure") win.unsure(); else win.sheet = null } else if (win.shipping) win.shipping = false; else if (win.bug) win.bug = null; else if (aiPanel.visible) aiPanel.close(); else if (win.palOpen || win.tip || win.comp.length || win.menuFor || win.sig || win.fixMenu) win.closeOverlays(); else if (win.finding) { win.finding = false; var v = win.view(); if (v) v.focusEditor() } else if (win.zen) win.toggleZen() } }
 
     islands: [
@@ -746,13 +763,15 @@ GlassWindow {
             Rectangle { x: win.menuFor ? Math.min(win.menuFor.x, win.width - width - 8) : 0; y: win.menuFor ? Math.min(win.menuFor.y, win.height - height - 8) : 0; width: 210; height: menuCol.height + 12; radius: 12
                 color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 Column { id: menuCol; x: 6; y: 6; width: parent.width - 12
-                    Repeater { model: !win.menuFor ? [] : win.menuFor.root ? ["New File Here", "New Folder Here", "Open Terminal Here", "Copy Path", "Show in Files", "Add a Folder to the Workspace…"].concat(win.menuFor.space ? ["Remove from the Workspace"] : [])
+                    Repeater { model: !win.menuFor ? [] : win.menuFor.items ? win.menuFor.items.map(function (x) { return x.text }) : win.menuFor.root ? ["New File Here", "New Folder Here", "Open Terminal Here", "Copy Path", "Show in Files", "Add a Folder to the Workspace…"].concat(win.menuFor.space ? ["Remove from the Workspace"] : [])
                                    : win.menuFor.dir ? ["New File Here", "New Folder Here", "Open Terminal Here", "Copy Path", "Rename…", "Move To…", "Show in Files", "Move to Trash"]
                                    : ["Open", "Open Terminal Here", "Copy Path", "Rename…", "Move To…", "Show in Files", "Move to Trash"]
-                        Pressable { required property string modelData; width: menuCol.width; height: 32; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                        Pressable { required property string modelData; required property int index; width: menuCol.width; height: 32; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                            readonly property var item: win.menuFor && win.menuFor.items ? win.menuFor.items[index] || null : null
                             // what was picked is read first: clearing menuFor empties this Repeater, which ends this row (and
                             // with it modelData, win and Backend here), so every item used to do nothing
                             onClicked: { var f = win.menuFor, what = modelData
+                                if (item) { var act = item.act; win.menuFor = null; act(); return }
                                 if (what === "Add a Folder to the Workspace…") { win.menuFor = null; win.browseAt = f.path.replace(/\/[^\/]+\/?$/, "") || "/"; win.ask("open", { add: true }); return }
                                 if (what === "Remove from the Workspace") { win.menuFor = null; var no = Backend.removeFolder(f.path); if (no) toast.say(no, true); return }
                                 if (what === "Open") Backend.openFile(f.path)
@@ -765,7 +784,7 @@ GlassWindow {
                                 else if (what === "Copy Path") Backend.copyPath(f.path)
                                 else win.ask("trash", { path: f.path, name: f.name })
                                 win.menuFor = null }
-                            Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData; font.pixelSize: 12; color: modelData === "Move to Trash" ? Theme.t.danger : Theme.t.text } } } } } },
+                            Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData; font.pixelSize: 12; color: modelData === "Move to Trash" || (item && item.danger) ? Theme.t.danger : Theme.t.text } } } } } },
 
         // sheets: open a folder, unsaved changes, a clash on disk, names, the Run command, a diff
         Item { anchors.fill: parent; z: 32; visible: !!win.sheet
@@ -778,7 +797,7 @@ GlassWindow {
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
                              "new": win.sheet && win.sheet.dir ? "New folder" : "New file", "rename": "Rename “" + (win.sheet ? win.sheet.name : "") + "”",
-                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "",
+                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "fnbreak": "Stop when which function starts?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "",
                              "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
                              "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : ""),
                              "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…", "deck": "Steam Deck" })[card.kind] || "" }
@@ -1030,14 +1049,15 @@ GlassWindow {
                     maximumLineCount: 18; elide: Text.ElideRight
                     text: card.kind === "sure" ? (win.sheet.text || "") : card.kind === "dirty" ? "If you don't save, your changes are lost." : card.kind === "clash" ? "Something else changed it since you opened it. Keep yours (overwrite) or take what's on disk?"
                         : card.kind === "trash" ? "You can put it back from the Trash in Files." : "The file goes back to how it was at the last commit. What it held is kept in its earlier versions (File History)." }
-                TextBox { id: nameBox; objectName: "nameBox"; visible: ["new", "rename", "run", "renamesym", "debugprog", "aiask", "unreal", "theme", "remote", "space"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; mono: card.kind === "run" || card.kind === "renamesym" || card.kind === "debugprog" || card.kind === "unreal" || card.kind === "remote"
-                    placeholder: card.kind === "remote" ? "astrid@build-box:/srv/game" : card.kind === "theme" ? "for example: /home/you/Downloads/monokai-color-theme.json" : card.kind === "unreal" ? "for example: /home/you/UnrealEngine" : card.kind === "run" ? "for example: python3 -m aurora" : card.kind === "renamesym" ? "new name" : card.kind === "debugprog" ? "build/myprogram" : card.kind === "aiask" ? (win.sheet && win.sheet.mode === "write" ? "for example: a function that reads a CSV file into a list of dicts" : "for example: add error handling") : card.kind === "new" ? (win.sheet && win.sheet.dir ? "folder name" : "name.py, or folder/name.py") : ""
+                TextBox { id: nameBox; objectName: "nameBox"; visible: ["new", "rename", "run", "renamesym", "debugprog", "fnbreak", "aiask", "unreal", "theme", "remote", "space"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; mono: card.kind === "run" || card.kind === "renamesym" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "unreal" || card.kind === "remote"
+                    placeholder: card.kind === "remote" ? "astrid@build-box:/srv/game" : card.kind === "theme" ? "for example: /home/you/Downloads/monokai-color-theme.json" : card.kind === "unreal" ? "for example: /home/you/UnrealEngine" : card.kind === "run" ? "for example: python3 -m aurora" : card.kind === "renamesym" ? "new name" : card.kind === "debugprog" ? "build/myprogram" : card.kind === "fnbreak" ? "for example: Player::take_damage, or _on_hit" : card.kind === "aiask" ? (win.sheet && win.sheet.mode === "write" ? "for example: a function that reads a CSV file into a list of dicts" : "for example: add error handling") : card.kind === "new" ? (win.sheet && win.sheet.dir ? "folder name" : "name.py, or folder/name.py") : ""
                     onAccepted: sheetOk.clicked() }
                 Label { visible: card.kind === "aiask"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                     text: (win.sheet && win.sheet.mode === "write" ? "Written in " + (win.tab && win.tab.lang ? win.tab.lang : "this file's language") + ", at the cursor"
                            : "On what's selected, or the whole file") + ". Huginn AI shows it first; nothing changes until you say so." }
-                Label { visible: card.kind === "run" || card.kind === "debugprog" || card.kind === "renamesym" || card.kind === "unreal" || card.kind === "theme" || card.kind === "remote" || card.kind === "space"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                Label { visible: card.kind === "run" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "renamesym" || card.kind === "unreal" || card.kind === "theme" || card.kind === "remote" || card.kind === "space"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                     text: card.kind === "space" ? "Where to write the .code-workspace file. It is VS Code's own format: opening it there, or here, opens these folders together."
+                        : card.kind === "fnbreak" ? "The program stops as soon as a function by this name starts, wherever it's called from (where the debugger can: GDB, LLDB, debugpy, netcoredbg)."
                         : card.kind === "remote" ? "Who, which computer, and the folder there (over SSH; the other computer needs nothing installed). Its files open here as if they were on this one; Run and Build happen there. If ssh needs a password, it asks in the terminal: Forge never sees it." : card.kind === "theme" ? "A VS Code colour theme is a .json file (inside a theme extension, in its themes folder). Forge takes its editor and syntax colours; the rest of the window keeps the system's look." : card.kind === "unreal" ? "The folder that holds Engine/ and Setup.sh: the one Epic's download unpacks to, or your clone of its source after Setup.sh and make. Forge remembers it for every project." : card.kind === "run" ? "Kept in the project as .huginn-run, so it travels with it." : card.kind === "debugprog" ? "The program you built, with debugging information (gcc -g, cargo build). Kept in the project as .huginn-debug."
                         : "Every place it's used changes, in every file (the language helper finds them). Open files change but aren't saved." }
                 // the folder picker
@@ -1166,7 +1186,7 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
                     Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard" && !(card.kind === "sure" && win.sheet.danger); danger: card.kind === "trash" || card.kind === "discard" || (card.kind === "sure" && !!win.sheet.danger)
-                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
+                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "fnbreak": "Add It", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
                             if (s.kind === "sure") { win.unsure(); var no = s.act ? s.act() : ""; if (no) toast.say(no, true); return }
@@ -1188,10 +1208,11 @@ GlassWindow {
                             else if (s.kind === "unreal") { var why = Backend.build.setUnreal(nameBox.text); if (why) { toast.say(why, true); return } win.sheet = null; win.showBuild(); return }
                             else if (s.kind === "container") { var no = Backend.containerOpen(); if (no) { toast.say(no, true); return } win.sheet = null; win.bottom = "terminal"; win.term = true; return }
                             else if (s.kind === "debugprog") { win.sheet = null; win.bottom = "debug"; win.term = true; Backend.startDebug(nameBox.text); return }
+                            else if (s.kind === "fnbreak") { win.sheet = null; win.dbg.addFunction(nameBox.text); Backend.keepDebug(); win.bottom = "debug"; win.term = true; return }
                             else if (s.kind === "aiask") { var said = nameBox.text.trim(); if (!said) return; win.sheet = null; win.aiCode(s.mode, said); return }
                             if (why) toast.say(why, true); else win.sheet = null } } } } }
     ]
-    onSheetChanged: if (sheet && ["new", "rename", "run", "renamesym", "debugprog", "aiask", "unreal", "theme", "remote"].indexOf(sheet.kind) >= 0) {
+    onSheetChanged: if (sheet && ["new", "rename", "run", "renamesym", "debugprog", "fnbreak", "aiask", "unreal", "theme", "remote"].indexOf(sheet.kind) >= 0) {
         nameBox.text = sheet.kind === "rename" || sheet.kind === "renamesym" ? sheet.name : sheet.kind === "run" || sheet.kind === "debugprog" || sheet.kind === "unreal" || sheet.kind === "theme" || sheet.kind === "remote" || sheet.kind === "space" ? (sheet.now || "") : ""; nameBox.focusIn(); nameBox.input.selectAll() }
 
     // ================================================================ the rail, and the panel it opens
@@ -1826,7 +1847,28 @@ GlassWindow {
                 function restyle() { Backend.style(index, { doc: edit.textDocument, colours: win.colours() }) }
                 readonly property string look: (win.themed ? win.vsTheme.name : "") + (win.codeDark ? "/dark" : "/light")       // another theme, or light to dark: colour the text again
                 onLookChanged: if (!loading) restyle()
-                function refresh() { marks = Backend.marksOf(index); probs = Backend.problemsOf(index); bps = Backend.breakpointsOf(index) }
+                function refresh() { marks = Backend.marksOf(index); probs = Backend.problemsOf(index); bps = Backend.breakpointsOf(index); bpm = Backend.breakpointMarks(index) }
+                property var bpm: []                         // the breakpoints as drawn: [{line, kind, verified, condition, hit, log}]
+                property var inl: []                         // while paused: the values beside the code ([{line, text}])
+                property var bpEdit: null                    // the breakpoint being edited in place: {line, mode ("condition", "hit", "log"), condition, hit, log}
+                property var tipAnchor: null                 // a tip shown for where the pointer rests: {x, y, h} (else it's by the cursor)
+                property string excHidden: ""                // the exception whose box was closed
+                function inlineLine(line) { for (var k = 0; k < inl.length; k++) if (inl[k].line === line) return true; return false }
+                function markAt(line) { for (var k = 0; k < bpm.length; k++) if (bpm[k].line === line) return bpm[k]; return null }
+                function editBreakpoint(line, mode) { var m = markAt(line); bpEdit = { line: line, mode: mode || (m && m.log ? "log" : m && m.hit && !m.condition ? "hit" : "condition"),
+                                                                                       condition: m ? m.condition : "", hit: m ? m.hit : "", log: m ? m.log : "" } }
+                function breakpointMenu(line, p) {
+                    var m = markAt(line), items = [], path = v.path
+                    if (!m) items = [{ text: "Add Breakpoint", act: function () { Backend.toggleBreakpoint(v.index, line) } },
+                                     { text: "Add Conditional Breakpoint…", act: function () { v.editBreakpoint(line, "condition") } },
+                                     { text: "Add Logpoint…", act: function () { v.editBreakpoint(line, "log") } }]
+                    else items = [{ text: "Edit Breakpoint…", act: function () { v.editBreakpoint(line) } },
+                                  { text: m.kind === "off" ? "Enable Breakpoint" : "Disable Breakpoint", act: function () { Backend.enableBreakpoint(path, line, m.kind === "off") } },
+                                  { text: "Remove Breakpoint", danger: true, act: function () { Backend.removeBreakpoint(path, line) } }]
+                    if (win.dbg.state === "stopped") items.push({ text: "Run to Here", act: function () { Backend.runToCursor(v.index, line) } })
+                    win.menuFor = { items: items, x: p.x, y: p.y } }
+                function refreshInline() { inl = visible && win.dbg.state === "stopped" && Backend.options.inlineValues !== false ? Backend.inlineValuesOf(index) : [] }
+                Connections { target: win.dbg; function onChanged() { v.refreshInline() } }
                 // where things are: asked of the document (a long file's lines aren't listed again for each key)
                 function posOf(line, col) { return Backend.posOf(index, line, col) }
                 function charAt(p) { return p < 0 || p >= edit.length ? "" : edit.getText(p, p + 1) }
@@ -2159,7 +2201,7 @@ GlassWindow {
                 property var guides: []
                 Timer { id: placeTick; interval: 900; onTriggered: Backend.setPlace(v.index, edit.cursorPosition) }
                 Timer { id: decoTick; interval: 90; onTriggered: v.decorate() }
-                onVisibleChanged: if (visible) decoTick.restart()
+                onVisibleChanged: { if (visible) decoTick.restart(); refreshInline() }
                 onHeightChanged: decoTick.restart()
                 Connections { target: Backend; function onChanged() { if (v.visible && (!Backend.options.guides && v.guides.length || !Backend.options.occurrences && v.occ.at.length || Backend.options.guides && !v.guides.length)) decoTick.restart() } }
                 function decorate() {
@@ -2196,8 +2238,8 @@ GlassWindow {
                             for (var key in open) if (Number(key) >= depth) { out.push({ col: Number(key) * unit, from: first + open[key], to: first + i - 1 }); delete open[key] }
                             for (j = 0; j < depth && j < 24; j++) if (open[j] === undefined) open[j] = i } }
                     guides = out }
-                Connections { target: Backend; function onChanged() { if (!v.loading) { v.marks = Backend.marksOf(v.index); v.probs = Backend.problemsOf(v.index); v.bps = Backend.breakpointsOf(v.index) } } }
-                Connections { target: win.dbg; function onChanged() { v.bps = Backend.breakpointsOf(v.index) } }
+                Connections { target: Backend; function onChanged() { if (!v.loading) { v.marks = Backend.marksOf(v.index); v.probs = Backend.problemsOf(v.index); v.bps = Backend.breakpointsOf(v.index); v.bpm = Backend.breakpointMarks(v.index) } } }
+                Connections { target: win.dbg; function onChanged() { v.bps = Backend.breakpointsOf(v.index); v.bpm = Backend.breakpointMarks(v.index) } }
 
                 Text { visible: !!v.info.binary; anchors.centerIn: parent; width: 360; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: Theme.t.text_secondary; text: v.info.why || "" }
                 // the minimap: the whole file small, with the part on screen marked; click or drag to go there
@@ -2309,19 +2351,72 @@ GlassWindow {
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.unfoldAt(v.index, foldMark.modelData[0]) } } }
                     // inlay hints, after the end of their lines
                     Repeater { model: Backend.wrap || !Backend.options.inlay ? [] : v.hints
-                        Text { required property var modelData; z: 3; visible: !v.hid.length || !v.isHidden(modelData.line)
+                        Text { required property var modelData; z: 3; visible: (!v.hid.length || !v.isHidden(modelData.line)) && !v.inlineLine(modelData.line)
                             readonly property rect at: { v.rev; return edit.positionToRectangle(Math.max(0, v.posOf(modelData.line + 1, 0) - 1)) }
                             x: edit.x + at.x + 28; y: edit.y + at.y; height: v.lh; verticalAlignment: Text.AlignVCenter
                             text: modelData.text; textFormat: Text.PlainText; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); font.italic: true; color: win.gutterInk } }
+                    // while paused: what the variables hold, at the end of the lines of the function that stopped
+                    Repeater { model: Backend.wrap ? [] : v.inl
+                        Rectangle { required property var modelData; z: 3; visible: !v.hid.length || !v.isHidden(modelData.line)
+                            readonly property rect at: { v.rev; return edit.positionToRectangle(Math.max(0, v.posOf(modelData.line + 1, 0) - 1)) }
+                            x: edit.x + at.x + 24; y: edit.y + at.y + 2; height: v.lh - 4; width: inlText.width + 12; radius: 5; color: Qt.rgba(0.96, 0.72, 0.24, 0.13)
+                            Text { id: inlText; x: 6; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.text; textFormat: Text.PlainText; font.family: win.mono
+                                font.pixelSize: Math.max(9, Backend.size - 2); font.italic: true; color: "#D9A441" } } }
                     // rulers (editor.rulers): a faint line down each column named
                     Repeater { model: Backend.wrap ? [] : Backend.options.rulers
                         Rectangle { required property int modelData; z: 1; x: edit.x + modelData * widest.advanceWidth; y: 0; width: 1; height: Math.max(scroll.contentHeight, scroll.height); color: Qt.alpha(win.codeInk, 0.1) } }
                     // breakpoints: click a line number to set or clear one
-                    MouseArea { visible: !Backend.wrap; x: 0; y: edit.y; width: gutter.width - 8; height: edit.height; cursorShape: Qt.PointingHandCursor
-                        onClicked: function (m) { Backend.toggleBreakpoint(v.index, v.lineAt(Math.floor(m.y / v.lh))) } }
-                    Repeater { model: Backend.wrap ? [] : v.bps
-                        Rectangle { required property int modelData; x: 3; visible: !v.hid.length || !v.isHidden(modelData); y: edit.y + v.row(modelData) * v.lh + (v.lh - 11) / 2
-                            width: 11; height: 11; radius: 5.5; color: "#E5484D"; border.width: 1; border.color: "#33000000" } }
+                    MouseArea { objectName: "gutterBreak"; visible: !Backend.wrap; x: 0; y: edit.y; width: gutter.width - 8; height: edit.height; cursorShape: Qt.PointingHandCursor
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: function (m) { var line = v.lineAt(Math.floor(m.y / v.lh))
+                            if (m.button === Qt.RightButton) v.breakpointMenu(line, mapToItem(win.contentItem, m.x, m.y))
+                            else Backend.toggleBreakpoint(v.index, line) } }
+                    // breakpoints: a red dot; with a condition or hit count a dot with a bar; a logpoint a diamond; turned
+                    // off, grey; not placed by the running debugger (no code there, or not loaded yet), hollow
+                    Repeater { model: Backend.wrap ? [] : v.bpm
+                        Item { id: bpMark; required property var modelData; x: 3; visible: !v.hid.length || !v.isHidden(modelData.line); y: edit.y + v.row(modelData.line) * v.lh + (v.lh - 11) / 2
+                            width: 11; height: 11
+                            readonly property color ink: modelData.kind === "off" ? "#8A8F98" : "#E5484D"
+                            Rectangle { visible: bpMark.modelData.kind !== "log"; anchors.fill: parent; radius: 5.5; color: bpMark.modelData.verified && bpMark.modelData.kind !== "off" ? bpMark.ink : "transparent"
+                                border.width: bpMark.modelData.verified && bpMark.modelData.kind !== "off" ? 1 : 2; border.color: bpMark.modelData.verified && bpMark.modelData.kind !== "off" ? "#33000000" : bpMark.ink
+                                Rectangle { visible: bpMark.modelData.kind === "condition"; x: 3; y: 3.5; width: 5; height: 1.5; color: "white" }
+                                Rectangle { visible: bpMark.modelData.kind === "condition"; x: 3; y: 6; width: 5; height: 1.5; color: "white" } }
+                            Rectangle { visible: bpMark.modelData.kind === "log"; anchors.centerIn: parent; width: 8; height: 8; rotation: 45; color: bpMark.modelData.verified ? bpMark.ink : "transparent"
+                                border.width: bpMark.modelData.verified ? 0 : 2; border.color: bpMark.ink }
+                            readonly property string about: (modelData.log ? "**Logs:** `" + modelData.log + "`" : (modelData.condition ? "**When:** `" + modelData.condition + "`" : "")
+                                                              + (modelData.hit ? (modelData.condition ? "  \n" : "") + "**On hit:** " + modelData.hit : ""))
+                                                             + (!modelData.verified ? "  \nThe debugger couldn't place this one yet (no code on that line, or not loaded yet)." : "")
+                            HoverHandler { onHoveredChanged: { if (hovered && bpMark.about) { var p = bpMark.mapToItem(v, 14, 0); v.tipAnchor = { x: p.x, y: p.y, h: bpMark.height }; win.tip = bpMark.about }
+                                                               else if (!hovered && win.tip === bpMark.about) win.tip = "" } } } }
+                    // a breakpoint's condition, hit count or message, edited in place under its line (as VS Code's)
+                    Rectangle { id: bpBox; objectName: "bpEditor"; visible: !!v.bpEdit && v.visible; z: 8
+                        x: edit.x + 8; y: v.bpEdit ? edit.y + (v.row(v.bpEdit.line) + 1) * v.lh + 2 : 0; width: Math.min(680, scroll.width - edit.x - 30); height: 44; radius: 12
+                        color: Theme.t.menu_bg; border.width: 1; border.color: "#E5484D"
+                        readonly property string mode: v.bpEdit ? v.bpEdit.mode : "condition"
+                        function pick(m) { var e = Object.assign({}, v.bpEdit); e[e.mode] = bpText.text; e.mode = m; v.bpEdit = e; bpText.text = e[m] || ""; bpText.focusIn() }
+                        function save() { var e = Object.assign({}, v.bpEdit); e[e.mode] = bpText.text; v.bpEdit = null; Backend.editBreakpoint(v.index, e.line, e.condition, e.hit, e.log); v.focusEditor() }
+                        function cancel() { v.bpEdit = null; v.focusEditor() }
+                        onVisibleChanged: { win.bpEditing = visible; if (visible) { bpText.text = v.bpEdit[v.bpEdit.mode] || ""; Qt.callLater(bpText.focusIn) } }
+                        Row { id: bpModes; x: 6; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                            Seg { objectName: "bpCondition"; text: "Condition"; on: bpBox.mode === "condition"; onClicked: bpBox.pick("condition") }
+                            Seg { objectName: "bpHit"; text: "Hit Count"; on: bpBox.mode === "hit"; onClicked: bpBox.pick("hit") }
+                            Seg { objectName: "bpLog"; text: "Log Message"; on: bpBox.mode === "log"; onClicked: bpBox.pick("log") } }
+                        TextBox { id: bpText; objectName: "bpText"; x: bpModes.width + 14; width: parent.width - x - 8; height: 32; anchors.verticalCenter: parent.verticalCenter; mono: true
+                            placeholder: bpBox.mode === "condition" ? "Stop only when this is true (hp <= 0). Enter saves, Esc cancels"
+                                         : bpBox.mode === "hit" ? "Stop on this hit: 5, >= 5, or % 5 (every fifth)"
+                                         : "Print this instead of stopping; {expressions} are worked out: hp is {hp}"
+                            onAccepted: bpBox.save()
+                            Keys.onEscapePressed: bpBox.cancel() } }
+                    // stopped on an exception: what it is, under the line (× hides it until the next one)
+                    Rectangle { objectName: "exceptionBox"; z: 7
+                        visible: v.visible && win.dbg.exception !== "" && win.dbg.exception !== v.excHidden && win.dbg.whereFile === v.path && win.dbg.whereLine >= 0
+                        x: edit.x + 8; y: edit.y + (v.row(Math.max(0, win.dbg.whereLine)) + 1) * v.lh + 2; width: Math.min(680, scroll.width - edit.x - 30); height: excText.contentHeight + 22; radius: 12
+                        color: Theme.t.menu_bg; border.width: 1; border.color: win.delInk
+                        Rectangle { x: 0; width: 4; height: parent.height; radius: 2; color: win.delInk }
+                        Text { id: excText; x: 16; y: 11; width: parent.width - 52; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 12; color: Theme.t.text
+                            text: "Exception: " + win.dbg.exception }
+                        Text { anchors { right: parent.right; rightMargin: 12; top: parent.top; topMargin: 8 } text: "×"; font.pixelSize: 16; color: Theme.t.text_secondary
+                            MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: v.excHidden = win.dbg.exception } } }
                     // where the debugger stopped
                     Rectangle { visible: win.dbg.whereFile === v.path && win.dbg.whereLine >= 0; x: 0; y: edit.y + v.row(win.dbg.whereLine) * v.lh - 1
                         width: scroll.contentWidth; height: v.lh + 2; color: Qt.rgba(1, 0.78, 0.2, 0.22)
@@ -2340,6 +2435,8 @@ GlassWindow {
                             Rectangle { visible: !Backend.wrap; x: 6; y: edit.y + parent.a.y + parent.a.height / 2 - 4; width: 8; height: 8; radius: 4; color: parent.ink }
                             Rectangle { x: edit.x + parent.a.x; y: edit.y + parent.a.y + parent.a.height - 2; width: Math.max(8, (parent.b.y === parent.a.y ? parent.b.x : edit.contentWidth) - parent.a.x); height: 2; color: parent.ink; opacity: 0.85 } } }
                     TextEdit { id: edit; objectName: "editor"; x: Backend.wrap ? 20 : gutter.width + 6; y: 12
+                        HoverHandler { id: restHover; onPointChanged: { restTimer.restart(); if (v.restShown && !restLeave.running) restLeave.restart() }
+                                       onHoveredChanged: if (!hovered) { restTimer.stop(); restLeave.restart() } }
                         width: Backend.wrap ? scroll.width - 40 : Math.max(contentWidth + 20, scroll.width - x - 10)
                         color: win.codeInk; selectionColor: win.themed && win.vsTheme.select ? win.vsTheme.select : Qt.alpha(Theme.t.accent, 0.45); selectedTextColor: win.codeInk
                         font.family: win.mono; font.pixelSize: Backend.size; wrapMode: Backend.wrap ? TextEdit.Wrap : TextEdit.NoWrap; textFormat: TextEdit.PlainText
@@ -2676,11 +2773,35 @@ GlassWindow {
                         text: { if (!v.peekAt) return ""; var n = v.peekAt.text.split("\n").length, a = []; for (var k = 0; k < n; k++) a.push(v.peekAt.first + k + 1); return a.join("\n") } }
                     Text { id: peekCode; x: 68; y: 40; width: parent.width - 80; clip: true; color: win.codeInk; font.family: win.mono; font.pixelSize: Math.max(10, Backend.size - 1); textFormat: Text.PlainText
                         text: v.peekAt ? v.peekAt.text.replace(/\t/g, "    ") : "" } }
-                Rectangle { visible: v.visible && win.tip !== ""; z: 6; width: Math.min(560, v.width - 40); height: Math.min(260, tipText.contentHeight + 24); radius: 12; clip: true
+                Rectangle { id: tipBox; objectName: "tipBox"; visible: v.visible && win.tip !== ""; z: 6; width: Math.min(560, v.width - 40, Math.max(180, tipText.implicitWidth + 26)); height: Math.min(260, tipText.contentHeight + 24); radius: 12; clip: true
                     color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-                    readonly property point at: edit.mapToItem(v, edit.cursorRectangle.x, edit.cursorRectangle.y)
-                    x: Math.max(0, Math.min(at.x, v.width - width - 10)); y: at.y - height - 6 < 0 ? at.y + edit.cursorRectangle.height + 6 : at.y - height - 6
-                    Text { id: tipText; x: 12; y: 12; width: parent.width - 24; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: win.tip; color: Theme.t.text; font.pixelSize: 12 } }
+                    readonly property point at: v.tipAnchor ? Qt.point(v.tipAnchor.x, v.tipAnchor.y) : edit.mapToItem(v, edit.cursorRectangle.x, edit.cursorRectangle.y)
+                    readonly property real below: v.tipAnchor ? v.tipAnchor.h : edit.cursorRectangle.height
+                    x: Math.max(0, Math.min(at.x, v.width - width - 10)); y: at.y - height - 6 < 0 ? at.y + below + 6 : at.y - height - 6
+                    HoverHandler { id: tipHover }                // (a tip from resting the pointer stays while the pointer is on it)
+                    Text { id: tipText; x: 12; y: 12; width: Math.min(implicitWidth, parent.width - 24); wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: win.tip; color: Theme.t.text; font.pixelSize: 12 } }
+                Connections { target: win; function onTipChanged() { if (win.tip === "") v.tipAnchor = null } }
+                // the pointer resting on the code: while paused, what the expression there holds; else any problem there
+                // and what the helper says it is (as VS Code's hover)
+                Timer { id: restTimer; interval: 600; onTriggered: v.restHere() }
+                Timer { id: restLeave; interval: 300; onTriggered: if (v.restShown && !tipHover.hovered && !restHover.hovered) { v.restShown = false; win.tip = "" } }
+                property bool restShown: false
+                Connections { target: Backend; function onHoverText(i, text) { if (i === v.index && v.restPending) { v.restPending = false; v.restShown = true } } }
+                property bool restPending: false
+                property string restWord: ""
+                function restHere() {
+                    if (!restHover.hovered || !v.visible || win.comp.length || win.palOpen) return
+                    var p = restHover.point.position, at = edit.positionAt(p.x, p.y), r = edit.positionToRectangle(at)
+                    if (p.y < r.y - 2 || p.y > r.y + r.height + 2 || p.x > r.x + widest.advanceWidth * 2) return       // past the end of the line, or the text
+                    var lc = Backend.lineColOf(index, at), q = edit.mapToItem(v, r.x, r.y)
+                    if (win.tip !== "" && !v.restShown) return                                                     // (one asked for with Ctrl+I stays)
+                    var word = lc[0] + ":" + Backend.wordAt(index, lc[0], lc[1])
+                    if (v.restShown && word === v.restWord) return                                                 // (still on the same name)
+                    if (v.restShown) { v.restShown = false; win.tip = "" }
+                    v.restWord = word
+                    v.tipAnchor = { x: q.x, y: q.y, h: r.height }
+                    v.restPending = true
+                    Backend.restAt(index, lc[0], lc[1]) }
             } }
 
         // find and replace, floating at the slab's top right
@@ -2929,33 +3050,112 @@ GlassWindow {
         DebugButtons { objectName: "dbgDock"; visible: win.dbg.active; z: 3; y: 6; height: 32; anchors.horizontalCenter: parent.horizontalCenter }
         // ---- the debugger: where it stopped, what things hold, and a console
         Item { id: dbgPanel; visible: win.bottom === "debug"; anchors { fill: parent; topMargin: 42; leftMargin: 10; rightMargin: 10; bottomMargin: 8 }
-            Label { visible: !win.dbg.active && win.dbg.output.length === 0; anchors.centerIn: parent; secondary: true; width: 520; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-                text: "Click beside a line number to set a breakpoint, then press F5. Python uses debugpy; C, C++, Rust and Go use GDB."
+            property string leftShows: "stack"                              // the left column: the call stack or the breakpoints
+            property string midShows: "vars"                                // the middle one: the variables or the watched expressions
+            readonly property bool idle: !win.dbg.active
+            readonly property bool anyBps: Backend.breakpointList.length > 0 || win.dbg.functionBreakpoints.length > 0
+            readonly property bool columns: !idle || anyBps || win.dbg.watches.length > 0
+            Label { visible: !dbgPanel.columns && win.dbg.output.length === 0; anchors.centerIn: parent; secondary: true; width: 520; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+                text: "Click beside a line number to set a breakpoint (right-click for a condition or a logpoint), then press F5. Python uses debugpy; C, C++, Rust and Go use GDB or LLDB; C# uses netcoredbg."
                       + (Backend.launches.length ? "\n\nThis project's launch.json:" : "") }
-            Flow { visible: !win.dbg.active && win.dbg.output.length === 0 && Backend.launches.length > 0; anchors { horizontalCenter: parent.horizontalCenter; top: parent.verticalCenter; topMargin: 44 } width: Math.min(parent.width - 40, 620); spacing: 6
+            Flow { visible: !dbgPanel.columns && win.dbg.output.length === 0 && Backend.launches.length > 0; anchors { horizontalCenter: parent.horizontalCenter; top: parent.verticalCenter; topMargin: 44 } width: Math.min(parent.width - 40, 620); spacing: 6
                 Repeater { model: Backend.launches
                     Seg { required property var modelData; text: modelData.name; on: modelData.chosen; opacity: modelData.ok ? 1 : 0.5
                         tip: modelData.ok ? (modelData.chosen ? "What F5 starts" : "Debug with this, and make it what F5 starts") : "Can't be started here: " + modelData.why
                         onClicked: Backend.startLaunch(modelData.name) } } }
-            Column { id: stackCol; visible: win.dbg.active; width: parent.width * 0.28; height: parent.height; spacing: 4
-                Label { text: "CALL STACK" + (win.dbg.reason ? "  ·  " + win.dbg.reason : ""); secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
-                ListView { width: parent.width; height: parent.height - 20; clip: true; model: win.dbg.frames; boundsBehavior: Flickable.StopAtBounds
+            // ---- left: the call stack (each thread's) or the breakpoints
+            Item { id: stackCol; visible: dbgPanel.columns; width: parent.width * 0.3; height: parent.height
+                Row { id: leftTabs; spacing: 2; height: 24
+                    Seg { objectName: "stackTab"; text: "Call Stack"; on: dbgPanel.leftShows === "stack" && !dbgPanel.idle; enabled: !dbgPanel.idle; opacity: enabled ? 1 : 0.5; onClicked: dbgPanel.leftShows = "stack" }
+                    Seg { objectName: "bpTab"; text: "Breakpoints" + (dbgPanel.anyBps ? " " + (Backend.breakpointList.length + win.dbg.functionBreakpoints.length) : ""); on: dbgPanel.leftShows === "bps" || dbgPanel.idle; onClicked: dbgPanel.leftShows = "bps" } }
+                Label { visible: dbgPanel.leftShows === "stack" && !dbgPanel.idle && !!win.dbg.reason; y: 28; width: parent.width; elide: Text.ElideRight; secondary: true; font.pixelSize: 11; text: win.dbg.reason }
+                Flow { id: threadRow; visible: dbgPanel.leftShows === "stack" && !dbgPanel.idle && win.dbg.threads.length > 1; y: 46; width: parent.width; spacing: 3
+                    Repeater { model: win.dbg.threads.slice(0, 12)
+                        Seg { required property var modelData; text: modelData.name; on: win.dbg.thread === modelData.id; onClicked: win.dbg.pickThread(modelData.id) } } }
+                ListView { objectName: "frameList"; visible: dbgPanel.leftShows === "stack" && !dbgPanel.idle; y: threadRow.visible ? threadRow.y + threadRow.height + 4 : 46; width: parent.width; height: parent.height - y; clip: true
+                    model: win.dbg.frames; boundsBehavior: Flickable.StopAtBounds
                     delegate: Pressable { required property var modelData; width: ListView.view.width; height: 24; radius: 6
                         color: win.dbg.frame === modelData.id ? Qt.alpha(Theme.t.accent, 0.2) : (hovered ? Theme.t.hover : "transparent")
                         onClicked: win.dbg.selectFrame(modelData.id)
                         Text { x: 6; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 12; elide: Text.ElideRight; font.family: win.mono; font.pixelSize: 11; color: modelData.file ? Theme.t.text : Theme.t.text_secondary
-                            text: modelData.name + "   " + modelData.short + (modelData.file ? ":" + (modelData.line + 1) : "") } } } }
-            Column { visible: win.dbg.active; x: stackCol.width + 12; width: parent.width * 0.36; height: parent.height; spacing: 4
-                Label { text: "VARIABLES"; secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold }
-                ListView { width: parent.width; height: parent.height - 20; clip: true; model: win.dbg.variables; boundsBehavior: Flickable.StopAtBounds
-                    delegate: Item { required property var modelData; width: ListView.view.width; height: 22
-                        Text { x: modelData.depth * 14; width: 12; anchors.verticalCenter: parent.verticalCenter; text: modelData.expandable ? (modelData.open ? "▾" : "▸") : ""; color: Theme.t.text_secondary; font.pixelSize: 11 }
-                        Text { x: modelData.depth * 14 + 14; width: parent.width - x; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; font.family: win.mono; font.pixelSize: 11; textFormat: Text.PlainText
-                            color: modelData.scope ? Theme.t.text_secondary : Theme.t.text; font.weight: modelData.scope ? Font.DemiBold : Font.Normal
-                            text: modelData.scope ? modelData.name : modelData.name + " = " + modelData.value + (modelData.type ? "   " + modelData.type : "") }
-                        MouseArea { anchors.fill: parent; enabled: modelData.expandable; onClicked: win.dbg.expand(modelData.ref) } } } }
-            Column { x: win.dbg.active ? stackCol.width + 12 + parent.width * 0.36 + 12 : 0; width: parent.width - x; height: parent.height; spacing: 4
-                visible: win.dbg.active || win.dbg.output.length > 0
+                            text: modelData.name + "   " + modelData.short + (modelData.file ? ":" + (modelData.line + 1) : "") } } }
+                // the breakpoints: exceptions to stop on, each breakpoint (tick to turn off), functions by name
+                ListView { id: bpList; objectName: "breakpointList"; visible: dbgPanel.leftShows === "bps" || dbgPanel.idle; y: 30; width: parent.width; height: parent.height - y - 30; clip: true
+                    boundsBehavior: Flickable.StopAtBounds; spacing: 1
+                    header: Column { width: bpList.width; spacing: 1
+                        Repeater { model: win.dbg.exceptionFilters
+                            Pressable { required property var modelData; width: bpList.width; height: 24; radius: 6; color: hovered ? Theme.t.hover : "transparent"
+                                onClicked: { win.dbg.chooseException(modelData.filter, !modelData.on); Backend.keepDebug() }
+                                Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.on ? "☑" : "☐"; color: parent.modelData.on ? Theme.t.accent : Theme.t.text_secondary; font.pixelSize: 13 }
+                                Text { x: 26; width: parent.width - 30; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: Theme.t.text; text: "Stop on: " + parent.modelData.label } } }
+                        Label { visible: win.dbg.exceptionFilters.length === 0 && dbgPanel.idle; width: bpList.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; bottomPadding: 4
+                            text: "Which exceptions to stop on is offered once the debugger has started." } }
+                    model: Backend.breakpointList.concat(win.dbg.functionBreakpoints.map(function (f) { return { fn: true, index: f.index, name: f.name, on: f.on } }))
+                    delegate: Pressable { id: bpRow; required property var modelData; width: bpList.width; height: 26; radius: 6; color: hovered ? Theme.t.hover : "transparent"
+                        onClicked: if (!modelData.fn) Backend.openAt(modelData.path, modelData.line)
+                        Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: bpRow.modelData.on ? "☑" : "☐"; color: bpRow.modelData.on ? "#E5484D" : Theme.t.text_secondary; font.pixelSize: 13
+                            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: { if (bpRow.modelData.fn) win.dbg.enableFunction(bpRow.modelData.index, !bpRow.modelData.on); else Backend.enableBreakpoint(bpRow.modelData.path, bpRow.modelData.line, !bpRow.modelData.on); Backend.keepDebug() } } }
+                        Text { x: 26; width: parent.width - 52; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; textFormat: Text.PlainText
+                            color: bpRow.modelData.on ? Theme.t.text : Theme.t.text_secondary
+                            text: bpRow.modelData.fn ? "ƒ " + bpRow.modelData.name
+                                  : bpRow.modelData.rel + ":" + (bpRow.modelData.line + 1) + (bpRow.modelData.log ? "   logs " + bpRow.modelData.log : bpRow.modelData.condition ? "   when " + bpRow.modelData.condition : "")
+                                    + (bpRow.modelData.hit ? "   hit " + bpRow.modelData.hit : "") }
+                        Text { visible: bpRow.hovered; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: "×"; font.pixelSize: 14; color: Theme.t.text_secondary
+                            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: { if (bpRow.modelData.fn) win.dbg.removeFunction(bpRow.modelData.index); else Backend.removeBreakpoint(bpRow.modelData.path, bpRow.modelData.line); Backend.keepDebug() } } } } }
+                Row { visible: dbgPanel.leftShows === "bps" || dbgPanel.idle; y: parent.height - 26; spacing: 2
+                    Seg { objectName: "addFunctionBp"; text: "+ Function"; tip: "Stop when a function by this name starts"; onClicked: win.ask("fnbreak") }
+                    Seg { visible: dbgPanel.anyBps; text: "All Off"; onClicked: { win.dbg.enableAll(false); Backend.keepDebug(); Backend.refreshMarks() } }
+                    Seg { visible: dbgPanel.anyBps; text: "All On"; onClicked: { win.dbg.enableAll(true); Backend.keepDebug(); Backend.refreshMarks() } }
+                    Seg { visible: dbgPanel.anyBps; text: "Remove All"; danger: true; onClicked: win.sure({ title: "Remove every breakpoint?", text: "In every file of the project, and the function breakpoints too.", button: "Remove All", danger: true,
+                                                                                                         act: function () { win.dbg.removeAll(); Backend.keepDebug(); Backend.refreshMarks(); return "" } }) } } }
+            // ---- middle: the variables or the watched expressions
+            Item { id: midCol; visible: dbgPanel.columns; x: stackCol.width + 12; width: parent.width * 0.36; height: parent.height
+                Row { spacing: 2; height: 24
+                    Seg { objectName: "varsTab"; text: "Variables"; on: dbgPanel.midShows === "vars"; onClicked: dbgPanel.midShows = "vars" }
+                    Seg { objectName: "watchTab"; text: "Watch" + (win.dbg.watches.length ? " " + win.dbg.watches.filter(function (w) { return w.depth === 0 }).length : ""); on: dbgPanel.midShows === "watch"; onClicked: dbgPanel.midShows = "watch" } }
+                property int editing: -1                                        // the variable row whose value is being typed
+                ListView { id: varList; objectName: "varList"; visible: dbgPanel.midShows === "vars"; y: 30; width: parent.width; height: parent.height - 30; clip: true; model: win.dbg.variables; boundsBehavior: Flickable.StopAtBounds
+                    Label { visible: dbgPanel.idle; anchors.centerIn: parent; secondary: true; font.pixelSize: 11; text: "What the variables hold shows here while the program is paused." }
+                    delegate: Item { id: varRow; required property var modelData; required property int index; width: ListView.view.width; height: 22
+                        Text { x: varRow.modelData.depth * 14; width: 12; anchors.verticalCenter: parent.verticalCenter; text: varRow.modelData.expandable ? (varRow.modelData.open ? "▾" : "▸") : ""; color: Theme.t.text_secondary; font.pixelSize: 11 }
+                        Text { visible: midCol.editing !== varRow.index; x: varRow.modelData.depth * 14 + 14; width: parent.width - x; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; font.family: win.mono; font.pixelSize: 11; textFormat: Text.PlainText
+                            color: varRow.modelData.scope ? Theme.t.text_secondary : Theme.t.text; font.weight: varRow.modelData.scope ? Font.DemiBold : Font.Normal
+                            text: varRow.modelData.scope ? varRow.modelData.name : varRow.modelData.name + " = " + (varRow.modelData.shown || varRow.modelData.value)
+                                  + (varRow.modelData.type && varRow.modelData.type !== varRow.modelData.shown ? "   " + varRow.modelData.type : "") }
+                        TextBox { id: valBox; visible: midCol.editing === varRow.index; x: varRow.modelData.depth * 14 + 14; width: parent.width - x - 4; height: 22; mono: true
+                            onVisibleChanged: if (visible) { text = varRow.modelData.value; Qt.callLater(focusIn) }
+                            onAccepted: { midCol.editing = -1; win.dbg.setValue(varRow.modelData.parent || 0, varRow.modelData.name, text) }
+                            Keys.onEscapePressed: midCol.editing = -1 }
+                        MouseArea { anchors.fill: parent; enabled: midCol.editing !== varRow.index; acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: function (m) {
+                                if (m.button === Qt.RightButton && !varRow.modelData.scope) {
+                                    var row = varRow.modelData, p = mapToItem(win.contentItem, m.x, m.y), items = [
+                                        { text: "Add to Watch", act: function () { win.dbg.addWatch(row.expr || row.name); dbgPanel.midShows = "watch"; Backend.keepDebug() } },
+                                        { text: "Copy Value", act: function () { Backend.copyText(row.value) } }]
+                                    if (win.dbg.canSetValue) items.push({ text: "Set Value…", act: function () { midCol.editing = varRow.index } })
+                                    win.menuFor = { items: items, x: p.x, y: p.y }
+                                } else if (varRow.modelData.expandable) win.dbg.expand(varRow.modelData.ref) }
+                            onDoubleClicked: if (!varRow.modelData.scope && win.dbg.canSetValue) midCol.editing = varRow.index } } }
+                ListView { id: watchList; objectName: "watchList"; visible: dbgPanel.midShows === "watch"; y: 30; width: parent.width; height: parent.height - 30 - 34; clip: true; model: win.dbg.watches; boundsBehavior: Flickable.StopAtBounds
+                    delegate: Item { id: wRow; required property var modelData; width: ListView.view.width; height: 22
+                        HoverHandler { id: wHover }
+                        Text { x: wRow.modelData.depth * 14; width: 12; anchors.verticalCenter: parent.verticalCenter; text: wRow.modelData.ref > 0 ? (wRow.modelData.open ? "▾" : "▸") : ""; color: Theme.t.text_secondary; font.pixelSize: 11 }
+                        Text { x: wRow.modelData.depth * 14 + 14; width: parent.width - x - 20; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; font.family: win.mono; font.pixelSize: 11; textFormat: Text.PlainText
+                            color: wRow.modelData.error ? Theme.t.text_secondary : Theme.t.text
+                            text: (wRow.modelData.depth === 0 ? wRow.modelData.expr : wRow.modelData.name) + " = "
+                                  + (wRow.modelData.error ? "not available (" + wRow.modelData.error + ")" : dbgPanel.idle || win.dbg.state !== "stopped" ? "…" : (wRow.modelData.shown || wRow.modelData.value)) }
+                        MouseArea { anchors.fill: parent; onClicked: { if (wRow.modelData.depth === 0) win.dbg.expandWatch(wRow.modelData.watch); else if (wRow.modelData.expandable) win.dbg.expand(wRow.modelData.ref) }
+                            onDoubleClicked: if (wRow.modelData.depth === 0) { watchBox.editing = wRow.modelData.watch; watchBox.text = wRow.modelData.expr; watchBox.focusIn() } }
+                        Text { visible: wHover.hovered && wRow.modelData.depth === 0; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } text: "×"; font.pixelSize: 14; color: Theme.t.text_secondary
+                            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: { win.dbg.removeWatch(wRow.modelData.watch); Backend.keepDebug() } } } } }
+                TextBox { id: watchBox; objectName: "watchBox"; visible: dbgPanel.midShows === "watch"; y: parent.height - 32; width: parent.width; height: 30; mono: true
+                    property int editing: -1
+                    placeholder: editing >= 0 ? "Change the expression (empty removes it)" : "Add an expression to watch"
+                    onAccepted: { if (editing >= 0) win.dbg.editWatch(editing, text); else win.dbg.addWatch(text); editing = -1; text = ""; Backend.keepDebug() }
+                    Keys.onEscapePressed: { editing = -1; text = "" } } }
+            // ---- right: the console
+            Column { x: dbgPanel.columns ? midCol.x + midCol.width + 12 : 0; width: parent.width - x; height: parent.height; spacing: 4
+                visible: !dbgPanel.idle || win.dbg.output.length > 0
                 Row { width: parent.width; spacing: 6
                     Label { text: "CONSOLE"; secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     Label { text: "Clear"; color: Theme.t.accent; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter; MouseArea { anchors.fill: parent; onClicked: win.dbg.clearConsole() } } }

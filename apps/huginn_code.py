@@ -1144,6 +1144,63 @@ def as_int(v, default: int = 0) -> int:
         return default
 
 
+INLINE_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+INLINE_OBJECT = re.compile(r"<(?:[\w.]+\.)?(\w+) (?:object|instance) at 0x[0-9a-fA-F]+>")
+INLINE_FLOW = re.compile(r"(\}\s*)?(if|else|elif|for|foreach|while|switch|match|catch|try|do|with|loop|unsafe|lock|using)\b")
+INLINE_HEAD = re.compile(r"^(async\s+)?(def|func|fn|function|static\s+func|pub(\(crate\))?\s+fn|override\s+func)\b|\)\s*(const\s*)?(->[^{]*)?\{?\s*$")
+
+
+def inline_values(lines: list, stop: int, values: dict, reach: int = 60) -> list:
+    """The values beside the code while paused: for each line of the function that stopped, from its first line (the
+    nearest line above, less indented, that starts a function) to the line it stopped at, the variables on that
+    line that the frame holds: [{line, text: "x = 5, name = 'Astrid'"}]."""
+    if not values or not (0 <= stop < len(lines)):
+        return []
+
+    def indent(t: str) -> int:
+        return len(t) - len(t.lstrip(" \t"))
+    deep, start = indent(lines[stop]), max(0, stop - 30)
+    for k in range(stop - 1, max(-1, stop - reach), -1):
+        t = lines[k]
+        if t.strip() and indent(t) < deep and INLINE_HEAD.search(t.strip()) and not INLINE_FLOW.match(t.strip()):
+            start = k
+            break
+    out = []
+    for k in range(start, stop + 1):
+        code = lines[k].strip()
+        if not code or code.startswith(("#", "//", "/*", "*")):
+            continue
+        names = []
+        for w in INLINE_WORD.findall(code):
+            if w in values and w not in names:
+                names.append(w)
+        if names:
+            shown = []
+            for w in names:
+                v = " ".join(str(values[w]).split())
+                obj = INLINE_OBJECT.fullmatch(v)                  # (Python's <game.Enemy object at 0x7f…>: just Enemy)
+                if obj:
+                    v = obj.group(1)
+                shown.append(f"{w} = {v if len(v) <= 40 else v[:39] + '…'}")
+            out.append({"line": k, "text": ", ".join(shown)[:160]})
+    return out
+
+
+DEBUG_EXPR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:(?:\.|->|::)[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def debug_expression(text: str, col: int) -> str:
+    """The expression under the pointer for the debugger: the name there, with what it's a member of (self.speed,
+    player->hp, Game::state), up to the name the pointer is on."""
+    for m in DEBUG_EXPR.finditer(text or ""):
+        if m.start() <= col < m.end():
+            expr = m.group(0)
+            ends = [k.end() for k in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", expr)]
+            cut = next((e for e in ends if m.start() + e > col), len(expr))
+            return expr[:cut]
+    return ""
+
+
 def lsp_edit_ok(e) -> bool:
     """An LSP TextEdit: {range: {start: {line, character}, end: {…}}, newText}."""
     try:
@@ -1367,6 +1424,7 @@ class Code(QObject):
         self._build.finished.connect(self._built)
         self._build.wantsTools.connect(self._tools_wanted)
         self._dbg = hd.Debugger(self)
+        self._dbg.hovered.connect(self._hovered)
         self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
         self._vcs = dict(VCS_EMPTY)                                 # Git LFS and its locks, or Perforce: what's known of the project
         self._vcs_seq, self._vcs_shown, self._locks_shown = 0, 0, 0  # each asking numbered: an older answer never covers a newer one
@@ -1730,7 +1788,8 @@ class Code(QObject):
             inside = tuple(str(r) for r in (self._roots or [first]))
             self._state.setdefault("projects", {})[str(first)] = {"open": [d.path for d in self._docs], "at": self._at, "dirs": sorted(self._open_dirs)[:200],
                                                                  "places": {p: a for p, a in self._places.items() if p.startswith(inside)},
-                                                                 "breakpoints": {k: v for k, v in self._dbg.all_breakpoints().items() if k.startswith(inside)}}
+                                                                 "breakpoints": {k: v for k, v in self._dbg.all_breakpoints().items() if k.startswith(inside)},
+                                                                 "debug": self._dbg.saved()}
             spaces = self._state.setdefault("spaces", {}) if isinstance(self._state.get("spaces", {}), dict) else {}
             if len(self._roots) > 1:
                 spaces[str(first)] = [str(r) for r in self._roots[1:]]
@@ -1806,15 +1865,17 @@ def advice(sky: Sky) -> str:
     @Slot(str)
     def openFolder(self, path: str, restore: bool = True) -> None:
         try:                                                       # read before opening: opening saves the state again
-            saved = ((self._state.get("projects") or {}).get(str(Path(path.replace("file://", "")).expanduser().resolve())) or {}).get("breakpoints") or {}
-        except (OSError, RuntimeError):
-            saved = {}
+            kept = (self._state.get("projects") or {}).get(str(Path(path.replace("file://", "")).expanduser().resolve())) or {}
+            saved, saved_debug = kept.get("breakpoints") or {}, kept.get("debug") or {}
+        except (OSError, RuntimeError, AttributeError):
+            saved, saved_debug = {}, {}
         self._open_folder(path, restore)
         self._studio.changed.emit()
         self._vcs = dict(VCS_EMPTY)
         self._vcs_refresh(network=True)                            # Git LFS and its locks, or Perforce
         if self._root:                                             # the project's breakpoints come back with it
             self._dbg.set_all(saved)
+            self._dbg.restore(saved_debug)
             self._keep()
             self.changed.emit()
 
@@ -3701,12 +3762,14 @@ def advice(sky: Sky) -> str:
                 if not hd.has_debugpy(python):
                     raise ValueError("Debugging Python needs debugpy (the python3-debugpy package).")
                 argv, name = [python, "-m", "debugpy.adapter"], "debugpy"
+            elif cfg["kind"] == "csharp":
+                self._debug_csharp(root, launch=launch)
+                return
             else:
-                if not hd.gdb_has_dap():
-                    raise ValueError("Debugging compiled programs needs GDB 14 or later (the gdb package).")
                 if not Path(launch["program"]).is_file():
                     raise ValueError(f"The program {launch['program']} isn't there. Build first.")
-                argv, name = ["gdb", "-q", "-i", "dap"], "GDB"
+                argv, launch, name = hd.native_for(launch["program"], Path(launch.get("cwd") or root), "lldb" if cfg["kind"] == "lldb" else "gdb",
+                                                   launch.get("args") or [], launch.get("env") or None, launch.get("stopAtBeginningOfMainSubprogram", False))
         except ValueError as err:
             self.said.emit(str(err), True)
             return
@@ -5734,27 +5797,63 @@ def advice(sky: Sky) -> str:
         self.said.emit(f"Couldn't find where “{name}” is made.", True)
 
     @Slot(int, int, int)
-    def hover(self, i: int, line: int, col: int) -> None:
+    def hover(self, i: int, line: int, col: int, before: str = "") -> None:
+        """What the thing at a place is (the language's helper), shown as a tip; `before`: said first (a problem
+        there)."""
         if not 0 <= i < len(self._docs):
             return
         d = self._docs[i]
         c = self._client_for(d, start=False)
-        if not c:
+        if not c or not c.caps.get("hoverProvider", True):
+            if before:
+                self.hoverText.emit(i, before)
             return
 
         def got(result, error):
-            if not result:
-                return
-            contents = result.get("contents")
-            if isinstance(contents, dict):
-                text = contents.get("value", "")
-            elif isinstance(contents, list):
-                text = "\n\n".join(x.get("value", "") if isinstance(x, dict) else str(x) for x in contents)
-            else:
-                text = str(contents or "")
-            if text.strip():
-                self.hoverText.emit(i, text.strip()[:3000])
+            text = ""
+            if result:
+                contents = result.get("contents")
+                if isinstance(contents, dict):
+                    text = contents.get("value", "")
+                elif isinstance(contents, list):
+                    text = "\n\n".join(x.get("value", "") if isinstance(x, dict) else str(x) for x in contents)
+                else:
+                    text = str(contents or "")
+            text = "\n\n---\n\n".join(t for t in (before, text.strip()[:3000]) if t)
+            if text:
+                self.hoverText.emit(i, text)
         c.request("textDocument/hover", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}}, got)
+
+    @Slot(int, int, int)
+    def restAt(self, i: int, line: int, col: int) -> None:
+        """The pointer rests on the code: while paused, what the expression there holds; otherwise the problem
+        there, if any, and what the helper says it is."""
+        if not 0 <= i < len(self._docs):
+            return
+        d = self._docs[i]
+        q, _ = self._qdoc(i)
+        if q is not None:
+            text = q.findBlockByNumber(line).text() if 0 <= line < q.blockCount() else ""
+        else:
+            lines = d.text.split("\n")
+            text = lines[line] if 0 <= line < len(lines) else ""
+        if self._dbg.state == "stopped" and d.path:                    # (any file: worked out in the frame that's paused)
+            expr = debug_expression(text, col)
+            if expr:
+                self._rest = (i, expr)
+                self._dbg.hover(expr)
+            return
+        here = [p for p in d.problems if (p["line"], p["col"]) <= (line, col) <= (p["endLine"], max(p["endCol"], p["col"] + 1))]
+        before = "\n\n".join(f"**{('Error', 'Warning', 'Note', 'Hint')[max(1, min(4, int(p.get('severity', 1)))) - 1]}:** {p['message']}"
+                               + (f" ({p['source']})" if p.get("source") else "") for p in here[:3])
+        if not debug_expression(text, col) and not before:
+            return
+        self.hover(i, line, col, before)
+
+    def _hovered(self, expr: str, value: str) -> None:
+        rest = getattr(self, "_rest", None)
+        if rest and rest[1] == expr and value:
+            self.hoverText.emit(rest[0], f"**{expr}**\n\n```\n{value}\n```")
 
     @Slot(int)
     def format(self, i: int, then=None) -> None:
@@ -6779,7 +6878,7 @@ def advice(sky: Sky) -> str:
     options = Property("QVariantMap", lambda self: {"formatOnSave": bool(self.setting("editor.formatOnSave")), "trimOnSave": bool(self.setting("files.trimTrailingWhitespace")),
                                                     "guides": bool(self.setting("editor.guides.indentation")), "occurrences": bool(self.setting("editor.occurrencesHighlight")),
                                                     "sticky": bool(self.setting("editor.stickyScroll.enabled")), "folding": bool(self.setting("editor.folding")),
-                                                    "inlay": bool(self.setting("editor.inlayHints.enabled")), "rulers": self.setting("editor.rulers"),
+                                                    "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")), "rulers": self.setting("editor.rulers"),
                                                     "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
                                                     "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
                        notify=changed)
@@ -6817,6 +6916,78 @@ def advice(sky: Sky) -> str:
     def breakpointsOf(self, i: int) -> list:
         return self._dbg.lines_for(self._docs[i].path) if 0 <= i < len(self._docs) else []
 
+    @Slot(int, result="QVariantList")
+    def breakpointMarks(self, i: int) -> list:
+        """The gutter's breakpoints: [{line, kind ("stop", "condition", "log", "off"), verified, condition, hit, log}]."""
+        return self._dbg.marks_for(self._docs[i].path) if 0 <= i < len(self._docs) and self._docs[i].path else []
+
+    @Slot(int, int, str, str, str)
+    def editBreakpoint(self, i: int, line: int, condition: str, hit: str, log: str) -> None:
+        """Set a breakpoint's condition, hit count or log message (a logpoint): made if there's none on the line."""
+        if 0 <= i < len(self._docs) and self._docs[i].path:
+            self._dbg.edit(self._docs[i].path, line, condition, hit, log)
+            self._keep()
+            self.changed.emit()
+
+    @Slot(str, int, bool)
+    def enableBreakpoint(self, path: str, line: int, on: bool) -> None:
+        self._dbg.enable(path, line, on)
+        self._keep()
+        self.changed.emit()
+
+    @Slot(str, int)
+    def removeBreakpoint(self, path: str, line: int) -> None:
+        self._dbg.remove(path, line)
+        self._keep()
+        self.changed.emit()
+
+    @Property("QVariantList", notify=changed)
+    def breakpointList(self) -> list:
+        """Every breakpoint for the Debug panel's list: [{path, rel, line, kind, condition, hit, log, on, verified}]."""
+        return [dict(b, rel=self._name_of(b["path"])) for b in self._dbg.every()]
+
+    @Slot(str, int)
+    def openAt(self, path: str, line: int) -> None:
+        """Open a file at a line (a breakpoint in the list, say)."""
+        self._landed(path, line)
+
+    @Slot()
+    def refreshMarks(self) -> None:
+        """The breakpoints changed from the debugger's side (all off, all removed): the gutters draw them again."""
+        self._keep()
+        self.changed.emit()
+
+    @Slot()
+    def keepDebug(self) -> None:
+        """The debugger's set-up (watch list, exception choices, function breakpoints) changed: keep it."""
+        self._keep()
+
+    @Slot(int, int)
+    def runToCursor(self, i: int, line: int) -> None:
+        """Carry on to this line (Ctrl+F10), while paused."""
+        if not (0 <= i < len(self._docs) and self._docs[i].path):
+            return
+        if not self._dbg.active:
+            self.said.emit("Run to the cursor works while debugging: start with F5.", True)
+            return
+        if not self._dbg.run_to(self._docs[i].path, line):
+            self.said.emit("Pause the program first.", True)
+
+    @Slot(int, result="QVariantList")
+    def inlineValuesOf(self, i: int) -> list:
+        """While paused, what the variables hold beside the lines of the function that stopped, up to its line:
+        [{line, text}] (as VS Code's inline values)."""
+        if not (0 <= i < len(self._docs)) or self._dbg.state != "stopped" or self._dbg.whereFile != self._docs[i].path:
+            return []
+        d, stop = self._docs[i], self._dbg.whereLine
+        q, _ = self._qdoc(i)
+        if q is not None:                                     # (only the lines it looks at, from the document)
+            first = max(0, stop - 60)
+            lines = [""] * first + [q.findBlockByNumber(n).text() for n in range(first, min(stop + 1, q.blockCount()))]
+        else:
+            lines = d.text.split("\n")
+        return inline_values(lines, stop, self._dbg.local_values())
+
     @Slot(str)
     def startDebug(self, program: str = "") -> None:
         """F5: run the current file (or the project's program) under the debugger. Asks for the program once for
@@ -6844,8 +7015,11 @@ def advice(sky: Sky) -> str:
             self.debugGame("godot-scene" if d.path.endswith(".tscn") else "godot")   # (GDScript runs inside Godot: debugged through its editor)
             return
         program = program or hd.saved_program(root)
+        if d.lang == "C#":
+            self._debug_csharp(root, program)
+            return
         try:
-            argv, launch, name = hd.adapter_for(d.lang, d.path, root, program)
+            argv, launch, name = hd.adapter_for(d.lang, d.path, root, program, prefer=self.setting("huginn.debug.native").lower())
         except LookupError:
             self.askProgram.emit(hd.guess_program(root))
             return
@@ -6856,6 +7030,50 @@ def advice(sky: Sky) -> str:
             self.said.emit(f"Would debug {Path(d.path).name} with {name}.", False)
             return
         self._debug_start(argv, launch, name, str(root))
+
+    # ---------------------------------------------------------------- C#: netcoredbg, after a build
+    askNetcoredbg = Signal()                             # the window offers to fetch the C# debugger
+
+    def _debug_csharp(self, root: Path, program: str = "", launch: dict = None) -> None:
+        """C#: built first (dotnet build, its output in the Debug console), then run under netcoredbg: a Godot .NET
+        game with its Godot, a .NET program as its .dll (or as a launch.json entry says)."""
+        if not hd.netcoredbg():
+            self.askNetcoredbg.emit()
+            return
+        if not shutil.which("dotnet"):
+            self.said.emit("Debugging C# needs .NET: Forge's Languages › C# adds it.", True)
+            return
+        if self._demo:
+            self.said.emit("Would build, then debug with netcoredbg.", False)
+            return
+
+        def built():
+            try:
+                if launch:
+                    argv, lc, name = [hd.netcoredbg(), "--interpreter=vscode"], dict(launch), "netcoredbg"
+                else:
+                    argv, lc, name = hd.csharp_for(root, program)
+            except (LookupError, ValueError) as err:
+                self.said.emit(str(err) if isinstance(err, ValueError) else "netcoredbg went missing.", True)
+                return
+            self._debug_start(argv, lc, name, str(root), what=Path(lc["program"]).name if not (root / "project.godot").is_file() else "the game")
+        self._dbg.build_first(["dotnet", "build", "-nologo", "-v", "quiet"], str(root), "the C# code", built)
+
+    @Slot()
+    def getNetcoredbg(self) -> None:
+        """Fetch netcoredbg (the C# debugger) from its makers' releases on GitHub, then try F5 again."""
+        if self._demo:
+            self.said.emit("Would fetch netcoredbg.", False)
+            return
+        self.said.emit("Fetching netcoredbg from GitHub…", False)
+
+        def work():
+            try:
+                ver = hd.get_netcoredbg()
+                self._back.emit(lambda: (self.said.emit(f"netcoredbg is ready ({ver}). Press F5 again to debug.", False), self.changed.emit()))
+            except (OSError, ValueError) as err:
+                self._back.emit(lambda err=err: self.said.emit(f"netcoredbg couldn't be fetched: {err}", True))
+        threading.Thread(target=work, daemon=True).start()
 
     @Slot(str)
     def debugGame(self, how: str) -> None:

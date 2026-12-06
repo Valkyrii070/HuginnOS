@@ -261,6 +261,8 @@ def tasks(root, known: dict = None, config: dict = None) -> list:
 # ------------------------------------------------------------------------------------------------------- launch.json
 PYTHON_TYPES = ("python", "debugpy")
 GDB_TYPES = ("cppdbg", "lldb", "gdb", "cppvsdbg", "lldb-dap", "lldb-mi", "codelldb")
+LLDB_TYPES = ("lldb", "lldb-dap", "codelldb", "lldb-mi")
+CSHARP_TYPES = ("coreclr", "dotnet", "godot-mono", "clr")
 
 
 def launches(root, known: dict = None, config: dict = None) -> list:
@@ -333,8 +335,16 @@ def launches(root, known: dict = None, config: dict = None) -> list:
             if not program or isinstance(cfg.get("cargo"), dict):
                 why = "names no program (one built by an extension's own step)" if not program or cfg.get("cargo") else ""
             if not why:
-                kind = "gdb"
+                kind = "lldb" if kind_in in LLDB_TYPES else "gdb"          # (the debugger it names, when it's installed; else the other)
                 launch = {"program": program, "args": args, "cwd": cwd, "env": env, "stopAtBeginningOfMainSubprogram": bool(cfg.get("stopAtEntry") or cfg.get("stopOnEntry", False))}
+        elif kind_in in CSHARP_TYPES:
+            # VS Code's C# and Godot's own documentation: "program" is the .dll, or Godot's .NET editor to run the game
+            program = str(cfg.get("program") or "")
+            if not program:
+                why = "names no program (a .dll, or Godot's .NET editor)"
+            else:
+                kind = "csharp"
+                launch = {"type": "coreclr", "request": "launch", "program": program, "args": args, "cwd": cwd, "env": env, "stopAtEntry": bool(cfg.get("stopAtEntry", False))}
         else:
             why = f"its kind (“{kind_in or 'none'}”) needs a VS Code extension's debugger"
         before = cfg.get("preLaunchTask")
@@ -707,6 +717,8 @@ SCHEMA = [
     ("huginn.claimOnEdit", "Saving", "bool", True, "Check out or lock a file when you start changing it", "In Perforce, and for Git LFS files that can be locked, so nobody changes it at the same time as you.", None),
     ("files.exclude", "Files", "globs", {}, "Hide from the file list and search", "Patterns such as **/*.o or **/Generated, one to a line.", None),
     ("workbench.colorTheme", "Look", "text", "", "Colour theme", "A VS Code theme you imported, or empty for the system's light and dark.", None),
+    ("huginn.debug.native", "Debugging", "choice", "GDB", "Debugger for C, C++, Rust and Go", "LLDB needs the lldb package; GDB is used when the one chosen isn't installed. A launch.json entry that names one uses it.", ("GDB", "LLDB")),
+    ("debug.inlineValues", "Debugging", "bool", True, "Show values beside the code", "While paused, what the variables hold at the end of the lines of the function that stopped.", None),
     ("huginn.keymap", "Keys", "choice", "Huginn", "Keyboard shortcuts", "VS Code: the shortcuts VS Code uses on Linux, where they differ from Forge's.", ("Huginn", "VS Code")),
     ("zenMode.hideLineNumbers", "Look", "bool", False, "Zen mode hides line numbers", "", None),
 ]

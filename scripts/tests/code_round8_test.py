@@ -109,7 +109,7 @@ ok("Python: program, arguments, environment, folder, the task to run first", G["
 ok("Python: a module, and arguments given as one string", G["Module"]["launch"].get("module") == "game.cli" and G["Module"]["launch"]["args"] == ["--fast", "--seed", "3"])
 ok("C and C++ (cppdbg) go to GDB, with stop-at-entry and its own form of environment", G["Native"]["kind"] == "gdb" and G["Native"]["launch"]["program"] == f"{proj}/build/game"
    and G["Native"]["launch"]["stopAtBeginningOfMainSubprogram"] is True and G["Native"]["launch"]["env"] == {"LD": "x"})
-ok("CodeLLDB's go to GDB too, with their Linux form", G["LLDB"]["kind"] == "gdb" and G["LLDB"]["launch"]["args"] == ["--linux"])
+ok("CodeLLDB's go to LLDB (GDB when LLDB isn't installed), with their Linux form", G["LLDB"]["kind"] == "lldb" and G["LLDB"]["launch"]["args"] == ["--linux"])
 ok("what Code can't start says why (joining a running program is round nine's)", G["Attach"]["kind"].endswith("-attach") and not G["Browser"]["kind"] and "chrome" in G["Browser"]["why"] and not G["Empty"]["kind"] and "no program" in G["Empty"]["why"])
 
 # ---------------------------------------------------------------------------------------------------- settings.json
