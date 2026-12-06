@@ -6059,3 +6059,28 @@ Measured on 4000×3000 with six layers, a drop shadow and Hue & Saturation, at 1
   (24); all of Easel's suites and fuzzers pass offscreen in the 26.04 test root. Not tried in a VM or on hardware.
 - Still slow at 100%: moving a styled layer whose styles reach the picture's edge (84 ms a step), and the first frame
   after a change near a styled layer (layer styles are worked out in numpy).
+
+## Easel: layer styles as Photoshop has them (2026-12-06)
+
+Round 17. The styles sheet had five styles (drop shadow, outer glow, outline, colour overlay, inner shadow), each
+painted over the layer; now they stack as Photoshop's do, and there are more.
+- **Order:** under the layer the drop shadow, outer glow, an outer bevel and an outside outline; then the layer's own
+  pixels, faded by **Fill**; then, only where the layer is, gradient overlay, colour overlay, inner glow, inner
+  shadow, an inside outline, and the bevel's light and shade. Fill fades the pixels but not the styles: Fill 0 with an
+  outline leaves the outline alone; with a gradient overlay, gold letters.
+- **New styles:** bevel and emboss (inner, outer, emboss, pillow; up or down; size, soften, depth, the light's angle
+  and height, light and shade colours), inner glow (from the edge or the centre), gradient overlay (eight gradients,
+  angle, scale, reverse). The gradient spans what the layer holds, the same in every window and smaller copy.
+- **Blends** for the styles on the layer (multiply, screen, overlay, soft light, add, darken, lighten; W3C's sums).
+  Normal is the old result to the last bit. Shadows and glows still sit under the layer as Normal (not blended with
+  the layers below).
+- **The sheet:** looks to start from (Soft shadow, Sticker, Neon, Embossed, Pressed in, Gold letters), Copy and Paste
+  Style, a Fill slider, each style's choices and blend chips. Help has a Layer styles section.
+- **Speed:** styles are worked out only round what the layer holds plus how far they reach: the old five, together,
+  429 → 88 ms on 1600×1000; five styles on a line of text on 4000×3000, 342 ms. The old styles' pictures are the
+  same bytes as before (checked against 13e851c).
+- Tested: `easel_round17_test` (31) and `easel_round17_ui` (10, the sheet clicked through in its window); all of
+  Easel's suites pass offscreen in the 26.04 test root. Round 13's pan check now waits for the picture to rest (it
+  was timing-dependent). Not tried in a VM or on hardware.
+- Not yet: blends for the styles under a layer, pattern overlay, satin, contour curves; a gradient overlay on the
+  layer being painted uses what the layer held before the stroke until the stroke ends.
