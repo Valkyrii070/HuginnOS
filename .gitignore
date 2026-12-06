@@ -3,4 +3,5 @@ out/
 config/build.local.conf
 __pycache__/
 *.pyc
+.venv/
 vendor/
