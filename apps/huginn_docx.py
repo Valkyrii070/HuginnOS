@@ -35,6 +35,8 @@ REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MAX_PART = 64 * 1024 * 1024
 TWIP_PX = 15          # 1 px (1/96 in) is 15 twips (1/1440 in)
 EMU_PX = 9525         # and 9525 EMU
+TABLE_EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
+NO_BORDER = ("nil", "none")
 PAPERS_MM = {"letter": (215.9, 279.4), "a4": (210.0, 297.0), "legal": (215.9, 355.6), "a5": (148.0, 210.0)}
 HIGHLIGHT = {"yellow": "FFFF00", "green": "00FF00", "cyan": "00FFFF", "magenta": "FF00FF", "blue": "0000FF", "red": "FF0000",
              "darkBlue": "000080", "darkCyan": "008080", "darkGreen": "008000", "darkMagenta": "800080", "darkRed": "800000",
@@ -361,12 +363,16 @@ def _as_table(doc, frame):
 def _table(o: _Out, t, default_family: str, content_px: float) -> str:
     rows, cols = t.rows(), t.columns()
     widths = []
-    cons = t.format().columnWidthConstraints()
+    fmt = t.format()
+    cons = fmt.columnWidthConstraints()
     total = int(content_px * TWIP_PX)
     for k in range(cols):
         share = cons[k].rawValue() / 100 if k < len(cons) and cons[k].type() == cons[k].Type.PercentageLength else 1 / cols
         widths.append(max(200, int(total * share)))
-    out = [f'<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="5000" w:type="pct"/><w:tblLook w:val="04A0" w:firstRow="1"/></w:tblPr>'
+    bordered = fmt.border() > 0 and fmt.borderStyle() != QTextFrameFormat.BorderStyle_None
+    style = '<w:tblStyle w:val="TableGrid"/>' if bordered else ""
+    borders = "" if bordered else "<w:tblBorders>" + "".join(f'<w:{edge} w:val="nil"/>' for edge in TABLE_EDGES) + "</w:tblBorders>"
+    out = [f'<w:tbl><w:tblPr>{style}<w:tblW w:w="5000" w:type="pct"/>{borders}<w:tblLook w:val="04A0" w:firstRow="1"/></w:tblPr>'
            f'<w:tblGrid>{"".join(f"<w:gridCol w:w=\"{w}\"/>" for w in widths)}</w:tblGrid>']
     for r in range(rows):
         out.append("<w:tr>")
@@ -1263,7 +1269,15 @@ class _Reader:
                         rr += 1
         borders = tbl.find(f"{_q('tblPr')}/{_q('tblBorders')}")
         styled = _val(tbl.find(_q("tblPr")), "tblStyle")
-        bordered = borders is not None or (styled or "").lower() not in ("", "tablenormal")
+        border_values = {edge.tag: edge.get(_q("val")) for edge in borders} if borders is not None else {}
+        # DOCX also uses start and end for the horizontal edges.
+        for edge, alias in (("left", "start"), ("right", "end")):
+            if _q(alias) in border_values:
+                border_values[_q(edge)] = border_values.pop(_q(alias))
+        edges = [border_values.get(_q(edge)) for edge in TABLE_EDGES]
+        visible = any(value is not None and value not in NO_BORDER for value in edges)
+        styled_grid = (styled or "").lower() not in ("", "tablenormal")
+        bordered = visible or (styled_grid and not all(value in NO_BORDER for value in edges))
         out = [f'<table border="{1 if bordered else 0}" cellspacing="0" cellpadding="6" width="100%" style="border-collapse:collapse;border-color:#9AA0A6">']
         for cells in layout:
             out.append("<tr>")
