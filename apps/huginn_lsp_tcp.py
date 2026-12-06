@@ -1,12 +1,18 @@
 """Carries a language-server conversation between Code (standard input and output) and a helper that listens on a
 port instead. Godot is the one that does: while a project is open in its editor it answers GDScript questions on
-127.0.0.1:6005.
+127.0.0.1:6005. When the editor isn't open, Forge starts Godot itself, without a window, just for this (--start).
     python3 huginn_lsp_tcp.py <host> <port>
+    python3 huginn_lsp_tcp.py --start <port> -- <command…>    start the helper, wait for it to listen on 127.0.0.1:<port>
+                                                               (five minutes at most: a first start imports the project),
+                                                               and stop it when the conversation ends (or this does)
 Ends (with 1) when the port can't be reached, and when either side closes."""
 import os
+import signal
 import socket
+import subprocess
 import sys
 import threading
+import time
 
 
 def port_open(host: str, port: int, wait: float = 0.25) -> bool:
@@ -17,14 +23,90 @@ def port_open(host: str, port: int, wait: float = 0.25) -> bool:
         return False
 
 
+def free_port() -> int:
+    """A port nothing listens on, in the range Godot takes for --lsp-port (1025-49150)."""
+    for _ in range(50):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if 1025 <= port <= 49150:
+            return port
+    return 6015
+
+
+def _die_with_parent() -> None:
+    try:                                                     # (PR_SET_PDEATHSIG: if this bridge is killed, so is the helper)
+        import ctypes
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)
+    except (OSError, AttributeError):
+        pass
+
+
+def start(port: int, cmd: list, wait: float = 300):
+    """The helper started (its own process group, no window, its talk to a log), and whether it listens in time."""
+    log_dir = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "huginn")
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+        log = open(os.path.join(log_dir, "godot-helper.log"), "ab")
+    except OSError:
+        log = subprocess.DEVNULL
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, preexec_fn=_die_with_parent)
+    except OSError as e:
+        print(f"the helper didn't start ({e})", file=sys.stderr)
+        return None, False
+    until = time.monotonic() + wait
+    while time.monotonic() < until:
+        if proc.poll() is not None:
+            print(f"the helper stopped while starting (exit {proc.returncode})", file=sys.stderr)
+            return proc, False
+        if port_open("127.0.0.1", port):
+            return proc, True
+        time.sleep(0.25)
+    print("the helper didn't start listening in time", file=sys.stderr)
+    return proc, False
+
+
+def stop(proc) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(5)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
 def main() -> int:
+    helper = None
+    if sys.argv[1:2] == ["--start"]:
+        if len(sys.argv) < 5 or not sys.argv[2].isdigit() or sys.argv[3] != "--" or not 1024 < int(sys.argv[2]) < 65536:
+            print("usage: huginn_lsp_tcp.py --start <port> -- <command…>", file=sys.stderr)
+            return 2
+        for sig in (signal.SIGTERM, signal.SIGHUP):          # (Forge stopping the bridge stops the helper too)
+            signal.signal(sig, lambda *_: (stop(helper), os._exit(0)))
+        helper, up = start(int(sys.argv[2]), sys.argv[4:])
+        if not up:
+            stop(helper)
+            return 1
+        try:
+            return bridge("127.0.0.1", int(sys.argv[2]))
+        finally:
+            stop(helper)
     if len(sys.argv) != 3 or not sys.argv[2].isdigit() or not 0 < int(sys.argv[2]) < 65536 or sys.argv[1] not in ("127.0.0.1", "localhost", "::1"):
         print("usage: huginn_lsp_tcp.py 127.0.0.1 <port>   (this computer only)", file=sys.stderr)
         return 2
+    return bridge(sys.argv[1], int(sys.argv[2]))
+
+
+def bridge(host: str, port: int) -> int:
     try:
-        sock = socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=3)
+        sock = socket.create_connection((host, port), timeout=3)
     except (OSError, OverflowError) as e:
-        print(f"nothing is listening on {sys.argv[1]}:{sys.argv[2]} ({e})", file=sys.stderr)
+        print(f"nothing is listening on {host}:{port} ({e})", file=sys.stderr)
         return 1
     sock.settimeout(1)                                       # (woken each second, so Code closing its side is seen)
 
@@ -53,8 +135,8 @@ def main() -> int:
                 data = sock.recv(65536)
             except socket.timeout:
                 if closed.is_set():                          # Code is gone: the helper's last answer gets two seconds
-                    quiet_since = quiet_since or __import__("time").monotonic()
-                    if __import__("time").monotonic() - quiet_since > 2:
+                    quiet_since = quiet_since or time.monotonic()
+                    if time.monotonic() - quiet_since > 2:
                         break
                 continue
             if not data:

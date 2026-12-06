@@ -508,6 +508,15 @@ class CodeStyler(QSyntaxHighlighter):
             QTimer.singleShot(0, self._slice)
 
 # ============================================================================================ language servers
+def doc_text(doc) -> str:
+    """A helper's documentation (plain text or Markdown) as plain text for beside a suggestion: code fences dropped,
+    blank lines kept to one, at most 1,500 characters."""
+    text = doc.get("value", "") if isinstance(doc, dict) else doc if isinstance(doc, str) else ""
+    text = re.sub(r"^```[^\n]*\n?", "", text, flags=re.M)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:1500] + ("…" if len(text) > 1500 else "")
+
+
 class LspClient(QObject):
     """One language server for one project: speaks JSON-RPC over the server's standard input and output."""
     diagnostics = Signal(str, list)          # file uri, [{line, col, endLine, endCol, severity, message, source}]
@@ -531,11 +540,13 @@ class LspClient(QObject):
             "workspaceFolders": [{"uri": root.as_uri(), "name": root.name}],
             "capabilities": {"textDocument": {
                 "synchronization": {"didSave": True, "dynamicRegistration": False},
-                "completion": {"completionItem": {"snippetSupport": True, "documentationFormat": ["plaintext", "markdown"]}, "contextSupport": True},
+                "completion": {"completionItem": {"snippetSupport": True, "documentationFormat": ["plaintext", "markdown"],
+                                                  "resolveSupport": {"properties": ["documentation", "detail", "additionalTextEdits"]}}, "contextSupport": True},
                 "signatureHelp": {"signatureInformation": {"documentationFormat": ["plaintext", "markdown"], "parameterInformation": {"labelOffsetSupport": True},
                                                            "activeParameterSupport": True}},
                 "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["", "quickfix", "refactor", "source", "source.organizeImports"]}}},
                 "hover": {"contentFormat": ["plaintext", "markdown"]}, "definition": {}, "references": {}, "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
+                "documentHighlight": {},
                 "rename": {"prepareSupport": False},
                 "publishDiagnostics": {"relatedInformation": False}, "formatting": {}, "inlayHint": {}},
                 "workspace": {"workspaceFolders": True, "configuration": True, "workspaceEdit": {"documentChanges": True}, "applyEdit": True, "executeCommand": {}}}},
@@ -570,6 +581,7 @@ class LspClient(QObject):
             self.failed.emit(str(error.get("message", error)))
             return
         self.caps = (result or {}).get("capabilities", {})
+        self.answered = True                              # (it did start: up again goes false when it stops)
         self._send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
         self._send({"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": {"settings": SERVER_SETTINGS}})
         self.up = True
@@ -1291,6 +1303,8 @@ class Code(QObject):
     textLoaded = Signal(int)      # the editor for tab n must take the file's text again
     jump = Signal(int, int, int)  # tab, line, column: move the cursor there
     completions = Signal(int, "QVariantList")   # tab, items
+    completionInfo = Signal(int, str, str, str)  # tab, a suggestion's key, what it is (detail), its documentation
+    highlighted = Signal(int, int, "QVariantList")  # tab, the asking's number, [[offset, length]…]: each use of the name at the cursor
     hoverText = Signal(int, str)
     searchDone = Signal()
     said = Signal(str, bool)
@@ -5073,28 +5087,53 @@ def advice(sky: Sky) -> str:
             self._servers[lang] = None
             self._server_note[lang] = ""
             return None
+        quiet = False
         if lang == "GDScript":
-            # Godot's editor is the helper, and only while this project is open in it: looked for again on each file
-            # opened (and when a helper that was there goes away), never remembered as missing.
+            # Godot's editor is the helper: the one open on this project, if it is (it answers on a port), or else
+            # Godot started by Forge without a window, just to answer (a Godot 4 project, and a Godot here to run it:
+            # Godot Manager's, as the project wants). Looked for again on each file opened, never remembered as missing.
             import huginn_lsp_tcp
-            if self._root and hb.godot_major(self._root) == 3:
+            major = hb.godot_major(self._root) if self._root else 4
+            if major == 3:
                 argv = argv[:-1] + ["6008"]                            # (where Godot 3's editor listens; Godot 4's is 6005)
             if not huginn_lsp_tcp.port_open(argv[-2], int(argv[-1])):
-                self._server_note[lang] = "open the project in Godot for suggestions"
-                return None
+                godot = hb.godot_command(self._root) if self._root and (self._root / "project.godot").is_file() and major == 4 else ""
+                if godot and getattr(self, "_quiet_failed", False):    # (it didn't start once this session: not tried on every file)
+                    self._server_note[lang] = "Godot didn't start in the background: open the project in Godot for suggestions"
+                    return None
+                if not godot:
+                    self._server_note[lang] = ("open the project in Godot for suggestions" if major == 3 or not self._root
+                                               else "get Godot (Godot Manager) for suggestions")
+                    return None
+                port = huginn_lsp_tcp.free_port()
+                argv = argv[:2] + ["--start", str(port), "--"] + shlex.split(godot) + ["--headless", "--editor", "--path", str(self._root), "--lsp-port", str(port)]
+                quiet = True
         root = self._root or Path(d.path).parent
         client = LspClient(argv, root, info[4], self)
         if lang == "GDScript":
-            client.proc.finished.connect(lambda *_: (self._servers.pop("GDScript", None), self._server_note.__setitem__("GDScript", "open the project in Godot for suggestions"), self.changed.emit()))
+            client.proc.finished.connect(lambda *_, c=client, q=quiet: self._gdscript_gone(c, q))
         else:
             client.stopped.connect(lambda l=lang, c=client: self._helper_stopped(l, c))
         client.diagnostics.connect(self._got_diagnostics)
         client.applyEdit.connect(self._workspace_edit)
         client.failed.connect(lambda why, l=lang: (self._server_note.__setitem__(l, ""), self.said.emit(f"{l} helper: {why}", True)) if l != "GDScript" else None)
-        client.ready.connect(lambda l=lang, name=os.path.basename(argv[0]): (self._server_note.__setitem__(l, name), self.changed.emit()))
+        client.ready.connect(lambda l=lang, name="Godot (in the background)" if quiet else "Godot" if lang == "GDScript" else os.path.basename(argv[0]):
+                             (self._server_note.__setitem__(l, name), self.changed.emit()))
         self._servers[lang] = client
-        self._server_note[lang] = "starting " + os.path.basename(argv[0])
+        self._server_note[lang] = "starting Godot in the background (the first time, it imports the project)" if quiet else "starting " + os.path.basename(argv[0])
         return client
+
+    def _gdscript_gone(self, client, quiet: bool) -> None:
+        """GDScript's helper went: the editor was closed (looked for again on the next file), or the Godot Forge
+        started never answered (not started again this session; the editor still is, when it's opened)."""
+        if self._servers.get("GDScript") is client:
+            self._servers.pop("GDScript", None)
+        note = ""
+        if quiet and not getattr(client, "answered", False) and not getattr(client, "_planned", False):
+            self._quiet_failed = True
+            note = "Godot didn't start in the background: open the project in Godot for suggestions"
+        self._server_note["GDScript"] = note
+        self.changed.emit()
 
     def _helper_stopped(self, lang: str, client) -> None:
         """A language helper ended on its own: started again (a few times a session), and told about every open file
@@ -5221,15 +5260,20 @@ def advice(sky: Sky) -> str:
 
         def got(result, error):
             items = result.get("items", []) if isinstance(result, dict) else (result or [])
-            out = []
-            for it in items[:200]:
+            out, raw = [], {}
+            for n, it in enumerate(items[:200]):
+                if not isinstance(it, dict):
+                    continue
                 edit = it.get("textEdit") or {}
                 text = edit.get("newText") or it.get("insertText") or it.get("label", "")
                 item = {"label": it.get("label", ""), "insert": text, "detail": (it.get("detail") or "")[:80], "kind": it.get("kind", 1),
-                        "sort": it.get("sortText") or it.get("label", "")}
+                        "sort": it.get("sortText") or it.get("label", ""), "key": str(n), "doc": doc_text(it.get("documentation")),
+                        "more": bool(it.get("additionalTextEdits"))}         # (more: it adds something elsewhere too, an import)
                 if it.get("insertTextFormat") == 2 and re.search(r"\$\{?\d", text):
                     item["snippet"] = text
+                raw[str(n)] = it
                 out.append(item)
+            self._comp_raw = {"tab": i, "uri": d.uri, "line": line, "items": raw}
             out.sort(key=lambda x: x["sort"])
             for n, item in enumerate(out):
                 item["rank"] = n                                          # the server's own order, as a hint
@@ -5280,6 +5324,105 @@ def advice(sky: Sky) -> str:
             STATE.with_name("code-picks.json").write_text(json.dumps(self._picked), encoding="utf-8")
         except OSError:
             pass
+
+    # ---------------------------------------------------------------- beside a suggestion: what it is, and what it brings
+    def _comp_item(self, i: int, key: str):
+        raw = getattr(self, "_comp_raw", None)
+        if not raw or raw["tab"] != i or not 0 <= i < len(self._docs) or self._docs[i].uri != raw["uri"]:
+            return None, None
+        return raw["items"].get(key), self._client_for(self._docs[i], start=False)
+
+    def _resolved(self, it: dict, c, then) -> None:
+        """A suggestion with all the helper knows of it (its documentation, the import it needs): asked for once, when
+        the helper says it fills them in later (completionItem/resolve)."""
+        if it.get("_resolved") or not c or not (c.caps.get("completionProvider") or {}).get("resolveProvider"):
+            then(it)
+            return
+
+        def got(result, error):
+            if isinstance(result, dict):
+                it.update({k: v for k, v in result.items() if v is not None})
+            it["_resolved"] = True
+            then(it)
+        c.request("completionItem/resolve", {k: v for k, v in it.items() if not k.startswith("_")}, got)
+
+    @Slot(int, str)
+    def describe(self, i: int, key: str) -> None:
+        """What the highlighted suggestion is: its detail and documentation, beside the list (completionInfo)."""
+        it, c = self._comp_item(i, key)
+        if it is None:
+            return
+        self._resolved(it, c, lambda x: self.completionInfo.emit(i, key, str(x.get("detail") or "")[:300], doc_text(x.get("documentation"))))
+
+    @Slot(int, str)
+    def completionPicked(self, i: int, key: str) -> None:
+        """A suggestion was put in: what it brings with it, too (an import at the top of the file, an #include)."""
+        it, c = self._comp_item(i, key)
+        if it is None:
+            return
+        line = self._comp_raw["line"]
+
+        def apply(x):
+            # only edits above the line typed on: those it can't have moved (the import, the #include)
+            edits = [e for e in x.get("additionalTextEdits") or [] if lsp_edit_ok(e) and e["range"]["end"]["line"] < line]
+            if edits and 0 <= i < len(self._docs):
+                text = self._docs[i].text
+                lines = text.split("\n")
+
+                def col(p):                                       # (the helper counts in UTF-16, as LSP does)
+                    return more.from16(lines[p["line"]], p["character"]) if p["line"] < len(lines) else 0
+                self._edit_text(i, more.edits_to_offsets(text, [[e["range"]["start"]["line"], col(e["range"]["start"]), e["range"]["end"]["line"],
+                                                                  col(e["range"]["end"]), e["newText"]] for e in edits]))
+        self._resolved(it, c, apply)
+
+    @Slot(int, str, result=bool)
+    def isTrigger(self, i: int, ch: str) -> bool:
+        """A character the file's helper wants to suggest after (C++'s :: and ->, GDScript's $ and quotes)."""
+        if len(ch) != 1 or not 0 <= i < len(self._docs) or ch.isspace():
+            return False
+        c = self._client_for(self._docs[i], start=False)
+        return bool(c and c.up and ch in ((c.caps.get("completionProvider") or {}).get("triggerCharacters") or []))
+
+    @Slot(int, str, result=bool)
+    def helperCan(self, i: int, what: str) -> bool:
+        if not 0 <= i < len(self._docs):
+            return False
+        c = self._client_for(self._docs[i], start=False)
+        cap = {"highlight": "documentHighlightProvider", "resolve": "completionProvider"}.get(what)
+        return bool(c and c.up and cap and c.caps.get(cap))
+
+    @Slot(int, int, int, int)
+    def highlights(self, i: int, line: int, col: int, ticket: int) -> None:
+        """Each use of the name at the cursor as the helper knows it (the same variable, not every word spelled the
+        same): highlighted(tab, ticket, [[offset, length]…]), to the editor that asked."""
+        if not 0 <= i < len(self._docs):
+            return
+        d = self._docs[i]
+        c = self._client_for(d, start=False)
+        if not c or not c.up or not c.caps.get("documentHighlightProvider"):
+            return
+        self._push_changes()
+
+        def got(result, error):
+            if not isinstance(result, list) or d not in self._docs:
+                return
+            lines = d.text.split("\n")
+            starts = [0]
+            for ln in lines:
+                starts.append(starts[-1] + len(ln) + 1)
+
+            def at(p):
+                row = p.get("line", 0)
+                return len(d.text) if row >= len(lines) else starts[row] + more.from16(lines[row], p.get("character", 0))
+            out = []
+            for h in result[:300]:
+                r = h.get("range") if isinstance(h, dict) else None
+                if isinstance(r, dict) and isinstance(r.get("start"), dict) and isinstance(r.get("end"), dict):
+                    a, b = at(r["start"]), at(r["end"])
+                    if b > a:
+                        out.append([a, b - a])
+            self.highlighted.emit(self._docs.index(d), ticket, out)
+        c.request("textDocument/documentHighlight", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}}, got)
 
     def _word_completions(self, d: Doc, line: int, col: int) -> list:
         """Without a language server: the words already in the file that start like this one."""

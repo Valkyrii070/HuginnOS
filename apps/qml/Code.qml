@@ -1794,7 +1794,7 @@ GlassWindow {
                     if (win.comp.length) filterOffer()
                     dropGhost(); if (win.aiInline) ghostTick.restart()
                     var c = edit.getText(Math.max(0, edit.cursorPosition - 1), edit.cursorPosition)
-                    if (/[A-Za-z_.]/.test(c)) suggestTimer.restart(); else if (!win.comp.length) suggestTimer.stop()
+                    if (/[A-Za-z_.]/.test(c) || Backend.isTrigger(index, c)) suggestTimer.restart(); else if (!win.comp.length) suggestTimer.stop()
                 }
                 Timer { id: findTick; interval: 120; onTriggered: if (win.finding && v.index === Backend.current) win.refind() }
                 // Markdown as it reads: its text is taken a moment after typing stops, and only while it's shown
@@ -1913,8 +1913,9 @@ GlassWindow {
                     var p = win.compPrefix, at = edit.cursorPosition
                     Backend.picked(item.label)
                     win.comp = []; win.compAll = []
-                    if (item.snippet) { startSnippet(at - p.length, at, item.snippet); return }
-                    edit.remove(at - p.length, at); edit.insert(at - p.length, item.insert)
+                    if (item.snippet) startSnippet(at - p.length, at, item.snippet)
+                    else { edit.remove(at - p.length, at); edit.insert(at - p.length, item.insert) }
+                    if (item.key !== undefined) Backend.completionPicked(index, item.key)    // (what it brings: an import, an #include)
                 }
                 // ---- snippets: places to type, Tab to the next
                 property var snip: null                    // {stops: [[a, b]…], same: [[[a, b]…]…], k, len}
@@ -2150,6 +2151,11 @@ GlassWindow {
                     decoTick.restart() }
                 // ---- the word under the cursor wherever else it is in view, and a faint line down each level of indentation
                 property var occ: ({ len: 0, at: [] })
+                property int hlTicket: 0                       // each asking of the helper for the name's uses; only the latest answer counts
+                Connections { target: Backend; function onHighlighted(i, t, ranges) {
+                    if (i !== v.index || t !== v.hlTicket || !Backend.options.occurrences || ranges.length < 2) return
+                    for (var k = 1; k < ranges.length; k++) if (ranges[k][1] !== ranges[0][1]) return
+                    v.occ = { len: ranges[0][1], at: ranges.map(function (r) { return r[0] }) } } }
                 property var guides: []
                 Timer { id: placeTick; interval: 900; onTriggered: Backend.setPlace(v.index, edit.cursorPosition) }
                 Timer { id: decoTick; interval: 90; onTriggered: v.decorate() }
@@ -2172,6 +2178,8 @@ GlassWindow {
                             while ((m = re.exec(t)) !== null && found.length < 300) found.push(a + m.index) }
                         if (found.length < 2) found = [] }
                     occ = { len: word.length, at: found }
+                    if (word && !edit.selectedText.length && Backend.helperCan(index, "highlight")) {     // the helper's own: the same name, not the same spelling
+                        var hc = lineCol(); Backend.highlights(index, hc[0], hc[1], ++hlTicket) }
                     var out = []
                     if (Backend.options.guides && !Backend.wrap) {
                         var lines = t.split("\n"), first = Math.round(edit.positionToRectangle(a).y / lh), tw = win.tabW
@@ -2461,7 +2469,7 @@ GlassWindow {
                         } }
                     MouseArea { y: edit.y + edit.height; width: scroll.contentWidth; height: Math.max(0, scroll.contentHeight - y); onClicked: { edit.forceActiveFocus(); edit.cursorPosition = edit.length } } }
                 Timer { id: suggestTimer; interval: 260; onTriggered: { if (v.visible && edit.activeFocus) { var w = v.wordBefore(), c = edit.getText(Math.max(0, edit.cursorPosition - 1), edit.cursorPosition)
-                    if (c === "." || w.length >= 2) v.suggest() } } }
+                    if (c === "." || w.length >= 2 || Backend.isTrigger(v.index, c)) v.suggest() } } }
                 // the suggestion list, under the cursor
                 Rectangle { id: compBox; visible: v.visible && v.index === Backend.current && win.comp.length > 0; z: 5; width: 380; height: Math.min(8, win.comp.length) * 30 + 10; radius: 12
                     color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
@@ -2480,6 +2488,20 @@ GlassWindow {
                                 textFormat: Text.StyledText; text: "<b>" + modelData.label.substring(0, win.compPrefix.length) + "</b>" + modelData.label.substring(win.compPrefix.length) }
                             Label { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } width: parent.width * 0.38; elide: Text.ElideRight; horizontalAlignment: Text.AlignRight
                                 text: modelData.detail; font.pixelSize: 10; secondary: true } } } }
+                // beside the list: what the highlighted suggestion is, and its documentation (asked of the helper as it's highlighted)
+                property var compInfo: ({ key: "", detail: "", doc: "" })
+                readonly property var compItem: win.comp.length && win.compAt < win.comp.length ? win.comp[win.compAt] : null
+                onCompItemChanged: { if (compItem && compItem.doc) compInfo = { key: compItem.key, detail: compItem.detail, doc: compItem.doc }; describeTick.restart() }
+                Timer { id: describeTick; interval: 110; onTriggered: if (v.compItem && v.compItem.key !== undefined && compBox.visible) Backend.describe(v.index, v.compItem.key) }
+                Connections { target: Backend; function onCompletionInfo(i, key, detail, doc) { if (i === v.index && v.compItem && v.compItem.key === key) v.compInfo = { key: key, detail: detail, doc: doc } } }
+                Rectangle { id: compDoc; objectName: "compDoc"; z: 5; radius: 12; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+                    visible: compBox.visible && !!v.compItem && v.compInfo.key === v.compItem.key && (v.compInfo.doc !== "" || v.compInfo.detail.length > 40)
+                    readonly property bool roomRight: compBox.x + compBox.width + 6 + 320 <= v.width - 10
+                    width: Math.min(320, Math.max(200, v.width - compBox.width - 30)); height: Math.min(compBox.height * 1.6, docCol.height + 20)
+                    x: roomRight ? compBox.x + compBox.width + 6 : Math.max(0, compBox.x - width - 6); y: compBox.y; clip: true
+                    Column { id: docCol; x: 12; y: 10; width: parent.width - 24; spacing: 6
+                        Text { visible: v.compInfo.detail !== ""; width: parent.width; wrapMode: Text.WrapAnywhere; text: v.compInfo.detail; font.family: win.mono; font.pixelSize: 11; color: Theme.t.text; textFormat: Text.PlainText }
+                        Label { objectName: "compDocText"; visible: v.compInfo.doc !== ""; width: parent.width; wrapMode: Text.WordWrap; text: v.compInfo.doc; font.pixelSize: 11; secondary: true; textFormat: Text.PlainText } } }
                 // sticky scroll: the scopes the top of the view is inside
                 Column { objectName: "stickyRows"; visible: v.visible && v.sticky.length > 0 && !v.info.binary; z: 4; x: scroll.x; y: scroll.y; width: scroll.width
                     Repeater { model: v.sticky

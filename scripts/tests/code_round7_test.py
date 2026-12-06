@@ -321,6 +321,10 @@ ok("it only ever talks to this computer", done.returncode == 2)
 c.openFolder(str(godot)); spin(100)
 (godot / "player.gd").write_text("extends Node\n")
 c.openFile(str(godot / "player.gd")); spin(300)
+for _ in range(100):                                          # (a Godot here, a made-up one: started in the background, it never answers)
+    if c._servers.get("GDScript") is None and "open the project" in c._server_note.get("GDScript", ""):
+        break
+    spin(100)
 ok("a GDScript file with Godot closed: no helper, a note saying how to get one, and no complaint", c._servers.get("GDScript") is None and "Godot" in c._server_note.get("GDScript", "")
    and not any("helper" in s for s in said), (c._server_note, said[-3:]))
 
