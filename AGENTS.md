@@ -6,7 +6,8 @@
 
 - **ARCHITECT** = the primary Claude Code session plus the human. Owns every path marked ARCHITECT.
 - **WORKER** = Codex or a delegated Claude subagent. Works on one app, inside the paths its task assigns.
-- **Only the human merges.** No agent merges, ARCHITECT or WORKER.
+- **Agents push their own finished work to `huginn-os`** once it passes the completion gate in §8. No agent merges
+  another agent's branch. Anything beyond that, such as merging other branches or closing PRs, is the human's.
 
 ## 1. Project overview
 
@@ -45,7 +46,7 @@ The working branch is **`huginn-os`** (the GitHub default). `main` contains only
 | `.github/workflows/huginn-os.yml` | CI | ARCHITECT |
 | `ruff.toml` | Python lint rules | ARCHITECT |
 | `native/`, `patches/` | `huginn-grab.c`; xwayland-satellite patch | ARCHITECT |
-| `docs/notes.md`, `README.md` | Project's detailed log / overview | ARCHITECT (workers propose text in their PR) |
+| `docs/notes.md`, `README.md` | Project's detailed log / overview | ARCHITECT (workers propose text in their final message) |
 
 ## 3. Build, test and lint commands
 
@@ -64,7 +65,8 @@ Faster rebuilds (scripts/build.sh header): `sudo scripts/build.sh --from rootfs`
 - Inside the image build (scripts/build.sh:432):
   `cargo build --release --locked $offline` (run in the chroot by build.sh).
 - **Agents cannot build or test the compositor outside `scripts/build.sh`. Compositor PRs can only be validated with
-  `cargo clippy` and unit tests unless the reviewer runs a full build. Say this in every compositor PR.**
+  `cargo clippy` and unit tests unless the reviewer runs a full build. Say this in the final message of every
+  compositor change (and in its PR, if one is opened).**
 - `cargo test`: **NOT FOUND** in docs or CI (unit tests exist under `#[cfg(test)]` in 11 files of `compositor/src/`).
 - Lint (scripts/lint.sh): `(cd compositor && cargo clippy --offline 2>&1 | tail -3)`
 
@@ -195,12 +197,13 @@ security-sensitive.
       anything QML-shared — ARCHITECT only).
 - [ ] Every `scripts/tests/<your-app>_*` suite passes, plus any CI suite that covers your app (§3), run as
       `QT_QPA_PLATFORM=offscreen python3 scripts/tests/<t>.py .`.
-- [ ] Bug fixes come with a test in `scripts/tests/`, or the PR says why a test isn't practical.
+- [ ] Bug fixes come with a test in `scripts/tests/`, or your final message says why a test isn't practical.
 - [ ] The CI flake8 command passes; `scripts/lint.sh` shows no new findings for your files.
-- [ ] Compositor changes (ARCHITECT): `cargo clippy --offline` is clean and the compositor's unit tests pass. The PR
-      states the §3 compositor limitation and says that `prebuilt/` is now stale, or rebuilds it.
-- [ ] Docs: the PR description says what changed and **what was and wasn't tested, and where** (offscreen, VM,
-      hardware), in the style of `docs/notes.md`. The ARCHITECT folds it into `docs/notes.md`.
+- [ ] Compositor changes (ARCHITECT): `cargo clippy --offline` is clean and the compositor's unit tests pass. Your
+      final message states the §3 compositor limitation and says that `prebuilt/` is now stale, or rebuilds it.
+- [ ] Docs: your final message (and the PR description, if you open one) says what changed and **what was and wasn't
+      tested, and where** (offscreen, VM, hardware), in the style of `docs/notes.md`. The ARCHITECT folds it into
+      `docs/notes.md`.
 - [ ] Diff ≤ ~400 changed lines (excluding generated or binary files). Split larger work.
 - [ ] No unrelated formatting changes: no reflowing, re-aligning comments, reordering imports or whitespace edits outside the lines
       you changed. No formatter runs (§3).
@@ -227,12 +230,24 @@ security-sensitive.
    push a branch you are still editing. If the task is unfinished, commit to your branch and stop.
 5. **Before pushing, run `python3 scripts/ci-smoke.py <app>` and include the output in your final message.** If it
    fails, do not push — report the failure instead.
+   ARCHITECT work outside a single app has its own gate, with the same rule (output in the final message; if it fails
+   or can't be run, don't push):
+   - Shared app code (`apps/huginn_app.py`, shared modules, shared `apps/qml/` components, `tokens/`): run
+     `python3 scripts/ci-smoke.py` with no arguments, which covers every app.
+   - Shell (`shell/`): `python3 scripts/ci-smoke.py` with no arguments. It always opens the shell, so this also
+     covers the apps that use its theme.
+   - Compositor (`compositor/`, `third_party/smithay/`): `(cd compositor && cargo clippy --offline)` and the
+     compositor's unit tests (see §3 and §10 on `cargo test`), plus the §3 limitation in the final message.
+   - Build and config (`scripts/`, `config/`, `.github/`): the CI lint commands from §3 (flake8 and the shell
+     syntax loop).
 6. **Never merge another agent's branch and never close PRs.**
 7. **Never commit generated or binary output**: `prebuilt/`, `out/`, `work/`, `vendor/`, screenshots in
    `apps/shots/` or `docs/screenshots/`, icon or wallpaper regenerations.
 8. **Don't run `scripts/build.sh`, `00-host-setup.sh` or anything with `sudo`** unless the task says so. They need root
    and change the host.
-9. Rebase onto `huginn-os` before opening a PR. If the rebase conflicts in a file you don't own, stop and report it.
+9. **Rebase onto the latest `huginn-os` immediately before pushing**, then run the gate (item 5) again on the rebased
+   tree. If the rebase conflicts in a file you don't own, stop and report it. If the push is rejected because
+   someone pushed first, rebase and run the gate again. Never force-push `huginn-os`.
 10. If two tasks seem to need the same file, the second agent stops and reports. Don't coordinate edits yourselves.
 
 ## 9. Known gaps: what agents cannot claim to have validated
@@ -271,8 +286,8 @@ Say exactly where something was run. Never write "tested" for a case below unles
    Code (`apps/huginn_textmate.py:26`). They stay ARCHITECT because all of `apps/data/` ships through Software Update,
    and `grammars/` is third-party content under its own licence. PROPOSED — confirm, or hand each to its app's worker.
 6. **`apps/help/`** holds help pages for many apps (e.g. `code.md`). PROPOSED — confirm: only the Help worker edits it,
-   and other app workers put help text in their PR description.
-7. **The ~400-line PR limit, "no new dependencies" and the PR-description-to-notes.md flow** are new policy, not repo
+   and other app workers put help text in their final message.
+7. **The ~400-line change limit, "no new dependencies" and the final-message-to-notes.md flow** are new policy, not repo
    practice. History lands large "round" commits.
 8. **Who writes `docs/notes.md`.** Made ARCHITECT-only to avoid conflicts in one 587 KB file. Workers could append
     their own section instead.
@@ -284,4 +299,6 @@ Say exactly where something was run. Never write "tested" for a case below unles
     `docs/notes.md:52` mentions a `mockups/` folder that doesn't exist.
 13. **The commit-subject convention** comes from the latest 10 commits only.
 14. **The "no `sudo`" rule in §8** is added policy, not stated in the repo.
-15. **Line numbers are from `huginn-os` at commit `4aea306`** (2026-12-06, "Forge round 5") and will drift.
+15. **The ARCHITECT completion gates (§8 item 5), "rebase and re-run the gate before pushing" and "never force-push
+    `huginn-os`" (§8 item 9)** are added policy. The compositor gate depends on a Rust toolchain being present (see item 9 above).
+16. **Line numbers are from `huginn-os` at commit `4aea306`** (2026-12-06, "Forge round 5") and will drift.
