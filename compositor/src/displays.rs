@@ -112,6 +112,25 @@ pub fn colour_of(output: &Output) -> &Colour {
 }
 
 /// The screen's colour profile, if it has one (none on an HDR screen: its signal is BT.2020 and PQ).
+/// A screen's colour profile carried out by the display hardware (degamma, colour matrix, gamma: udev.rs decides
+/// and sets it) instead of the colour pass. While it is, the pass leaves the whole screen alone, so a game can go
+/// straight to the screen with no extra pass. `capable`: what the screen's CRTC offers, looked at once.
+#[derive(Default)]
+pub struct HwColour {
+    pub on: std::cell::Cell<bool>,
+    pub wanted_since: std::cell::Cell<Option<std::time::Instant>>,
+    pub capable: std::cell::Cell<Option<bool>>,
+}
+
+pub fn hw_state(output: &Output) -> &HwColour {
+    output.user_data().insert_if_missing(HwColour::default);
+    output.user_data().get::<HwColour>().expect("just inserted")
+}
+
+pub fn hw_colour(output: &Output) -> bool {
+    output.user_data().get::<HwColour>().is_some_and(|h| h.on.get())
+}
+
 pub fn profile(output: &Output) -> Option<std::rc::Rc<crate::icc::DisplayProfile>> {
     if hdr_sdr(output).is_some() {
         return None;

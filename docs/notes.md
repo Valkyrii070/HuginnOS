@@ -5954,3 +5954,35 @@ own round.
 profile sheet, convert and undo, assign, the setting off), `settings_colour_ui.py` (11), `clips_colour_ui.py` (13,
 and real exports with melt read back by ffprobe as bt709/10-bit). Easel's rounds 11–13, its layers menu and
 formats, the glass islands and Clips' round six window still pass.
+## The compositor: profiles in the hardware, scRGB, the last unwraps (2026-12-05)
+
+- **A colour profile in the display hardware.** A profiled screen's profile was always the colour pass's (a 3×3
+  matrix in a shader over the whole screen): every frame took an extra pass on the graphics card, and nothing could go
+  straight to the screen, games included. Now, while nothing on the screen needs the pass for itself (no app's own
+  colours, no colour filter or inverted colours, HDR off) and every sRGB colour fits the screen, the profile goes to
+  the CRTC's own pipeline: DEGAMMA_LUT (sRGB's curve to linear light), CTM (the matrix from sRGB to the screen's
+  colours) and GAMMA_LUT (its response inverted, the calibration, night light: `DisplayProfile::lut_linear`). The pass
+  then leaves the screen alone and a full-screen game is scanned out directly. Back to the pass at once when something
+  needs it; to the hardware after a second without (`hw_colour_choice`, so it doesn't flip to and fro). A screen
+  narrower than sRGB stays with the pass (it keeps hue where the hardware would clip: `holds_srgb`); so do CRTCs
+  without the three properties or with curve sizes the blob code doesn't make (AMD's 4096 and the common smaller
+  ones are covered). If a property is refused, it says so and uses the pass. `HUGINN_NO_HW_COLOUR=1` keeps the pass.
+  The switch sets the properties between frames, so the frame on screen may show one frame in the other mode.
+- **scRGB (HDR from Windows games under Proton).** `create_windows_scrgb` and the `ext_linear` transfer function are
+  accepted and advertised (features `windows_scrgb`, `extended_target_volume`). An scRGB surface's half-float
+  texture is drawn with its own program (look.rs `SCRGB`: BT.709 → BT.2020, ×80 cd/m², PQ), so the framebuffer holds
+  it as HDR10, and from there the colour pass treats it as the HDR10 it now is (`Desc::as_drawn`): untouched to an
+  HDR screen, rolled off to an SDR one, white at 80 cd/m². No floating-point framebuffer was needed: PQ keeps enough
+  in 10 bits. As with HDR10 windows already: in the Overview and in screenshots it isn't converted.
+- **The last unwraps a client, a card or a screen change could reach.** A minimised window committing a buffer
+  offset (the same shape as the maximise crash), a seat a client names that isn't one, a pointer constraint gone
+  before it's activated, a VR headset's lease arriving for a card just unplugged, a screen leaving the space between
+  being chosen and drawn: each now does nothing instead of ending the session. The ~150 other unwrap/expect sites
+  were read: they're mutex locks, data set when the object was made, start-up steps (`or_quit!` already), or follow a
+  check (has_grab before grab_start_data).
+- **The compositor's own tests run here now** (`cargo test`/`clippy` inside the 26.04 test root, offline from a
+  fetched crate cache): 20 pass (one new: the hardware curves give what the pass gives, a P3 screen holds sRGB, a
+  narrow one doesn't); clippy's 30 style notes are the same as before. The ready-built compositor in `prebuilt/` is
+  rebuilt for these sources. Not tried on real hardware: the CRTC properties, FP16 dmabufs from a game and the HDR
+  output need a run on a real screen (an AMD card, a P3 or HDR monitor, a game with HDR on under Proton's Wayland
+  driver). Checked statically in `compositor_hw_colour_test.py` (13 checks).

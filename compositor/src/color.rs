@@ -64,6 +64,10 @@ pub enum Tf {
     Hlg,
     /// SMPTE ST 428-1: cinema's XYZ (2.6, white at 48 nits)
     St428,
+    /// scRGB (Windows' HDR, as games under Proton ask for it): linear light in sRGB's colours with 1.0 at 80 cd/m²,
+    /// past 1.0 for highlights and below 0 for colours outside sRGB. The buffer holds half floats; it's drawn as
+    /// HDR10 (look.rs: SCRGB), so from then on it is HDR10 (`as_drawn`).
+    ExtLinear,
 }
 
 /// How to fit colours a screen can't show.
@@ -98,6 +102,15 @@ impl Desc {
     pub fn plain(&self) -> bool {
         self.tf == Tf::Srgb && self.prim == Primaries::SRGB
     }
+    /// What the picture is once drawn: scRGB is drawn as HDR10 (PQ, BT.2020; its 1.0 is 80 cd/m², which an SDR screen
+    /// shows as its white), so the colour pass treats it as that (skipped on an HDR screen, rolled off on an SDR one).
+    pub fn as_drawn(&self) -> Desc {
+        match self.tf {
+            Tf::ExtLinear => Desc { tf: Tf::Pq, prim: Primaries::BT2020, lum: (self.lum.0, 10_000, 80), ..*self },
+            _ => *self,
+        }
+    }
+
     /// PQ with BT.2020's colours: an HDR screen's own signal.
     pub fn hdr10(&self) -> bool {
         self.tf == Tf::Pq && self.prim == Primaries::BT2020
@@ -173,6 +186,11 @@ pub fn desc_of(surface: &WlSurface) -> Option<Desc> {
 /// screen's own coordinates).
 ///
 /// `pointer`: where the pointer is, when the pass using these is drawn over it (it's left out, as it's drawn in sRGB).
+/// Whether a surface's picture is scRGB, so its texture is drawn with the SCRGB program (shell/element.rs, look.rs).
+pub fn is_scrgb(states: &smithay::wayland::compositor::SurfaceData) -> bool {
+    states.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()).is_some_and(|(d, _)| d.tf == Tf::ExtLinear)
+}
+
 pub fn described_parts(
     space: &smithay::desktop::Space<crate::shell::WindowElement>,
     output: &Output,
@@ -228,7 +246,7 @@ pub fn described_parts(
                             let at = *at + view.offset;
                             if let Some((d, i)) = states.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()) {
                                 if !d.plain() {
-                                    found.push((Rectangle::new(at, view.dst), d, i));
+                                    found.push((Rectangle::new(at, view.dst), d.as_drawn(), i));
                                 }
                             }
                             let _ = surface;
@@ -280,6 +298,9 @@ impl Target {
         if let Some(sdr) = crate::displays::hdr_sdr(output) {
             return Target::Hdr(sdr as f32);
         }
+        if crate::displays::hw_colour(output) {
+            return Target::Srgb;                    // (the display hardware turns sRGB into the screen's colours)
+        }
         match crate::displays::profile(output) {
             Some(p) => Target::Profile(p),
             None => Target::Srgb,
@@ -306,7 +327,7 @@ pub fn conv(d: &Desc, intent: Intent, target: &Target, dither: f32) -> Conv {
         Tf::Bt1886 => (1.0, 2.4),
         Tf::Pq => (2.0, 1.0),
         Tf::Hlg => (3.0, 1.0),
-        Tf::Linear => (4.0, 1.0),
+        Tf::Linear | Tf::ExtLinear => (4.0, 1.0),           // (scRGB never gets here: it's HDR10 once drawn)
         Tf::St428 => (5.0, 2.6),
     };
     let reference = if d.lum.2 > 0 { d.lum.2 as f32 } else { 203.0 };
@@ -408,6 +429,7 @@ fn named_tf(tf: TransferFunction) -> Option<Tf> {
         TransferFunction::St2084Pq => Tf::Pq,
         TransferFunction::Hlg => Tf::Hlg,
         TransferFunction::St428 => Tf::St428,
+        TransferFunction::ExtLinear => Tf::ExtLinear,
         _ => return None,
     })
 }
@@ -439,7 +461,16 @@ impl<B: Backend + 'static> GlobalDispatch2<WpColorManagerV1, HuginnState<B>> for
         for intent in [RenderIntent::Perceptual, RenderIntent::Relative, RenderIntent::Saturation, RenderIntent::Absolute, RenderIntent::RelativeBpc] {
             m.supported_intent(intent);
         }
-        for f in [Feature::IccV2V4, Feature::Parametric, Feature::SetPrimaries, Feature::SetTfPower, Feature::SetLuminances, Feature::SetMasteringDisplayPrimaries] {
+        for f in [
+            Feature::IccV2V4,
+            Feature::Parametric,
+            Feature::SetPrimaries,
+            Feature::SetTfPower,
+            Feature::SetLuminances,
+            Feature::SetMasteringDisplayPrimaries,
+            Feature::ExtendedTargetVolume,
+            Feature::WindowsScrgb,
+        ] {
             m.supported_feature(f);
         }
         for tf in [
@@ -450,6 +481,7 @@ impl<B: Backend + 'static> GlobalDispatch2<WpColorManagerV1, HuginnState<B>> for
             TransferFunction::St2084Pq,
             TransferFunction::Hlg,
             TransferFunction::St428,
+            TransferFunction::ExtLinear,
         ] {
             m.supported_tf_named(tf);
         }
@@ -498,7 +530,8 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagerV1, HuginnState<B>> for Manag
                 data_init.init(obj, ParamsData::default());
             }
             Request::CreateWindowsScrgb { image_description } => {
-                failed(data_init, image_description, "scRGB isn't supported: use PQ (HDR10) or another transfer function".into());
+                // sRGB's colours, linear, 1.0 = 80 cd/m², as Windows defines it (the protocol's own description of it)
+                ready(data_init, image_description, fresh(Tf::ExtLinear, Primaries::SRGB, (2, 10_000, 80)), false);
             }
             Request::Destroy => {}
             _ => {}
@@ -812,6 +845,7 @@ fn send_info(info: &WpImageDescriptionInfoV1, d: Desc) {
         Tf::Hlg => info.tf_named(TransferFunction::Hlg),
         Tf::Bt1886 => info.tf_named(TransferFunction::Bt1886),
         Tf::St428 => info.tf_named(TransferFunction::St428),
+        Tf::ExtLinear => info.tf_named(TransferFunction::ExtLinear),
         Tf::Linear => info.tf_power(10_000),
         Tf::Power(g) if (g - 2.2).abs() < 1e-4 => info.tf_named(TransferFunction::Gamma22),
         Tf::Power(g) if (g - 2.8).abs() < 1e-4 => info.tf_named(TransferFunction::Gamma28),
@@ -862,7 +896,7 @@ mod tests {
     fn named_curves() {
         assert_eq!(named_tf(TransferFunction::Gamma22), Some(Tf::Power(2.2)));
         assert_eq!(named_tf(TransferFunction::Hlg), Some(Tf::Hlg));
-        assert_eq!(named_tf(TransferFunction::ExtLinear), None);
+        assert_eq!(named_tf(TransferFunction::ExtLinear), Some(Tf::ExtLinear));
         assert!(NAMED.iter().all(|(_, p)| p.plausible()));
     }
 }

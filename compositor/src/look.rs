@@ -154,6 +154,27 @@ void main() {
 }
 "#;
 
+/// A window's scRGB texture (Windows' HDR, from games under Proton: linear light in sRGB's colours, 1.0 = 80 cd/m²,
+/// half floats past 1.0 and below 0), drawn as HDR10: BT.2020's colours (where sRGB's negatives fit), PQ. The
+/// framebuffer then holds it in the form the colour pass already knows (color.rs: `as_drawn`): passed on untouched to
+/// an HDR screen, rolled off to an SDR one. No floating-point framebuffer is needed: PQ keeps 10 bits enough.
+const SCRGB: &str = r#"
+uniform vec4 clip;
+uniform float radius;
+vec3 pq(vec3 nits) {
+    vec3 y = pow(clamp(nits / 10000.0, 0.0, 1.0), vec3(0.1593017578125));
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3(78.84375));
+}
+void main() {
+    vec4 c = texel();
+    vec3 lin = c.a > 0.0 ? c.rgb / c.a : vec3(0.0);
+    vec3 wide = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956) * lin;
+    c = vec4(pq(max(wide, 0.0) * 80.0) * c.a, c.a);
+    c *= clamp(0.5 - rsdf(gl_FragCoord.xy, clip, radius), 0.0, 1.0);
+    gl_FragColor = finish(c);
+}
+"#;
+
 /// The shell's surface with the blurred backdrop showing through its glass.
 const FROST_SHADER: &str = r#"
 uniform sampler2D bg;
@@ -345,6 +366,7 @@ pub struct Programs {
     pub deco: GlesPixelProgram,
     pub clip: GlesTexProgram,
     pub frost: GlesTexProgram,
+    pub scrgb: GlesTexProgram,
 }
 
 type Shared = RefCell<Option<Option<Rc<Programs>>>>;
@@ -383,6 +405,7 @@ fn compile(r: &mut GlesRenderer) -> Result<Programs, GlesError> {
             &[f4("bg"), f4("line"), f("radius"), f3("dots"), f("dot_y"), f("dot_r"), f("active"), f("hover"), f("px")],
         )?,
         clip: r.compile_custom_texture_shader(format!("{TEX_HEAD}{CLIP}"), &[f4("clip"), f("radius")])?,
+        scrgb: r.compile_custom_texture_shader(format!("{TEX_HEAD}{SCRGB}"), &[f4("clip"), f("radius")])?,
         frost: r.compile_custom_texture_shader(
             format!("{TEX_HEAD}{FROST_SHADER}"),
             &[i1("bg"), f4("bg_rect"), f("frost")],
@@ -685,6 +708,8 @@ fn text_picture(text: &str, px: f32, max_w: i32, rgb: [u32; 3], buffer_scale: i3
 #[derive(Debug)]
 pub struct Rounded<E> {
     inner: E,
+    /// the surface's picture is scRGB: drawn with SCRGB (as HDR10) instead of CLIP
+    scrgb: bool,
     /// where the element is (output pixels) when it was made, and the outline within that
     at: Rectangle<i32, Physical>,
     clip: Rectangle<i32, Physical>,
@@ -694,7 +719,13 @@ pub struct Rounded<E> {
 impl<E: Element> Rounded<E> {
     pub fn new(inner: E, clip: Rectangle<i32, Physical>, radius: f64, scale: Scale<f64>) -> Self {
         let at = inner.geometry(scale);
-        Self { inner, at, clip, radius }
+        Self { inner, at, clip, radius, scrgb: false }
+    }
+
+    /// The same for a surface whose picture is scRGB (color.rs: `is_scrgb`).
+    pub fn scrgb(mut self, on: bool) -> Self {
+        self.scrgb = on;
+        self
     }
 
     /// The outline where the element is actually being drawn (`dst`: it may have been moved and scaled since).
@@ -781,7 +812,7 @@ impl<R: Look, E: RenderElement<R>> RenderElement<R> for Rounded<E> {
         let set = match (programs_in(gles), to_gl(gles, outline)) {
             (Some(p), Some(clip)) => {
                 gles.override_default_tex_program(
-                    p.clip.clone(),
+                    if self.scrgb { p.scrgb.clone() } else { p.clip.clone() },
                     vec![Uniform::new("clip", (clip[0], clip[1], clip[2], clip[3])), Uniform::new("radius", radius as f32)],
                 );
                 true

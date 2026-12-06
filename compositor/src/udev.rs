@@ -450,6 +450,20 @@ impl UdevData {
                         }
                     }
                 }
+                let key: u32 = (*crtc).into();
+                // the profile in the display hardware (degamma → matrix → gamma) while the screen needs nothing else of
+                // the colour pass (render_surface decides: `hw_colour_choice`); if the hardware won't, the pass again
+                if crate::displays::hw_colour(&surf.output) {
+                    if let Some(p) = profile.as_ref().filter(|_| !hdr)
+                        && hw_profile(drm, *crtc, p, warmth)
+                    {
+                        continue;
+                    }
+                    warn!("The screen's colour profile couldn't be put in its hardware: the colour pass does it");
+                    let st = crate::displays::hw_state(&surf.output);
+                    st.on.set(false);
+                    st.capable.set(Some(false));
+                }
                 if let Ok(info) = drm.get_crtc(*crtc) {
                     let n = info.gamma_length() as usize;
                     if n >= 2 {
@@ -472,6 +486,14 @@ impl UdevData {
                         let (r, g, b) = (ramp(0, warmth[0]), ramp(1, warmth[1]), ramp(2, warmth[2]));
                         if let Err(err) = drm.set_gamma(*crtc, &r, &g, &b) {
                             warn!("The screen's gamma couldn't be set: {err}");
+                        }
+                        // (the legacy ramp also took the hardware path's degamma and gamma away: their blobs go)
+                        for kind in ["hw-degamma", "hw-gamma"] {
+                            if let Some(old) = BLOBS.with(|b| b.borrow_mut().remove(&(kind, key)))
+                                && old != 0
+                            {
+                                let _ = drm.destroy_property_blob(old);
+                            }
                         }
                     }
                 }
@@ -509,7 +531,6 @@ impl UdevData {
                     continue;
                 }
                 // (every warmth or filter change made a blob that was never freed: the one replaced is freed now)
-                let key: u32 = (*crtc).into();
                 if let Some(old) = BLOBS.with(|b| b.borrow_mut().insert(("ctm", key), value))
                     && old != 0
                     && old != value
@@ -519,6 +540,132 @@ impl UdevData {
             }
         }
     }
+}
+
+/// What a CRTC offers for the hardware colour path: its degamma, matrix and gamma properties and the two curves'
+/// sizes (only sizes `lut_blob` can make). None when any is missing.
+struct HwProps {
+    degamma: smithay::reexports::drm::control::property::Handle,
+    degamma_size: usize,
+    ctm: smithay::reexports::drm::control::property::Handle,
+    gamma: smithay::reexports::drm::control::property::Handle,
+    gamma_size: usize,
+}
+
+fn hw_props<D: smithay::reexports::drm::control::Device>(drm: &D, crtc: crtc::Handle) -> Option<HwProps> {
+    let props = drm.get_properties(crtc).ok()?;
+    let mut found: HashMap<String, (smithay::reexports::drm::control::property::Handle, u64)> = HashMap::new();
+    for (h, v) in props {
+        if let Ok(info) = drm.get_property(h)
+            && let Ok(name) = info.name().to_str()
+        {
+            found.insert(name.to_string(), (h, v));
+        }
+    }
+    let size = |name: &str| found.get(name).map(|(_, v)| *v as usize).filter(|n| LUT_SIZES.contains(n));
+    Some(HwProps {
+        degamma: found.get("DEGAMMA_LUT")?.0,
+        degamma_size: size("DEGAMMA_LUT_SIZE")?,
+        ctm: found.get("CTM")?.0,
+        gamma: found.get("GAMMA_LUT")?.0,
+        gamma_size: size("GAMMA_LUT_SIZE")?,
+    })
+}
+
+/// The curve sizes drivers offer (AMD 4096; Intel 33, 129, 1024, 262145 is left to the pass).
+const LUT_SIZES: [usize; 7] = [4096, 2048, 1024, 512, 256, 129, 33];
+
+fn lut_blob_n<D: smithay::reexports::drm::control::Device, const N: usize>(drm: &D, entries: &[[u16; 3]]) -> Option<u64> {
+    // struct drm_color_lut: red, green, blue, reserved
+    let mut table: Box<[[u16; 4]; N]> = Box::new([[0; 4]; N]);
+    for (i, e) in entries.iter().enumerate().take(N) {
+        table[i] = [e[0], e[1], e[2], 0];
+    }
+    match drm.create_property_blob(&*table) {
+        Ok(smithay::reexports::drm::control::property::Value::Blob(id)) => Some(id),
+        _ => None,
+    }
+}
+
+fn lut_blob<D: smithay::reexports::drm::control::Device>(drm: &D, entries: &[[u16; 3]]) -> Option<u64> {
+    match entries.len() {
+        4096 => lut_blob_n::<D, 4096>(drm, entries),
+        2048 => lut_blob_n::<D, 2048>(drm, entries),
+        1024 => lut_blob_n::<D, 1024>(drm, entries),
+        512 => lut_blob_n::<D, 512>(drm, entries),
+        256 => lut_blob_n::<D, 256>(drm, entries),
+        129 => lut_blob_n::<D, 129>(drm, entries),
+        33 => lut_blob_n::<D, 33>(drm, entries),
+        _ => None,
+    }
+}
+
+/// S31.32 sign-magnitude, as struct drm_color_ctm wants
+fn s31_32(v: f64) -> u64 {
+    ((v.abs() * 4294967296.0) as u64 & !(1 << 63)) | if v < 0.0 { 1 << 63 } else { 0 }
+}
+
+/// A screen's profile carried out by its display hardware: degamma (sRGB's curve to linear light), the matrix from
+/// sRGB to the screen's colours, then the gamma (its own response inverted, the calibration, night light). False
+/// when the CRTC can't (a size it doesn't offer, a property refused): what was made is freed, and the colour pass
+/// does it instead.
+fn hw_profile<D: smithay::reexports::drm::control::Device>(
+    drm: &D,
+    crtc: crtc::Handle,
+    p: &crate::icc::DisplayProfile,
+    warmth: [f64; 3],
+) -> bool {
+    let Some(props) = hw_props(drm, crtc) else {
+        return false;
+    };
+    let degamma: Vec<[u16; 3]> = (0..props.degamma_size)
+        .map(|i| {
+            let x = (crate::icc::srgb_eotf(i as f64 / (props.degamma_size - 1) as f64) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+            [x, x, x]
+        })
+        .collect();
+    let (r, g, b) = (
+        p.lut_linear(0, props.gamma_size, warmth[0]),
+        p.lut_linear(1, props.gamma_size, warmth[1]),
+        p.lut_linear(2, props.gamma_size, warmth[2]),
+    );
+    let gamma: Vec<[u16; 3]> = (0..props.gamma_size).map(|i| [r[i], g[i], b[i]]).collect();
+    let m = p.matrix_from(&crate::icc::Primaries::SRGB);
+    let fixed: [u64; 9] = std::array::from_fn(|i| s31_32(m[i / 3][i % 3]));
+    let mut made = Vec::new();
+    let ctm = match drm.create_property_blob(&fixed) {
+        Ok(smithay::reexports::drm::control::property::Value::Blob(id)) => Some(id),
+        _ => None,
+    };
+    for blob in [lut_blob(drm, &degamma), ctm, lut_blob(drm, &gamma)] {
+        match blob {
+            Some(id) => made.push(id),
+            None => {
+                for id in made {
+                    let _ = drm.destroy_property_blob(id);
+                }
+                return false;
+            }
+        }
+    }
+    let key: u32 = crtc.into();
+    let sets = [(props.degamma, made[0], "hw-degamma"), (props.ctm, made[1], "ctm"), (props.gamma, made[2], "hw-gamma")];
+    for (i, (prop, value, kind)) in sets.iter().enumerate() {
+        if let Err(err) = drm.set_property(crtc, *prop, *value) {
+            warn!("The screen's {kind} couldn't be set: {err}");
+            for (_, id, _) in &sets[i..] {
+                let _ = drm.destroy_property_blob(*id);
+            }
+            return false;
+        }
+        if let Some(old) = BLOBS.with(|b| b.borrow_mut().insert((kind, key), *value))
+            && old != 0
+            && old != *value
+        {
+            let _ = drm.destroy_property_blob(old);
+        }
+    }
+    true
 }
 
 /// A start-up step that has to work: when it doesn't, why is logged and run_udev returns (the sign-in service sees
@@ -997,12 +1144,17 @@ impl DrmLeaseHandler for HuginnState<UdevData> {
     }
 
     fn new_active_lease(&mut self, node: DrmNode, lease: DrmLease) {
-        let backend = self.backend_data.backends.get_mut(&node).unwrap();
+        // (a graphics card unplugged while a VR headset's lease was on its way: the lease just ends)
+        let Some(backend) = self.backend_data.backends.get_mut(&node) else {
+            return;
+        };
         backend.active_leases.push(lease);
     }
 
     fn lease_destroyed(&mut self, node: DrmNode, lease: u32) {
-        let backend = self.backend_data.backends.get_mut(&node).unwrap();
+        let Some(backend) = self.backend_data.backends.get_mut(&node) else {
+            return;
+        };
         backend.active_leases.retain(|l| l.id() != lease);
     }
 }
@@ -1997,6 +2149,45 @@ impl HuginnState<UdevData> {
         };
     }
 
+    /// A colour-profiled screen's profile goes to its display hardware while nothing on it needs the colour pass for
+    /// itself (no app's own colours, no colour filter, no inverted colours, HDR off) and every sRGB colour fits the
+    /// screen: then nothing is converted on the graphics card, and a game goes straight to the screen. It goes back to
+    /// the pass at once when something needs it, and to the hardware after a second without (no flipping to and fro).
+    /// HUGINN_NO_HW_COLOUR=1 keeps the pass.
+    fn hw_colour_choice(&mut self, node: DrmNode, crtc: crtc::Handle, output: &Output) {
+        let st = crate::displays::hw_state(output);
+        let want = std::env::var_os("HUGINN_NO_HW_COLOUR").is_none()
+            && crate::displays::hdr_sdr(output).is_none()
+            && crate::displays::profile(output).is_some_and(|p| p.holds_srgb())
+            && !self.backend_data.filter.invert
+            && self.backend_data.filter.matrix.is_none()
+            && crate::color::described_parts(&self.space, output, None).is_empty()
+            && st.capable.get().unwrap_or_else(|| {
+                let can = self
+                    .backend_data
+                    .backends
+                    .get(&node)
+                    .is_some_and(|d| hw_props(d.drm_output_manager.device(), crtc).is_some());
+                st.capable.set(Some(can));
+                can
+            });
+        let now = std::time::Instant::now();
+        if want {
+            let since = st.wanted_since.get().unwrap_or(now);
+            st.wanted_since.set(Some(since));
+            if !st.on.get() && now.duration_since(since) >= Duration::from_secs(1) {
+                st.on.set(true);
+                self.backend_data.colour();
+            }
+        } else {
+            st.wanted_since.set(None);
+            if st.on.get() {
+                st.on.set(false);
+                self.backend_data.colour();
+            }
+        }
+    }
+
     fn render_surface(&mut self, node: DrmNode, crtc: crtc::Handle, frame_target: Time<Monotonic>) {
         profiling::scope!("render_surface", &format!("{crtc:?}"));
 
@@ -2017,6 +2208,7 @@ impl HuginnState<UdevData> {
 
         if !off {
             self.pre_repaint(&output, frame_target);
+            self.hw_colour_choice(node, crtc, &output);
         }
         let view = self.scene_view(&output);
 
@@ -2310,7 +2502,10 @@ fn render_surface<'a>(
     lock: Option<&crate::render::LockView>,
     view: &crate::wm::SceneView,
 ) -> Result<(bool, RenderElementStates), SwapBuffersError> {
-    let output_geometry = space.output_geometry(output).unwrap();
+    // (a screen being taken out of the space between being chosen and drawn: nothing drawn this time)
+    let Some(output_geometry) = space.output_geometry(output) else {
+        return Ok((false, RenderElementStates::default()));
+    };
     let scale = Scale::from(output.current_scale().fractional_scale());
 
     let mut custom_elements: Vec<CustomRenderElements<_>> = Vec::new();
@@ -2418,7 +2613,9 @@ fn render_surface<'a>(
     // the display pass (color.rs, look.rs): an HDR screen's signal, a colour profile's colours, apps' HDR and
     // wide-colour pictures. Over everything (the pointer too, as sRGB) when the whole screen is converted; else
     // under the pointer, and under zoom so it magnifies what's been converted.
-    let whole = crate::displays::hdr_sdr(output).is_some() || crate::displays::profile(output).is_some();
+    // (a profile the display hardware is carrying out isn't the pass's: hw_colour_choice)
+    let whole = crate::displays::hdr_sdr(output).is_some()
+        || (crate::displays::profile(output).is_some() && !crate::displays::hw_colour(output));
     let bits = match surface.drm_output.format() {
         Fourcc::Abgr2101010 | Fourcc::Argb2101010 | Fourcc::Xbgr2101010 | Fourcc::Xrgb2101010 => 10,
         _ => 8,

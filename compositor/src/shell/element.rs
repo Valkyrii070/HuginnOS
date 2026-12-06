@@ -609,6 +609,22 @@ where
         };
 
         let window = Rectangle::new(at + inner.loc.to_physical_precise_round(scale), inner.size.to_physical_precise_round(scale));
+        // the window's surfaces whose picture is scRGB (games under Proton in HDR): drawn as HDR10 (look.rs: SCRGB)
+        let mut scrgb: Vec<smithay::backend::renderer::element::Id> = Vec::new();
+        if let WindowSurface::Wayland(t) = self.0.underlying_surface() {
+            smithay::wayland::compositor::with_surface_tree_downward(
+                t.wl_surface(),
+                (),
+                |_, _, _| smithay::wayland::compositor::TraversalAction::DoChildren(()),
+                |s, states, _| {
+                    if crate::color::is_scrgb(states) {
+                        scrgb.push(smithay::backend::renderer::element::Id::from_wayland_resource(s));
+                    }
+                },
+                |_, _, _| true,
+            );
+        }
+        let have_programs = programs.is_some();
         let Some(programs) = programs.filter(|_| !plain && !inner.is_empty()) else {
             // plain: the old header (if any) and the window as it is
             if ssd {
@@ -622,7 +638,15 @@ where
                     alpha,
                 ));
             }
-            out.extend(surfaces.into_iter().map(WindowRenderElement::Window));
+            out.extend(surfaces.into_iter().map(|e| {
+                // (a game filling the screen is "plain": its scRGB surface still needs the SCRGB program, uncut)
+                if have_programs && scrgb.contains(smithay::backend::renderer::element::Element::id(&e)) {
+                    let g = smithay::backend::renderer::element::Element::geometry(&e, scale);
+                    WindowRenderElement::Rounded(Rounded::new(e, g, 0.0, scale).scrgb(true))
+                } else {
+                    WindowRenderElement::Window(e)
+                }
+            }));
             return out.into_iter().map(C::from).collect();
         };
 
@@ -666,7 +690,10 @@ where
         } else {
             window
         };
-        out.extend(surfaces.into_iter().map(|e| WindowRenderElement::Rounded(Rounded::new(e, clip, radius, scale))));
+        out.extend(surfaces.into_iter().map(|e| {
+            let hdr = scrgb.contains(smithay::backend::renderer::element::Element::id(&e));
+            WindowRenderElement::Rounded(Rounded::new(e, clip, radius, scale).scrgb(hdr))
+        }));
         out.push(WindowRenderElement::Shader(look.shadow(&programs, Shadow { rect: full, radius, active, scale: scale.x }, alpha)));
         out.into_iter().map(C::from).collect()
     }

@@ -315,6 +315,33 @@ impl DisplayProfile {
             .collect()
     }
 
+    /// The same curve for the display hardware's own colour pipeline, which hands it linear light (after its degamma
+    /// and colour matrix: udev.rs, the hardware path) rather than sRGB-encoded values.
+    pub fn lut_linear(&self, ch: usize, n: usize, k: f64) -> Vec<u16> {
+        (0..n)
+            .map(|i| {
+                let v = i as f64 / (n.max(2) - 1) as f64;
+                let drive = self.trc[ch].inverse(v);
+                let calibrated = self.vcgt.as_ref().map_or(drive, |c| c.eval(ch, drive));
+                (calibrated * k * 65535.0).round().clamp(0.0, 65535.0) as u16
+            })
+            .collect()
+    }
+
+    /// Whether every sRGB colour is one this screen can show, so the display hardware's 3×3 matrix gives exactly what
+    /// the colour pass would (it can't keep hue for colours outside the screen's range, as the pass does: a narrower
+    /// screen stays with the pass).
+    pub fn holds_srgb(&self) -> bool {
+        let m = self.matrix_from(&Primaries::SRGB);
+        (0..8).all(|corner| {
+            let c = [(corner & 1) as f64, (corner >> 1 & 1) as f64, (corner >> 2 & 1) as f64];
+            (0..3).all(|row| {
+                let v = m[row][0] * c[0] + m[row][1] * c[1] + m[row][2] * c[2];
+                (-0.002..=1.002).contains(&v)
+            })
+        })
+    }
+
     /// From the primaries and gamma in a screen's EDID (bytes 23 and 25 to 34).
     pub fn from_edid(edid: &[u8]) -> Option<Self> {
         if edid.len() < 128 || edid[0..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
@@ -645,6 +672,29 @@ mod tests {
         assert!(!plain.wide());
         let (srgb_like, g) = plain.trc[1].nearest();
         assert!(!srgb_like && close(g, 2.2, 0.02));
+    }
+
+    #[test]
+    fn the_hardware_path_matches_the_pass() {
+        // a wide screen (Display P3's primaries, gamma 2.2, a calibration curve)
+        let p3 = Primaries { r: [0.68, 0.32], g: [0.265, 0.69], b: [0.15, 0.06], w: D65 };
+        let wide = DisplayProfile::from_icc(&sample_icc(&p3, 2.2, Some(1.1)), "file:/p3.icc").unwrap();
+        assert!(wide.holds_srgb(), "every sRGB colour fits a P3 screen");
+        // its linear-light curve at sRGB's linear value gives what the pass's curve gives at the encoded one
+        let (n, m) = (4096, 1024);
+        let linear = wide.lut_linear(1, n, 1.0);
+        let encoded = wide.lut(1, m, 1.0);
+        for i in (0..m).step_by(37) {
+            let lin = srgb_eotf(i as f64 / (m - 1) as f64);
+            let at = lin * (n - 1) as f64;
+            let (lo, hi) = (at.floor() as usize, (at.ceil() as usize).min(n - 1));
+            let got = linear[lo] as f64 + (linear[hi] as f64 - linear[lo] as f64) * (at - lo as f64);
+            assert!((got - encoded[i] as f64).abs() < 700.0, "at {i}: {got} vs {}", encoded[i]);
+        }
+        // a narrower screen than sRGB stays with the pass (it keeps hue where the hardware would clip)
+        let narrow = Primaries { r: [0.60, 0.34], g: [0.32, 0.55], b: [0.16, 0.08], w: D65 };
+        let small = DisplayProfile::from_icc(&sample_icc(&narrow, 2.2, None), "file:/n.icc").unwrap();
+        assert!(!small.holds_srgb());
     }
 
     #[test]

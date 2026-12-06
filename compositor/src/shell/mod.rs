@@ -208,8 +208,11 @@ impl<BackendData: Backend> CompositorHandler for HuginnState<BackendData> {
                             .take()
                     });
 
-                    if let Some(buffer_offset) = buffer_offset {
-                        let current_loc = self.space.element_location(&window).unwrap();
+                    // (a minimised window, or one on another space, isn't in the space: an offset it commits is
+                    // kept for nothing rather than ending the session, as maximise and resize already do)
+                    if let Some(buffer_offset) = buffer_offset
+                        && let Some(current_loc) = self.space.element_location(&window)
+                    {
                         self.space.map_element(window, current_loc + buffer_offset, false);
                     }
                 }

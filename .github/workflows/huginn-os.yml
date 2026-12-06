@@ -85,7 +85,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           status=0
-          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test osupdate_test; do
+          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test osupdate_test; do
             echo "::group::$t"
             /tmp/venv/bin/python scripts/tests/$t.py . || { echo "::error::$t failed"; status=1; }
             echo "::endgroup::"

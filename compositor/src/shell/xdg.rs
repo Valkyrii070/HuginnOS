@@ -91,7 +91,10 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let seat: Seat<HuginnState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        // (a seat the client names that isn't one of ours any more: nothing to do, rather than the session ending)
+        let Some(seat) = Seat::<HuginnState<BackendData>>::from_resource(&seat) else {
+            return;
+        };
         self.move_request_xdg(&surface, &seat, serial)
     }
 
@@ -102,7 +105,10 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
-        let seat: Seat<HuginnState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        // (a seat the client names that isn't one of ours any more: nothing to do, rather than the session ending)
+        let Some(seat) = Seat::<HuginnState<BackendData>>::from_resource(&seat) else {
+            return;
+        };
 
         if let Some(touch) = seat.get_touch()
             && touch.has_grab(serial)
@@ -442,7 +448,10 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let seat: Seat<HuginnState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        // (a seat the client names that isn't one of ours any more: nothing to do, rather than the session ending)
+        let Some(seat) = Seat::<HuginnState<BackendData>>::from_resource(&seat) else {
+            return;
+        };
         let kind = PopupKind::Xdg(surface);
         if let Some(root) = find_popup_root_surface(&kind).ok().and_then(|root| {
             self.space
