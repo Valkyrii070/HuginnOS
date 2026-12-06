@@ -268,7 +268,7 @@ def run_checks(engine):
     b.next(); settle()
     p = b._plan()
     check("the plan: what each step chose", p["extras"]["codecs"] == "build" and p["apps"]["fromWindows"] == ["obs"] and p["windows"]["how"] == "link"
-          and p["apps"]["leaveOut"] == ["tempo", "games"] and p["network"] == {"wifi": "Valhalla", "password": "huginn-test-only"}
+          and p["apps"]["leaveOut"] == ["tempo", "games"] and p["network"] == {"wifi": "Valhalla", "password": "huginn-test-only", "security": "WPA2"}
           and "videos" not in p["windows"]["folders"] and p["recoveryKey"] == "-".join(b.safety["recoveryWords"]) and p["safety"]["firewall"] is False
           and p["access"] == {"reader": False, "bigger": True, "motion": True, "osk": False} and eng.check_plan(p) == [], eng.check_plan(p))
     rows = {r["label"]: r["value"] for r in b.summary}

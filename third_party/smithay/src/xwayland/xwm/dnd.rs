@@ -140,7 +140,9 @@ impl XWmDnd {
         <D as SeatHandler>::PointerFocus: DndFocus<D>,
         <D as SeatHandler>::TouchFocus: DndFocus<D>,
     {
-        let xwm = data.xwm_state(id);
+        let Some(xwm) = data.xwm_state(id) else {
+            return Ok(());
+        };
 
         xwm.dnd.selection.owner = event.owner;
         if xwm.dnd.selection.owner == *xwm.dnd.selection.window {
@@ -208,7 +210,9 @@ impl XWmDnd {
         }
 
         // create our drop proxy
-        let xwm = data.xwm_state(id);
+        let Some(xwm) = data.xwm_state(id) else {
+            return Ok(());
+        };
         let window = xwm.conn.generate_id()?;
         xwm.conn.create_window(
             xwm.screen.root_depth,
@@ -946,7 +950,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
         _serial: &Serial,
     ) -> Option<Self::OfferData<S>> {
         let xwm_id = self.xwm_id()?;
-        let xwm = data.xwm_state(xwm_id);
+        let xwm = data.xwm_state(xwm_id)?;
 
         if source.is_client_local(&xwm_id) {
             if let Some(active_drag) = xwm.dnd.active_drag.as_mut() {
@@ -1098,7 +1102,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
         };
 
         let Some(xwm_id) = self.xwm_id() else { return };
-        let xwm = data.xwm_state(xwm_id);
+        let Some(xwm) = data.xwm_state(xwm_id) else { return };
         let location = (self.last_configure().loc + location.to_i32_round())
             .to_client_precise_round::<_, i32>(xwm.client_scale.load(Ordering::Acquire));
 
@@ -1127,7 +1131,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
             // remap the proxy
             trace!("XDND grab left X11Surface, remapping proxy");
 
-            let xwm = data.xwm_state(xwm_id);
+            let Some(xwm) = data.xwm_state(xwm_id) else { return };
             if let Some(active_drag) = xwm.dnd.active_drag.as_mut() {
                 let mut drag_state = active_drag.state.lock().unwrap();
                 if !drag_state.mapped {
@@ -1153,7 +1157,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
 
         let state = offer.state.lock().unwrap();
         if !state.dropped {
-            let xwm = data.xwm_state(xwm_id);
+            let Some(xwm) = data.xwm_state(xwm_id) else { return };
             let data = [*xwm.dnd.selection.window, 0, 0, 0, 0];
             trace!("Sending XdndLeave: {:?}", data);
 
@@ -1173,7 +1177,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
 
     fn drop<S: Source>(&self, data: &mut D, offer: Option<&mut XwmOfferData<S>>, _seat: &Seat<D>) {
         let Some(xwm_id) = self.xwm_id() else { return };
-        let xwm = data.xwm_state(xwm_id);
+        let Some(xwm) = data.xwm_state(xwm_id) else { return };
 
         let Some(offer) = offer else {
             // the x11 source was presumably dropped on an x11 window, so we are done here.

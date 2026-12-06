@@ -135,8 +135,15 @@ if not UI:
     opened = until(lambda: c._root is not None and c._root.name == "lantern-keeper", 30000)
     game = T / "Games" / "lantern-keeper"
     ok("…cloned into ~/Games, opened in Forge", opened and (game / "project.godot").is_file() and c.studio.property("state")["clone"]["progress"] == 100)
+    asked = []
+    c.askTrust.connect(lambda what: asked.append(dict(what)))
+    if HAVE_GODOT:
+        until(lambda: c._build._proc is None, 5000)
+        ok("…a cloned project's import runs its own code, so Forge asks first, and nothing has run yet",
+           getattr(c, "_trust_wait", None) is not None and not (game / ".godot/imported").is_dir() and c._build._proc is None)
+        c.trustAnswer(True)
     imported = until(lambda: c._build._proc is None and (game / ".godot").is_dir(), 90000) if HAVE_GODOT else True
-    ok("…and a Godot project never opened in Godot gets its assets imported (so it runs)", imported and (not HAVE_GODOT or (game / ".godot/imported").is_dir()),
+    ok("…and once allowed, a Godot project never opened in Godot gets its assets imported (so it runs)", imported and (not HAVE_GODOT or (game / ".godot/imported").is_dir()),
        c._build.output()[-400:])
     s = c.studio.property("state")
     steps = {x["id"]: x for x in s["steps"]}

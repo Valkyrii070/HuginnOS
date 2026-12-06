@@ -1257,9 +1257,13 @@ class Desk:
         self.ids, self.keys, self.targets = {}, {}, {}           # our key -> notification id, and back; key -> file
         self.music = None
 
-    def attach(self, core: Core, bus) -> None:
+    def attach(self, core: Core, bus, any_caller: bool = False) -> None:
         Gio = self.Gio
         self.core, self.bus = core, bus
+        import huginn_caller
+        # only Huginn's own programs (Phone, Messages, the island, Shortcuts) drive the phone: not any program that
+        # can reach the session bus (--any-caller: the tests' stand-ins, run by hand)
+        self.gate = None if any_caller else huginn_caller.Gate(bus)
         node = Gio.DBusNodeInfo.new_for_xml(XML)
         bus.register_object(PATH, node.interfaces[0], self._method, None, None)
         for signal in ("ActionInvoked", "NotificationClosed", "NotificationReplied"):
@@ -1374,8 +1378,12 @@ class Desk:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(["wl-copy", "--", text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
 
-    def _method(self, _conn, _sender, _path, _iface, method, params, invocation) -> None:
+    def _method(self, _conn, sender, _path, _iface, method, params, invocation) -> None:
         GLib, core = self.GLib, self.core
+        if self.gate is not None and not self.gate.allows(sender):
+            log(f"{method} asked by a program that isn't one of Huginn's ({sender}): refused")
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Only Huginn's own programs may use the phone link.")
+            return
         args = params.unpack()
         if method == "Devices":
             invocation.return_value(GLib.Variant("(s)", (core.snapshot,)))
@@ -1583,7 +1591,7 @@ def main() -> int:
     if failed:
         log("can't listen:", failed[0])
         return 1
-    desk.attach(core, bus)
+    desk.attach(core, bus, any_caller="--any-caller" in sys.argv[1:])
     main_loop = GLib.MainLoop()
     log(f"{me.name} ({me.id}) listening on {core.tcp_port}")
     with contextlib.suppress(KeyboardInterrupt):

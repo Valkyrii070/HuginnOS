@@ -549,7 +549,8 @@ check("…only the first time", ph.from_kde_connect(new, kde) is False)
 bus = subprocess.run(["dbus-daemon", "--session", "--fork", "--print-address=1", "--print-pid=1"], capture_output=True, text=True)
 address, pid = bus.stdout.split()[:2]
 env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address, HOME=str(home / "dbus"), XDG_CONFIG_HOME=str(home / "dbus/.config"))
-daemon = subprocess.Popen([sys.executable, str(KIT / "apps/huginn_phoned.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+# (--any-caller: this test and gdbus stand in for Huginn's own programs; the daemon refuses others: checked at the end)
+daemon = subprocess.Popen([sys.executable, str(KIT / "apps/huginn_phoned.py"), "--any-caller"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def gdbus(method, *args):
@@ -574,6 +575,10 @@ for _ in range(40):
         break
 monitor = subprocess.Popen(["gdbus", "monitor", "--session", "--dest", "org.huginn.Phone"], env=env, stdout=subprocess.PIPE, text=True)
 time.sleep(0.5)
+for _ in range(240):                                            # (made as the daemon starts: making the key takes a while on a slow machine)
+    if (home / "dbus/.config/huginn/phone/cert.pem").is_file():
+        break
+    time.sleep(0.25)
 dpem = (home / "dbus/.config/huginn/phone/cert.pem").read_text()
 did = ph.common_name(ph.pem_to_der(dpem))
 
@@ -746,7 +751,44 @@ check("…and what it's told when the phone isn't there", spin(lambda: said) and
 second = subprocess.run([sys.executable, str(KIT / "apps/huginn_phoned.py")], env=env, capture_output=True, text=True, timeout=20)
 check("a second copy leaves it to the first", second.returncode == 0 and daemon.poll() is None, second)
 daemon.terminate()
-daemon.wait(5)
+try:
+    daemon.wait(20)
+except subprocess.TimeoutExpired:                              # (a slow machine: it's made to go)
+    daemon.kill()
+    daemon.wait(5)
+for _ in range(120):                                            # (the first one's name let go before the next asks for it)
+    owner = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method",
+                            "org.freedesktop.DBus.GetNameOwner", "org.huginn.Phone"], env=env, capture_output=True, text=True)
+    if "NameHasNoOwner" in owner.stderr:
+        break
+    time.sleep(0.25)
+gated = subprocess.Popen([sys.executable, str(KIT / "apps/huginn_phoned.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+refused = None
+for _ in range(120):
+    if gated.poll() is not None:                                # (it left it to another copy: nothing here to ask)
+        break
+    r = gdbus("Texts")
+    if "AccessDenied" in r.stderr or r.returncode == 0:
+        refused = r
+        break
+    time.sleep(0.25)
+check("as it runs for real: a program that isn't one of Huginn's (gdbus here) is refused, texts and all",
+      refused is not None and refused.returncode != 0 and "Huginn's own programs" in refused.stderr and gated.poll() is None,
+      (refused and refused.stderr, gated.poll()))
+gated.terminate()
+gated_said = gated.communicate(timeout=5)[0]
+if refused is None:
+    print(gated_said[-1500:])
+import huginn_caller as hcl  # noqa: E402
+env0 = b"HOME=/home/astrid\0LANG=C\0"
+check("who counts as Huginn's: its Python scripts, its binaries; not python -c, not a script elsewhere, not one slipped a library",
+      hcl.judge("/usr/bin/python3.14", b"python3\0-u\0/usr/share/huginn-apps/huginn_app.py\0messages\0", env0)
+      and hcl.judge("/usr/bin/huginn-compositor", b"huginn-compositor\0", env0)
+      and not hcl.judge("/usr/bin/python3", b"python3\0-c\0import os\0", env0)
+      and not hcl.judge("/usr/bin/python3", b"python3\0/home/astrid/evil.py\0", env0)
+      and not hcl.judge("/usr/bin/python3", b"python3\0/usr/share/huginn-apps/../../../home/astrid/x.py\0", env0)
+      and not hcl.judge("/usr/bin/python3", b"python3\0/usr/share/huginn-apps/huginn_app.py\0", env0 + b"LD_PRELOAD=/tmp/x.so\0")
+      and not hcl.judge("/usr/bin/gdbus", b"gdbus\0call\0", env0))
 subprocess.run(["kill", pid])
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

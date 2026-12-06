@@ -103,6 +103,16 @@ def pack_ready(name: str) -> bool:
     return all(shutil.which(p) for p in pack.get("have", [])) and all(flatpak_has(f) for f in pack.get("flatpak", []))
 
 
+GODOT_TRUST_WHAT = ("Godot on this project: its editor plugins, @tool scripts and native extensions run "
+                    "(for code help, importing its assets and running the game)")
+
+
+def godot_trust_text(root) -> str:
+    """What's shown, and kept as allowed, before Godot first runs on a project: one answer covers every way Forge
+    starts it there (code help, importing, running, exporting), since each runs the project's own code."""
+    return f"godot --editor --path {shlex.quote(str(root))}"
+
+
 def godot_major(root: Path) -> int:
     """4 or 3: which Godot a project was made with (project.godot's config_version: 5 is Godot 4, 4 is Godot 3)."""
     try:
@@ -721,6 +731,11 @@ class Builder(QObject):
             where = ".vscode/tasks.json" if tid.startswith("vscode:") else ".huginn-tasks.json"
             if not self._trust(f"This project's task “{task['name']}” ({where})", task.get("raw") or task["command"], lambda: self.run(tid)):
                 return
+        # Godot's tasks run the project's own code too (an import loads its editor plugins and @tool scripts): the
+        # same one-time question for the project as the code help's
+        if self._trust and (tid.split(":", 1)[0] == "godot" or tid == "deckrun:godot") and self._root is not None \
+                and not self._trust(GODOT_TRUST_WHAT, godot_trust_text(self._root), lambda: self.run(tid)):
+            return
         if self._save_all and self._save_all() is False:     # (something couldn't be saved: Forge said what)
             return
         self._task, self._problems, self._seen, self._state, self._tail, self._stopped = task, [], set(), {}, "", False

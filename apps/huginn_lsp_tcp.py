@@ -24,14 +24,64 @@ def port_open(host: str, port: int, wait: float = 0.25) -> bool:
 
 
 def free_port() -> int:
-    """A port nothing listens on, in the range Godot takes for --lsp-port (1025-49150)."""
+    """A port nothing listens on, in the range Godot takes for --lsp-port (1025-49150); 0 when none came."""
     for _ in range(50):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         if 1025 <= port <= 49150:
             return port
-    return 6015
+    return 0
+
+
+def _tree(pid: int) -> set:
+    """A process and everything it started (flatpak's Godot is a grandchild)."""
+    kids = {}
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                with open(f"/proc/{entry}/stat", "rb") as fh:
+                    ppid = int(fh.read().rsplit(b")", 1)[1].split()[1])
+                kids.setdefault(ppid, []).append(int(entry))
+            except (OSError, ValueError, IndexError):
+                continue
+    out, todo = set(), [pid]
+    while todo:
+        p = todo.pop()
+        if p not in out:
+            out.add(p)
+            todo += kids.get(p, [])
+    return out
+
+
+def listener_is(port: int, pid: int) -> bool:
+    """Whether what listens on 127.0.0.1:<port> is this process (or one it started), not another program that took
+    the port in the moment between picking it and the helper starting."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table) as fh:
+                next(fh)
+                for line in fh:
+                    f = line.split()
+                    local, state, inode = f[1], f[3], f[9]
+                    if state == "0A" and local.rsplit(":", 1)[1] == f"{port:04X}":
+                        inodes.add(f"socket:[{inode}]")
+        except (OSError, StopIteration, IndexError):
+            continue
+    if not inodes:
+        return False
+    for p in _tree(pid):
+        try:
+            for fd in os.listdir(f"/proc/{p}/fd"):
+                try:
+                    if os.readlink(f"/proc/{p}/fd/{fd}") in inodes:
+                        return True
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return False
 
 
 def _die_with_parent() -> None:
@@ -61,7 +111,10 @@ def start(port: int, cmd: list, wait: float = 300):
             print(f"the helper stopped while starting (exit {proc.returncode})", file=sys.stderr)
             return proc, False
         if port_open("127.0.0.1", port):
-            return proc, True
+            if listener_is(port, proc.pid):
+                return proc, True
+            print("another program is listening on the helper's port, so it isn't spoken to", file=sys.stderr)
+            return proc, False
         time.sleep(0.25)
     print("the helper didn't start listening in time", file=sys.stderr)
     return proc, False

@@ -111,6 +111,11 @@ impl Desc {
         }
     }
 
+    /// scRGB: extended linear with sRGB's colours and 1.0 at 80 cd/m² (the only extended linear accepted).
+    pub fn is_scrgb(&self) -> bool {
+        self.tf == Tf::ExtLinear && self.prim == Primaries::SRGB && self.lum.2 == 80
+    }
+
     /// PQ with BT.2020's colours: an HDR screen's own signal.
     pub fn hdr10(&self) -> bool {
         self.tf == Tf::Pq && self.prim == Primaries::BT2020
@@ -181,16 +186,16 @@ pub fn desc_of(surface: &WlSurface) -> Option<Desc> {
     with_states(surface, |s| s.data_map.get::<SurfaceDesc>().and_then(|d| d.0.lock().unwrap().map(|x| x.0)))
 }
 
+/// Whether a surface's picture is scRGB, so its texture is drawn with the SCRGB program (shell/element.rs, look.rs).
+pub fn is_scrgb(states: &smithay::wayland::compositor::SurfaceData) -> bool {
+    states.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()).is_some_and(|(d, _)| d.is_scrgb())
+}
+
 /// On a screen: the parts of windows' surfaces (subsurfaces too: a video player's picture often is one) that say
 /// what their pictures are (and aren't plain sRGB), with nothing over them, and what each says (physical, the
 /// screen's own coordinates).
 ///
 /// `pointer`: where the pointer is, when the pass using these is drawn over it (it's left out, as it's drawn in sRGB).
-/// Whether a surface's picture is scRGB, so its texture is drawn with the SCRGB program (shell/element.rs, look.rs).
-pub fn is_scrgb(states: &smithay::wayland::compositor::SurfaceData) -> bool {
-    states.data_map.get::<SurfaceDesc>().and_then(|d| *d.0.lock().unwrap()).is_some_and(|(d, _)| d.tf == Tf::ExtLinear)
-}
-
 pub fn described_parts(
     space: &smithay::desktop::Space<crate::shell::WindowElement>,
     output: &Output,
@@ -738,6 +743,12 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionCreatorParamsV1, HuginnSt
                     Tf::St428 => (0, 52, 48),
                     _ => SDR_LUM,
                 });
+                // extended linear is only drawn as scRGB (sRGB's colours, 1.0 = 80 cd/m²: as_drawn): with other colours or
+                // another reference white it would be shown wrongly, so it's refused, and the app picks another
+                if tf == Tf::ExtLinear && !(prim == Primaries::SRGB && lum.2 == 80) {
+                    failed(data_init, image_description, "extended linear is supported only as scRGB (sRGB primaries, reference 80 cd/m²)".into());
+                    return;
+                }
                 let desc = Desc { peak: p.max_cll.or(p.mastering_max), ..fresh(tf, prim, lum) };
                 ready(data_init, image_description, desc, false);
             }
@@ -875,6 +886,16 @@ impl<B: Backend + 'static> Dispatch2<WpImageDescriptionInfoV1, HuginnState<B>> f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_scrgb_is_extended_linear() {
+        let d = |prim, lum| Desc { id: 1, tf: Tf::ExtLinear, prim, lum, peak: None };
+        assert!(d(Primaries::SRGB, (2, 10_000, 80)).is_scrgb());
+        assert!(d(Primaries::SRGB, SDR_LUM).is_scrgb());
+        assert!(!d(Primaries::BT2020, (2, 10_000, 80)).is_scrgb());
+        assert!(!d(Primaries::SRGB, (2, 10_000, 203)).is_scrgb());
+        assert!(!Desc { tf: Tf::Linear, ..d(Primaries::SRGB, SDR_LUM) }.is_scrgb());
+    }
 
     #[test]
     fn conversions_say_how_the_source_is_encoded() {

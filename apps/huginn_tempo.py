@@ -89,9 +89,10 @@ except ImportError:                                           # no Qt Multimedia
 
 STATE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "tempo" / "state.json"
 OLD_STATE = STATE.parent.parent / "studio" / "state.json"     # from when Tempo was called Studio
-# Plugins run inside Tempo (as in most music programs): one that crashes takes Tempo down with it. So Tempo leaves a
-# mark while it's open, with the plugins in the song, and the crash's own record (the code it was in), and next time
-# says what happened and which plugin it was in, to take off. The song itself was saved as you went.
+# Plugins run in plugin-host processes of their own (huginn_tempo_lv2): one that crashes or hangs is turned off and
+# Tempo carries on (`_plugin_crashed`). Tempo still leaves a mark while it's open, with the plugins in the song, and
+# the crash's own record (the code it was in): if Tempo itself goes down (or plugins were run inside it, for
+# debugging), next time it says what happened, and which plugin it was in. The song itself was saved as you went.
 OPEN_MARK = STATE.parent / "open.json"
 CRASH_LOG = STATE.parent / "crash.log"
 
@@ -483,6 +484,7 @@ class Tempo(QObject):
         self._plugins, self._plugin_state = [], "finding" if se.lv2 is not None and se.lv2.available() else "none"
         self._plugin_controls = {}
         if self._plugin_state == "finding":
+            se.lv2.on_crash = lambda uri: self._back.emit(lambda: self._plugin_crashed(uri))
             threading.Thread(target=self._find_plugins, daemon=True).start()
         if demo:
             self._demo_song()
@@ -1341,6 +1343,14 @@ class Tempo(QObject):
             self.pluginsChanged.emit()
             self.changed.emit()
         self._back.emit(done)
+
+    def _plugin_crashed(self, uri: str) -> None:
+        """A plugin crashed (or hung) while playing: its host process was stopped, and it's turned off from now on."""
+        name = next((d["name"] for d in self._plugins if d.get("uri") == uri), "") or uri.rsplit("/", 1)[-1].rsplit("#", 1)[-1]
+        self._plugins = [d for d in self._plugins if d.get("uri") != uri]
+        self.pluginsChanged.emit()
+        self.said.emit(f"The plugin {name[:60]} stopped working, so it's turned off and its track plays without it. "
+                       "Tempo kept going.", True)
 
     plugins = Property("QVariantList", lambda self: self._plugins, notify=pluginsChanged)
     pluginState = Property(str, lambda self: self._plugin_state, notify=pluginsChanged)

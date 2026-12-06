@@ -220,7 +220,8 @@ def read_wifi() -> dict:
         ssid = f[1].replace("\\:", ":")
         sig = int(f[2]) if f[2].isdigit() else 0
         if ssid not in best or sig > best[ssid]["signal"]:
-            best[ssid] = {"ssid": ssid, "signal": sig, "secure": f[3] not in ("", "--"), "inUse": f[0] == "*"}
+            best[ssid] = {"ssid": ssid, "signal": sig, "secure": f[3] not in ("", "--"), "inUse": f[0] == "*",
+                          "security": "" if f[3] in ("", "--") else f[3][:40]}     # (WPA2, WPA3, WPA1 WPA2, 802.1X…)
     return {"available": True, "networks": sorted(best.values(), key=lambda n: (not n["inUse"], -n["signal"])), "wired": wired, "connected": connected}
 
 
@@ -620,8 +621,9 @@ class Installer(QObject):
         self._wifiJoined.connect(self._joined)
         if demo:
             self._wifi = {"available": True, "wired": False, "connected": "",
-                          "networks": [{"ssid": "Valhalla", "signal": 92, "secure": True, "inUse": False}, {"ssid": "Bifrost-5G", "signal": 74, "secure": True, "inUse": False},
-                                       {"ssid": "Library guest", "signal": 41, "secure": False, "inUse": False}]}
+                          "networks": [{"ssid": "Valhalla", "signal": 92, "secure": True, "inUse": False, "security": "WPA2"},
+                                       {"ssid": "Bifrost-5G", "signal": 74, "secure": True, "inUse": False, "security": "WPA2 WPA3"},
+                                       {"ssid": "Library guest", "signal": 41, "secure": False, "inUse": False, "security": ""}]}
 
     # ------------------------------------------------------------------ where we are
     step = Property(int, lambda self: self._step, notify=changed)
@@ -1235,6 +1237,9 @@ class Installer(QObject):
             p["network"] = {"wifi": self._wifi["connected"]}
             if self._wifi_key[0] == self._wifi["connected"] and self._wifi_key[1]:
                 p["network"]["password"] = self._wifi_key[1]
+            seen = next((n for n in self._wifi.get("networks") or [] if n.get("ssid") == self._wifi["connected"]), None)
+            if seen is not None:                             # (how it's secured: the installed system's profile says the same)
+                p["network"]["security"] = seen.get("security", "WPA2" if seen.get("secure") else "")
         p["safety"] = dict(self._safety)
         p["access"] = {k: v for k, v in self._access.items() if k != "contrast"}
         b = self._bring
@@ -1389,6 +1394,7 @@ class Installer(QObject):
         self._proc.closeWriteChannel()
         self._you["password"] = self._you["again"] = ""
         self._passphrase = ""
+        self._wifi_key = self._wifi_try = ("", "")          # (the Wi‑Fi password too: it went with the plan)
 
     def _read(self) -> None:
         self._buf += bytes(self._proc.readAllStandardOutput())

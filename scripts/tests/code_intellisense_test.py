@@ -219,7 +219,12 @@ if os.access(GODOT, os.X_OK):
     be2.openFolder(str(game))
     be2.openFile(str(game / "player.gd"), True, -1, 0)
     k = next(n for n, d in enumerate(be2._docs) if d.path.endswith("player.gd"))
-    c2 = be2._client_for(be2._docs[k])
+    asked2 = []
+    be2.askTrust.connect(lambda what: asked2.append(dict(what)))
+    ok("an untrusted project: Godot isn't started, Forge asks first (it runs the project's own code)", be2._client_for(be2._docs[k]) is None
+       and "allow" in be2._server_note.get("GDScript", "") and getattr(be2, "_trust_wait", None) is not None, be2._server_note)
+    be2.trustAnswer(True)
+    c2 = be2._client_for(be2._docs[k], start=False)
     ok("no editor open: Forge starts Godot itself, without a window, as the helper", c2 is not None and "--headless" in c2.argv and "--lsp-port" in c2.argv
        and "--start" in c2.argv and "starting Godot" in be2._server_note.get("GDScript", ""), c2 and c2.argv)
     ok("…it answers (the first time, after importing the project)", wait(lambda: c2.up, 150), be2._server_note.get("GDScript"))
@@ -244,6 +249,36 @@ if os.access(GODOT, os.X_OK):
     os.environ.pop("HUGINN_GODOT")
 else:
     print("(no Godot 4 here: the GDScript part is left out)")
+if os.access(GODOT, os.X_OK):
+    other = Path(home) / "theirs"
+    other.mkdir()
+    (other / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Theirs"\n')
+    (other / "a.gd").write_text("extends Node\n")
+    (other / "b.gd").write_text("extends Node\n")
+    os.environ["HUGINN_GODOT"] = GODOT
+    be4 = hc.Code()
+    asked4 = []
+    be4.askTrust.connect(lambda what: asked4.append(dict(what)))
+    be4.openFolder(str(other))
+    be4.openFile(str(other / "a.gd"), True, -1, 0)
+    ok("the question names what runs", len(asked4) == 1 and "@tool" in asked4[0]["what"] and "--editor" in asked4[0]["command"], asked4)
+    be4.trustAnswer(False)
+    be4.openFile(str(other / "b.gd"), True, -1, 0)
+    ok("…said no: not asked again on the next file, and nothing started", len(asked4) == 1 and be4._servers.get("GDScript") is None)
+    import huginn_build as hb2
+    b = hb2.Builder(trust=lambda what, cmd, retry: asked4.append({"what": what, "command": cmd}) and False)
+    b.set_root(other)
+    b.refresh()
+    b.run("godot:import")
+    ok("the build's Godot tasks ask the same question (an import runs the project's code)", b._proc is None and asked4[-1]["command"] == hb2.godot_trust_text(other))
+    os.environ.pop("HUGINN_GODOT")
+import huginn_lsp_tcp as tcp2  # noqa: E402
+import socket as _s  # noqa: E402
+sk = _s.socket(); sk.bind(("127.0.0.1", 0)); sk.listen(1)
+someone = subprocess.Popen(["sleep", "30"])
+ok("the helper's port is checked to be the helper's own (not another program that took it)",
+   tcp2.listener_is(sk.getsockname()[1], os.getpid()) and not tcp2.listener_is(sk.getsockname()[1], someone.pid))
+someone.kill(); sk.close()
 game3 = Path(home) / "old"
 game3.mkdir()
 (game3 / "project.godot").write_text("config_version=4\n")

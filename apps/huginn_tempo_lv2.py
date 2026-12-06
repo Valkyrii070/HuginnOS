@@ -1,5 +1,8 @@
 """Tempo's plugins: the LV2 effects and instruments Linux's audio world shares (LSP, Calf, x42, ZAM, Dragonfly and
-whatever else is installed), found through lilv and run block by block inside Tempo's engine.
+whatever else is installed), found through lilv and run block by block for Tempo's engine, in a process of their
+own (a "plugin host": `--host`), so a plugin that crashes or hangs takes only that process down. The effect it was
+then goes quiet (its sound passes through untouched), the plugin is kept out from then on (crashed.json, beside the
+scan's list), and every other plugin carries on in a new host process.
 
     host         what plugins may ask of a host: URIDs (map and unmap), options (the sample rate, block sizes, the
                  size of event buffers), bounded block lengths and a worker. A worker's jobs are done between blocks:
@@ -12,6 +15,9 @@ whatever else is installed), found through lilv and run block by block inside Te
                  host's own controls stays hidden); presets (LV2 presets of port values).
 
 A plugin that's gone (uninstalled, or a project from another computer) is passed through, and says so.
+
+    huginn_tempo_lv2.py --host     (Tempo starts it) plugins run for requests on standard input, answers on output
+    HUGINN_TEMPO_LV2_INPROC=1      plugins run inside the calling process instead (for debugging a plugin)
 """
 import ctypes
 import json
@@ -289,13 +295,23 @@ def catalogue(refresh: bool = False) -> list:
         return []
     stamp = _stamp()
     cache = CACHE / "plugins.json"
+    try:
+        before = json.loads(cache.read_text()).get("stamp")
+    except (OSError, ValueError, AttributeError):
+        before = None
+    if before and before != stamp:                        # plugins installed, updated or removed: those that
+        try:                                              # crashed while playing get another chance
+            (CACHE / "crashed.json").unlink()
+        except OSError:
+            pass
     if not refresh:
         try:
             saved = json.loads(cache.read_text())
             if isinstance(saved, dict) and saved.get("stamp") == stamp and isinstance(saved.get("plugins"), list) \
                     and all(isinstance(d, dict) and isinstance(d.get("uri"), str) and d.get("kind") in ("instrument", "effect")
                             and isinstance(d.get("name"), str) for d in saved["plugins"]):
-                return saved["plugins"]
+                out = set(crashed())
+                return [d for d in saved["plugins"] if d["uri"] not in out]
         except (OSError, ValueError, KeyError):
             pass
     import subprocess
@@ -357,7 +373,8 @@ def catalogue(refresh: bool = False) -> list:
     except OSError:
         pass
     _RUNNABLE.clear()
-    return found
+    out = set(crashed())
+    return [d for d in found if d["uri"] not in out]
 
 
 def _probe(d: dict) -> bool:
@@ -365,9 +382,9 @@ def _probe(d: dict) -> bool:
     number."""
     t = np.arange(2048) / SR
     if d["kind"] == "instrument":
-        a = render_notes(d["uri"], {}, [[0.0, 0.08, 60, 100], [0.0, 0.08, 38, 100], [0.08, 0.08, 64, 90]], 0.2, tail=0.1)
+        a = _render_notes_local(d["uri"], {}, [[0.0, 0.08, 60, 100], [0.0, 0.08, 38, 100], [0.08, 0.08, 64, 90]], 0.2, tail=0.1)
         return bool(np.isfinite(a).all()) and float(np.abs(a).max()) > 1e-4      # and it makes a sound
-    fx = Effect(d["uri"], {})
+    fx = LocalEffect(d["uri"], {})
     if fx.missing:
         return False
     try:
@@ -617,11 +634,61 @@ _RUNNABLE: dict = {}
 
 
 def _broken() -> set:
-    """Plugins the last scan saw take its process down: never started in Tempo's own."""
+    """Plugins the last scan saw take its process down, and those that crashed or hung while playing: never started
+    again (the scan's list is made afresh when plugins change; a crash while playing is kept until forgiven)."""
+    out = set()
+    for name, key in (("plugins.json", "broken"), ("crashed.json", "crashed")):
+        try:
+            got = json.loads((CACHE / name).read_text()).get(key) or []
+            out |= {u for u in got if isinstance(u, str)}
+        except (OSError, ValueError, AttributeError):
+            pass
+    return out
+
+
+def crashed() -> list:
+    """The plugins kept out after crashing (or hanging) while playing."""
     try:
-        return set(json.loads((CACHE / "plugins.json").read_text()).get("broken") or [])
+        got = json.loads((CACHE / "crashed.json").read_text()).get("crashed") or []
+        return [u for u in got if isinstance(u, str)]
     except (OSError, ValueError, AttributeError):
-        return set()
+        return []
+
+
+def _keep_out(uri: str) -> None:
+    """A plugin that took its host down: kept out from now on (the browser and songs leave it, said once)."""
+    if not uri:
+        return
+    have = crashed()
+    if uri not in have:
+        try:
+            CACHE.mkdir(parents=True, exist_ok=True)
+            part = CACHE / f"crashed.{os.getpid()}.part"
+            part.write_text(json.dumps({"crashed": (have + [uri])[-200:]}))
+            os.replace(part, CACHE / "crashed.json")
+        except OSError:
+            pass
+    _RUNNABLE.pop(uri, None)
+    hook = on_crash
+    if hook is not None:
+        try:
+            hook(uri)
+        except Exception:                                 # noqa: BLE001  (telling about it never takes Tempo down)
+            pass
+
+
+def forgive(uri: str) -> None:
+    """Let a plugin that crashed be tried again (it may have been updated)."""
+    have = crashed()
+    if uri in have:
+        try:
+            (CACHE / "crashed.json").write_text(json.dumps({"crashed": [u for u in have if u != uri]}))
+        except OSError:
+            pass
+    _RUNNABLE.pop(uri, None)
+
+
+on_crash = None                                           # (Tempo sets this: told which plugin crashed, to say so)
 
 
 def _make(uri: str, params: dict) -> _Instance | None:
@@ -643,8 +710,9 @@ def _make(uri: str, params: dict) -> _Instance | None:
         return _Instance(p, params)
 
 
-class Effect:
-    """A plugin as one of a track's effects: stereo in, stereo out, its knobs set (and drawn over time) by name."""
+class LocalEffect:
+    """A plugin as one of a track's effects: stereo in, stereo out, its knobs set (and drawn over time) by name. Run in
+    the process that makes it: the plugin host's (or the scan's). Tempo uses `Effect`, which runs this there."""
 
     def __init__(self, uri: str, params: dict):
         self.uri = uri
@@ -716,7 +784,7 @@ class Effect:
             part.close()
 
 
-def render_notes(uri: str, params: dict, notes: list, seconds: float, tail: float = 2.0, controls: list = None) -> np.ndarray:
+def _render_notes_local(uri: str, params: dict, notes: list, seconds: float, tail: float = 2.0, controls: list = None) -> np.ndarray:
     """An instrument playing notes ([start s, length s, pitch, velocity]) from silence: stereo float32, with its tail
     (cut where it has died away). `controls`: other MIDI to send, [(seconds, message)] (pedal, bends, mod wheel)."""
     try:
@@ -761,7 +829,280 @@ def render_notes(uri: str, params: dict, notes: list, seconds: float, tail: floa
         inst.close()
 
 
+# ------------------------------------------------------------------------------------------------- in a process of their own
+# A request: kind (1 start an effect, 2 set its knobs, 3 run a block, 4 close it, 5 an instrument's notes), the
+# effect's number, and the length of what follows (JSON, or a block's float32 frames). An answer: 0 or 1 (an error),
+# and the length of what follows. The host answers one request at a time; each Box holds one host process.
+NEW, SET, RUN, CLOSE, NOTES = 1, 2, 3, 4, 5
+ASK, ANSWER = struct.Struct("<BIQ"), struct.Struct("<BQ")
+RUN_WAIT, NOTES_WAIT = 20.0, 300.0                       # (seconds a host may take before it's taken for stuck)
+
+
+def _serve() -> int:
+    """The plugin host: plugins started and run as asked. Anything a plugin prints goes to standard error, so the
+    answers on standard output stay whole."""
+    import sys
+    try:                                                  # (gone with Tempo, even while a plugin is stuck)
+        ctypes.CDLL(None, use_errno=True).prctl(1, 9, 0, 0, 0)    # PR_SET_PDEATHSIG, SIGKILL
+    except (OSError, AttributeError):
+        pass
+    answers = os.fdopen(os.dup(1), "wb", buffering=0)
+    os.dup2(2, 1)
+    asks = sys.stdin.buffer
+    effects = {}
+
+    def read(n: int) -> bytes:
+        got = b""
+        while len(got) < n:
+            more = asks.read(n - len(got))
+            if not more:
+                raise EOFError
+            got += more
+        return got
+
+    def answer(status: int, body: bytes = b"") -> None:
+        answers.write(ANSWER.pack(status, len(body)) + body)
+    while True:
+        try:
+            kind, ident, n = ASK.unpack(read(ASK.size))
+            body = read(n)
+        except EOFError:
+            return 0
+        try:
+            if kind == NEW:
+                d = json.loads(body)
+                fx = LocalEffect(str(d.get("uri", "")), d.get("params") or {})
+                effects[ident] = fx
+                answer(0, json.dumps({"missing": fx.missing, "defaults": fx.defaults}).encode())
+            elif kind == SET:
+                if ident in effects:
+                    effects[ident].set(json.loads(body))
+                answer(0)
+            elif kind == RUN:
+                x = np.frombuffer(body, np.float32).reshape(-1, 2)
+                fx = effects.get(ident)
+                if fx is None:
+                    answer(1, b"no such effect")
+                    continue
+                answer(0, np.ascontiguousarray(fx.run(x.copy()), np.float32).tobytes())
+            elif kind == CLOSE:
+                fx = effects.pop(ident, None)
+                if fx is not None:
+                    fx.close()
+                answer(0)
+            elif kind == NOTES:
+                d = json.loads(body)
+                a = _render_notes_local(str(d["uri"]), d.get("params") or {}, d.get("notes") or [], float(d["seconds"]),
+                                        float(d.get("tail", 2.0)), [(float(t), bytes(m)) for t, m in d.get("controls") or []])
+                answer(0, np.ascontiguousarray(a, np.float32).tobytes())
+            else:
+                answer(1, b"not a request")
+        except Exception as err:                          # noqa: BLE001  (a request that fails: said, the host carries on)
+            answer(1, str(err)[:200].encode("utf-8", "replace"))
+
+
+class _Box:
+    """One plugin host process, started when first needed and again after one goes down. Asked one request at a
+    time (`lock`); `gen` goes up each time a new process starts, so an effect knows to start its plugin again."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.proc, self.gen = None, 0
+
+    def _ensure(self) -> bool:
+        if self.proc is not None and self.proc.poll() is None:
+            return True
+        import subprocess
+        import sys
+        try:
+            self.proc = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()), "--host"], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            self.proc = None
+            return False
+        self.gen += 1
+        return True
+
+    def _down(self) -> None:
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+                self.proc.wait(5)
+            except Exception:                             # noqa: BLE001
+                pass
+        self.proc = None
+
+    def call(self, kind: int, ident: int, body: bytes, uri: str = "", wait: float = RUN_WAIT):
+        """The answer's body (None: an error answer), or raises _HostDown when the host crashed or stuck (it's
+        stopped, and the plugin it was running is kept out)."""
+        import select
+        with self.lock:
+            if not self._ensure():
+                raise _HostDown("")
+            proc = self.proc
+            try:
+                proc.stdin.write(ASK.pack(kind, ident, len(body)) + body)
+                proc.stdin.flush()
+                fd, got, need, until = proc.stdout.fileno(), b"", ANSWER.size, time.monotonic() + wait
+                head = None
+                while True:
+                    while len(got) < need:
+                        left = until - time.monotonic()
+                        if left <= 0 or not select.select([fd], [], [], left)[0]:
+                            raise TimeoutError
+                        more = os.read(fd, need - len(got))
+                        if not more:
+                            raise EOFError
+                        got += more
+                    if head is None:
+                        head = ANSWER.unpack(got)
+                        got, need = b"", head[1]
+                        if need == 0:
+                            break
+                    else:
+                        break
+            except (OSError, EOFError, TimeoutError, ValueError):
+                self._down()
+                _keep_out(uri)
+                raise _HostDown(uri) from None
+            return got if head[0] == 0 else None
+
+
+class _HostDown(Exception):
+    pass
+
+
+_BOXES: list = []
+_COUNT = [0]
+_BOX_LOCK = threading.Lock()
+
+
+def _box() -> _Box:
+    """A host for a new effect: up to four, taken in turn (tracks drawn side by side don't wait for one another)."""
+    with _BOX_LOCK:
+        if len(_BOXES) < max(1, min(4, os.cpu_count() or 1)):
+            _BOXES.append(_Box())
+            return _BOXES[-1]
+        _COUNT[0] += 1
+        return _BOXES[_COUNT[0] % len(_BOXES)]
+
+
+def _in_process() -> bool:
+    return os.environ.get("HUGINN_TEMPO_LV2_INPROC") == "1"
+
+
+class Effect:
+    """A plugin as one of a track's effects (stereo in, stereo out, its knobs by name), run in a plugin host. If its
+    host goes down while it plays, it's quiet from then on (the sound passes through) and the plugin is kept out; if
+    another plugin's crash took the host, this one starts again in the new host, with its knobs as they were."""
+
+    _ids = iter(range(1, 1 << 31))
+
+    def __init__(self, uri: str, params: dict):
+        self.uri, self.p = uri, dict(params or {})
+        self.missing, self.defaults, self.crashed = False, {}, False
+        self._local = None
+        if _in_process():
+            self._local = LocalEffect(uri, self.p)
+            self.missing, self.defaults = self._local.missing, self._local.defaults
+            return
+        if lilv is None or uri in _broken():
+            self.missing = True
+            return
+        self.box, self.ident, self.gen = _box(), next(Effect._ids), -1
+        self._open()
+
+    def _here(self) -> bool:
+        """(Holding the box's lock.) Started in the host as it is now: again in a new one, if the last went down."""
+        if not self.box._ensure():
+            return False
+        return self.box.gen == self.gen or self._open()
+
+    def _open(self) -> bool:
+        try:
+            with self.box.lock:
+                got = self.box.call(NEW, self.ident, json.dumps({"uri": self.uri, "params": self.p}).encode(), self.uri)
+                self.gen = self.box.gen
+        except _HostDown:
+            self.missing, self.crashed = True, True
+            return False
+        d = json.loads(got) if got else {"missing": True, "defaults": {}}
+        self.missing, self.defaults = bool(d.get("missing")), dict(d.get("defaults") or {})
+        return not self.missing
+
+    def set(self, params: dict) -> None:
+        self.p = dict(params)
+        if self._local is not None:
+            self._local.set(params)
+            return
+        if self.missing:
+            return
+        try:
+            with self.box.lock:
+                was = self.gen
+                if self._here() and self.gen == was:         # (a new host: started there with these knobs already)
+                    self.box.call(SET, self.ident, json.dumps(self.p).encode(), self.uri)
+        except _HostDown:
+            self.missing, self.crashed = True, True
+
+    def run(self, x: np.ndarray) -> np.ndarray:
+        if self._local is not None:
+            return self._local.run(x)
+        if self.missing or not len(x):
+            return x
+        x = np.ascontiguousarray(x, np.float32)
+        out = np.empty_like(x)
+        try:
+            with self.box.lock:
+                if not self._here():
+                    return x
+                for a in range(0, len(x), MAX_BLOCK):
+                    b = min(len(x), a + MAX_BLOCK)
+                    got = self.box.call(RUN, self.ident, x[a:b].tobytes(), self.uri)
+                    y = np.frombuffer(got, np.float32).reshape(-1, 2) if got else x[a:b]
+                    out[a:b] = y if len(y) == b - a else x[a:b]
+        except _HostDown:
+            self.missing, self.crashed = True, True          # (quiet from now on: its sound passes through)
+            return x
+        if not np.isfinite(out).all():
+            out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
+        return out
+
+    def close(self) -> None:
+        if self._local is not None:
+            self._local.close()
+            return
+        if self.missing or not hasattr(self, "box"):
+            return
+        try:
+            with self.box.lock:
+                if self.box.gen == self.gen:
+                    self.box.call(CLOSE, self.ident, b"", self.uri)
+        except _HostDown:
+            pass
+
+
+def render_notes(uri: str, params: dict, notes: list, seconds: float, tail: float = 2.0, controls: list = None) -> np.ndarray:
+    """An instrument playing notes ([start s, length s, pitch, velocity]) from silence, in a plugin host: stereo
+    float32, with its tail (cut where it has died away). `controls`: other MIDI to send, [(seconds, message)]. An
+    instrument that crashes its host is kept out and heard as silence."""
+    if _in_process():
+        return _render_notes_local(uri, params, notes, seconds, tail, controls)
+    silence = np.zeros((int(seconds * SR), 2), np.float32)
+    if lilv is None or uri in _broken():
+        return silence
+    body = json.dumps({"uri": uri, "params": dict(params or {}), "notes": [list(n) for n in notes], "seconds": seconds, "tail": tail,
+                       "controls": [(float(t), list(bytes(m))) for t, m in controls or []]}).encode()
+    try:
+        got = _box().call(NOTES, 0, body, uri, NOTES_WAIT)
+    except _HostDown:
+        return silence
+    return np.frombuffer(got, np.float32).reshape(-1, 2).copy() if got else silence
+
+
 if __name__ == "__main__":
     import sys
     if len(sys.argv) >= 5 and sys.argv[1] == "--scan":
         _scan(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]))
+    elif sys.argv[1:2] == ["--host"]:
+        sys.exit(_serve())

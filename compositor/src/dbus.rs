@@ -39,7 +39,9 @@ pub enum Request {
     /// An app is starting: the busy pointer until its window appears.
     Launching,
     /// logind's "unlock the session" (`loginctl unlock-session`, from a text console if the lock screen ever can't).
-    Unlock,
+    /// `console_since`: when the seat's active session started, if it's a local text console of the same person
+    /// (`console_session`); None when it isn't (then the unlock is refused: see `unlock_now`).
+    Unlock { console_since: Option<std::time::SystemTime> },
     Blank(bool),
     Windows(mpsc::Sender<String>),
     ActivateApp(Vec<String>, mpsc::Sender<bool>),
@@ -165,7 +167,10 @@ impl Default for Shared {
 
 // ------------------------------------------------------------------------------------------- who may ask
 /// Who may drive the session from the bus (type and click, paste, start Screen Sharing, take pictures of the screen
-/// or a window, change a screen, sign out): Huginn's own programs, run from where the system put them. Any program
+/// or a window, change a screen, sign out; the window list and anything done to windows, spaces, the Overview or the
+/// dock; screens off, night light, colour judging, mice and keyboard layouts, pausing shortcuts): Huginn's own
+/// programs, run from where the system put them. (What's left open only reads or locks: idle time, locked, Lock,
+/// frame stats, the screens', mice's and layouts' lists, the busy pointer, reading settings again.) Any program
 /// the person ran could before, with no password and no prompt: the bus only keeps out other users.
 ///
 /// A caller is Huginn's own when its program is one of Huginn's (/usr/bin/huginn*, /usr/libexec/huginn*,
@@ -284,8 +289,10 @@ impl Compositor {
     }
 
     /// Settings is listening for the keys of a shortcut (true) or done (false): shortcuts wait meanwhile.
-    fn pause_shortcuts(&self, on: bool) {
+    async fn pause_shortcuts(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, on: bool) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "PauseShortcuts").await?;
         crate::shortcuts::pause(on);
+        Ok(())
     }
 
     /// Clipboard history picked something: Ctrl+V into the window in front, once the history's panel has gone.
@@ -306,8 +313,10 @@ impl Compositor {
     }
 
     /// Screens off (true) or on again (false).
-    fn blank(&self, off: bool) {
+    async fn blank(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, off: bool) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "Blank").await?;
         let _ = self.to_loop.send(Request::Blank(off));
+        Ok(())
     }
 
     /// Screen Sharing: this computer's screens over RDP (rdp.rs), only with Network Level Authentication, `user`
@@ -461,15 +470,19 @@ impl Compositor {
 
     /// Night light: every screen's colour temperature, in kelvin (6500 or more: off). The session daemon sets it
     /// from Settings' schedule.
-    fn night_light(&self, kelvin: u32) {
+    async fn night_light(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, kelvin: u32) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "NightLight").await?;
         let _ = self.to_loop.send(Request::NightLight(kelvin));
+        Ok(())
     }
 
     /// An app is judging colour (Easel's Curves or proofing, Clips' grading) or has stopped. It says so again every
     /// half a minute while it is: an app that quits without saying lets go by itself after 75 seconds.
-    fn judge_colour(&self, #[zbus(header)] header: zbus::message::Header<'_>, on: bool) {
-        let who = header.sender().map(|s| s.to_string()).unwrap_or_default();
+    async fn judge_colour(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, on: bool) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "JudgeColour").await?;
+        let who = hdr.sender().map(|s| s.to_string()).unwrap_or_default();
         let _ = self.to_loop.send(Request::JudgeColour(who, on));
+        Ok(())
     }
 
     /// Mice and touchpads, as JSON: [{"sys", "name", "touchpad", "tap", "natural", "left", "speed", "dwt", "canDwt",
@@ -484,7 +497,10 @@ impl Compositor {
 
     /// One setting on one mouse or touchpad ("tap", "natural", "left", "speed", "dwt"; the value as JSON): "" when
     /// done, else why not.
-    fn set_pointer(&self, sys: &str, setting: &str, value: &str) -> String {
+    async fn set_pointer(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, sys: &str, setting: &str, value: &str) -> String {
+        if allowed(conn, &hdr, "SetPointer").await.is_err() {
+            return "Only Huginn's Settings can change a mouse or touchpad.".into();
+        }
         let (tx, rx) = mpsc::channel();
         if self.to_loop.send(Request::SetPointer(sys.into(), setting.into(), value.into(), tx)).is_err() {
             return "The compositor didn't answer.".into();
@@ -520,8 +536,10 @@ impl Compositor {
     }
 
     /// Use one of the keyboard layouts, by its place in the list (-1: the next one).
-    fn set_keyboard_layout(&self, which: i32) {
+    async fn set_keyboard_layout(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, which: i32) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "SetKeyboardLayout").await?;
         let _ = self.to_loop.send(Request::SetKeyboardLayout(which));
+        Ok(())
     }
 
     /// A small picture of one window (by the id the window list gives it), for the dock's window cards: JSON
@@ -540,56 +558,70 @@ impl Compositor {
 
     /// The windows, as JSON: {"current": space, "spaces": [names], "windows": [{"id", "app", "title", "minimised",
     /// "active", "space", "x", "y", "w", "h"}]}. The shell is also told whenever this changes (Shell.Windows).
-    fn windows(&self) -> String {
+    async fn windows(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<String> {
+        allowed(conn, &hdr, "Windows").await?;
         let (tx, rx) = mpsc::channel();
         if self.to_loop.send(Request::Windows(tx)).is_err() {
-            return "[]".into();
+            return Ok("[]".into());
         }
-        rx.recv_timeout(Duration::from_secs(1)).unwrap_or_else(|_| "{}".into())
+        Ok(rx.recv_timeout(Duration::from_secs(1)).unwrap_or_else(|_| "{}".into()))
     }
 
     /// The Overview: "toggle", "close", "activate:ID", "dim:ID,ID…".
-    fn overview_do(&self, action: &str) {
+    async fn overview_do(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, action: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "OverviewDo").await?;
         let _ = self.to_loop.send(Request::OverviewDo(action.to_string()));
+        Ok(())
     }
 
     /// Spaces: "switch:N", "add", "remove:N", "rename:N:name", "move:ID:N", "reorder:A:B".
-    fn space_do(&self, action: &str) {
+    async fn space_do(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, action: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "SpaceDo").await?;
         let _ = self.to_loop.send(Request::SpaceDo(action.to_string()));
+        Ok(())
     }
 
     /// Where a full-screen pop-up's glass is (the control centre's panel, Today's islands…): only that is blurred
     /// behind it. JSON [[x, y, w, h, radius, strength], …] in the surface's logical pixels; "[]" while none shows.
-    fn set_glass(&self, namespace: &str, json: &str) {
+    async fn set_glass(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, namespace: &str, json: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "SetGlass").await?;
         crate::look::set_glass(namespace, json);
+        Ok(())
     }
 
     /// The dock: where its tiles are and how windows hide into them (JSON).
-    fn dock_layout(&self, json: &str) {
+    async fn dock_layout(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, json: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "DockLayout").await?;
         let _ = self.to_loop.send(Request::DockLayout(json.to_string()));
+        Ok(())
     }
 
     /// Something done to one window, by its id in the window list (see `Request::WindowDo`).
-    fn window_do(&self, id: &str, action: &str) {
+    async fn window_do(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, id: &str, action: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "WindowDo").await?;
         if let Ok(id) = id.parse::<u64>() {
             let _ = self.to_loop.send(Request::WindowDo(id, action.to_string()));
         }
+        Ok(())
     }
 
     /// Bring forward (and un-minimise) the most recent window of an app, by any of its ids (desktop file id, app id,
     /// window class), separated by spaces. False when it has no window.
-    fn activate_app(&self, ids: &str) -> bool {
+    async fn activate_app(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, ids: &str) -> zbus::fdo::Result<bool> {
+        allowed(conn, &hdr, "ActivateApp").await?;
         let ids: Vec<String> = ids.split_whitespace().map(|s| s.to_lowercase()).collect();
         let (tx, rx) = mpsc::channel();
         if ids.is_empty() || self.to_loop.send(Request::ActivateApp(ids, tx)).is_err() {
-            return false;
+            return Ok(false);
         }
-        rx.recv_timeout(Duration::from_secs(1)).unwrap_or(false)
+        Ok(rx.recv_timeout(Duration::from_secs(1)).unwrap_or(false))
     }
 
     /// The window in front: "minimise", "close", "maximise".
-    fn window_action(&self, action: &str) {
+    async fn window_action(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, action: &str) -> zbus::fdo::Result<()> {
+        allowed(conn, &hdr, "WindowAction").await?;
         let _ = self.to_loop.send(Request::WindowAction(action.to_string()));
+        Ok(())
     }
 }
 
@@ -726,7 +758,7 @@ fn watch_logind(to_loop: LoopSender<Request>) {
         let ours = path.as_str() == session.as_str();
         let request = match member.as_str() {
             "Lock" if ours => Some(Request::Lock),
-            "Unlock" if ours => Some(Request::Unlock),
+            "Unlock" if ours => Some(Request::Unlock { console_since: console_session(&system, &session) }),
             // going to sleep: locked first, unless Settings › Privacy & Security says not to (kscreenlockerrc, as KDE's);
             // the computer waits until the lock screen is up, then sleeps
             "PrepareForSleep" => {
@@ -750,6 +782,38 @@ fn watch_logind(to_loop: LoopSender<Request>) {
             let _ = to_loop.send(request);
         }
     }
+}
+
+/// When the session in front on our seat started, if it's a text console of the same person on this computer (not
+/// our session, not over the network): someone at the keyboard who signed in there with the password.
+fn console_session(system: &zbus::blocking::Connection, ours: &zbus::zvariant::OwnedObjectPath) -> Option<std::time::SystemTime> {
+    const LOGIN1: &str = "org.freedesktop.login1";
+    let sessions: Vec<(String, u32, String, String, zbus::zvariant::OwnedObjectPath)> = system
+        .call_method(Some(LOGIN1), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "ListSessions", &())
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
+    let prop = |path: &str, name: &str| -> Option<zbus::zvariant::OwnedValue> {
+        system
+            .call_method(Some(LOGIN1), path, Some("org.freedesktop.DBus.Properties"), "Get", &("org.freedesktop.login1.Session", name))
+            .ok()?
+            .body()
+            .deserialize::<zbus::zvariant::OwnedValue>()
+            .ok()
+    };
+    let (_, uid, _, seat, _) = sessions.iter().find(|s| s.4.as_str() == ours.as_str())?;
+    if seat.is_empty() {
+        return None;
+    }
+    sessions.iter().filter(|s| s.4.as_str() != ours.as_str() && s.1 == *uid && s.3 == *seat).find_map(|s| {
+        let path = s.4.as_str();
+        let state = String::try_from(prop(path, "State")?).ok()?;
+        let kind = String::try_from(prop(path, "Type")?).ok()?;
+        let remote = bool::try_from(prop(path, "Remote")?).ok()?;
+        let began = u64::try_from(prop(path, "Timestamp")?).ok()?;
+        (state == "active" && kind == "tty" && !remote).then(|| std::time::UNIX_EPOCH + Duration::from_micros(began))
+    })
 }
 
 /// A small helper so calls with differently typed bodies can share one closure.

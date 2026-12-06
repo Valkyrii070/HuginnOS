@@ -751,15 +751,22 @@ def after(root, written: list, removed: list, kit: Path = None, runner=run, real
 
 
 def stamp_release(root, date: str) -> None:
-    """BUILD_ID in /etc/os-release follows the version in place."""
+    """BUILD_ID in /etc/os-release follows the version in place: in the file itself (Ubuntu's /etc/os-release is a
+    link to /usr/lib/os-release, and stays one), its mode as it was (going back left it 0644 whatever it had been)."""
     path = Path(root) / "etc/os-release"
     try:
+        if path.is_symlink():
+            real = path.resolve()
+            if Path(root).resolve() not in real.parents:              # (a link out of the system: left alone)
+                return
+            path = real
         text = path.read_text(encoding="utf-8")
+        mode = path.stat().st_mode & 0o777
     except OSError:
         return
     new = re.sub(r"^BUILD_ID=.*$", "BUILD_ID=" + date.replace("-", ""), text, flags=re.M)
     if new != text:
-        _put(new.encode(), path, 0o644)
+        _put(new.encode(), path, mode)
 
 
 # ------------------------------------------------------------------------------------------------ the three steps

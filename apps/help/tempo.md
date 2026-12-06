@@ -56,7 +56,7 @@ In Smart Controls, the arpeggiator plays held notes one at a time, in time with 
 Pick a MIDI region and open the region pane: Swing pushes every other eighth (or sixteenth) late, from straight at 50 % to a triplet feel at 66 % and beyond; Humanize moves each note a little off the grid and a little softer or harder, the same way each time. The notes stay where you wrote them; it's how they're played.
 
 ## Plugins
-LV2 plugins installed on the computer show up as instruments and effects (Smart Controls). They run inside Tempo, as in most music programs, so a plugin that crashes takes Tempo down with it: the song is saved as you go, and next time Tempo says which plugin it was in, to take off its track. Plugins that crash while Tempo is looking for them are left out of the list.
+LV2 plugins installed on the computer show up as instruments and effects (Smart Controls). They run in a process of their own, so a plugin that crashes or stops responding doesn't take Tempo down: Tempo turns it off, says which one it was, and the track plays without it. It stays off (and out of the list) until plugins are installed, updated or removed. Plugins that crash while Tempo is looking for them are left out of the list too.
 
 ## Freezing and bouncing
 A track heavy with plugins can be frozen (Smart Controls): its sound is drawn once and played from the file, light on the computer, with its fader, pan and sends still working. Change anything it depends on and it plays live again until you freeze it again. Bounce in Place puts the same sound on an audio track of its own beside it and mutes the original.

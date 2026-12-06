@@ -214,6 +214,13 @@ after_back = tree_state(root)
 same = {k: v for k, v in after_back.items()} == {k: v for k, v in before.items()}
 ok("Go Back puts every file back exactly as it was before the update: bytes and modes, the removed ones returned, the new ones gone", same and went["commit"] == SHA[1],
    {k: (before.get(k), after_back.get(k)) for k in set(before) | set(after_back) if before.get(k) != after_back.get(k)})
+lnk = home / "lnk"; (lnk / "etc").mkdir(parents=True); (lnk / "usr/lib").mkdir(parents=True)
+(lnk / "usr/lib/os-release").write_text('NAME="Huginn OS"\nBUILD_ID=20261120\n'); os.chmod(lnk / "usr/lib/os-release", 0o640)
+(lnk / "etc/os-release").symlink_to("../usr/lib/os-release")
+up.stamp_release(lnk, "2026-12-06")
+ok("BUILD_ID is stamped into the file a link points to, the link kept and the file's mode as it was",
+   (lnk / "etc/os-release").is_symlink() and "BUILD_ID=20261206" in (lnk / "usr/lib/os-release").read_text()
+   and (lnk / "usr/lib/os-release").stat().st_mode & 0o777 == 0o640)
 ok("the version gone back from is still offered, but isn't taken on its own", up.look(root, get)["waiting"] is True and up.look(root, get)["skipped"] is True and up.stage(root, get) == {}
    and "no earlier version" in problem(up.back, root).lower())
 web["head"] = 3

@@ -637,11 +637,13 @@ def ui(engine):
                and "lantern" in st["errors"][0]["message"] and probs and probs[0]["line"] == 7 and effect(pane) is not None and st.get("stale"), (st.get("errors"), probs))
             if os.environ.get("SHOT_DIR"):
                 root.grabWindow().save(os.path.join(os.environ["SHOT_DIR"], "forge-shader-error.png"))
-        # Move To…
+        # Move To… (a folder of its own here: the ones the Godot part makes aren't there when Godot isn't)
+        os.makedirs(os.path.join(where, "levels"), exist_ok=True)
         call(root, "ask", "move", {"path": str(Path(where) / "lamp.gd"), "name": "lamp.gd", "targets": be.moveTargets()})
         spin(300)
         ml = find(root, "moveList")
-        ok("Move To…: the project's folders", ml is not None and ml.isVisible() and ml.property("count") >= 2)
+        ok("Move To…: the project's folders", ml is not None and ml.isVisible() and ml.property("count") >= 2,
+           (ml is not None and ml.isVisible(), ml.property("count") if ml is not None else None, [t["rel"] for t in be.moveTargets()][:5]))
         if os.environ.get("SHOT_DIR"):
             root.grabWindow().save(os.path.join(os.environ["SHOT_DIR"], "forge-move.png"))
         root.setProperty("sheet", None)

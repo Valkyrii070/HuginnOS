@@ -423,11 +423,14 @@ class StudioSetup(QObject):
         else:
             self.said.emit(f"{short(dest)} isn't a repository yet: is the clone finished?", True)
 
-    def _open_project(self, dest: Path) -> None:
+    def _open_project(self, dest: Path, made: bool = False) -> None:
         """Open it in Forge; a Godot project that hasn't been opened in Godot yet gets its assets imported (as Godot's
-        editor does the first time), so it can run."""
+        editor does the first time), so it can run. Importing runs the project's own code (its editor plugins and
+        @tool scripts): for a project cloned from somewhere, Forge asks first, once (the build's trust question)."""
         self._current = ""
         self._code.openFolder(str(dest))
+        if made:                                            # (one Forge made just now: yours, nothing to ask)
+            self._code._allow(hb.godot_trust_text(dest))
         if (dest / "project.godot").is_file() and not (dest / ".godot").is_dir():
             build = self._code._build
             build.refresh()
@@ -448,7 +451,7 @@ class StudioSetup(QObject):
             new_godot_project(dest, name, godot.get("version", ""), bool(shutil.which("git-lfs")))
         except OSError as e:
             return f"Couldn't make it: {e.strerror or e}"
-        self._open_project(dest)
+        self._open_project(dest, made=True)
         self.said.emit(f"{name}: a new Godot project, its window the Steam Deck's 1280×800.", False)
         return ""
 

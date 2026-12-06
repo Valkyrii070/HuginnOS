@@ -1893,7 +1893,7 @@ def advice(sky: Sky) -> str:
             self._lsp_close(d)
             self._nb_end(d.path)
         self._docs, self._at = [], -1
-        for s in self._servers.values():
+        for s in list(self._servers.values()):          # (a helper stopping takes itself off the list)
             if s:                                             # (None: a language whose server wouldn't start)
                 s.stop()
         self._servers = {}
@@ -5005,6 +5005,8 @@ def advice(sky: Sky) -> str:
         """The window's answer to askTrust: Run It (allowed from now on, as long as it reads the same) or Cancel."""
         key, retry = getattr(self, "_trust_wait", None) or (None, None)
         self._trust_wait = None
+        if not yes and key and self._root and key == self._cmd_key(hb.godot_trust_text(self._root)):
+            self._godot_no = getattr(self, "_godot_no", set()) | {str(self._root)}     # (not asked again this session)
         if yes and key:
             got = [k for k in self._state.get("allowed", []) if isinstance(k, str) and k != key] + [key]
             self._state["allowed"] = got[-1000:]
@@ -5098,14 +5100,22 @@ def advice(sky: Sky) -> str:
                 argv = argv[:-1] + ["6008"]                            # (where Godot 3's editor listens; Godot 4's is 6005)
             if not huginn_lsp_tcp.port_open(argv[-2], int(argv[-1])):
                 godot = hb.godot_command(self._root) if self._root and (self._root / "project.godot").is_file() and major == 4 else ""
-                if godot and getattr(self, "_quiet_failed", False):    # (it didn't start once this session: not tried on every file)
+                if godot and str(self._root) in getattr(self, "_quiet_failed", set()):    # (it didn't start once: not tried on every file)
                     self._server_note[lang] = "Godot didn't start in the background: open the project in Godot for suggestions"
+                    return None
+                # Godot on a project runs the project's own code (editor plugins, @tool scripts, native extensions):
+                # only once you've said this project may. Asked once; said no, not asked again this session.
+                if godot and not self._godot_ok(lambda: [self._lsp_open(x) for x in list(self._docs) if x.lang == "GDScript"]):
+                    self._server_note[lang] = "code help needs Godot, which runs this project's own code: open the project in Godot, or allow it"
                     return None
                 if not godot:
                     self._server_note[lang] = ("open the project in Godot for suggestions" if major == 3 or not self._root
                                                else "get Godot (Godot Manager) for suggestions")
                     return None
                 port = huginn_lsp_tcp.free_port()
+                if not port:
+                    self._server_note[lang] = "no free port for Godot's helper: open the project in Godot for suggestions"
+                    return None
                 argv = argv[:2] + ["--start", str(port), "--"] + shlex.split(godot) + ["--headless", "--editor", "--path", str(self._root), "--lsp-port", str(port)]
                 quiet = True
         root = self._root or Path(d.path).parent
@@ -5123,6 +5133,17 @@ def advice(sky: Sky) -> str:
         self._server_note[lang] = "starting Godot in the background (the first time, it imports the project)" if quiet else "starting " + os.path.basename(argv[0])
         return client
 
+    def _godot_ok(self, retry) -> bool:
+        """Godot may run on this project (it was allowed: here, for its tasks, or it's one Forge made)."""
+        if self._demo or not self._root:
+            return True
+        text = hb.godot_trust_text(self._root)
+        if self._cmd_key(text) in self._state.get("allowed", []):
+            return True
+        if str(self._root) in getattr(self, "_godot_no", set()) or getattr(self, "_trust_wait", None):
+            return False                                            # (said no this session, or a question is already up)
+        return self._trusted(hb.GODOT_TRUST_WHAT, text, retry)
+
     def _gdscript_gone(self, client, quiet: bool) -> None:
         """GDScript's helper went: the editor was closed (looked for again on the next file), or the Godot Forge
         started never answered (not started again this session; the editor still is, when it's opened)."""
@@ -5130,7 +5151,7 @@ def advice(sky: Sky) -> str:
             self._servers.pop("GDScript", None)
         note = ""
         if quiet and not getattr(client, "answered", False) and not getattr(client, "_planned", False):
-            self._quiet_failed = True
+            self._quiet_failed = getattr(self, "_quiet_failed", set()) | {str(client.root)}
             note = "Godot didn't start in the background: open the project in Godot for suggestions"
         self._server_note["GDScript"] = note
         self.changed.emit()
@@ -5273,7 +5294,8 @@ def advice(sky: Sky) -> str:
                     item["snippet"] = text
                 raw[str(n)] = it
                 out.append(item)
-            self._comp_raw = {"tab": i, "uri": d.uri, "line": line, "items": raw}
+            above = "\n".join(d.text.split("\n")[:line])           # (what an import would go into: unchanged when it's put in)
+            self._comp_raw = {"tab": i, "uri": d.uri, "line": line, "items": raw, "above": hashlib.sha256(above.encode("utf-8", "surrogatepass")).hexdigest()}
             out.sort(key=lambda x: x["sort"])
             for n, item in enumerate(out):
                 item["rank"] = n                                          # the server's own order, as a hint
@@ -5360,13 +5382,17 @@ def advice(sky: Sky) -> str:
         it, c = self._comp_item(i, key)
         if it is None:
             return
-        line = self._comp_raw["line"]
+        line, want = self._comp_raw["line"], self._comp_raw.get("above")
 
         def apply(x):
             # only edits above the line typed on: those it can't have moved (the import, the #include)
             edits = [e for e in x.get("additionalTextEdits") or [] if lsp_edit_ok(e) and e["range"]["end"]["line"] < line]
             if edits and 0 <= i < len(self._docs):
                 text = self._docs[i].text
+                above = "\n".join(text.split("\n")[:line])
+                if hashlib.sha256(above.encode("utf-8", "surrogatepass")).hexdigest() != want:
+                    self.said.emit("The import it needs wasn't added: the lines above changed meanwhile.", False)
+                    return
                 lines = text.split("\n")
 
                 def col(p):                                       # (the helper counts in UTF-16, as LSP does)
@@ -6954,7 +6980,7 @@ def advice(sky: Sky) -> str:
     def leaving(self) -> None:
         self._dbg.stop(quiet=True)
         self._keep()
-        for s in self._servers.values():
+        for s in list(self._servers.values()):          # (a helper stopping takes itself off the list)
             if s:
                 s.stop()
         for t in list(self._terms):

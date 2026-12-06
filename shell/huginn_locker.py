@@ -11,7 +11,7 @@ and leaving with 0 is what unlocks the session. Anything else (a crash, being ki
 again: a broken lock screen never unlocks.
 
     huginn_locker.py                      under the compositor (it passes the connection)
-    HUGINN_LOCKER=/path/to/this ...       the compositor runs this copy instead of the installed one (for development)
+    HUGINN_LOCKER=/path/to/this ...       a development build of the compositor runs this copy instead of the installed one
 """
 import json
 import os
@@ -27,6 +27,7 @@ from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))                       # (the compositor runs this isolated, -I: its own folder isn't on the path)
 for apps in (Path("/usr/share/huginn-apps"), HERE.parent / "apps"):
     if (apps / "huginn_pam.py").exists():
         sys.path.insert(0, str(apps))

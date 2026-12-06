@@ -81,7 +81,7 @@
 //! # impl WaylandDndGrabHandler for State {}
 //!
 //! impl XwmHandler for State {
-//!     fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm {
+//!     fn xwm_state(&mut self, xwm: XwmId) -> Option<&mut X11Wm> {
 //!         // ...
 //! #       unreachable!()
 //!     }
@@ -357,8 +357,8 @@ impl StackingDirection {
 
 /// Handler trait for X11Wm interactions
 pub trait XwmHandler {
-    /// [`X11Wm`] getter for a given ID.
-    fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm;
+    /// [`X11Wm`] getter for a given ID. None when there's none (anymore): what asked is dropped.
+    fn xwm_state(&mut self, xwm: XwmId) -> Option<&mut X11Wm>;
 
     /// A new X11 window was created.
     ///
@@ -1532,7 +1532,9 @@ where
     <D as SeatHandler>::TouchFocus: DndFocus<D>,
     D: 'static,
 {
-    let xwm = state.xwm_state(xwm_id);
+    let Some(xwm) = state.xwm_state(xwm_id) else {
+        return Ok(());
+    };
     let _guard = xwm.span.enter();
     let conn = xwm.conn.clone();
 
@@ -2047,7 +2049,9 @@ where
                             .insert_source(
                                 Generic::new(fd, Interest::WRITE, Mode::Level),
                                 move |_, fd, data| {
-                                    let xwm = data.xwm_state(xwm_id);
+                                    let Some(xwm) = data.xwm_state(xwm_id) else {
+                                        return Ok(PostAction::Remove);
+                                    };
                                     let conn = &xwm.conn;
                                     let atoms = &xwm.atoms;
                                     let selection = match atom {
@@ -2136,7 +2140,9 @@ where
                 .map(|type_| state.allow_selection_access(xwm_id, type_))
                 .unwrap_or(true);
 
-            let xwm = state.xwm_state(xwm_id);
+            let Some(xwm) = state.xwm_state(xwm_id) else {
+                return Ok(());
+            };
             let selection = match n.selection {
                 x if x == xwm.atoms.CLIPBOARD => &mut xwm.clipboard,
                 x if x == xwm.atoms.PRIMARY => &mut xwm.primary,
@@ -2251,7 +2257,9 @@ where
                         let token = loop_handle.insert_source(
                             Generic::new(recv_fd, Interest::READ, Mode::Level),
                             move |_, fd, data| {
-                                let xwm = data.xwm_state(xwm_id);
+                                let Some(xwm) = data.xwm_state(xwm_id) else {
+                                    return Ok(PostAction::Remove);
+                                };
                                 let selection = match atom {
                                     x if x == xwm.atoms.CLIPBOARD => &mut xwm.clipboard,
                                     x if x == xwm.atoms.PRIMARY => &mut xwm.primary,
@@ -2527,7 +2535,9 @@ where
                                 serial = serial,
                                 "no matching wl_surface for X11 window",
                             );
-                            let xwm = state.xwm_state(xwm_id);
+                            let Some(xwm) = state.xwm_state(xwm_id) else {
+                                return Ok(());
+                            };
                             xwm.unpaired_surfaces.insert(serial, xsurface.window_id());
                             std::mem::drop(guard);
                             xsurface.set_wl_surface(state, None);

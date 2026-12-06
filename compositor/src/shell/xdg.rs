@@ -365,10 +365,22 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        // NOTE: This should use layer-shell when it is implemented to
-        // get the correct maximum size
-        // (a window minimised or on another space isn't in the space: it's only told no, as the protocol allows)
         let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+            // minimised: maximised where it waits, on the screen it was minimised from, so it comes back maximised
+            // (it isn't brought forward: an app can't take the screen back by asking). On another space: told no,
+            // as the protocol allows.
+            let waiting = self.huginn.minimised.iter().position(|(w, _)| w.wl_surface().is_some_and(|s| &*s == surface.wl_surface()));
+            if let Some(i) = waiting {
+                let loc = self.huginn.minimised[i].1;
+                let output = self.space.output_under(loc.to_f64()).next().cloned().or_else(|| self.space.outputs().next().cloned());
+                if let Some(geometry) = output.and_then(|o| self.maximised_rect(&o, &surface)) {
+                    surface.with_pending_state(|state| {
+                        state.states.set(xdg_toplevel::State::Maximized);
+                        state.size = Some(geometry.size);
+                    });
+                    self.huginn.minimised[i].1 = geometry.loc;
+                }
+            }
             if surface.is_initial_configure_sent() {
                 surface.send_configure();
             }
@@ -381,24 +393,11 @@ impl<BackendData: Backend> XdgShellHandler for HuginnState<BackendData> {
             }
             return;
         };
-        let output = &output;
-        let Some(geo) = self.space.output_geometry(output) else {
-            return;
-        };
-        let geometry = {
-            let zone = layer_map_for_output(output).non_exclusive_zone();
-            let mut r = smithay::utils::Rectangle::new(geo.loc + zone.loc, zone.size);
-            // One of Huginn's own apps under the island top bar: it reaches up behind the bar and puts its top
-            // islands in the bar's row, beside the shell's (wm.rs: LIFT_APPS, from the shell)
-            let app = with_states(surface.wl_surface(), |states| {
-                states.data_map.get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>().and_then(|d| d.lock().ok().and_then(|d| d.app_id.clone()))
-            })
-            .unwrap_or_default();
-            if zone.loc.y > 0 && crate::wm::lifted(&app) {
-                r.loc.y -= zone.loc.y;
-                r.size.h += zone.loc.y;
+        let Some(geometry) = self.maximised_rect(&output, &surface) else {
+            if surface.is_initial_configure_sent() {
+                surface.send_configure();
             }
-            r
+            return;
         };
 
         surface.with_pending_state(|state| {
@@ -718,4 +717,24 @@ fn handle_toplevel_commit(space: &mut Space<WindowElement>, surface: &WlSurface)
     }
 
     Some(())
+}
+
+impl<BackendData: Backend> HuginnState<BackendData> {
+    /// Where a window maximised on `output` goes: the screen less its panels (NOTE: this should use layer-shell's
+    /// exclusive zones when it is implemented). One of Huginn's own apps under the island top bar reaches up behind
+    /// the bar and puts its top islands in the bar's row, beside the shell's (wm.rs: LIFT_APPS, from the shell).
+    fn maximised_rect(&self, output: &Output, surface: &ToplevelSurface) -> Option<smithay::utils::Rectangle<i32, smithay::utils::Logical>> {
+        let geo = self.space.output_geometry(output)?;
+        let zone = layer_map_for_output(output).non_exclusive_zone();
+        let mut r = smithay::utils::Rectangle::new(geo.loc + zone.loc, zone.size);
+        let app = with_states(surface.wl_surface(), |states| {
+            states.data_map.get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>().and_then(|d| d.lock().ok().and_then(|d| d.app_id.clone()))
+        })
+        .unwrap_or_default();
+        if zone.loc.y > 0 && crate::wm::lifted(&app) {
+            r.loc.y -= zone.loc.y;
+            r.size.h += zone.loc.y;
+        }
+        Some(r)
+    }
 }

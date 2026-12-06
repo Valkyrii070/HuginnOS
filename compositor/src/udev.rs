@@ -464,6 +464,10 @@ impl UdevData {
                     st.on.set(false);
                     st.capable.set(Some(false));
                 }
+                // off the hardware path (never on it, turned off, or it failed): its degamma curve goes too. The legacy
+                // ramp below replaces the gamma curve and the matrix is set below, but nothing else touches DEGAMMA_LUT,
+                // and a profile's sRGB-to-linear curve left there would bend every colour on the screen.
+                clear_degamma(drm, *crtc);
                 if let Ok(info) = drm.get_crtc(*crtc) {
                     let n = info.gamma_length() as usize;
                     if n >= 2 {
@@ -487,7 +491,7 @@ impl UdevData {
                         if let Err(err) = drm.set_gamma(*crtc, &r, &g, &b) {
                             warn!("The screen's gamma couldn't be set: {err}");
                         }
-                        // (the legacy ramp also took the hardware path's degamma and gamma away: their blobs go)
+                        // (the legacy ramp took the hardware path's gamma away, and clear_degamma its degamma: their blobs go)
                         for kind in ["hw-degamma", "hw-gamma"] {
                             if let Some(old) = BLOBS.with(|b| b.borrow_mut().remove(&(kind, key)))
                                 && old != 0
@@ -539,6 +543,28 @@ impl UdevData {
                 }
             }
         }
+    }
+}
+
+/// A CRTC's degamma curve taken off (if it has one, and it's set), and the blob it was freed.
+fn clear_degamma<D: smithay::reexports::drm::control::Device>(drm: &D, crtc: crtc::Handle) {
+    let Ok(props) = drm.get_properties(crtc) else { return };
+    let degamma = props.into_iter().find_map(|(h, v)| {
+        let info = drm.get_property(h).ok()?;
+        (info.name().to_str() == Ok("DEGAMMA_LUT")).then_some((h, v))
+    });
+    if let Some((h, v)) = degamma
+        && v != 0
+        && let Err(err) = drm.set_property(crtc, h, 0)
+    {
+        warn!("The screen's degamma curve couldn't be taken off: {err}");
+        return;
+    }
+    let key: u32 = crtc.into();
+    if let Some(old) = BLOBS.with(|b| b.borrow_mut().remove(&("hw-degamma", key)))
+        && old != 0
+    {
+        let _ = drm.destroy_property_blob(old);
     }
 }
 
@@ -655,6 +681,16 @@ fn hw_profile<D: smithay::reexports::drm::control::Device>(
             warn!("The screen's {kind} couldn't be set: {err}");
             for (_, id, _) in &sets[i..] {
                 let _ = drm.destroy_property_blob(*id);
+            }
+            // all or nothing: what was set already is taken off again (half a profile in the hardware, a degamma
+            // with no matching gamma, is worse than none), and the colour pass does the whole of it
+            for (prop, _, kind) in &sets[..i] {
+                let _ = drm.set_property(crtc, *prop, 0);
+                if let Some(old) = BLOBS.with(|b| b.borrow_mut().remove(&(*kind, key)))
+                    && old != 0
+                {
+                    let _ = drm.destroy_property_blob(old);
+                }
             }
             return false;
         }

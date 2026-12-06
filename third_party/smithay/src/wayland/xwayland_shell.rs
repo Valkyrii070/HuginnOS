@@ -103,7 +103,7 @@
 //! #  use std::process::Stdio;
 //!
 //! impl XwmHandler for State {
-//!     fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm {
+//!     fn xwm_state(&mut self, xwm: XwmId) -> Option<&mut X11Wm> {
 //!         // ...
 //! #       unreachable!()
 //!     }
@@ -331,7 +331,9 @@ fn serial_commit_hook<D: XWaylandShellHandler + XwmHandler + SeatHandler + 'stat
                 .get_data::<XWaylandClientData>()
                 .and_then(|data| data.user_data().get::<XwmId>())
             {
-                let xwm = XwmHandler::xwm_state(state, *xwm_id);
+                let Some(xwm) = XwmHandler::xwm_state(state, *xwm_id) else {
+                    return;
+                };
 
                 // This handles the case that the serial was set on the X11
                 // window before surface. To handle the other case, we look for

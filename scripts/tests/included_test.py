@@ -117,7 +117,7 @@ def fake_run(self, cmd, stdin=None, chroot=False, check=True, timeout=3600, secr
         after = any(c[:3] == ["apt-get", "-y", "purge"] for c in ran)
         return "Remv old-leftover [1]\n" + ("Remv libfluidsynth3 [2]\nRemv python3-numpy [1]\n" if after else "")
     if cmd[:1] == ["dpkg-query"]:
-        return "bash\nlibc6:i386\n"
+        return "bash installed\nlibc6:i386 installed\nfluidsynth installed\n"
     return ""
 eng.Engine.run = fake_run
 e = eng.Engine({"apps": {"leaveOut": ["tempo", "nonsense"]}}, emit=lambda d: None, target=target, log=home / "engine.log")
@@ -125,6 +125,7 @@ e.leave_out()
 purges = [c for c in ran if c[:3] == ["apt-get", "-y", "purge"]]
 ok("the engine hides Tempo and keeps the list", inc.is_hidden(target, "tempo") and inc.left_out(target) == ["tempo"])
 ok("…removes the packages apt can take alone", purges and set(purges[0][3:]) == set(inc.packages_out(["tempo"])) - {"x42-plugins"}, purges)
+ok("…and the log counts what really went, not what was planned (fluidsynth stayed)", str(len(set(inc.packages_out(["tempo"])) - {"x42-plugins", "fluidsynth"})) + " of their own packages removed" in e.lines[-1], e.lines[-1])
 ok("…then what only they needed, never a library Huginn's apps load, nor what was already spare",
    len(purges) == 2 and purges[1][3:] == ["libfluidsynth3"], purges)
 ok("…the 32-bit architecture stays while something of it is installed", not any(c[:2] == ["dpkg", "--remove-architecture"] for c in ran))
@@ -165,6 +166,55 @@ ok("…no profile on the live system: a new one from the name and password", len
 odd = eng.wifi_profile("Café;net")
 ok("…a name a key file treats specially is kept as its bytes; an open network has no password part",
    eng.nm_value(odd, "wifi", "ssid") == "67;97;102;195;169;59;110;101;116;" and "[wifi-security]" not in odd)
+
+(nm / "Bytes.nmconnection").write_text("[connection]\nid=Café;\ntype=wifi\n\n[wifi]\nssid=67;97;102;195;169;59;\n\n[wifi-security]\nkey-mgmt=sae\npsk=huginn-test-only\n")
+e = eng.Engine({"network": {"wifi": "Café;", "security": "WPA3"}}, emit=lambda d: None, target=home / "t5", log=home / "engine.log")
+e.carry_wifi()
+got = home / "t5/etc/NetworkManager/system-connections/Bytes.nmconnection"
+ok("a name NetworkManager keeps as bytes is found, and its own profile (WPA3) carried, not a WPA2 stand-in",
+   got.is_file() and eng.nm_value(got.read_text(), "wifi-security", "key-mgmt") == "sae", e.lines[-1:])
+for n, (pw, when) in enumerate((("old-password", 1000), ("new-password", 2000))):
+    f = nm / f"Twice{n}.nmconnection"
+    f.write_text(f"[connection]\nid=Twice\ntype=wifi\n\n[wifi]\nssid=Twice\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={pw}\n")
+    os.utime(f, (when, when))
+e = eng.Engine({"network": {"wifi": "Twice"}}, emit=lambda d: None, target=home / "t6", log=home / "engine.log")
+e.carry_wifi()
+got = list((home / "t6/etc/NetworkManager/system-connections").glob("*"))
+ok("…two profiles for one network: the newest (the one just joined), not the first by name", len(got) == 1 and "psk=new-password" in got[0].read_text())
+(nm / "Work.nmconnection").write_text("[connection]\nid=Work\ntype=wifi\n\n[wifi]\nssid=Work\n\n[wifi-security]\nkey-mgmt=wpa-eap\n\n"
+                                      "[802-1x]\neap=peap;\nidentity=astrid\nca-cert=/home/huginn/ca.pem\n")
+e = eng.Engine({"network": {"wifi": "Work"}}, emit=lambda d: None, target=home / "t7", log=home / "engine.log")
+e.carry_wifi()
+ok("…an enterprise (802.1X) network isn't carried, its certificates staying behind: it's joined again", not (home / "t7/etc").exists() and "802.1X" in e.lines[-1])
+def fallback(net):
+    t = home / ("fb" + str(abs(hash(json.dumps(net, sort_keys=True)))))
+    e = eng.Engine({"network": net}, emit=lambda d: None, target=t, log=home / "engine.log")
+    e.carry_wifi()
+    got = list((t / "etc/NetworkManager/system-connections").glob("*")) if (t / "etc").exists() else []
+    return got[0].read_text() if got else None
+wpa3 = fallback({"wifi": "Newer", "password": "huginn-test-only", "security": "WPA3"})
+ok("no profile to copy: a WPA3-only network is written as WPA3 (sae), not WPA2", wpa3 is not None and eng.nm_value(wpa3, "wifi-security", "key-mgmt") == "sae", wpa3)
+ok("…a WPA2-and-3 network as WPA2, which it takes", eng.nm_value(fallback({"wifi": "Both", "password": "huginn-test-only", "security": "WPA2 WPA3"}) or "", "wifi-security", "key-mgmt") == "wpa-psk")
+ok("…a secured network whose password isn't known is never written as an open one", fallback({"wifi": "Locked", "security": "WPA2"}) is None)
+ok("…an enterprise one isn't written at all", fallback({"wifi": "Corp", "password": "huginn-test-only", "security": "WPA2 802.1X"}) is None)
+op = fallback({"wifi": "Library guest", "security": ""})
+ok("…an open network is written open", op is not None and "[wifi-security]" not in op)
+(home / "t8/etc/NetworkManager/system-connections").mkdir(parents=True)
+os.symlink("/nowhere", home / "t8/etc/NetworkManager/system-connections/huginn-Odd.nmconnection")
+e = eng.Engine({"network": {"wifi": "Odd", "password": "huginn-test-only", "security": "WPA2"}}, emit=lambda d: None, target=home / "t8", log=home / "engine.log")
+try:
+    e.carry_wifi()
+    raised = False
+except OSError:
+    raised = True
+ok("…something in the way at the destination is logged, never the whole installation stopped", not raised and "couldn't be carried over" in e.lines[-1], e.lines[-1:])
+base = {"mode": "erase", "disk": "/dev/sdb", "user": {"name": "astrid", "password": "huginn-test-only"}}
+ok("plan checks: a password needs its network; a WPA password is 8 to 63 characters; WPA3 takes a shorter one",
+   eng.check_plan(dict(base, network={"password": "huginn-test-only"})) != []
+   and eng.check_plan(dict(base, network={"wifi": "X", "password": "short", "security": "WPA2"})) != []
+   and eng.check_plan(dict(base, network={"wifi": "X", "password": "short", "security": "WPA3"})) == []
+   and eng.check_plan(dict(base, network={"wifi": "X", "password": "huginn-test-only", "security": "WPA2; rm"})) != [])
+ok("GLib keeps a ; inside a password as itself, and the edges' spaces are escaped", eng.nm_escape("p;w") == "p;w" and eng.nm_escape(" x ") == "\\sx\\s")
 
 # ================================================================================ Godot: fetched while installing, or at the first start
 import hashlib, io, urllib.error, zipfile, socket  # noqa: E401,E402
@@ -289,6 +339,24 @@ fb._kinds = lambda path: ["text/plain"]                          # (no MIME data
 (home / "notes.txt").write_text("hello")
 rows = fb.appsFor(str(home / "notes.txt"))
 ok("Files' Open with: not the hidden app", [r["id"] for r in rows] == ["huginn-notes.desktop"], rows)
+
+# ================================================================================ the live session's polkit rule (its scope)
+from PySide6.QtQml import QJSEngine  # noqa: E402
+js = QJSEngine()
+js.evaluate("var rule = null; var live = true; var polkit = {Result: {YES: 'yes', NOT_HANDLED: 'no'}, addRule: function (f) { rule = f; },"
+            " spawn: function () { if (!live) throw 'not live'; }};")
+js.evaluate((KIT / "config/overlay/etc/polkit-1/rules.d/49-huginn-live-installer.rules").read_text())
+def asks(action, program="", user="huginn", is_live=True):
+    js.globalObject().setProperty("live", is_live)
+    return js.evaluate(f"rule({{id: {json.dumps(action)}, lookup: function (k) {{ return k === 'program' ? {json.dumps(program)} : ''; }}}},"
+                       f" {{user: {json.dumps(user)}, local: true, active: true}})").toString()
+ok("live: Huginn's own actions and putting in software need no password",
+   asks("org.huginn.installer") == "yes" and asks("org.freedesktop.packagekit.package-install") == "yes"
+   and asks("org.freedesktop.policykit.exec", "/usr/bin/apt-get") == "yes" and asks("org.freedesktop.policykit.exec", "/usr/libexec/huginn-system-settings") == "yes")
+ok("…but pkexec of any other program asks, as do other people and an installed system",
+   asks("org.freedesktop.policykit.exec", "/usr/bin/bash") == "no" and asks("org.freedesktop.policykit.exec", "/tmp/x") == "no"
+   and asks("org.huginn.installer", user="astrid") == "no" and asks("org.huginn.installer", is_live=False) == "no"
+   and asks("org.freedesktop.systemd1.manage-units") == "no")
 
 # ================================================================================ the App Store's Add back (demo)
 st = ha.Store(True)

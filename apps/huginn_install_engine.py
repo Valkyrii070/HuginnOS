@@ -458,9 +458,16 @@ def check_plan(p: dict) -> list:
     ssid = (p.get("network") or {}).get("wifi")
     if ssid is not None and (not isinstance(ssid, str) or not 0 < len(ssid.encode()) <= 32 or any(ord(c) < 32 for c in ssid)):
         problems.append("The Wi‑Fi network's name isn't one.")
-    key = (p.get("network") or {}).get("password")
+    net = p.get("network") or {}
+    key, security = net.get("password"), net.get("security")
     if key is not None and (not isinstance(key, str) or len(key) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in key)):
         problems.append("The Wi‑Fi password isn't one.")
+    elif key is not None and not ssid:
+        problems.append("A Wi‑Fi password needs the network it's for.")
+    elif isinstance(key, str) and wifi_kind(security) == "wpa-psk" and not (8 <= len(key) <= 63 or re.fullmatch(r"[0-9a-fA-F]{64}", key)):
+        problems.append("A WPA password is 8 to 63 characters (or 64 hexadecimal digits).")
+    if security is not None and (not isinstance(security, str) or not re.fullmatch(r"[A-Za-z0-9. -]{0,40}", security)):
+        problems.append("How the Wi‑Fi network is secured isn't something the installer knows.")
     win = p.get("windows") or {}
     if win and (win.get("user") or win.get("folders")) and not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", str(win.get("part", ""))):
         problems.append("Windows' partition wasn't named.")
@@ -530,20 +537,56 @@ def nm_set(text: str, section: str, key: str, value) -> str:
 
 
 def nm_escape(value: str) -> str:
-    """A value as GLib's key files keep it (a backslash doubled; a space at the start kept)."""
+    """A value as GLib's key files keep it (a backslash doubled; a space at the start or end kept as \\s). A ; is
+    left as it is: GLib reads it as itself in a single value such as a password (only lists split on it)."""
     value = value.replace("\\", "\\\\")
-    return "\\s" + value[1:] if value.startswith(" ") else value
+    if value.startswith(" "):
+        value = "\\s" + value[1:]
+    if value.endswith(" ") and len(value) > 1:
+        value = value[:-1] + "\\s"
+    return value
 
 
-def wifi_profile(ssid: str, key: str = "") -> str:
-    """A NetworkManager profile for a Wi‑Fi network: WPA/WPA2 (and WPA3 networks that also take WPA2) with its
-    password, or an open one. A name with characters a key file treats specially is kept as its bytes."""
+def wifi_kind(security) -> str:
+    """How a network is joined, from how NetworkManager's scan says it's secured: "open", "wpa-psk" (WPA, WPA2, and
+    WPA3 networks that still take WPA2), "sae" (WPA3 only), or "" for what a password alone can't join (802.1X,
+    WEP, OWE) and when it isn't known."""
+    if security is None:
+        return ""
+    words = set(str(security).upper().split())
+    if not words or words <= {"--"}:
+        return "open"
+    if "802.1X" in words or "WEP" in words or "OWE" in words:
+        return ""
+    if words & {"WPA1", "WPA2", "WPA"}:
+        return "wpa-psk"
+    if "WPA3" in words:
+        return "sae"
+    return ""
+
+
+def nm_ssid(value):
+    """A key file's ssid as text: NetworkManager keeps a name with unusual characters as its bytes (77;105;…;)."""
+    if value is None:
+        return None
+    if re.fullmatch(r"(\d{1,3};)+\d{0,3}", value):
+        try:
+            return bytes(int(b) for b in value.split(";") if b != "").decode("utf-8", "surrogateescape")
+        except ValueError:
+            return None
+    return value
+
+
+def wifi_profile(ssid: str, key: str = "", kind: str = "wpa-psk") -> str:
+    """A NetworkManager profile for a Wi‑Fi network: WPA/WPA2 (and WPA3 networks that also take WPA2) or WPA3 alone
+    (sae) with its password, or an open one ("open"). A name with characters a key file treats specially is kept as
+    its bytes."""
     import uuid
     plain = re.fullmatch(r"[A-Za-z0-9_.@+-][A-Za-z0-9 _.@+-]*[A-Za-z0-9_.@+-]|[A-Za-z0-9_.@+-]", ssid)
     lines = ["[connection]", "id=" + nm_escape(ssid), f"uuid={uuid.uuid4()}", "type=wifi", "", "[wifi]", "mode=infrastructure",
              "ssid=" + (ssid if plain else "".join(f"{b};" for b in ssid.encode())), ""]
-    if key:
-        lines += ["[wifi-security]", "key-mgmt=wpa-psk", "psk=" + nm_escape(key), ""]
+    if key and kind in ("wpa-psk", "sae"):
+        lines += ["[wifi-security]", f"key-mgmt={kind}", "psk=" + nm_escape(key), ""]
     lines += ["[ipv4]", "method=auto", "", "[ipv6]", "addr-gen-mode=default", "method=auto", ""]
     return "\n".join(lines)
 
@@ -976,8 +1019,12 @@ class Engine:
         keys = included.clean((self.p.get("apps") or {}).get("leaveOut"))
         if not keys:
             return
-        included.hide(self.t, keys)
-        included.save(self.t, keys)
+        try:
+            included.hide(self.t, keys)
+            included.save(self.t, keys)
+        except OSError as why:                                   # (never worth the whole installation: they stay, shown)
+            self.log(f"The apps to leave out couldn't be hidden ({why.strerror or why}): they stay")
+            return
 
         def simulate(pkgs):
             try:
@@ -993,8 +1040,11 @@ class Engine:
             new = sorted(p for p in set(self._orphans()) - before if not re.match(r"(python3-|qml6-|qt6-|libqt6|libpyside6|gir1\.2-|fonts-)", p))
             if new:
                 self.run(["apt-get", "-y", "purge"] + new, chroot=True, check=False, timeout=1800)
-            if ":i386" not in self.run(["dpkg-query", "-W", "-f", "${binary:Package}\n"], chroot=True, check=False, timeout=300):
+            here = self.run(["dpkg-query", "-W", "-f", "${binary:Package} ${db:Status-Status}\n"], chroot=True, check=False, timeout=300)
+            if ":i386 installed" not in here:
                 self.run(["dpkg", "--remove-architecture", "i386"], chroot=True, check=False, timeout=60)
+            still = {line.split()[0] for line in here.splitlines() if line.endswith(" installed")}
+            gone = [p for p in gone if p not in still]          # (what really went, not what was planned)
         self.log(f"Left out {', '.join(keys)}: launchers hidden, {len(gone)} of their own packages removed")
 
     def _orphans(self) -> list:
@@ -1007,16 +1057,19 @@ class Engine:
 
     def carry_wifi(self) -> None:
         """The Wi‑Fi network joined in the Installer, joined on the installed system too, so it's online from the first
-        start with nothing typed again: the live system's NetworkManager profile copied (made the system's, not only
-        the live session's person's, who isn't on the installed system), with the password the Installer was given
-        put in when the profile doesn't keep it; or, no profile, a new one from the name and password."""
+        start with nothing typed again: the live system's NetworkManager profile for it copied (the newest, if there
+        are several), made the system's (not only the live session's person's, who isn't on the installed system),
+        with the password the Installer was given put in when the profile doesn't keep it; or, no profile, a new one
+        from the name, the password and how the network is secured (WPA2, WPA3). An enterprise (802.1X) network, or
+        a secured one whose password isn't known, isn't carried: the installed system asks to join it again, rather
+        than keep a profile that would join it the wrong way."""
         net = self.p.get("network") or {}
-        ssid, key = net.get("wifi"), net.get("password")
+        ssid, key, security = net.get("wifi"), net.get("password"), net.get("security")
         if not ssid:
             return
         src = self.LIVE / "etc/NetworkManager/system-connections"
-        text, name = None, ""
-        for f in sorted(src.glob("*.nmconnection")) if src.is_dir() else []:
+        found = []
+        for f in src.glob("*.nmconnection") if src.is_dir() else []:
             try:
                 st = f.lstat()
                 if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_size > 65536:
@@ -1024,21 +1077,41 @@ class Engine:
                 got = f.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if nm_value(got, "connection", "type") in ("wifi", "802-11-wireless") and nm_value(got, "wifi", "ssid") == ssid:
-                text, name = got, f.name
-                break
-        if text is not None:
+            if nm_value(got, "connection", "type") in ("wifi", "802-11-wireless") and nm_ssid(nm_value(got, "wifi", "ssid")) == ssid:
+                found.append((st.st_mtime, f.name, got))
+        text = name = None
+        if found:
+            _, name, text = max(found)                       # (the newest: the one just joined, not an old one with an old password)
+            if "[802-1x]" in text or nm_value(text, "wifi-security", "key-mgmt") in ("wpa-eap", "wpa-eap-suite-b-192", "ieee8021x"):
+                self.log(f"Wi‑Fi: {ssid} is an enterprise network (802.1X), whose certificates and sign-in stay with the live "
+                         "system: the installed system asks to join it again")
+                return
             text = "\n".join(line for line in text.splitlines() if not re.match(r"\s*permissions\s*=", line)) + "\n"
             if key and nm_value(text, "wifi-security", "key-mgmt") in ("wpa-psk", "sae") and (not nm_value(text, "wifi-security", "psk") or nm_value(text, "wifi-security", "psk-flags") not in (None, "0")):
                 text = nm_set(nm_set(text, "wifi-security", "psk-flags", None), "wifi-security", "psk", nm_escape(key))
         else:
-            text, name = wifi_profile(ssid, key), "huginn-" + re.sub(r"[^A-Za-z0-9_-]", "_", ssid)[:40] + ".nmconnection"
+            kind = wifi_kind(security)
+            if kind == "open" and not key:
+                text = wifi_profile(ssid, "", "open")
+            elif kind in ("wpa-psk", "sae") and key:
+                text = wifi_profile(ssid, key, kind)
+            elif not kind and key and security is None:          # (a plan from before the Installer said how it's secured)
+                text = wifi_profile(ssid, key, "wpa-psk")
+            if text is None:
+                self.log(f"Wi‑Fi: {ssid} isn't carried over (how it's secured, or its password, isn't known): the installed "
+                         "system asks to join it again")
+                return
+            name = "huginn-" + re.sub(r"[^A-Za-z0-9_-]", "_", ssid)[:40] + ".nmconnection"
         dest = self.t / "etc/NetworkManager/system-connections" / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.chmod(dest, 0o600)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.chmod(dest, 0o600)
+        except OSError as why:                                   # (never worth the whole installation)
+            self.log(f"Wi‑Fi: {ssid} couldn't be carried over ({why.strerror or why}): the installed system asks to join it again")
+            return
         self.log(f"Wi‑Fi: {ssid} is joined on the installed system too")
 
     def godot(self) -> None:

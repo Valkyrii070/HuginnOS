@@ -52,10 +52,10 @@ impl<BackendData: Backend> XWaylandShellHandler for HuginnState<BackendData> {
 }
 
 impl<BackendData: Backend> XwmHandler for HuginnState<BackendData> {
-    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
-        // (after XWayland went the one that was is kept for this, so a callback still on its way finds it: it used to
-        // find None, a panic)
-        self.xwm.as_mut().or(self.xwm_gone.as_mut()).expect("asked for only once XWayland has started")
+    fn xwm_state(&mut self, _xwm: XwmId) -> Option<&mut X11Wm> {
+        // (after XWayland went the one that was is kept for this, so a callback still on its way finds it; with
+        // neither, Smithay drops what asked: it used to be a panic)
+        self.xwm.as_mut().or(self.xwm_gone.as_mut())
     }
 
     fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}

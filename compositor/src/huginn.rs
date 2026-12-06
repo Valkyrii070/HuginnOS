@@ -45,8 +45,27 @@ use crate::{
     state::{Backend, ClientState, HuginnState},
 };
 
-/// Where the lock screen lives (an installed system; HUGINN_LOCKER overrides it for tests).
+/// Where the lock screen lives (an installed system; HUGINN_LOCKER overrides it in development builds only).
 const LOCKER: &str = "/usr/share/huginn-shell/huginn_locker.py";
+
+/// The lock screen to run: HUGINN_LOCKER's in a development build (`dev`), else the installed one (a program in the
+/// session could otherwise set it, for the next sign-in, to one that just exits: unlocked).
+fn locker_path(chosen: Option<String>, dev: bool) -> String {
+    chosen.filter(|_| dev).unwrap_or_else(|| LOCKER.into())
+}
+
+/// What the lock screen is given of the session's environment: who and where it is, its language, the bus and the
+/// pointer's look. Nothing else (no PYTHONPATH, QT_PLUGIN_PATH, LD_PRELOAD or PATH from the session: a program in the
+/// locked session could have set those to run its own code as the lock screen).
+fn locker_env(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    matches!(
+        name.as_ref(),
+        "HOME" | "USER" | "LOGNAME" | "LANG" | "LANGUAGE" | "DBUS_SESSION_BUS_ADDRESS" | "XDG_RUNTIME_DIR" | "XDG_SESSION_ID"
+            | "XDG_SESSION_TYPE" | "XDG_SESSION_CLASS" | "XDG_SEAT" | "XDG_VTNR" | "XDG_CURRENT_DESKTOP" | "XDG_CONFIG_HOME"
+            | "XCURSOR_THEME" | "XCURSOR_SIZE"
+    ) || name.starts_with("LC_")
+}
 
 /// The session to start once the compositor is listening (main.rs: what follows `--`).
 pub static SESSION: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -135,9 +154,10 @@ pub struct Lock {
     pub client: Option<ClientId>,
     child: Option<Child>,
     restart_at: Option<Instant>,
-    /// how many times the lock screen has failed to start or stopped without unlocking, this lock: logind's
-    /// "unlock" is honoured only once it's plainly broken (see `unlock_now`)
+    /// how many times the lock screen has failed to start or stopped without unlocking, this lock
     broken: u32,
+    /// when the lock began: logind's "unlock" is honoured only from a console signed in to after it (see `unlock_now`)
+    since: std::time::SystemTime,
 }
 
 /// Something that marks a new window that still has to be put in its place (once it has a size).
@@ -244,7 +264,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             Request::Woke => self.touched(),
             Request::Paste => self.paste_soon(),
             Request::Launching => self.huginn.launching = Some(std::time::Instant::now() + std::time::Duration::from_secs(8)),
-            Request::Unlock => self.unlock_now(),
+            Request::Unlock { console_since } => self.unlock_now(console_since),
             Request::Blank(off) => {
                 self.huginn.blank = off;
                 self.backend_data.set_blank(off);
@@ -982,7 +1002,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             return;
         }
         info!("Locking");
-        self.huginn.lock = Some(Lock { client: None, child: None, restart_at: None, broken: 0 });
+        self.huginn.lock = Some(Lock { client: None, child: None, restart_at: None, broken: 0, since: std::time::SystemTime::now() });
         self.huginn.shared.locked.store(true, Ordering::Relaxed);
         // (Alt+Tab, a divider drag, a three-finger gesture: none carries on behind the lock, and the shell is told the
         // switcher is gone)
@@ -1091,9 +1111,18 @@ impl<B: Backend + 'static> HuginnState<B> {
         };
         let theirs: OwnedFd = theirs.into();
         let fd = theirs.as_raw_fd();
-        let locker = std::env::var("HUGINN_LOCKER").unwrap_or_else(|_| LOCKER.into());
-        let mut cmd = Command::new("python3");
-        cmd.arg(&locker).env("WAYLAND_SOCKET", "3").env_remove("WAYLAND_DISPLAY");
+        // the installed lock screen, by its full path and Python's (not whatever the session's PATH finds first), run
+        // isolated (-I: no PYTHON* settings, no user site-packages, not its own folder first) with a cleared
+        // environment: nothing in the locked session can put its own code in the lock screen's place
+        let locker = locker_path(std::env::var("HUGINN_LOCKER").ok(), cfg!(debug_assertions));
+        let mut cmd = Command::new("/usr/bin/python3");
+        cmd.arg("-I").arg(&locker).env_clear();
+        for (name, value) in std::env::vars_os() {
+            if locker_env(&name) {
+                cmd.env(name, value);
+            }
+        }
+        cmd.env("WAYLAND_SOCKET", "3").env("PATH", "/usr/bin:/bin").env("QT_QPA_PLATFORM", "wayland");
         // the connection becomes the lock screen's fd 3 (and only it: everything else is closed on exec)
         unsafe {
             cmd.pre_exec(move || {
@@ -1154,14 +1183,19 @@ impl<B: Backend + 'static> HuginnState<B> {
         }
     }
 
-    /// logind said to unlock: the lock screen goes away whatever it was doing.
-    pub fn unlock_now(&mut self) {
-        // logind's "unlock" is the way back in from a text console when the lock screen can't run. Any program in
-        // the locked session can send it too (logind lets a session's owner unlock their own session), so while the
-        // lock screen works it's refused: only the password unlocks. Once the lock screen has failed three times
-        // this lock, it's honoured, so nobody is shut out of their own session by a broken lock screen.
-        if self.huginn.lock.as_ref().is_some_and(|l| l.broken < 3) {
-            warn!("logind asked to unlock: refused while the lock screen works (the password unlocks)");
+    /// logind said to unlock: the lock screen goes away whatever it was doing, if the unlock came from a console.
+    pub fn unlock_now(&mut self, console_since: Option<std::time::SystemTime>) {
+        // logind's "unlock" is the way back in when the lock screen can't run (it crashes, or hangs): sign in on a
+        // text console (Ctrl+Alt+F3) and `loginctl unlock-session`. Any program in the locked session can ask logind
+        // to unlock it too (logind lets a session's owner unlock their own session), and can stop the lock screen
+        // as often as it likes, so neither counts: it's honoured only while the seat shows a text console of the
+        // same person, on this computer (not over the network), signed in to after the lock began. That sign-in
+        // took the password; nothing in the locked session can make one.
+        let Some(lock) = self.huginn.lock.as_ref() else {
+            return;
+        };
+        if console_since.is_none_or(|t| t < lock.since) {
+            warn!(broken = lock.broken, "logind asked to unlock, not from a console signed in to since the lock: refused (the password unlocks)");
             return;
         }
         let Some(mut lock) = self.huginn.lock.take() else {
@@ -1334,4 +1368,29 @@ pub fn wants_fullscreen(window: &WindowElement) -> bool {
         return x.is_fullscreen();
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lock_screen_gets_only_who_and_where() {
+        for kept in ["HOME", "USER", "LANG", "LC_ALL", "LC_TIME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XCURSOR_SIZE"] {
+            assert!(locker_env(std::ffi::OsStr::new(kept)), "{kept}");
+        }
+        // anything that could put other code in the lock screen's place
+        for gone in ["PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "LD_PRELOAD", "LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH",
+                     "QML_IMPORT_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "HUGINN_LOCKER", "GTK_MODULES", "XDG_DATA_DIRS", "LC", "LCX"] {
+            assert!(!locker_env(std::ffi::OsStr::new(gone)), "{gone}");
+        }
+    }
+
+    #[test]
+    fn the_installed_lock_screen_unless_developing() {
+        assert_eq!(locker_path(Some("/tmp/mine.py".into()), false), LOCKER);
+        assert_eq!(locker_path(None, false), LOCKER);
+        assert_eq!(locker_path(Some("/tmp/mine.py".into()), true), "/tmp/mine.py");
+        assert_eq!(locker_path(None, true), LOCKER);
+    }
 }
