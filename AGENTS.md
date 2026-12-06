@@ -283,6 +283,7 @@ Say exactly where something was run. Never write "tested" for a case below unles
 - **NumPy apps in a VM** (Clips, Easel, Machines, Photos, Scan, Tempo) need `OPENBLAS_CORETYPE=Nehalem` on QEMU's
   generic CPU (docs/notes.md:2683-2686). A failure there is not necessarily your bug.
 - **Online services** (OpenStreetMap, Open-Meteo, Flathub, Open VSX, Google/Microsoft OAuth) are not reachable in CI.
+- clips_round6_test.py requires ffmpeg 7.1+ for two IAMF audio checks. On systems with ffmpeg 6.x (Ubuntu 24.04 stock), the two checks fail rather than skip. A failure there is not a regression in your change.
 
 ## 10. Open questions for the human
 

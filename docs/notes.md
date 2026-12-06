@@ -6084,3 +6084,7 @@ painted over the layer; now they stack as Photoshop's do, and there are more.
   was timing-dependent). Not tried in a VM or on hardware.
 - Not yet: blends for the styles under a layer, pattern overlay, satin, contour curves; a gradient overlay on the
   layer being painted uses what the layer held before the stroke until the stroke ends.
+
+## Clips: 1440p (2026-12-06)
+
+Clips: 1440p (2560×1440) added as a project and export size. Tested offscreen in WSL (Ubuntu 24.04, ffmpeg 6.1.1): a 1440p project stays 1440p when opened, and a 3-second clip exports at 2560×1440, checked with ffprobe. Not tested: how the export window looks on screen with six size buttons, or a real 1440p export on hardware. clips_round6_test isn't in CI. Its two IAMF checks fail on ffmpeg older than 7.1, and did before this change too.
