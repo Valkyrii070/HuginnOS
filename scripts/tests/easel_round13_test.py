@@ -348,6 +348,7 @@ win.resize(1400, 860)
 view = eu.EaselView(win.contentItem())
 view.setSize(win.size().toSizeF())
 e = busy_picture(fresh(4000, 3000))
+time.sleep(0.3)                                                # (at rest: its adjustment's slider set a moment ago no longer moving)
 asked = []
 real = e.render_view
 e.render_view = lambda *a, **kw: (asked.append(1), real(*a, **kw))[1]
