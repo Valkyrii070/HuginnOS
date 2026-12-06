@@ -355,7 +355,7 @@ def _codec_args(kind: str, bits: int, rate: int) -> list:
 
 
 def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits: int = 24, channels: int = 0,
-               a: int = 0, b: int = None, progress=None) -> None:
+               a: int = 0, b: int = None, progress=None, *, preserve_samples: bool = False) -> None:
     """Frames a to b of a clip saved as a file (written beside it under a hidden name, then put in place, so a file
     being replaced is never half written)."""
     b = clip.length if b is None else min(int(b), clip.length)
@@ -376,11 +376,17 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
             cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(SR), "-ac", str(channels), "-i", "-"]
             if rate != SR:
                 cmd += ["-ar", str(rate)]
-            cmd += _codec_args(kind, bits, rate) + [str(tmp)]
+            cmd += _codec_args(kind, bits, rate)
+            if preserve_samples:
+                cmd += ["-rf64", "auto"]
+            cmd += [str(tmp)]
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 for s, x in clip.blocks(a, b):
-                    proc.stdin.write(np.ascontiguousarray(np.clip(shaped(x), -1, 1), np.float32).tobytes())
+                    samples = shaped(x)
+                    if not preserve_samples:
+                        samples = np.clip(samples, -1, 1)
+                    proc.stdin.write(np.ascontiguousarray(samples, dtype="<f4").tobytes())
                     if progress:
                         progress((s - a) / max(1, b - a))
                 proc.stdin.close()
@@ -390,7 +396,7 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
             if proc.wait() != 0:
                 raise OSError(err.splitlines()[-1] if err else "ffmpeg couldn't write it")
         elif kind == "wav":
-            _write_wav(tmp, clip, a, b, channels, shaped)
+            _write_wav(tmp, clip, a, b, channels, shaped, floating=preserve_samples)
         else:
             raise OSError("saving that kind of file needs ffmpeg")
         os.replace(tmp, target)
@@ -399,15 +405,21 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
             tmp.unlink()
 
 
-def _write_wav(path: Path, clip: Clip, a: int, b: int, channels: int, shaped) -> None:
+def _write_wav(path: Path, clip: Clip, a: int, b: int, channels: int, shaped, *, floating: bool = False) -> None:
     import struct
     n = b - a
-    size = n * channels * 3
+    align = channels * (4 if floating else 3)
+    size = n * align
+    if size > 0xffffffff - 36:
+        raise OSError("this recording is too large for the built-in WAV writer")
     with open(path, "wb") as fh:
         fh.write(b"RIFF" + struct.pack("<I", 36 + size) + b"WAVE")
-        fh.write(b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, SR, SR * channels * 3, channels * 3, 24))
+        fh.write(b"fmt " + struct.pack("<IHHIIHH", 16, 3 if floating else 1, channels, SR, SR * align, align, 32 if floating else 24))
         fh.write(b"data" + struct.pack("<I", size))
         for _s, x in clip.blocks(a, b):
+            if floating:
+                fh.write(np.ascontiguousarray(shaped(x), dtype="<f4").tobytes())
+                continue
             v = (np.clip(shaped(x), -1, 1) * 8388607).astype(np.int32).reshape(-1)
             out = np.empty((v.size, 3), np.uint8)
             out[:, 0], out[:, 1], out[:, 2] = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF

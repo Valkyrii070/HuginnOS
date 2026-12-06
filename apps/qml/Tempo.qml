@@ -11,6 +11,11 @@ GlassWindow {
     property string bench: "auto"                 // auto | roll | drums | drummer | smart | mixer | keys
     readonly property bool editing: Backend.editor.open     // the sound editor is showing (TempoEditor.qml)
     property string edSheet: ""                   // its sheets: export | batch | close
+    property string editorCloseTarget: ""
+    property string editorBackupPath: ""
+    property bool editorCloseWorking: false
+    onEdSheetChanged: if (edSheet !== "close") editorCloseTarget = ""
+    onClosing: function (event) { event.accepted = win.askEditorClose("window") }
     property bool benchOpen: true
     property string drawer: ""                    // loops | library | ""
     property string loopFamily: "All"
@@ -132,8 +137,36 @@ GlassWindow {
 
     function openRecording() { Picker.open("Edit a recording", [["Sounds", "*.wav *.flac *.mp3 *.ogg *.oga *.opus *.m4a *.aac *.aif *.aiff *.wma *.WAV *.MP3 *.FLAC *.M4A"]],
                                            function (p) { if (p.length) { win.sheet = ""; Backend.editor.openFile(p[0]) } }) }
-    // (changes to a song's region are asked about too: Back without Done would otherwise drop them)
-    function leaveEditor() { if (Backend.editor.dirty) win.edSheet = "close"; else Backend.editor.close() }
+    function askEditorClose(target) {
+        if (editorCloseWorking || !Backend.editor.prepareClose()) {
+            if (!editing) toast.say("Wait for the recording to finish opening before closing.", true)
+            return false
+        }
+        if (!Backend.editor.dirty) return true
+        editorCloseTarget = target
+        if (edSheet !== "close") editorBackupPath = Backend.editor.planCloseBackup()
+        edSheet = "close"
+        return false
+    }
+    function leaveEditor() { if (askEditorClose("editor")) Backend.editor.close() }
+    function confirmEditorClose(save) {
+        editorCloseWorking = true
+        Backend.editor.confirmClose(save)
+    }
+    Connections { target: Backend.editor
+        function onCloseFinished(ok) {
+            var target = win.editorCloseTarget
+            win.editorCloseWorking = false
+            if (!ok) {
+                win.editorBackupPath = Backend.editor.planCloseBackup()
+                return
+            }
+            win.edSheet = ""
+            if (target === "window") Qt.callLater(function () { win.close() })
+            else if (target === "open") win.openRecording()
+            else toast.say("Backup saved to " + win.editorBackupPath, false)
+        }
+    }
     toolbar: [
         Seg { visible: !win.editing; icon: "download"; text: "Export"; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
         Seg { visible: !win.editing; objectName: "sfxButton"; icon: "bolt"; text: "Effect"; tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
@@ -143,13 +176,14 @@ GlassWindow {
         Seg { visible: !win.editing; objectName: "editSoundButton"; icon: "wave"; tip: "Edit a recording on its own"; onClicked: win.openRecording() },
         Seg { visible: !win.editing; icon: "list"; tip: "Songs"; onClicked: win.sheet = "songs" },
         // the sound editor's (first is rightmost)
-        Seg { visible: win.editing; objectName: "edClose"; icon: Backend.editor.region ? "back" : "x"; text: Backend.editor.region ? "Back to the Song" : ""
+        Seg { visible: win.editing; enabled: win.edSheet !== "close"; objectName: "edClose"; icon: Backend.editor.region ? "back" : "x"; text: Backend.editor.region ? "Back to the Song" : ""
               tip: Backend.editor.region ? "" : "Close the recording"; onClicked: win.leaveEditor() },
-        Seg { visible: win.editing; objectName: "edSave"; icon: Backend.editor.region ? "check" : "save"; text: Backend.editor.region ? "Done" : "Save"; primary: Backend.editor.dirty
+        Seg { visible: win.editing; enabled: win.edSheet !== "close"; objectName: "edSave"; icon: Backend.editor.region ? "check" : "save"; text: Backend.editor.region ? "Done" : "Save"; primary: Backend.editor.dirty
               tip: Backend.editor.region ? "Put the edited sound back into the song" : "Save over the file (Ctrl+S)"; onClicked: Backend.editor.save() },
-        Seg { visible: win.editing && !Backend.editor.region; objectName: "edExport"; icon: "download"; text: "Save a Copy"; onClicked: win.edSheet = "export" },
-        Seg { visible: win.editing && !Backend.editor.region; objectName: "edBatch"; icon: "layers"; text: "Many Files"; tip: "A recipe on many files at once"; onClicked: win.edSheet = "batch" },
-        Seg { visible: win.editing && !Backend.editor.region; icon: "folderopen"; tip: "Open another recording"; onClicked: if (Backend.editor.dirty) win.edSheet = "close"; else win.openRecording() }
+        Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; objectName: "edExport"; icon: "download"; text: "Save a Copy"; onClicked: win.edSheet = "export" },
+        Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; objectName: "edBatch"; icon: "layers"; tip: "A recipe on many files at once"; onClicked: win.edSheet = "batch" },
+        Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; icon: "folderopen"; tip: "Open another recording"
+              onClicked: if (win.askEditorClose("open")) win.openRecording() }
     ]
 
     // ================================================================ the transport display

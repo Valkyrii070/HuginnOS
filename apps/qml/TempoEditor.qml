@@ -73,7 +73,6 @@ Item {
         if (s < 10) ss = "0" + ss
         return m + ":" + ss
     }
-    function closeAsked() { if (ed.dirty && !ed.region) setSheet("close"); else ed.close() }
     Component.onCompleted: pick("noise")
     // a kind of effect picked: its first, unless the one chosen is one of them
     onTabChanged: { var g = ed.groups.filter(function (x) { return x.id === edv.tab })[0]
@@ -84,7 +83,7 @@ Item {
     // ================================================================ keys (the editor's own while it's showing)
     // (not while a label or recipe name is being typed: Space, R and Ctrl+A are the text's then)
     readonly property bool keys: visible && sheet === "" && !(host && host.typingText)
-    Shortcut { enabled: edv.visible && edv.sheet !== ""; sequence: "Escape"; onActivated: edv.setSheet("") }
+    Shortcut { enabled: edv.visible && edv.sheet !== "" && host && !host.editorCloseWorking; sequence: "Escape"; onActivated: edv.setSheet("") }
     Shortcut { enabled: edv.keys; sequence: "Space"; onActivated: ed.toggle() }
     Shortcut { enabled: edv.keys; sequence: "R"; onActivated: ed.recording ? ed.stopRecording() : ed.record() }
     Shortcut { enabled: edv.keys; sequences: [StandardKey.SelectAll]; onActivated: ed.selectAll() }
@@ -423,8 +422,8 @@ Item {
 
     // ================================================================ sheets: export, batch, closing
     Item { anchors.fill: parent; z: 40; visible: edv.sheet !== ""
-        Rectangle { anchors.fill: parent; radius: host ? host.r : 14; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!ed.batch.running) edv.setSheet("") } }
-        Rectangle { objectName: "edSheet"; anchors.centerIn: parent; width: edv.sheet === "batch" ? 720 : 560; height: edv.sheet === "close" ? 170 : edv.sheet === "batch" ? Math.min(parent.height - 60, 560) : 420; radius: 18
+        Rectangle { anchors.fill: parent; radius: host ? host.r : 14; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!ed.batch.running && !host.editorCloseWorking) edv.setSheet("") } }
+        Rectangle { objectName: "edSheet"; anchors.centerIn: parent; width: edv.sheet === "batch" ? 720 : 560; height: edv.sheet === "close" ? closeDetails.height + 120 : edv.sheet === "batch" ? Math.min(parent.height - 60, 560) : 420; radius: 18
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
             Label { x: 24; y: 20; font.pixelSize: 18; font.weight: Font.DemiBold
@@ -471,21 +470,21 @@ Item {
                         Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 11; font.weight: Font.DemiBold; width: 200; elide: Text.ElideRight }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.said; font.pixelSize: 10; secondary: true; width: batchList.width - 220; elide: Text.ElideRight } } } }
             // ---- closing with changes
-            Label { visible: edv.sheet === "close"; x: 24; y: 54; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                text: ed.region ? "Keeping them puts the edited sound into the song's region." : "Saving puts them into " + (ed.info.path ? ed.info.path.split("/").pop() : "a new file in Music/Tempo Exports") + "." }
+            Label { id: closeDetails; visible: edv.sheet === "close"; x: 24; y: 54; width: parent.width - 48; wrapMode: Text.Wrap; secondary: true; font.pixelSize: 12
+                text: host ? (host.editorCloseWorking ? ed.busy + "…\n" : "Tempo will keep a backup here.\n") + host.editorBackupPath : "" }
             Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
-                Btn { visible: edv.sheet === "close"; text: "Don't Save"; danger: true; onClicked: { edv.setSheet(""); ed.close() } }
-                Btn { text: edv.sheet === "batch" && ed.batch.running ? "Stop" : edv.sheet === "batch" && (ed.batch.results || []).length ? "Done" : "Cancel"
+                Btn { objectName: "editorDontSave"; visible: edv.sheet === "close"; enabled: host && !host.editorCloseWorking
+                    text: "Don't Save"; danger: true; onClicked: host.confirmEditorClose(false) }
+                Btn { objectName: "editorSheetCancel"; enabled: host && !host.editorCloseWorking
+                    text: edv.sheet === "batch" && ed.batch.running ? "Stop" : edv.sheet === "batch" && (ed.batch.results || []).length ? "Done" : "Cancel"
                     onClicked: { if (ed.batch.running) ed.stopBatch(); else { ed.clearBatch(); edv.setSheet("") } } }
                 Btn { objectName: "sheetGo"; primary: true; visible: !(edv.sheet === "batch" && (ed.batch.running || (ed.batch.results || []).length))
                     text: edv.sheet === "export" ? "Save" : edv.sheet === "batch" ? "Start" : ed.region ? "Keep" : "Save"
-                    enabled: edv.sheet !== "batch" || edv.batchFiles.length > 0; opacity: enabled ? 1 : 0.45
+                    enabled: host && !host.editorCloseWorking && (edv.sheet !== "batch" || edv.batchFiles.length > 0); opacity: enabled ? 1 : 0.45
                     onClicked: {
                         if (edv.sheet === "export") { ed.saveCopy(edv.expKind, expName.text, edv.expWhat, edv.expBits, edv.expRate, edv.expCh); edv.setSheet("") }
                         else if (edv.sheet === "batch") ed.runBatch(edv.batchFiles, edv.batchRecipe, edv.batchKind)
-                        else { ed.save(); edv.setSheet(""); closeAfterSave.start() } } } } } }
-    Timer { id: closeAfterSave; interval: 200; repeat: true
-        onTriggered: if (ed.busy === "") { stop(); if (!ed.dirty) ed.close() } }
+                        else host.confirmEditorClose(true) } } } } }
 
     Toast { id: edToast; z: 50; anchors { horizontalCenter: parent.horizontalCenter; bottom: bench.top; bottomMargin: 14 } }
 }

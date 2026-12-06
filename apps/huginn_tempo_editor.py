@@ -9,9 +9,12 @@ from a region of the song (Edit the Sound…), or recorded new. The sound itself
 """
 from __future__ import annotations
 
+import json
 import math
 import os
+import tempfile
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 
@@ -143,6 +146,7 @@ class Editor(QObject):
     measured = Signal()           # the selection's spectrum and levels
     said = Signal(str, bool)
     finished = Signal(str, str)   # a song's region and the file it is now (back to the song)
+    closeFinished = Signal(bool)
     _jobDone = Signal(object)
 
     def __init__(self, parent: QObject = None, demo: bool = False):
@@ -157,6 +161,7 @@ class Editor(QObject):
         self._clipboard = None
         self._job = None
         self._busy = ""
+        self._close_backup = None
         self._report = {}
         self._last = None             # the last effect run: (id, settings) for Repeat
         self._measure = {}
@@ -480,27 +485,81 @@ class Editor(QObject):
             self._batch_job.stop = True
 
     # ---------------------------------------------------------------- saving
+    @Slot(result=bool)
+    def prepareClose(self) -> bool:
+        if self._busy or self._batch_job is not None:
+            self.said.emit("Wait for the current work to finish, or stop it before closing.", True)
+            return False
+        self._stop_all()
+        self.drawEnd()
+        return True
+
+    @Slot(result=str)
+    def planCloseBackup(self) -> str:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        name = time.strftime("Recovery-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
+        self._close_backup = cache / "huginn" / "tempo" / "unsaved" / name
+        return str(self._close_backup / "Recording.wav")
+
+    @Slot(bool)
+    def confirmClose(self, save: bool) -> None:
+        d, target = self._doc, self._close_backup
+        if not d or target is None or self._busy:
+            self.closeFinished.emit(False)
+            return
+        self._close_backup = None
+        clip = d.clip
+        metadata = {"name": d.name, "source": d.path, "region": self._region, "labels": [dict(label) for label in d.labels]}
+
+        def work(job):
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.TemporaryDirectory(prefix=".recovery-", dir=target.parent) as staging:
+                folder = Path(staging)
+                ed.write_clip(str(folder / "Recording.wav"), clip, bits=32, progress=job.progress, preserve_samples=True)
+                (folder / "Recording.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+                folder.rename(target)
+
+        def complete(ok):
+            if ok and self._doc is not None:
+                self.close()
+            self.closeFinished.emit(ok)
+
+        def backed_up(_result, error):
+            if error:
+                self.said.emit(f"It couldn't be backed up: {error}.", True)
+                complete(False)
+            elif save:
+                self._save(complete)
+            else:
+                complete(True)
+        self._start("Backing up", work, backed_up)
+
     def _music(self) -> Path:
         base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MusicLocation) or str(Path.home() / "Music")
         return Path(base) / "Tempo Exports"
 
     @Slot()
     def save(self) -> None:
+        self._save()
+
+    def _save(self, after=None) -> None:
         """Back into the file it came from, in its own format (or into the song's region, or Music/Tempo Exports
         for a new recording)."""
         d = self._doc
         if not d or self._busy:
             return
         if self._region:
-            self.done()
+            self._save_region(after)
             return
-        if not d.path:
-            self.saveCopy("wav", d.name, "all", 24, 0, 0)
-            return
-        if Path(d.path).suffix.lower() not in ed.WRITES_OVER:      # (AIFF, WMA, WebM…: opened, but not written)
-            self.said.emit(f"Tempo can't write {Path(d.path).suffix or 'that kind of'} files, so the original is left as it was: "
-                           "a WAV copy goes in Music/Tempo Exports.", False)
-            self.saveCopy("wav", d.name, "all", 24, 0, 0)
+        suffix = Path(d.path).suffix.lower() if d.path else ""
+        if suffix not in ed.WRITES_OVER:                           # (new recordings, AIFF, WMA, WebM…)
+            if d.path:
+                self.said.emit(f"Tempo can't write {suffix or 'that kind of'} files, so the original is left as it was. "
+                               "Tempo saves a WAV copy.", False)
+            if after is None:
+                self.saveCopy("wav", d.name, "all", 24, 0, 0)
+            else:
+                self._save_copy("wav", d.name, "all", 24, 0, 0, after)
             return
         target, kind = d.path, d.info.get("kind", "wav")
         if kind not in ed.KINDS:
@@ -515,14 +574,21 @@ class Editor(QObject):
         def saved(path, error):
             if error:
                 self.said.emit(f"It couldn't be saved: {error}.", True)
+                if after:
+                    after(False)
                 return
             d.saved = version
             self.changed.emit()
             self.said.emit(f"Saved {Path(path).name}.", False)
+            if after:
+                after(True)
         self._start("Saving", work, saved)
 
     @Slot(str, str, str, int, int, int, result=str)
     def saveCopy(self, kind: str, name: str, what: str, bits: int, rate: int, channels: int) -> str:
+        return self._save_copy(kind, name, what, bits, rate, channels)
+
+    def _save_copy(self, kind: str, name: str, what: str, bits: int, rate: int, channels: int, after=None) -> str:
         """A copy as a new file: everything, the selection, or each label as its own file (`what`), beside the
         original (or in Music/Tempo Exports). Returns the folder it goes in."""
         d = self._doc
@@ -567,14 +633,21 @@ class Editor(QObject):
         def saved(paths, error):
             if error:
                 self.said.emit(f"It couldn't be saved: {error}.", True)
+                if after:
+                    after(False)
                 return
             where = "Music/Tempo Exports" if folder == self._music() else folder.name
             self.said.emit(f"Saved {paths[0].name} in {where}." if len(paths) == 1 else f"Saved {len(paths)} files in {where}.", False)
+            if after:
+                after(True)
         self._start("Saving", work, saved)
         return str(folder)
 
     @Slot()
     def done(self) -> None:
+        self._save_region()
+
+    def _save_region(self, after=None) -> None:
         """Editing a song's region: the sound saved into the song's folder, and the region told to use it."""
         d = self._doc
         if not d or not self._region or self._busy:
@@ -582,24 +655,30 @@ class Editor(QObject):
         rid = self._region
         if not d.dirty:
             self.close()
+            if after:
+                after(True)
             return
         song_folder = Path(d.path).parent if d.path else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "tempo" / "unsaved"
-        song_folder.mkdir(parents=True, exist_ok=True, mode=0o700)       # (not the /tmp everyone shares)
         stem = Path(d.path).stem if d.path else "sound"
         base = stem.split("-edit")[0]
         target = song_folder / f"{base}-edit-{int(time.time()) % 100000:05d}.wav"
         clip = d.clip
 
         def work(job):
+            song_folder.mkdir(parents=True, exist_ok=True, mode=0o700)       # (not the /tmp everyone shares)
             ed.write_clip(str(target), clip, "wav", SR, 24, 2, progress=job.progress)
             return str(target)
 
         def saved(path, error):
             if error:
                 self.said.emit(f"It couldn't be put back into the song: {error}.", True)
+                if after:
+                    after(False)
                 return
             self.close()
             self.finished.emit(rid, path)
+            if after:
+                after(True)
         self._start("Putting it back", work, saved)
 
     # ---------------------------------------------------------------- the view
