@@ -86,6 +86,14 @@ python3 apps/huginn_app.py music --demo         # with sample content
   CI runs exactly these suites: `a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test osupdate_test compositor_round3_test tempo_plugin_host_test`
 - Tests in `scripts/tests/` must **not** run as root (README.md "Tests"; e.g. `a11y_test.py` exits if euid 0).
 
+### Running the smoke test on this Windows machine
+WSL distro: Ubuntu 24.04.5 LTS (noble), Python 3.12.3. Venv: `/mnt/c/Users/Valkyri/Documents/GitHub/HuginnOS/.venv`
+(built like CI: `python3 -m venv --system-site-packages .venv && .venv/bin/pip install --require-hashes -r scripts/ci-smoke-requirements.txt`).
+From Windows, one line (passed `5 of 5 fine` on 2026-12-06; swap `fonts` for any app key, or drop it for all apps):
+`wsl bash -lc 'cd /mnt/c/Users/Valkyri/Documents/GitHub/HuginnOS && QT_QPA_PLATFORM=offscreen .venv/bin/python scripts/ci-smoke.py fonts'`
+Headless only. `--preview` (a visible window) also needs the xcb packages, which are not installed here (sudo needs a password):
+`sudo apt install -y libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xkb1`
+
 ### Lint
 - Everything (ruff + shellcheck + clippy; each skipped if not installed): `scripts/lint.sh`
 - What CI enforces (job `lint`):
