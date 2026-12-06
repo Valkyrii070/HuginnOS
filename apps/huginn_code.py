@@ -36,6 +36,7 @@ import huginn_container as hc
 import huginn_debug as hd
 import huginn_emmet as emmet
 import huginn_extensions as hx
+import huginn_textmate as tmg
 import huginn_notebook as nbk
 import huginn_remote as hr
 import huginn_vcs as vcs
@@ -199,6 +200,31 @@ def which(program: str):
 ASSOCIATIONS = []          # [(glob, language)] from the open project's files.associations (.vscode/settings.json)
 
 
+GRAMMAR_LANGS = set()     # languages LANGS has from grammars (VS Code's, extensions'): Forge's own ones knew nothing of them
+
+
+def grammar_languages(reg) -> None:
+    """The languages the grammars bring that Forge doesn't know, added to LANGS: their file endings and names, and
+    their comments (from the language's configuration), so such a file opens as its language and is coloured."""
+    for name in GRAMMAR_LANGS:
+        LANGS.pop(name, None)
+    GRAMMAR_LANGS.clear()
+    for lid, row in sorted(reg.languages.items()):
+        if not row.get("scope") or vsc.language_name(lid, LANGS):
+            continue
+        name = str((row["aliases"] or [lid])[0]).strip()[:40] or lid
+        if name in LANGS or not row["extensions"] + row["filenames"]:
+            continue
+        conf = vsc.load_jsonc(row["config"]) if row.get("config") else None
+        comments = conf.get("comments") if isinstance(conf, dict) and isinstance(conf.get("comments"), dict) else {}
+        line = comments.get("lineComment") if isinstance(comments.get("lineComment"), str) else ""
+        block = comments.get("blockComment")
+        block = tuple(block) if isinstance(block, list) and len(block) == 2 and all(isinstance(x, str) and x for x in block) else None
+        ends = tuple(dict.fromkeys([e.lower() for e in row["extensions"] if isinstance(e, str)] + [f for f in row["filenames"] if isinstance(f, str)]))
+        LANGS[name] = (ends, line, block, "", lid, [])
+        GRAMMAR_LANGS.add(name)
+
+
 def language_of(path: str, head: str = "") -> str:
     return (vsc.associated(path, ASSOCIATIONS) if ASSOCIATIONS else "") or _language_of(path, head)
 
@@ -207,8 +233,12 @@ def _language_of(path: str, head: str = "") -> str:
     name = Path(path).name
     suffix = Path(path).suffix.lower()
     for lang, (ends, *_rest) in LANGS.items():
+        if lang == "Text":                                    # (last: a language a grammar brought, as .tex or .log, comes first)
+            continue
         if name in ends or (suffix and suffix in ends) or (name.startswith(".") and name in ends):
             return "C++" if lang == "C" and suffix == ".h" and cpp_header(path, head) else lang
+    if name in LANGS["Text"][0] or suffix in LANGS["Text"][0]:
+        return "Text"
     if head.startswith("#!"):
         first = head.split("\n", 1)[0]
         for word, lang in SHEBANG.items():
@@ -316,6 +346,36 @@ def decode_semantic(data: list, types: list, lines: list) -> dict:
     return out
 
 
+def _rule_settings(rule) -> dict:
+    """A theme rule [scope, colour, style] as what it sets: its colour if it has one, its style if it says one ("none"
+    takes a style away: a theme's "fontStyle": "")."""
+    out = {}
+    if rule[1]:
+        out["fg"] = rule[1]
+    if rule[2]:
+        out["style"] = "" if rule[2] == "none" else rule[2]
+    return out
+
+
+class _Formats(dict):
+    """A highlighter's formats by kind; a VS Code theme's own colours ("tm:#RRGGBB:italic bold") made when first used."""
+
+    def __missing__(self, key):
+        if not isinstance(key, str) or not key.startswith("tm:"):
+            raise KeyError(key)
+        _, fg, how = key.split(":", 2)
+        f = QTextCharFormat()
+        if fg:
+            f.setForeground(QColor(fg))
+        f.setFontItalic("italic" in how)
+        if "bold" in how:
+            f.setFontWeight(QFont.Weight.Bold)
+        f.setFontUnderline("underline" in how)
+        f.setFontStrikeOut("strikethrough" in how)
+        self[key] = f
+        return f
+
+
 class CodeStyler(QSyntaxHighlighter):
     """Comments (line and block), strings (including Python's triple quotes), numbers, key words, types, function
     names, decorators and preprocessor lines, carried across lines with the block state; brackets by how deep they
@@ -328,8 +388,18 @@ class CodeStyler(QSyntaxHighlighter):
     QUOTED = {q: re.compile(r"(?:[^%s\\]|\\.)*" % re.escape(q)) for q in "\"'`"}     # a string's inside, its escapes stepped over
     LONG = 10000              # a line longer than this is coloured only so far (a minified file's one line of megabytes)
 
-    def __init__(self, document, language: str, colours: dict, lazy: bool = False):
+    def __init__(self, document, language: str, colours: dict, lazy: bool = False, grammar=None, rules=None):
         super().__init__(None)
+        # with a grammar (VS Code's, huginn_textmate): its tokens, coloured by the theme's own rules when a VS Code theme
+        # is in use, else by kind (huginn_textmate.KINDS) in Forge's colours. The line state is then a number for each
+        # different grammar state and bracket depth there has been (Qt keeps a number for each line)
+        self.tm = grammar
+        self.tm_theme = tmg.Theme([(r[0], _rule_settings(r)) for r in rules if isinstance(r, (list, tuple)) and len(r) >= 3 and isinstance(r[0], str)]) \
+            if rules else tmg.kind_theme()
+        self.tm_kinds = not rules
+        self.tm_states, self.tm_ids = [], {}
+        self.burst_start = self.burst_last = 0.0
+        self.cascade = False                                  # (the long pass took over a change's colouring: it may stop early)
         self.frontier = None                                  # where the long pass has got to (None: every line coloured when asked)
         self.lazy = False                                     # (set when the long pass is used: shown first, coloured after)
         _, self.line, self.block, words, *_ = LANGS.get(language, LANGS["Text"])
@@ -341,7 +411,7 @@ class CodeStyler(QSyntaxHighlighter):
         starts = "".join(sorted({c[0] for c in (self.line, *(self.block or ())) if c}))
         self.pairs = bool(colours.get("br0")) and language not in ("Text", "Markdown", "Diff")
         self.plain = re.compile(r"[^\w\"'`@$%%%s%s]+" % (re.escape(starts), re.escape(self.BRACKETS) if self.pairs else ""))
-        self.fmt = {}
+        self.fmt = _Formats()
         for name in ("key", "comment", "string", "number", "type", "func", "deco", "head", "br0", "br1", "br2", "param", "prop", "ns", "enumm", "plain"):
             f = QTextCharFormat()
             f.setForeground(QColor(colours.get(name) or (colours.get("type") if name in ("ns", "enumm") else colours.get("plain") if name in ("param", "prop") else None)
@@ -351,12 +421,18 @@ class CodeStyler(QSyntaxHighlighter):
         self.fmt["head"].setFontWeight(QFont.Weight.Bold)
         self.fmt["comment"].setFontItalic(True)
         self.fmt["param"].setFontItalic(True)
+        for name, how in (("bold", "bold"), ("italic", "italic")):         # (Markdown's **bold** and *italic*: the text's own colour)
+            f = QTextCharFormat()
+            f.setFontWeight(QFont.Weight.Bold) if how == "bold" else f.setFontItalic(True)
+            self.fmt[name] = f
         self.sem = {}                                         # line -> (its text when the helper said, ((start, length, kind)…))
-        if document is not None and lazy and language not in ("Text", "Markdown", "Diff"):
+        if document is not None and lazy and (grammar is not None or language not in ("Text", "Markdown", "Diff")):
             self.frontier = 0
             self.lazy = True
             document.contentsChange.connect(self._moved)      # (before the highlighter's own reading of it: it asks where the pass is)
             QTimer.singleShot(0, self._slice)
+        elif document is not None and grammar is not None:
+            document.contentsChange.connect(self._moved)      # (the pass may take over a long change: it follows the text)
         if document is not None:
             self.setDocument(document)
 
@@ -365,6 +441,10 @@ class CodeStyler(QSyntaxHighlighter):
         line before left (-1 for none). What colouring a line means, apart from where it goes."""
         out, st = [], -1
         lang = self.lang
+        if self.tm is not None:
+            if len(text) > LONG_LINE:
+                return out, state
+            return self._tm_scan(text, state)
         if lang == "Text":
             return out, st
         if lang == "Markdown":
@@ -389,6 +469,63 @@ class CodeStyler(QSyntaxHighlighter):
             text = text[:self.LONG]
         out, st = self._scan(text, state)
         return out, st
+
+    TM_PLAIN = ("string", "comment", "constant.character", "constant.other.symbol", "markup.raw", "markup.inline.raw")
+
+    def _tm_scan(self, text: str, state: int) -> tuple:
+        """A line coloured by its grammar: (spans, the state after it). The spans don't overlap and neighbours that
+        look the same are one, as Qt makes them (so a line coloured in the long pass is the same as one coloured
+        when shown)."""
+        frame, depth = self.tm_states[state] if 0 <= state < len(self.tm_states) else (None, 0)
+        tokens, frame = self.tm.line(text, frame, state < 0)
+        out, style, kinds, pairs, same = [], self.tm_theme.style, self.tm_kinds, self.pairs, self._same
+
+        def add(a, n, kind):
+            if not kind or kind == "plain" or n <= 0:
+                return
+            if out and out[-1][0] + out[-1][1] == a and (out[-1][2] == kind or same(out[-1][2], kind)):
+                out[-1] = (out[-1][0], out[-1][1] + n, out[-1][2])
+            else:
+                out.append((a, n, kind))
+        for a, b, scopes in tokens:
+            got = style(scopes)
+            if kinds:
+                kind = got.get("kind")
+            else:
+                fg, how = got.get("fg", ""), got.get("style", "")
+                kind = f"tm:{fg}:{how}" if fg or how else None
+            if pairs and not any(sc.startswith(self.TM_PLAIN) for sc in scopes):
+                piece = text[a:b]
+                if "(" in piece or ")" in piece or "[" in piece or "]" in piece or "{" in piece or "}" in piece:
+                    k0 = a
+                    for k, ch in enumerate(piece, a):
+                        if ch in "([{":
+                            add(k0, k - k0, kind)
+                            add(k, 1, f"br{depth % 3}")
+                            depth += 1
+                            k0 = k + 1
+                        elif ch in ")]}":
+                            depth = max(0, depth - 1)
+                            add(k0, k - k0, kind)
+                            add(k, 1, f"br{depth % 3}")
+                            k0 = k + 1
+                    add(k0, b - k0, kind)
+                    continue
+            add(a, b - a, kind)
+        key = (frame, depth)
+        sid = self.tm_ids.get(key)
+        if sid is None:
+            sid = self.tm_ids[key] = len(self.tm_states)
+            self.tm_states.append(key)
+        return out, sid
+
+    def _same(self, k1: str, k2: str) -> bool:
+        """Whether two kinds look the same here (Qt makes one range of them)."""
+        cache = self.__dict__.setdefault("_same_cache", {})
+        got = cache.get((k1, k2))
+        if got is None:
+            got = cache[(k1, k2)] = self.fmt[k1] == self.fmt[k2]
+        return got
 
     def _scan(self, text: str, state: int) -> tuple:
         base, depth = (state % 8, state // 8) if state >= 0 else (-1, 0)
@@ -521,8 +658,23 @@ class CodeStyler(QSyntaxHighlighter):
 
     def highlightBlock(self, text: str) -> None:
         if self.frontier is not None and self.currentBlock().position() >= self.frontier:
+            if self.cascade:                                  # (handed to the pass: as it was, so Qt goes no further)
+                return
             self.setCurrentBlockState(-1)                     # (its turn in the long pass hasn't come)
             return
+        if self.tm is not None:
+            # one change can colour every line after it again (a quote opened near the top): past 30 ms of that in
+            # one go, the rest is the long pass's, a slice at a time, stopping where lines come out as they were
+            now = time.monotonic()
+            if now - self.burst_last > 0.005:
+                self.burst_start = now
+            self.burst_last = now
+            if now - self.burst_start > 0.03 and self.document() is not None:
+                at = self.currentBlock().position()
+                self.frontier = at if self.frontier is None else min(self.frontier, at)
+                self.cascade = True
+                QTimer.singleShot(0, self._slice)
+                return
         spans, st = self.scan(text, self.previousBlockState())
         fmt = self.fmt
         for start, length, kind in spans:
@@ -589,6 +741,9 @@ class CodeStyler(QSyntaxHighlighter):
         self.typed_at = time.monotonic()
         if f is not None and at < f:
             self.frontier = f + came - gone if at + gone <= f else at
+        h = getattr(self, "held_from", None)                  # (coloured, not told yet: told from where it now is)
+        if h is not None and at < h:
+            self.held_from = max(0, h + came - gone) if at + gone <= h else at
 
     def _slice(self) -> None:
         doc = self.document()
@@ -596,6 +751,9 @@ class CodeStyler(QSyntaxHighlighter):
             return
         if self.frontier >= doc.characterCount() - 1:
             self.frontier = None
+            if getattr(self, "held_from", None) is not None and self.held_from < doc.characterCount() - 1:
+                doc.markContentsDirty(self.held_from, doc.characterCount() - 1 - self.held_from)
+            self.held_from = None
             return
         if time.monotonic() - getattr(self, "typed_at", 0) < 0.4:     # someone is typing: the pass waits for a pause
             QTimer.singleShot(250, self._slice)
@@ -604,7 +762,10 @@ class CodeStyler(QSyntaxHighlighter):
         start, prev = block.position(), block.previous()
         state = prev.userState() if prev.isValid() else -1
         fmt, t0, last = self.fmt, time.perf_counter(), None
-        while block.isValid() and (last is None or time.perf_counter() - t0 < 0.02):
+        budget = 0.04 if self.tm is not None else 0.02        # (a grammar's lines are slower: more of them a slice)
+        stop = False
+        while block.isValid() and (last is None or time.perf_counter() - t0 < budget):
+            was = block.userState()
             spans, st = self.scan(block.text(), state)
             ranges = []
             for a, n, kind in spans:
@@ -616,9 +777,23 @@ class CodeStyler(QSyntaxHighlighter):
             block.layout().setFormats(ranges)
             block.setUserState(st)
             state, last, block = st, block, block.next()
+            if self.cascade and st == was and st != -1 and last.position() > start:
+                stop = True                                   # (from here on the lines are as they were)
+                break
         end = last.position() + last.length()
-        self.frontier = end if block.isValid() else None
-        doc.markContentsDirty(start, min(end, doc.characterCount()) - start)
+        self.frontier = end if block.isValid() and not stop else None
+        if self.frontier is None:
+            self.cascade = False
+        # the editor is told what's coloured in batches (each telling costs it a fixed while, besides laying the
+        # lines out): at once near the top, where it's seen first, else every quarter second and at the end
+        held = getattr(self, "held_from", None)
+        held = start if held is None else held
+        now = time.monotonic()
+        if self.frontier is None or end < 40_000 or now - getattr(self, "told_at", 0.0) > 0.25:
+            doc.markContentsDirty(held, min(end, doc.characterCount()) - held)
+            self.held_from, self.told_at = None, now
+        else:
+            self.held_from = held
         if self.frontier is not None:
             QTimer.singleShot(0, self._slice)
 
@@ -1712,6 +1887,8 @@ class Code(QObject):
         self._wrap = self.setting("editor.wordWrap") == "on"
         self._minimap = bool(self.setting("editor.minimap.enabled"))
         self._hide = [k for k, v in self.setting("files.exclude").items() if v] + [p for p in vsc.excluded(self._proj) if p not in self.setting("files.exclude")]
+        if self.setting("huginn.editor.grammars"):
+            self._grammars()                                  # (the languages they bring, before files are told apart by them)
         ASSOCIATIONS[:] = vsc.associations(dict(self._user, **self._proj), LANGS) + list(self._ext_data()["types"])      # (your own come first)
 
     def _set_user(self, key: str, value) -> None:
@@ -1797,10 +1974,48 @@ class Code(QObject):
 
     def _ext_changed(self) -> None:
         self._ext = None
+        self._tm = None                                       # (their grammars too)
         self._apply_settings()
         self._read_project()
         self.keysChanged.emit()
         self._changed()
+
+    # ---------------------------------------------------------------- colouring with VS Code's grammars (huginn_textmate.py)
+    def _grammars(self):
+        """The grammars there are: VS Code's own (that come with Forge), then those of the extensions switched on (a
+        later one wins). Their languages Forge didn't know are added to LANGS."""
+        if getattr(self, "_tm", None) is None:
+            reg = tmg.Registry(read_json=lambda p: vsc.load_jsonc(p) or {})
+            for row in hx.installed():
+                if row["on"] and isinstance(row.get("manifest"), dict):
+                    reg.add_extension(Path(row["folder"]), row["manifest"])
+            grammar_languages(reg)
+            self._tm = reg
+            self._tm_gen = getattr(self, "_tm_gen", 0) + 1
+        return self._tm
+
+    def _tm_scope(self, lang: str, path: str = "", head: str = "") -> str:
+        """The grammar to colour a file with ("" for Forge's own colouring): the one VS Code would pick for the
+        file's name when that's the language it's open as (.tsx as TypeScript React), else the language's own."""
+        if not self.setting("huginn.editor.grammars") or tmg.regex is None:
+            return ""
+        reg = self._grammars()
+        lid = reg.language_for(path, head.split("\n", 1)[0]) if path and not path.startswith("untitled:") else ""
+        if lid and (lang in ("Text", "") or vsc.language_name(lid, LANGS) == lang or (LANGS.get(lang) or ("",) * 5)[4] == lid):
+            scope = reg.scope_for(lid)
+            if scope:
+                return scope
+        info = LANGS.get(lang)
+        for vid in ([info[4]] if info and len(info) > 4 and info[4] else []) + vsc.vs_ids_for(lang, LANGS):
+            scope = reg.scope_for(vid)
+            if scope:
+                return scope
+        return ""
+
+    def _tm_rules(self):
+        """A VS Code theme's own token rules, when one is in use (None: Forge's colours, by kind)."""
+        t = self._theme or {}
+        return t.get("rules") if t.get("name") and t.get("rules") else None
 
     extensions = Property("QVariantList", lambda self: [{k: v for k, v in row.items() if k != "manifest"} for row in hx.installed()], notify=changed)
     extensionThemes = Property("QVariantList", lambda self: list(self._ext_data()["themes"]), notify=changed)
@@ -3232,7 +3447,8 @@ def advice(sky: Sky) -> str:
         d = self._docs[i]
         qdoc = doc_obj.textDocument()
         old = getattr(d, "styler", None)
-        look = (d.lang, tuple(sorted((str(k), str(v)) for k, v in colours.items())))
+        scope, rules = self._tm_scope(d.lang, d.path, d.text[:400]), self._tm_rules()
+        look = (d.lang, scope, getattr(self, "_tm_gen", 0), id(rules), tuple(sorted((str(k), str(v)) for k, v in colours.items())))
         if old is not None and getattr(d, "styled", None) == look and d.qdoc is qdoc:
             try:
                 if old.document() is not None:                # coloured so already: doing it again would lay a long file out again
@@ -3248,12 +3464,14 @@ def advice(sky: Sky) -> str:
         # then lays the whole text out once. (Text set after this is coloured as it arrives, in one go.)
         # A long file is shown at once and coloured a slice at a time after, from the top (colouring 100,000 lines first
         # would hold the window for seconds more).
-        lazy = len(d.text) > self.LAZY or d.text.count("\n") > 8000
+        grammar = self._grammars().tokenizer(scope) if scope else None
+        # (a grammar colours some 5,000 lines a second: past a screenful or two the rest comes a slice at a time)
+        lazy = len(d.text) > (60_000 if grammar else self.LAZY) or d.text.count("\n") > (1500 if grammar else 8000)
         paused = qdoc.blockCount() > 200
         if paused:
             size = qdoc.pageSize()
             qdoc.setPageSize(QSizeF(0, 0))
-        d.styler = CodeStyler(qdoc, d.lang, colours, lazy=lazy)
+        d.styler = CodeStyler(qdoc, d.lang, colours, lazy=lazy, grammar=grammar, rules=rules)
         if paused:
             d.styler.rehighlight()
             qdoc.setPageSize(size)
@@ -3277,7 +3495,8 @@ def advice(sky: Sky) -> str:
                 old.setDocument(None)
             except RuntimeError:
                 pass
-        stylers[key] = CodeStyler(td, lang, colours)
+        scope = self._tm_scope(lang)
+        stylers[key] = CodeStyler(td, lang, colours, grammar=self._grammars().tokenizer(scope) if scope else None, rules=self._tm_rules())
         td.destroyed.connect(lambda *_a, k=key: stylers.pop(k, None))
 
     # ---------------------------------------------------------------- finding things
@@ -7540,7 +7759,7 @@ def advice(sky: Sky) -> str:
                                                     "guides": bool(self.setting("editor.guides.indentation")), "occurrences": bool(self.setting("editor.occurrencesHighlight")),
                                                     "sticky": bool(self.setting("editor.stickyScroll.enabled")), "folding": bool(self.setting("editor.folding")),
                                                     "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")),
-                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "ligatures": bool(self.setting("editor.fontLigatures")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
+                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "grammars": f"on{getattr(self, '_tm_gen', 0)}" if self.setting("huginn.editor.grammars") else "", "ligatures": bool(self.setting("editor.fontLigatures")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
                                                     "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
                                                     "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
                        notify=changed)

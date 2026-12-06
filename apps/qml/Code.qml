@@ -1937,7 +1937,7 @@ GlassWindow {
                 // (coloured as it arrives: the colouring is put on first, so the text is laid out once, not again after)
                 function reload() { loading = true; var at = edit.cursorPosition; restyle(); if (!Backend.inStep(index)) edit.text = Backend.textOf(index); edit.cursorPosition = Math.min(at, edit.length); loading = false; hid = []; rev++; foldTick.restart(); hintTick.restart(); mmTick.restart(); refresh(); if (mdShown) mdCopy = edit.text }
                 function restyle() { Backend.style(index, { doc: edit.textDocument, colours: win.colours() }) }
-                readonly property string look: (win.themed ? win.vsTheme.name : "") + (win.codeDark ? "/dark" : "/light")       // another theme, or light to dark: colour the text again
+                readonly property string look: (win.themed ? win.vsTheme.name : "") + (win.codeDark ? "/dark" : "/light") + "/" + Backend.options.grammars       // another theme, or light to dark: colour the text again
                 onLookChanged: if (!loading) restyle()
                 function refresh() { marks = Backend.marksOf(index); probs = Backend.problemsOf(index); bps = Backend.breakpointsOf(index); bpm = Backend.breakpointMarks(index) }
                 property var bpm: []                         // the breakpoints as drawn: [{line, kind, verified, condition, hit, log}]

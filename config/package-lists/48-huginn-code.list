@@ -16,6 +16,8 @@ git-lfs
 # Code on another computer over SSH: its folder is mounted with sshfs (apps/huginn_remote.py).
 sshfs
 openssh-client
+# Colouring from VS Code's grammars (TextMate): their patterns are Oniguruma's, which the regex module speaks
+python3-regex
 # Code reads a dev container's Docker Compose files, to say what they do before they're started
 python3-yaml
 # the shader preview compiles Godot shaders with Qt's shader baker (qsb)

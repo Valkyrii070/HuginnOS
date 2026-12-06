@@ -60,10 +60,13 @@ def _wanted(manifest: dict) -> list:
     """The data files a manifest's contributes names."""
     con = manifest.get("contributes") if isinstance(manifest.get("contributes"), dict) else {}
     out = []
-    for key in ("themes", "snippets"):
+    for key in ("themes", "snippets", "grammars"):
         for row in con.get(key) if isinstance(con.get(key), list) else []:
             if isinstance(row, dict) and isinstance(row.get("path"), str):
                 out.append(_safe(row["path"]))
+    for row in con.get("languages") if isinstance(con.get("languages"), list) else []:     # (its comments and brackets)
+        if isinstance(row, dict) and isinstance(row.get("configuration"), str):
+            out.append(_safe(row["configuration"]))
     for extra in ("icon",):
         if isinstance(manifest.get(extra), str) and manifest[extra].lower().endswith((".png", ".svg")):
             out.append(_safe(manifest[extra]))
@@ -74,20 +77,19 @@ def describe(manifest: dict, have=None) -> dict:
     """What a package holds: what Code takes and what it leaves. With `have` (the data files that are really there),
     a theme or snippet file the manifest names but the package doesn't hold isn't counted."""
     con = manifest.get("contributes") if isinstance(manifest.get("contributes"), dict) else {}
-    there = lambda key, r: have is None or key not in ("themes", "snippets") or _safe(r.get("path") or "") in have     # noqa: E731
+    there = lambda key, r: have is None or key not in ("themes", "snippets", "grammars") or _safe(r.get("path") or "") in have     # noqa: E731
     count = lambda key: len([r for r in con.get(key) if isinstance(r, dict) and there(key, r)]) if isinstance(con.get(key), list) else 0     # noqa: E731
     takes, n = [], {k: count(k) for k in ("themes", "snippets", "languages", "keybindings", "grammars", "debuggers")}
     n["huginnCommands"] = len([r for r in con.get("huginnCommands") if isinstance(r, dict) and str(r.get("title") or "").strip() and str(r.get("run") or "").strip()]) \
         if isinstance(con.get("huginnCommands"), list) else 0
     for key, one, many in (("themes", "colour theme", "colour themes"), ("snippets", "snippet file", "snippet files"), ("languages", "file type", "file types"),
+                           ("grammars", "syntax grammar (colouring)", "syntax grammars (colouring)"),
                            ("keybindings", "key binding", "key bindings"), ("huginnCommands", "command", "commands")):
         if n[key]:
             takes.append(f"{n[key]} {one if n[key] == 1 else many}")
     leaves = []
     if manifest.get("main") or manifest.get("browser"):
         leaves.append("its program (that part runs only inside VS Code)")
-    if n["grammars"]:
-        leaves.append("its syntax colouring (Forge colours the languages it knows itself)")
     if n["debuggers"]:
         leaves.append("its debugger (Forge debugs with debugpy and GDB)")
     return {"takes": ", ".join(takes), "leaves": ", ".join(leaves), "useful": bool(takes)}

@@ -358,7 +358,8 @@ pack = vsix("owl.vsix", {"name": "night-owl", "publisher": "Sarah", "displayName
 row = hx.install(pack)
 there = hx.DIR / "sarah.night-owl"
 ok("a .vsix installs under its maker's and its own name", row["id"] == "sarah.night-owl" and row["name"] == "Night Owl" and row["version"] == "2.1.0" and there.is_dir(), row)
-ok("what Code takes and what it leaves are both said", row["takes"] == "2 colour themes, 2 snippet files, 2 file types, 2 key bindings" and "its program" in row["leaves"] and "syntax colouring" in row["leaves"], row)
+ok("what Code takes and what it leaves are both said (a grammar the package doesn't hold isn't counted)", row["takes"] == "2 colour themes, 2 snippet files, 2 file types, 2 key bindings"
+   and "its program" in row["leaves"] and "syntax colouring" not in row["leaves"], row)
 ok("only its data is unpacked: no program, nothing else from the package, and nothing was run", sorted(str(f.relative_to(there)) for f in there.rglob("*") if f.is_file())
    == ["package.json", "snippets/kl.json", "snippets/py.json", "themes/light.json", "themes/night.json"] and not (Path(home) / "RAN").exists(), sorted(str(f.relative_to(there)) for f in there.rglob("*")))
 got = hx.gather(code.LANGS)

@@ -542,6 +542,17 @@ def theme(data, name: str = "") -> dict:
             if fg and s and s not in by_scope:
                 by_scope[s] = fg
     out = {}
+    full = []                                                  # every rule, for colouring with grammars: [scope, colour, style]
+    for rule in rules[:4000]:
+        if not isinstance(rule, dict) or not isinstance(rule.get("settings"), dict):
+            continue
+        fg, style = _colour(rule["settings"].get("foreground")), rule["settings"].get("fontStyle")
+        style = ("none" if not style.strip() else " ".join(w for w in style.split() if w in ("italic", "bold", "underline", "strikethrough"))) \
+            if isinstance(style, str) else ""
+        scopes = rule.get("scope")
+        scopes = [s.strip() for s in scopes.split(",")] if isinstance(scopes, str) else [s for s in scopes if isinstance(s, str)] if isinstance(scopes, list) else []
+        if fg or style:
+            full.extend([s[:200], fg, style] for s in scopes if s.strip())
     for kind, wanted in SCOPES.items():
         for scope in wanted:
             hit = by_scope.get(scope) or next((c for s, c in by_scope.items() if s.startswith(scope + ".") or scope.startswith(s + ".")), "")
@@ -567,6 +578,8 @@ def theme(data, name: str = "") -> dict:
     else:
         out["dark"] = True
     out["name"] = str(data.get("name") or name or "Imported theme")[:80]
+    if full:
+        out["rules"] = full[:6000]
     return out
 
 
@@ -698,6 +711,7 @@ def user_import(langs: dict, folder=None) -> dict:
 SETTINGS_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn" / "code-settings.json"
 SCHEMA = [
     ("editor.fontSize", "Editor", "int", 14, "Text size", "In points, 9 to 32.", (9, 32)),
+    ("huginn.editor.grammars", "Editor", "bool", True, "VS Code's grammars", "Colour code as VS Code does, with its grammars (and those of the extensions you add). Off: Forge's own, simpler colouring.", None),
     ("editor.fontLigatures", "Editor", "bool", False, "Ligatures", "Join character pairs like -> and != into one glyph, where the font has them. Off, long files open and scroll faster.", None),
     ("editor.tabSize", "Editor", "int", 4, "Tab size", "How wide a tab is, and how many spaces one level of indentation is in a new file.", (1, 16)),
     ("editor.insertSpaces", "Editor", "bool", True, "Indent with spaces", "Off: indent with tabs. A file that already indents one way keeps it.", None),

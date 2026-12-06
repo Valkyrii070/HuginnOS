@@ -274,9 +274,10 @@ def checks(engine):
     ok("…and it's all coloured soon after", wait(lambda: st.frontier is None, 60))
     ref = QTextDocument()
     ref.documentLayout()
-    ref_styler = hc.CodeStyler(ref, "Python", {k: f.foreground().color().name() for k, f in st.fmt.items()})
+    ref_styler = hc.CodeStyler(ref, "Python", {k: f.foreground().color().name() for k, f in st.fmt.items()}, grammar=st.tm)   # (the same grammar, if it has one)
     ref.setPlainText(raw(e))
     spin(50)
+    wait(lambda s=ref_styler: s.frontier is None, 60)                 # (a grammar hands a long run of lines to the pass too)
 
     def fmts(block):
         return [(r.start, r.length, r.format.foreground().color().name(), r.format.fontWeight(), r.format.fontItalic()) for r in block.layout().formats()], block.userState()

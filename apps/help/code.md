@@ -18,6 +18,7 @@ Each step opens in place, and every one is optional. A clone that needs you to s
 Ctrl+P finds a file as you type part of its name. Start with > for every command, : for a line number, @ for a function or class in this file, or # for one anywhere in the project. Ctrl+Shift+P goes straight to the commands, Ctrl+T to the project's functions, classes and signals (GDScript, C#, C++, shaders and the rest; add-ons' come after your own). Letters in order are enough: pp finds _physics_process.
 
 ## Colours that mean something
+Code is coloured as VS Code colours it, with VS Code's own grammars for about 75 languages, and with the grammars of extensions you add. Languages Forge didn't know before, such as Ruby, PHP, PowerShell, LaTeX and log files, open as their own language, with their own comments for Toggle Comment. A VS Code colour theme colours code with all of its own rules. Lines over 20,000 characters aren't coloured, and a long file is coloured from the top while you start reading. To go back to Forge's own, simpler colouring, turn off VS Code's grammars in Settings → Editor.
 Each pair of brackets has its own colour, by how deep it is, so the one that closes a block is easy to find. Where the language's helper knows (clangd for C and C++, rust-analyzer, gopls, C#'s), names are coloured by what they are: parameters slanted, properties, types, functions and namespaces each in their own colour. Both can be turned off in Settings (Colour matching brackets, Colour names by what they are).
 
 ## Selecting more at once
