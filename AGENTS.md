@@ -200,6 +200,12 @@ security-sensitive.
 
 ## 6. Definition of done (every change)
 
+- **Plain English.** Every task's plan and every completion report must contain a plain-English paragraph written for
+  a non-programmer, stating: what the change does, what the user-visible effect is (before and after), and what was
+  tested. The technical spec belongs below it, for the agent. If a non-programmer cannot read the plain-English
+  paragraph and understand what changed, the task is not done. Example: "In plain English: this makes a spreadsheet
+  formula like =2^3^2 give 64 instead of 512. Excel and LibreOffice both give 64, so Huginn now matches them. Before
+  this, any formula with two ^ symbols in a row computed the wrong answer."
 - [ ] Only files inside your assigned paths changed (`git diff --stat` shows nothing else).
 - [ ] `python3 scripts/ci-smoke.py <your-app>` passes (and `python3 scripts/ci-smoke.py` with no arguments if you touched
       anything QML-shared — ARCHITECT only).
