@@ -236,6 +236,9 @@ GlassWindow {
         { name: "Debug: Remove All Breakpoints", key: "", run: function () { win.sure({ title: "Remove every breakpoint?", text: "In every file of the project, and the function breakpoints too.", button: "Remove All", danger: true,
                                                                                          act: function () { win.dbg.removeAll(); Backend.refreshMarks(); return "" } }) } },
         { name: "Debug: Show the Breakpoints", key: "", run: function () { win.bottom = "debug"; win.term = true; dbgPanel.leftShows = "bps" } },
+        { name: "Go to Implementations", key: "Ctrl+F12", run: function () { var v = win.view(); if (!v) return; var lc = v.lineCol(); Backend.goTo(Backend.current, lc[0], lc[1], "implementation") } },
+        { name: "Go to Type Definition", key: "", run: function () { var v = win.view(); if (!v) return; var lc = v.lineCol(); Backend.goTo(Backend.current, lc[0], lc[1], "typeDefinition") } },
+        { name: "Go to Declaration", key: "", run: function () { var v = win.view(); if (!v) return; var lc = v.lineCol(); Backend.goTo(Backend.current, lc[0], lc[1], "declaration") } },
         { name: "Expand the Selection", key: "Shift+Alt+Right", run: function () { var v = win.view(); if (v) v.growSel(true) } },
         { name: "Shrink the Selection", key: "Shift+Alt+Left", run: function () { var v = win.view(); if (v) v.growSel(false) } },
         { name: "Show Call Hierarchy (who calls this)", key: "Shift+Alt+H", run: function () { var v = win.view(); if (!v) return; var lc = v.lineCol(); win.showPanel("search"); Backend.showHierarchy(Backend.current, lc[0], lc[1], "calls") } },
@@ -433,6 +436,7 @@ GlassWindow {
                 win.lastCurrent = Backend.current }
             if (win.split && (win.otherTab < 0 || win.otherTab >= Backend.tabs.length || win.otherTab === Backend.current)) win.split = false }
         function onAskProgram(guess) { win.ask("debugprog", { now: guess }) }
+        function onResultsShown() { win.showPanel("search") }
         function onAskNetcoredbg() { win.sure({ title: "Debugging C# needs netcoredbg", button: "Fetch It",
             text: "netcoredbg is Samsung's open-source .NET debugger (MIT licence). Forge fetches it from its releases on GitHub, about 10 MB, into Huginn's tools folder. Then press F5 again.",
             act: function () { Backend.getNetcoredbg(); return "" } }) }
@@ -449,11 +453,33 @@ GlassWindow {
         function onWantsTask(tid) { win.shipping = false; win.bld.refresh(); win.runTask(tid) }
         function onWantsTerminal(command) { win.shipping = false; win.bottom = "terminal"; win.term = true; Backend.run(command); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
         function onSaid(msg, wrong) { toast.say(msg, wrong) } }
+    property var findScope: null                          // Find in Selection: [from, to] in the file, else null
     function startFind(rep) {
         finding = true; replacing = rep
         var v = view()
         if (v && v.selected() && v.selected().indexOf("\n") < 0) findBox.text = v.selected()
+        else if (v && v.selected().indexOf("\n") >= 0) { var r0 = v.selRange(); findScope = [r0[0], r0[1]] }      // (several lines selected: found in them, as VS Code)
         findBox.forceActiveFocus(); findBox.selectAll(); refind()
+    }
+    function toggleScope() {
+        if (findScope) { findScope = null; refind(); return }
+        var v = view(); if (!v) return
+        var r = v.selRange()
+        if (r[0] === r[1]) { toast.say("Select the part to look in first.", false); return }
+        findScope = [r[0], r[1]]; refind()
+    }
+    function sameCase(found, repl) {                      // Preserve Case: ENEMY → BOSS, Enemy → Boss, enemy → boss
+        var letters = found.replace(/[^A-Za-z]/g, "")
+        if (!letters || !repl) return repl
+        if (letters.length > 1 && letters === letters.toUpperCase()) return repl.toUpperCase()
+        if (letters === letters.toLowerCase()) return repl.toLowerCase()
+        if (letters.charAt(0) === letters.charAt(0).toUpperCase() && letters.substring(1) === letters.substring(1).toLowerCase()) return repl.charAt(0).toUpperCase() + repl.substring(1)
+        return repl
+    }
+    function replacementFor(found) {                      // a pattern's $1, $2… filled in, as VS Code does
+        var r = replaceBox.text
+        if (matchRe.on) { var re = pattern(); if (re) r = found.replace(new RegExp(re.source, re.flags.replace("g", "")), r) }
+        return keepCase.on2 ? sameCase(found, r) : r
     }
     function pattern() {
         var q = findBox.text
@@ -467,23 +493,41 @@ GlassWindow {
     function refind() {
         var v = view(), re = pattern(), out = []
         if (!v || !re) { matches = []; matchAt = -1; return }
-        var text = v.allText(), m
-        while ((m = re.exec(text)) !== null && out.length < 5000) { if (m[0].length === 0) { re.lastIndex++; continue } out.push([m.index, m.index + m[0].length]) }
+        var text = v.allText(), m, lo = findScope ? findScope[0] : 0, hi = findScope ? findScope[1] : text.length
+        re.lastIndex = lo
+        while ((m = re.exec(text)) !== null && out.length < 5000) { if (m[0].length === 0) { re.lastIndex++; continue } if (m.index + m[0].length > hi) break; out.push([m.index, m.index + m[0].length]) }
         matches = out
         var from = v.cursor(), best = 0
         for (var i = 0; i < out.length; i++) if (out[i][0] >= from - (out[i][1] - out[i][0])) { best = i; break }
         matchAt = out.length ? best : -1
         if (matchAt >= 0) v.selectRange(out[matchAt][0], out[matchAt][1])
     }
+    function findKeys(e) {                                // Alt+C, W, R, L, P in the find bar: its switches, as VS Code's
+        if (!(e.modifiers & Qt.AltModifier) || (e.modifiers & Qt.ControlModifier)) return false
+        var k = e.key
+        if (k === Qt.Key_C) { matchCase.on2 = !matchCase.on2; refind() }
+        else if (k === Qt.Key_W) { matchWord.on2 = !matchWord.on2; refind() }
+        else if (k === Qt.Key_R) { matchRe.on2 = !matchRe.on2; refind() }
+        else if (k === Qt.Key_L) toggleScope()
+        else if (k === Qt.Key_P) keepCase.on2 = !keepCase.on2
+        else return false
+        e.accepted = true; return true
+    }
     function step(d) { if (!matches.length) return; matchAt = (matchAt + d + matches.length) % matches.length; view().selectRange(matches[matchAt][0], matches[matchAt][1]) }
     function replaceOne() {
         var v = view(); if (!v || matchAt < 0) return
-        var m = matches[matchAt]; v.replaceRange(m[0], m[1], replaceBox.text); refind()
+        var m = matches[matchAt], found = v.allText().substring(m[0], m[1]), now = replacementFor(found)
+        v.replaceRange(m[0], m[1], now)
+        if (findScope) findScope = [findScope[0], findScope[1] + now.length - found.length]
+        refind()
     }
     function replaceEvery() {
         var v = view(); if (!v || !matches.length) return
-        var n = matches.length
-        for (var i = matches.length - 1; i >= 0; i--) v.replaceRange(matches[i][0], matches[i][1], replaceBox.text)
+        var n = matches.length, text = v.allText(), edits = [], grow = 0
+        for (var i = 0; i < matches.length; i++) { var found = text.substring(matches[i][0], matches[i][1]), now = replacementFor(found)
+            edits.push([matches[i][0], matches[i][1], now]); grow += now.length - found.length }
+        v.multiBusy = true; Backend.multiEdit(Backend.current, edits, false); v.multiBusy = false        // (one step for Ctrl+Z)
+        if (findScope) findScope = [findScope[0], findScope[1] + grow]
         refind(); toast.say("Replaced " + n + (n === 1 ? " place." : " places."), false)
     }
     function paletteRows(text) {
@@ -603,6 +647,7 @@ GlassWindow {
     Shortcut { sequence: "Shift+F5"; enabled: win.free("Shift+F5"); onActivated: win.dbg.stop() }
     Shortcut { sequence: "F6"; enabled: win.free("F6"); onActivated: win.dbg.pause() }
     Shortcut { sequence: "F10"; enabled: win.free("F10"); onActivated: win.dbg.stepOver() }
+    Shortcut { sequence: "Ctrl+F12"; enabled: win.free("Ctrl+F12"); onActivated: { var v = win.view(); if (!v) return; var lc = v.lineCol(); Backend.goTo(Backend.current, lc[0], lc[1], "implementation") } }
     Shortcut { sequence: "Shift+Alt+H"; enabled: win.free("Shift+Alt+H"); onActivated: { var v = win.view(); if (!v) return; var lc = v.lineCol(); win.showPanel("search"); Backend.showHierarchy(Backend.current, lc[0], lc[1], "calls") } }
     Shortcut { sequence: "Ctrl+F10"; enabled: win.free("Ctrl+F10"); onActivated: { var v = win.view(); if (v) Backend.runToCursor(Backend.current, v.lineCol()[0]) } }
     Shortcut { sequence: "F11"; enabled: win.free("F11"); onActivated: win.dbg.stepIn() }
@@ -1278,13 +1323,21 @@ GlassWindow {
                 Row { spacing: 4
                     Seg { id: sCase; text: "Aa"; tip: "Match case"; property bool on2: false; on: on2; onClicked: { on2 = !on2; win.runSearch() } }
                     Seg { id: sWord; text: "W"; tip: "Whole words"; property bool on2: false; on: on2; onClicked: { on2 = !on2; win.runSearch() } }
-                    Seg { id: sRe; text: ".*"; tip: "Pattern (regular expression)"; property bool on2: false; on: on2; onClicked: { on2 = !on2; win.runSearch() } } }
-                TextBox { id: sReplace; width: parent.width; placeholder: "Replace with (optional)" }
+                    Seg { id: sRe; text: ".*"; tip: "Pattern (regular expression)"; property bool on2: false; on: on2; onClicked: { on2 = !on2; win.runSearch() } }
+                    Seg { id: sOpen; objectName: "searchOpenOnly"; icon: "doc"; tip: "Only the open files (unsaved changes and all)"; property bool on2: false; on: on2; onClicked: { on2 = !on2; win.runSearch() } }
+                    Seg { id: sMore; objectName: "searchMore"; text: "…"; tip: "Files to include and to exclude"; property bool on2: false; on: on2 || sInclude.text !== "" || sExclude.text !== ""; onClicked: on2 = !on2 } }
+                TextBox { id: sInclude; objectName: "searchInclude"; visible: sMore.on2; width: parent.width; mono: true; placeholder: "files to include: levels, *.gd, ./src/**/*.cs"; onAccepted: win.runSearch(); onEdited: searchTimer.restart() }
+                TextBox { id: sExclude; objectName: "searchExclude"; visible: sMore.on2; width: parent.width; mono: true; placeholder: "files to exclude: addons, *.import"; onAccepted: win.runSearch(); onEdited: searchTimer.restart() }
+                Row { width: parent.width; spacing: 4
+                    TextBox { id: sReplace; width: parent.width - sKeep.width - 4; placeholder: "Replace with (optional)" }
+                    Seg { id: sKeep; objectName: "searchPreserve"; text: "AB"; tip: "Preserve case: Enemy → Boss, ENEMY → BOSS"; property bool on2: false; on: on2; anchors.verticalCenter: parent.verticalCenter
+                          onClicked: on2 = !on2 } }
                 Row { spacing: 8
                     Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
                         text: Backend.resultsTitle !== "" ? Backend.resultsTitle : Backend.searching ? "Searching…" : Backend.results.length === 1 ? "1 match" : Backend.results.length ? (Backend.results.length === 1 ? "1 match" : Backend.results.length + (Backend.results.length >= 2000 ? "+" : "") + " matches") : searchBox.text ? "No matches" : "" }
                     Btn { visible: Backend.results.length > 0 && sReplace.text !== ""; text: "Replace All"; objectName: "replaceAllBtn"
                         onClicked: {
+                            Backend.setSearchScope(sInclude.text, sExclude.text, sOpen.on2, sKeep.on2)
                             var q = searchBox.text, r = sReplace.text, c = sCase.on2, re = sRe.on2, w = sWord.on2, pv = Backend.replacePreview(q, r, c, re, w)
                             if (pv.why) { toast.say(pv.why, true); return }
                             if (!pv.places) { toast.say("Nothing to replace.", false); return }
@@ -1768,7 +1821,7 @@ GlassWindow {
                     onClicked: { if (askPanel.pa.busy) askPanel.pa.stop(); else { win.askProject(askBox.text); askBox.text = "" } } } } }
     }
     Timer { id: searchTimer; interval: 350; onTriggered: win.runSearch() }
-    function runSearch() { Backend.search(searchBox.text, sCase.on2, sRe.on2, sWord.on2) }
+    function runSearch() { Backend.setSearchScope(sInclude.text, sExclude.text, sOpen.on2, sKeep.on2); Backend.search(searchBox.text, sCase.on2, sRe.on2, sWord.on2) }
 
     // ================================================================ the slab: the code
     Rectangle { id: slab; objectName: "slab"; x: win.zen ? 12 : win.side ? sideBox.x + sideBox.width + 12 : railBox.x + railBox.width + 12; y: win.zen ? 56 : 64
@@ -2937,24 +2990,27 @@ GlassWindow {
         Rectangle { id: findBar; objectName: "findBar"; visible: win.finding && Backend.current >= 0; z: 8; anchors { right: parent.right; rightMargin: 14; top: parent.top; topMargin: 10 } width: Math.min(466, parent.width - 28); height: win.replacing ? 84 : 46; radius: 12
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             Row { x: 8; y: 7; spacing: 4
-                Rectangle { width: Math.max(80, findBar.width - 276); height: 32; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: findBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
+                Rectangle { width: Math.max(80, findBar.width - 310); height: 32; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: findBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
                     TextInput { id: findBox; objectName: "findBox"; x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.text; font.pixelSize: 13; clip: true; selectByMouse: true
                         onTextChanged: win.refind()
-                        Keys.onPressed: function (e) { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { win.step((e.modifiers & Qt.ShiftModifier) ? -1 : 1); e.accepted = true } else if (e.key === Qt.Key_Escape) { win.finding = false; win.view().focusEditor(); e.accepted = true } }
+                        Keys.onPressed: function (e) { if (win.findKeys(e)) return; if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { win.step((e.modifiers & Qt.ShiftModifier) ? -1 : 1); e.accepted = true } else if (e.key === Qt.Key_Escape) { win.finding = false; win.findScope = null; win.view().focusEditor(); e.accepted = true } }
                         Text { visible: !findBox.text; text: "Find"; color: Theme.t.text_secondary; font: findBox.font } } }
-                Seg { id: matchCase; property bool on2: false; text: "Aa"; on: on2; tip: "Match case"; onClicked: { on2 = !on2; win.refind() } }
-                Seg { id: matchWord; property bool on2: false; text: "W"; on: on2; tip: "Whole words"; onClicked: { on2 = !on2; win.refind() } }
-                Seg { id: matchRe; property bool on2: false; text: ".*"; on: on2; tip: "Pattern"; onClicked: { on2 = !on2; win.refind() } }
+                Seg { id: matchCase; property bool on2: false; text: "Aa"; on: on2; tip: "Match case (Alt+C)"; onClicked: { on2 = !on2; win.refind() } }
+                Seg { id: matchWord; property bool on2: false; text: "W"; on: on2; tip: "Whole words (Alt+W)"; onClicked: { on2 = !on2; win.refind() } }
+                Seg { id: matchRe; property bool on2: false; text: ".*"; on: on2; tip: "Pattern (Alt+R)"; onClicked: { on2 = !on2; win.refind() } }
+                Seg { id: inSel; objectName: "findInSelection"; text: "Sel"; on: !!win.findScope; tip: "Find in selection (Alt+L)"; onClicked: win.toggleScope() }
                 Label { width: 48; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
                     text: findBox.text ? (win.matches.length ? (win.matchAt + 1) + "/" + win.matches.length : "none") : "" }
                 Seg { icon: "up"; tip: "Previous (Shift+Enter)"; onClicked: win.step(-1) }
                 Seg { icon: "down"; tip: "Next (Enter)"; onClicked: win.step(1) }
-                Seg { objectName: "findClose"; icon: "x"; tip: "Close (Escape)"; onClicked: { win.finding = false; var v = win.view(); if (v) v.focusEditor() } } }
+                Seg { objectName: "findClose"; icon: "x"; tip: "Close (Escape)"; onClicked: { win.finding = false; win.findScope = null; var v = win.view(); if (v) v.focusEditor() } } }
             Row { visible: win.replacing; x: 8; y: 46; spacing: 6
-                Rectangle { width: Math.max(80, findBar.width - 276); height: 30; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: replaceBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
-                    TextInput { id: replaceBox; x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.text; font.pixelSize: 13; clip: true; selectByMouse: true
+                Rectangle { width: Math.max(80, findBar.width - 310); height: 30; radius: 8; color: Theme.t.capsule; border.width: 1; border.color: replaceBox.activeFocus ? Theme.t.accent : Theme.t.capsule_border
+                    TextInput { id: replaceBox; objectName: "replaceBox"; x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.text; font.pixelSize: 13; clip: true; selectByMouse: true
+                        Keys.onPressed: function (e) { win.findKeys(e) }
                         Keys.onReturnPressed: win.replaceOne()
                         Text { visible: !replaceBox.text; text: "Replace with"; color: Theme.t.text_secondary; font: replaceBox.font } } }
+                Seg { id: keepCase; objectName: "findPreserve"; property bool on2: false; text: "AB"; on: on2; tip: "Preserve case (Alt+P): Enemy → Boss, ENEMY → BOSS"; anchors.verticalCenter: parent.verticalCenter; onClicked: on2 = !on2 }
                 Btn { text: "Replace"; onClicked: win.replaceOne() }
                 Btn { text: "All"; onClicked: win.replaceEvery() } } }
 

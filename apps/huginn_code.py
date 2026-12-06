@@ -658,7 +658,8 @@ class LspClient(QObject):
                 "signatureHelp": {"signatureInformation": {"documentationFormat": ["plaintext", "markdown"], "parameterInformation": {"labelOffsetSupport": True},
                                                            "activeParameterSupport": True}},
                 "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["", "quickfix", "refactor", "source", "source.organizeImports"]}}},
-                "hover": {"contentFormat": ["plaintext", "markdown"]}, "definition": {}, "references": {}, "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
+                "hover": {"contentFormat": ["plaintext", "markdown"]}, "definition": {"linkSupport": True}, "references": {}, "implementation": {"linkSupport": True}, "typeDefinition": {"linkSupport": True},
+                "declaration": {"linkSupport": True}, "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
                 "documentHighlight": {},
                 "rename": {"prepareSupport": False},
                 "publishDiagnostics": {"relatedInformation": False}, "formatting": {}, "inlayHint": {},
@@ -1397,8 +1398,84 @@ def list_files(root: Path) -> list:
     return found
 
 
-def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, cap: int = 2000) -> list:
-    """Every line in the project matching `query`: [{path, line, col, length, text}]. Uses ripgrep when it's there."""
+def _braces(p: str) -> list:
+    """*.{gd,tscn} as *.gd and *.tscn (one level of braces, as people write them)."""
+    m = re.search(r"\{([^{}]*)\}", p)
+    if not m:
+        return [p]
+    return [x for alt in m.group(1).split(",") for x in _braces(p[:m.start()] + alt + p[m.end():])]
+
+
+def scope_globs(text: str) -> list:
+    """Search's "files to include" or "to exclude", as VS Code reads them: comma-separated patterns; a bare name
+    (levels, *.gd) matches anywhere, ./levels only at the top; a name without a dot or a wildcard is a folder (all of
+    it); {a,b} for either."""
+    parts, depth, cur = [], 0, ""
+    for ch in text or "":                                  # (commas inside braces don't separate)
+        depth += ch == "{"
+        depth -= ch == "}"
+        if ch == "," and depth <= 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    out = []
+    for raw in parts:
+        for p in _braces(raw.strip().replace("\\", "/")):
+            p = p.strip()
+            if not p:
+                continue
+            rooted = p.startswith(("./", "/"))
+            p = p[2:] if p.startswith("./") else p.lstrip("/")
+            if not p:
+                continue
+            if p.endswith("/"):
+                p += "**"
+            elif not any(c in p for c in "*?[") and "." not in p.rsplit("/", 1)[-1]:
+                p += "/**"
+            if not rooted and not p.startswith("**/"):
+                p = "**/" + p
+            out.append(p)
+    return out[:40]
+
+
+def in_scope(rel: str, include: list, exclude: list) -> bool:
+    return (not include or vsc.is_excluded(rel, include)) and not (exclude and vsc.is_excluded(rel, exclude))
+
+
+def search_text(text: str, rel: str, pattern, word: bool, cap: int = 2000) -> list:
+    """The matches of a compiled pattern in one file's text, as search results."""
+    hits = []
+    for n, line in enumerate(text.split("\n")):
+        for m in pattern.finditer(line):
+            if m.end() == m.start():
+                continue
+            if word and ((m.start() > 0 and (line[m.start() - 1].isalnum() or line[m.start() - 1] == "_")) or (m.end() < len(line) and (line[m.end()].isalnum() or line[m.end()] == "_"))):
+                continue
+            hits.append({"path": rel, "line": n, "col": m.start(), "length": m.end() - m.start(), "text": line[:400]})
+            if len(hits) >= cap:
+                return hits
+    return hits
+
+
+def same_case(found: str, new: str) -> str:
+    """Preserve Case: the replacement written as the match was (ENEMY → BOSS, Enemy → Boss, enemy → boss)."""
+    letters = [c for c in found if c.isalpha()]
+    if not letters or not new:
+        return new
+    if all(c.isupper() for c in letters) and len(letters) > 1:
+        return new.upper()
+    if all(c.islower() for c in letters):
+        return new.lower()
+    if letters[0].isupper() and all(c.islower() for c in letters[1:]):
+        return new[:1].upper() + new[1:]
+    return new
+
+
+def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, cap: int = 2000, include: list = (), exclude: list = ()) -> list:
+    """Every line in the project matching `query`: [{path, line, col, length, text}]. Uses ripgrep when it's there.
+    `include` and `exclude`: glob patterns (scope_globs) the files must and mustn't match."""
     if not query:
         return []
     hits = []
@@ -1409,6 +1486,10 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
             args.append("-F")
         if word:
             args.append("-w")
+        for g in include:
+            args += ["-g", g]
+        for g in exclude:
+            args += ["-g", "!" + g]
         args += ["-g", "!.git", "--", query, "."]
         proc = None
         try:
@@ -1422,10 +1503,13 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
                     continue
                 data = msg["data"]
                 text = data["lines"].get("text", "").rstrip("\n")
+                rel = data["path"]["text"].removeprefix("./")
+                if (include or exclude) and not in_scope(rel, list(include), list(exclude)):
+                    continue                                  # (ripgrep's globs and VS Code's differ at the edges: VS Code's decide)
                 for sub in data.get("submatches", [])[:20]:
                     col = len(data["lines"].get("text", "").encode("utf-8")[:sub["start"]].decode("utf-8", "ignore"))
                     length = len(sub["match"].get("text", ""))
-                    hits.append({"path": data["path"]["text"].removeprefix("./"), "line": data["line_number"] - 1, "col": col, "length": length, "text": text})
+                    hits.append({"path": rel, "line": data["line_number"] - 1, "col": col, "length": length, "text": text})
                 if len(hits) >= cap:
                     break
             return hits[:cap]
@@ -1447,6 +1531,8 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
     except re.error:
         return []
     for rel in list_files(root):
+        if (include or exclude) and not in_scope(rel, list(include), list(exclude)):
+            continue
         p = root / rel
         try:
             if p.stat().st_size > 4 * 1024 * 1024:
@@ -1456,13 +1542,9 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
             continue
         if b"\0" in data[:8192]:
             continue
-        for n, line in enumerate(data.decode("utf-8", "replace").split("\n")):
-            for m in pattern.finditer(line):
-                if word and ((m.start() > 0 and (line[m.start() - 1].isalnum() or line[m.start() - 1] == "_")) or (m.end() < len(line) and (line[m.end()].isalnum() or line[m.end()] == "_"))):
-                    continue
-                hits.append({"path": rel, "line": n, "col": m.start(), "length": m.end() - m.start(), "text": line[:400]})
-                if len(hits) >= cap:
-                    return hits
+        hits += search_text(data.decode("utf-8", "replace"), rel, pattern, word, cap - len(hits))
+        if len(hits) >= cap:
+            return hits[:cap]
     return hits
 
 
@@ -3924,6 +4006,25 @@ def advice(sky: Sky) -> str:
         elif self._root:
             self.openFile(str(self._abs(rel)), True, line, col)
 
+    @Slot(str, str, bool, bool)
+    def setSearchScope(self, include: str, exclude: str, open_only: bool, preserve: bool) -> None:
+        """What the project search looks in (files to include and to exclude, as VS Code writes them; only the open
+        files), and whether Replace All keeps each match's case (Preserve Case)."""
+        self._scope = {"include": scope_globs(include), "exclude": scope_globs(exclude), "open": bool(open_only), "preserve": bool(preserve)}
+
+    def _open_hits(self, pattern, word: bool, only=None) -> dict:
+        """The open files' own text searched (unsaved changes included): {path: hits}. `only`: those paths alone."""
+        out = {}
+        for d in self._docs:
+            if d.binary or not d.path or (only is not None and d.path not in only):
+                continue
+            rel = self._name_of(d.path)
+            sc = getattr(self, "_scope", {})
+            if not in_scope(rel, sc.get("include") or [], sc.get("exclude") or []):
+                continue
+            out[d.path] = search_text(d.text, rel, pattern, word)
+        return out
+
     @Slot(str, bool, bool, bool)
     def search(self, query: str, case: bool, regex: bool, word: bool) -> None:
         self._query = query
@@ -3943,17 +4044,42 @@ def advice(sky: Sky) -> str:
         self.searchDone.emit()
         root, asked = self._root, query
         tops = list(self._root_names().items()) if len(self._roots) > 1 else []
+        sc = getattr(self, "_scope", None) or {}
+        inc, exc = sc.get("include") or [], sc.get("exclude") or []
+        try:
+            pattern = re.compile(query if regex else re.escape(query), 0 if case else re.I)
+        except re.error:
+            pattern = None
+        # the open files are searched as they are in their tabs, unsaved changes and all: their text taken now
+        dirty = {d.path for d in self._docs if d.dirty and not d.binary and d.path}
+        if sc.get("open") and pattern is not None:
+            found = self._open_hits(pattern, word)
+            self._results = [h for p in sorted(found) for h in found[p]][:2000]
+            self._searching = False
+            self._results_title = f"{len(self._results)} match{'' if len(self._results) == 1 else 'es'} in the open files"
+            self.searchDone.emit()
+            return
+        mine = self._open_hits(pattern, word, dirty) if pattern is not None else {}
+        names = {self._name_of(p): p for p in mine}
 
         def go():
             if tops:                                               # a workspace: every folder, each file named under its folder
                 hits = []
                 for name, top in tops:
-                    found = search_files(top, asked, case, regex, word)
+                    found = search_files(top, asked, case, regex, word, include=inc, exclude=exc)
                     hits += [dict(h, path=f"{name}/{h['path']}") for h in found if not (self._hide and vsc.is_excluded(h["path"], self._hide))]
             else:
-                hits = search_files(root, asked, case, regex, word)
+                hits = search_files(root, asked, case, regex, word, include=inc, exclude=exc)
                 if self._hide:
                     hits = [h for h in hits if not vsc.is_excluded(h["path"], self._hide)]
+            if mine:                                               # a file changed in its tab: its own text's matches, not the disk's
+                hits = [h for h in hits if h["path"] not in names]
+                for rel in sorted(names):
+                    hits += mine[names[rel]]
+                order = {}
+                for h in hits:
+                    order.setdefault(h["path"], len(order))
+                hits.sort(key=lambda h: (order[h["path"]], h["line"], h["col"]))
 
             def done():
                 if asked != self._query:
@@ -3992,9 +4118,11 @@ def advice(sky: Sky) -> str:
             if d.binary or d.read_only:
                 continue
             edits = []
+            keep_case = (getattr(self, "_scope", None) or {}).get("preserve")
             try:
                 for m in pat.finditer(d.text):
-                    edits.append([m.start(), m.end(), m.expand(replacement) if regex else replacement])
+                    new = m.expand(replacement) if regex else replacement
+                    edits.append([m.start(), m.end(), same_case(m.group(0), new) if keep_case else new])
             except (re.error, IndexError):
                 return [], 0, "That replacement names a group the pattern doesn't have."
             if edits:
@@ -5915,27 +6043,76 @@ def advice(sky: Sky) -> str:
 
     @Slot(int, int, int)
     def definition(self, i: int, line: int, col: int) -> None:
-        if not 0 <= i < len(self._docs):
+        self.goTo(i, line, col, "definition")
+
+    NAV = {"definition": ("textDocument/definition", "definitionProvider", "definitions"),
+           "implementation": ("textDocument/implementation", "implementationProvider", "implementations"),
+           "typeDefinition": ("textDocument/typeDefinition", "typeDefinitionProvider", "type definitions"),
+           "declaration": ("textDocument/declaration", "declarationProvider", "declarations")}
+    resultsShown = Signal()                              # places were listed in the Search panel: the window shows it
+
+    @staticmethod
+    def _locations(result) -> list:
+        """An answer of Locations or LocationLinks (or one of either) as [(path, line, col)]."""
+        rows = result if isinstance(result, list) else [result] if isinstance(result, dict) else []
+        out = []
+        for loc in rows:
+            if not isinstance(loc, dict):
+                continue
+            uri = loc.get("uri") or loc.get("targetUri")
+            rng = loc.get("range") or loc.get("targetSelectionRange") or loc.get("targetRange") or {}
+            start = rng.get("start", {})
+            path = QUrl(uri).toLocalFile() if uri else ""
+            if path and (path, start.get("line", 0), start.get("character", 0)) not in out:
+                out.append((path, int(start.get("line", 0)), int(start.get("character", 0))))
+        return out
+
+    @Slot(int, int, int, str)
+    def goTo(self, i: int, line: int, col: int, kind: str) -> None:
+        """F12 (definition), Ctrl+F12 (implementations), Go to Type Definition, Go to Declaration: one place is
+        jumped to; several are listed in the Search panel."""
+        if not 0 <= i < len(self._docs) or kind not in self.NAV:
             return
         d = self._docs[i]
+        method, cap, what = self.NAV[kind]
         c = self._client_for(d, start=False)
-        if not c:
-            self._guess_definition(d, line, col)
+        if c and not c.up:
+            self._once_ready(c, lambda: self.goTo(i, line, col, kind), lambda: self._guess_definition(d, line, col) if kind == "definition" else None)
+            return
+        if not c or (kind != "definition" and not c.caps.get(cap)):
+            if kind == "definition":
+                self._guess_definition(d, line, col)
+            else:
+                self.said.emit(f"Going to {what} needs a language helper that knows them ({d.lang}'s here doesn't).", True)
             return
         self._push_changes()
+        name = self._word_at(d, line, col)
 
         def got(result, error):
-            loc = result[0] if isinstance(result, list) and result else result
-            if not loc:
-                self._guess_definition(d, line, col)
+            places = self._locations(result)
+            if not places:
+                if kind == "definition":
+                    self._guess_definition(d, line, col)
+                else:
+                    self.said.emit(f"No {what} of “{name}” found.", False)
                 return
-            uri = loc.get("uri") or loc.get("targetUri")
-            rng = loc.get("range") or loc.get("targetSelectionRange") or {}
-            start = rng.get("start", {})
-            path = QUrl(uri).toLocalFile()
-            if path:
-                self.openFile(path, True, start.get("line", 0), start.get("character", 0))
-        c.request("textDocument/definition", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}}, got)
+            if len(places) == 1:
+                self.openFile(places[0][0], True, places[0][1], places[0][2])
+                return
+            hits, texts = [], {}
+            for path, ln, ch in places[:500]:
+                if path not in texts:
+                    open_doc = next((x for x in self._docs if x.path == path), None)
+                    try:
+                        texts[path] = (open_doc.text if open_doc else Path(path).read_text(encoding="utf-8", errors="replace")).split("\n")
+                    except OSError:
+                        texts[path] = []
+                hits.append({"path": path, "line": ln, "col": ch, "length": len(name), "text": texts[path][ln][:400] if ln < len(texts[path]) else ""})
+            self._show_refs(name, hits, exact=True)
+            self._results_title = f"{len(hits)} {what} of “{name}”"
+            self.searchDone.emit()
+            self.resultsShown.emit()
+        c.request(method, {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}}, got)
 
     # ---------------------------------------------------------------- peek: the definition shown where you are
     peeked = Signal(int, "QVariantMap")                  # tab, {path, name, line, first, text, lang}: a few lines around it
