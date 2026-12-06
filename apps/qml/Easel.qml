@@ -19,6 +19,7 @@ GlassWindow {
         if (it && inSheet(it)) it.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason) }
     Shortcut { sequence: "Tab"; enabled: win.sheet !== ""; onActivated: win.focusInSheet(true, win.activeFocusItem) }
     Shortcut { sequence: "Backtab"; enabled: win.sheet !== ""; onActivated: win.focusInSheet(false, win.activeFocusItem) }
+    property bool proofOpen: false                // the proofing island beside the layers
     property string sheet: ""                     // which sheet is open (new, open, save, export, colour, canvas, imagesize, filter, ...)
     property var sheetData: ({})
     property string browseAt: ""
@@ -80,6 +81,14 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+;"; enabled: win.keysFree; onActivated: Backend.setSnap(!Backend.snapOn) }
     Shortcut { sequence: "Ctrl+0"; enabled: win.keysFree; onActivated: view.fit() }
     Shortcut { sequence: "Ctrl+1"; enabled: win.keysFree; onActivated: view.actualSize() }
+    // Judging colour: an adjustment layer's controls are open (Curves, Levels, Hue & Saturation…) or the picture is
+    // being proofed. The window drops its own colour and light meanwhile (Theme.setJudging), so nothing tints what's
+    // being judged, and night light can step aside (Settings › Displays).
+    readonly property bool judgingColour: Backend.hasDoc && (!!Backend.activeLayer.adjust || !!Backend.colour.proofing)
+    onJudgingColourChanged: Theme.setJudging(judgingColour)
+    Component.onDestruction: Theme.setJudging(false)
+    Shortcut { sequence: "Ctrl+Y"; enabled: win.keysFree; onActivated: if (Backend.hasDoc) Backend.setProof("on", !Backend.colour.proofing) }
+    Shortcut { sequence: "Ctrl+Shift+Y"; enabled: win.keysFree; onActivated: if (Backend.hasDoc) { if (!Backend.colour.proofing) Backend.setProof("on", true); Backend.setProof("gamut", !Backend.colour.gamut) } }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: view.setZoom(view.zoom * 1.25) }
     Shortcut { sequence: "Ctrl+-"; onActivated: view.setZoom(view.zoom / 1.25) }
 
@@ -538,6 +547,42 @@ GlassWindow {
                         onCentroidChanged: if (active) { var p = row.mapToItem(layerList.contentItem, 10, centroid.position.y); layerList.dropAt = layerList.indexAt(10, p.y) } }
                     Rectangle { visible: layerList.dropAt === row.index && layerList.dragFrom !== row.index; anchors.fill: parent; radius: 11; color: "transparent"; border.width: 2; border.color: Theme.t.accent } } }
         },
+        // proofing: what for, how, and the gamut warning (beside the layers, so the picture stays in view)
+        Rectangle { id: proofIsland; visible: Backend.hasDoc && Backend.colour.proofing && win.proofOpen; z: 5
+            anchors { right: side.left; rightMargin: 12 } y: 64; width: 280; height: Math.min(parent.height - 140, proofCol.height + 28); radius: 18
+            color: win.islandColor; border.width: 1; border.color: Theme.t.islandLine
+            MouseArea { anchors.fill: parent }
+            Column { id: proofCol; x: 14; y: 14; width: parent.width - 28; spacing: 10
+                Item { width: parent.width; height: 26
+                    Label { text: "PROOF COLOURS"; secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Row { anchors.right: parent.right; spacing: 4
+                        Seg { text: "Hide"; onClicked: win.proofOpen = false }
+                        Seg { text: "Stop"; primary: true; onClicked: { Backend.setProof("on", false); win.proofOpen = false } } } }
+                Label { text: "Proof for"; secondary: true; font.pixelSize: 11 }
+                ListView { id: proofList; width: parent.width; height: Math.min(contentHeight, 190); clip: true; boundsBehavior: Flickable.StopAtBounds; spacing: 1
+                    model: Backend.proofChoices
+                    delegate: Pressable { required property var modelData; width: proofList.width; height: 30; radius: 8
+                        readonly property bool chosen: modelData.id === Backend.colour.proofProfile
+                        color: chosen ? Qt.alpha(Theme.t.text, 0.12) : hovered ? Theme.t.hover : "transparent"
+                        onClicked: Backend.setProof("profile", modelData.id)
+                        Label { x: 10; width: parent.width - 70; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12; font.weight: parent.chosen ? Font.DemiBold : Font.Normal }
+                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.kind; font.pixelSize: 10; secondary: true } } }
+                Label { visible: !Backend.colour.printProfiles; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                    text: "No print profiles are installed. Ask your print shop for theirs and add it from Image › Colour Profile." }
+                Label { text: "Intent"; secondary: true; font.pixelSize: 11 }
+                Flow { width: parent.width; spacing: 4
+                    Repeater { model: Backend.proofIntents
+                        Seg { required property var modelData; text: modelData.name; on: Backend.colour.intent === modelData.id; onClicked: Backend.setProof("intent", modelData.id) } } }
+                Item { width: parent.width; height: 34
+                    Column { anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                        Label { text: "Show colours it can't make"; font.pixelSize: 12 }
+                        Label { text: "Gamut warning · Ctrl+Shift+Y"; font.pixelSize: 10; secondary: true } }
+                    Toggle { anchors { right: parent.right; verticalCenter: parent.verticalCenter } on: !!Backend.colour.gamut; onToggled: function (v) { Backend.setProof("gamut", v) } } }
+                Item { width: parent.width; height: 34
+                    Column { anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                        Label { text: "Simulate paper and ink"; font.pixelSize: 12 }
+                        Label { text: "The paper's white, the ink's black"; font.pixelSize: 10; secondary: true } }
+                    Toggle { anchors { right: parent.right; verticalCenter: parent.verticalCenter } on: !!Backend.colour.paper; onToggled: function (v) { Backend.setProof("paper", v) } } } } },
         // what's where
         Island { visible: Backend.hasDoc; x: rail.x + rail.width + 12; anchors { bottom: parent.bottom; bottomMargin: 14 }
             Seg { text: "−"; tip: "Zoom out (Ctrl+−)"; onClicked: view.setZoom(view.zoom / 1.25) }
@@ -546,7 +591,10 @@ GlassWindow {
             Seg { text: "+"; tip: "Zoom in (Ctrl++)"; onClicked: view.setZoom(view.zoom * 1.25) }
             Seg { icon: "expand"; tip: "Fit (Ctrl+0)"; onClicked: view.fit() }
             IslandGap {}
-            Label { text: Backend.docW + " × " + Backend.docH + " px"; font.pixelSize: 11; secondary: true; leftPadding: 4; anchors.verticalCenter: parent.verticalCenter }
+            Label { text: Backend.docW + " × " + Backend.docH + " px · " + Backend.colour.profile + " · " + Backend.colour.bits + "-bit"; font.pixelSize: 11; secondary: true; leftPadding: 4; anchors.verticalCenter: parent.verticalCenter
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.act("profile") } }
+            Seg { text: Backend.colour.proofing ? "Proof: " + Backend.colour.proofName : "Proof Colours"; on: !!Backend.colour.proofing; tip: "Ctrl+Y"; tipAbove: true
+                onClicked: { if (!Backend.colour.proofing) Backend.setProof("on", true); win.proofOpen = !win.proofOpen || !Backend.colour.proofing } }
             Label { visible: Backend.cursorText !== ""; text: "·  " + Backend.cursorText; font.pixelSize: 11; font.family: Theme.t.fontMono; secondary: true; anchors.verticalCenter: parent.verticalCenter }
             Seg { visible: Backend.maskEditing; text: "Painting the mask · white shows, black hides"; on: true; onClicked: Backend.editMask(false) }
             Item { width: 6; height: 1 }
@@ -569,14 +617,14 @@ GlassWindow {
                 readonly property bool browsing: kind === "open" || kind === "save" || kind === "export" || kind === "merge" || kind === "batch"
                 width: browsing ? 620 : kind === "colour" ? 340 : kind === "new" ? 640 : kind === "styles" ? 460 : ["history", "brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? 360 : 440
                 height: browsing ? Math.min(win.height - 80, 560) : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? 400 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
-                      : ["brushes", "gradients", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? Math.min(win.height - 70, sheetList.contentHeight + 110) : kind === "canvas" ? 300 : kind === "gradedit" ? 400 : kind === "range" ? 306 : kind === "strokesel" ? 264 : 220
+                      : ["brushes", "gradients", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? Math.min(win.height - 70, sheetList.contentHeight + 110) : kind === "canvas" ? 300 : kind === "profile" ? Math.min(win.height - 80, 520) : kind === "gradedit" ? 400 : kind === "range" ? 306 : kind === "strokesel" ? 264 : 220
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ new: "New picture", custom: "New picture", open: "Open a picture", save: "Save as an Easel picture", export: "Export", colour: ({ fg: "Main colour", bg: "Second colour", fill: "Fill", fill2: "Gradient's second colour", stroke: "Line" })[win.colourFor],
                              canvas: "Canvas size", imagesize: "Image size", filter: (Backend.filters.filter(function (f) { return f.id === win.sheetData.id })[0] || { name: "" }).name, feather: "Feather the selection", strokesel: "Outline the selection", smoothsel: "Smooth the selection", refinesel: "Refine the selection's edge", range: "Select by colour or tone", gradedit: "Make a gradient", bordersel: "Select a border", gradients: "Gradient",
                              grow: "Grow or shrink the selection", rename: "Rename the layer", brushes: "Brushes", blend: "Blend mode", fonts: "Font", adjust: "New adjustment layer",
                              layer: "Layer", arrange: "Arrange", combine: "Combine shapes", history: "History", actions: "Actions", keepaction: "Keep the recording as an action",
-                             merge: "Merge photos", batch: "Play “" + (win.sheetData.name || "") + "” on a folder", styles: "Layer style · " + (Backend.activeLayer.name || ""),
+                             merge: "Merge photos", batch: "Play “" + (win.sheetData.name || "") + "” on a folder", styles: "Layer style · " + (Backend.activeLayer.name || ""), profile: "Colour profile",
                              discard: "Discard the changes to “" + Backend.docName + "”?" })[card.kind] || "" }
                 Label { visible: card.kind === "discard"; x: 24; y: 56; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true
                     text: "It has changes that aren't saved. Save first to keep them, or carry on without them." }
@@ -613,6 +661,26 @@ GlassWindow {
                             Label { id: edL; anchors.centerIn: parent; text: "Change"; secondary: true; font.pixelSize: 11 } } } }
                 Btn { visible: card.kind === "gradients"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } text: "New from This…"
                     onClicked: win.open("gradedit", { stops: Backend.gradientStops(Backend.gradientKey), sel: 0, key: "" }) }
+                // --- the picture's colour profile: convert to another (colours kept) or assign one (numbers kept)
+                Item { id: prof; visible: card.kind === "profile"; x: 24; y: 58; width: parent.width - 48; height: parent.height - 76
+                    readonly property bool converting: (win.sheetData.how || "convert") === "convert"
+                    Column { width: parent.width; spacing: 10
+                        Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                            text: "This picture is " + Backend.colour.profile + " · 8 bits a channel. " + (prof.converting ? "Convert keeps the colours as they look and changes the numbers." : "Assign keeps the numbers, so the colours look different: for a picture that came with the wrong profile, or none.") }
+                        Row { spacing: 6
+                            Seg { text: "Convert"; on: prof.converting; onClicked: win.sheetData = { how: "convert" } }
+                            Seg { text: "Assign"; on: !prof.converting; onClicked: win.sheetData = { how: "assign" } } } }
+                    ListView { id: profList; y: 92; width: parent.width; height: parent.height - 140; clip: true; boundsBehavior: Flickable.StopAtBounds; spacing: 2
+                        model: Backend.profileChoices
+                        delegate: Pressable { required property var modelData; width: profList.width; height: 44; radius: 10
+                            readonly property bool current: modelData.name === Backend.colour.profile
+                            color: current ? Theme.t.group : hovered ? Theme.t.hover : "transparent"
+                            onClicked: { Backend.setDocProfile(modelData.id, prof.converting); win.sheet = "" }
+                            Column { x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                                Label { text: modelData.name + (parent.parent.current ? "  ·  this picture" : ""); font.pixelSize: 13; font.weight: parent.parent.current ? Font.DemiBold : Font.Normal }
+                                Label { visible: modelData.note !== ""; text: modelData.note; font.pixelSize: 11; secondary: true } } } }
+                    Btn { anchors { left: parent.left; bottom: parent.bottom } text: "Add a Profile…"
+                        onClicked: Picker.open("Add a colour profile", [["Colour profiles", "*.icc *.icm *.ICC *.ICM"]], function (p) { if (p.length) Backend.addProfile(p[0]) }) } }
                 // --- making a gradient: a bar of the colours, a marker under it for each; click the bar to add the front colour
                 Item { id: ged; visible: card.kind === "gradedit"; x: 24; y: 62; width: parent.width - 48; height: 260
                     readonly property var stops: card.kind === "gradedit" && win.sheetData.stops ? win.sheetData.stops : []
@@ -872,13 +940,15 @@ GlassWindow {
         Flow { id: menuRow; x: 12; y: 12; spacing: 18; width: Math.min(6 * win.menuCol + 5 * 18, Math.max(win.menuCol, win.menuRoom))
             Repeater {
                 model: [
-                    { title: "Image", items: [["Canvas Size…", "canvas"], ["Image Size…", "imagesize"], ["Crop to Selection", "cropsel"], ["Trim Edges", "trim"], ["Rotate Right", "cw"], ["Rotate Left", "ccw"], ["Rotate 180°", "180"], ["Flip Across", "fliph"], ["Flip Upside Down", "flipv"]] },
+                    { title: "Image", items: [["Canvas Size…", "canvas"], ["Image Size…", "imagesize"], ["Crop to Selection", "cropsel"], ["Trim Edges", "trim"], ["Rotate Right", "cw"], ["Rotate Left", "ccw"], ["Rotate 180°", "180"], ["Flip Across", "fliph"], ["Flip Upside Down", "flipv"], ["Colour Profile…", "profile"]] },
                     { title: "Select", items: [["Select All", "all"], ["Deselect", "none"], ["Invert", "invert"], ["Quick Mask", "quickmask"], ["Feather…", "feather"], ["Grow or Shrink…", "grow"], ["Smooth…", "smoothsel"], ["Colour Range…", "range"], ["Refine Edge…", "refinesel"], ["Border…", "bordersel"], ["Make a Brush from It", "makebrush"], ["Copy to New Layer", "copylayer"], ["Cut to New Layer", "cutlayer"], ["Fill with Colour", "fill"], ["Fill with Surroundings", "aware"], ["Outline…", "strokesel"], ["Delete Inside", "clear"]] },
                     { title: "Layer", items: [["New Pixel Layer", "newpixel"], ["New Vector Layer", "newvector"], ["New Adjustment…", "adjust"], ["Place a Picture…", "place"], ["Layer Style…", "styles"],
                                               ["New Folder", "newfolder"], ["Put in a Folder", "group"], ["Take Out of the Folder", "ungroup"], [Backend.activeLayer.clip ? "Release from the Layer Below" : "Clip to the Layer Below", "clip"],
                                               [Backend.activeLayer.lockAlpha ? "Unlock Transparency" : "Lock Transparency", "lockalpha"], ["Convert to Smart Object", "smart"], ["Duplicate", "duplicate"], ["Merge Down", "merge"], ["Flatten", "flatten"], ["Rasterise", "rasterise"], ["Delete Layer", "delete"]] },
                     { title: "View", items: [[(Backend.rulersOn ? "Hide" : "Show") + " Rulers", "rulers"], [(Backend.snapOn ? "Stop Snapping" : "Snap to Guides"), "snap"], ["Clear Guides", "noguides"],
-                                             ["Fit on Screen", "fit"], ["Actual Size", "actual"]] },
+                                             ["Fit on Screen", "fit"], ["Actual Size", "actual"],
+                                             [Backend.colour.proofing ? "Stop Proofing" : "Proof Colours", "proof"], ["Proof Setup…", "proofsetup"],
+                                             [(Backend.colour.gamut ? "Hide" : "Show") + " Gamut Warning", "gamut"]] },
                     { title: "Filters", items: Backend.filters.map(function (f) { return [f.name + ([ "invert", "desaturate", "autolevels"].indexOf(f.id) < 0 ? "…" : ""), "f:" + f.id] }) },
                     { title: "Automate", items: [[Backend.recording ? "Stop Recording…" : "Start Recording", "record"], ["Actions…", "actions"], ["Merge Photos…", "merge"]] } ]
                 Column { required property var modelData; spacing: 1; width: win.menuCol
@@ -892,7 +962,8 @@ GlassWindow {
     // the keys that do what a menu item does, shown beside it
     readonly property var keysFor: ({ all: "Ctrl+A", none: "Ctrl+D", invert: "Ctrl+Shift+I", quickmask: "Q", newpixel: "Ctrl+Shift+N", group: "Ctrl+G", ungroup: "Ctrl+Shift+G",
                                       clip: "Ctrl+Alt+G", duplicate: "Ctrl+J", delete: "Del", rulers: "Ctrl+R", snap: "Ctrl+;", fit: "Ctrl+0", actual: "Ctrl+1", paste: "Ctrl+V",
-                                      pickcolour: "Alt+click", rename: "Double-click", transform: "Ctrl+T", clear: "Del" })
+                                      pickcolour: "Alt+click", rename: "Double-click", transform: "Ctrl+T", clear: "Del",
+                                      proof: "Ctrl+Y", gamut: "Ctrl+Shift+Y" })
 
     // ---------------------------------------------------------------- right-click menus: a layer, the layers, the picture
     property string ctxKind: ""
@@ -960,6 +1031,10 @@ GlassWindow {
         if (["cw", "ccw", "180", "fliph", "flipv"].indexOf(what) >= 0) { Backend.transformCanvas(what); view.fit(); return }
         if (what === "copylayer" || what === "cutlayer") { Backend.layerFromSelection(what === "cutlayer"); return }
         if (what === "newpixel" || what === "newvector") { Backend.addLayer(what === "newpixel" ? "pixel" : "vector"); return }
+        if (what === "proof") { Backend.setProof("on", !Backend.colour.proofing); if (Backend.colour.proofing) win.proofOpen = true; return }
+        if (what === "proofsetup") { if (!Backend.colour.proofing) Backend.setProof("on", true); win.proofOpen = true; return }
+        if (what === "gamut") { if (!Backend.colour.proofing) Backend.setProof("on", true); Backend.setProof("gamut", !Backend.colour.gamut); return }
+        if (what === "profile") { open("profile", { how: "convert" }); return }
         if (what === "canvas") open("canvas", { w: String(Backend.docW), h: String(Backend.docH), anchor: "c" })
         else if (what === "imagesize") open("imagesize", { w: String(Backend.docW), h: String(Backend.docH), keep: true })
         else if (what === "feather") open("feather", { v: 0.2 })

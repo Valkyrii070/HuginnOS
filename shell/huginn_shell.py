@@ -186,9 +186,13 @@ class Theme(QObject):
     app.)"""
     changed = Signal()
 
+    judgingChanged = Signal()
+
     def __init__(self, tokens: dict, settings: "Settings", app: str = ""):
         super().__init__()
         self._tokens, self._settings, self._app = tokens, settings, app
+        self._judging = False
+        self._judge_timer = None
         self._values = {}
         self._map = QQmlPropertyMap(self)
         self._refresh(first=True)
@@ -293,11 +297,12 @@ class Theme(QObject):
             colour = t["accent"] if self._app == "welcome" else own[0 if self._dark else 1]   # Welcome wears the realm
             base = g["base_dark" if self._dark else "base_light"]
             mix = [round(int(colour[i:i + 2], 16) * g["tint"] + int(base[i:i + 2], 16) * (1 - g["tint"])) for i in (1, 3, 5)]
-            t.update({"realmAccent": t["accent"], "accent": colour, "onAccent": "#0C1013" if self._dark else "#FFFFFF",
+            t.update({"realmAccent": t["accent"], "accent": colour, "appColour": colour, "onAccent": "#0C1013" if self._dark else "#FFFFFF",
                       "appBase": "#%02X%02X%02X" % tuple(mix), "glowStrength": g["glow_dark" if self._dark else "glow_light"],
                       "island": "#D11A1E23" if self._dark else "#E0FFFFFF", "islandLine": "#21FFFFFF" if self._dark else "#29141E28",
                       "group": "#0FFFFFFF" if self._dark else "#A6FFFFFF", "separator": "#1CFFFFFF" if self._dark else "#24141E28"})
-        return self._accessible(t, tk, mode)
+        t["judging"] = False
+        return self._judging_look(self._accessible(t, tk, mode))
 
     def _accessible(self, t: dict, tk: dict, mode: str) -> dict:
         """Accessibility settings, for every surface at once: solid instead of glass, stronger lines and text, no motion."""
@@ -326,6 +331,50 @@ class Theme(QObject):
 
     t = Property(QObject, lambda self: self._map, constant=True)
 
+    # ---- judging colour: while an app shows Curves, proofing or grading, its window drops its own colour and light
+    # (the tint, the glow, the app colour on controls) so nothing tints what's being judged, and the compositor is
+    # told so night light can step aside (Settings › Displays › While you judge colour).
+    judging = Property(bool, lambda self: self._judging, notify=judgingChanged)
+
+    @Slot(bool)
+    def setJudging(self, on: bool) -> None:
+        on = bool(on)
+        if on == self._judging:
+            return
+        self._judging = on
+        self._refresh()
+        self.judgingChanged.emit()
+        self._tell_compositor()
+        if on:
+            if self._judge_timer is None:
+                from PySide6.QtCore import QTimer
+                self._judge_timer = QTimer(self)
+                self._judge_timer.setInterval(30_000)              # the compositor lets go after 75 s without a word
+                self._judge_timer.timeout.connect(self._tell_compositor)
+            self._judge_timer.start()
+        elif self._judge_timer is not None:
+            self._judge_timer.stop()
+
+    def _tell_compositor(self) -> None:
+        try:
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus.call("org.huginn.Compositor", "/org/huginn/Compositor", "org.huginn.Compositor", "JudgeColour",
+                     GLib.Variant("(b)", (self._judging,)), None, Gio.DBusCallFlags.NONE, 2000, None, None, None)
+        except Exception:                                          # noqa: BLE001  (KWin's session, or no bus)
+            pass
+
+    def _judging_look(self, t: dict) -> dict:
+        """Neutral while judging colour: the window's base without the app's tint, no glow, controls in grey."""
+        if not (self._judging and getattr(self._settings, "quietWhileJudging", True)):
+            return t
+        dark = self._dark
+        t.update({"accent": "#E6E6E6" if dark else "#3A3A3A", "onAccent": "#1A1A1A" if dark else "#FFFFFF",
+                  "appBase": "#151515" if dark else "#F2F2F2", "glowStrength": 0.0,
+                  "island": "#E61E1E1E" if dark else "#EBFFFFFF", "group": "#0FFFFFFF" if dark else "#A6FFFFFF",
+                  "judging": True})
+        return t
+
     @Slot(bool)
     def setDark(self, dark: bool) -> None:
         self._settings.set("dark", "true" if dark else "false")
@@ -347,6 +396,8 @@ class Settings(QObject):
                 "spacesAllScreens": "true", "inAppMotion": "grow", "fillButtonLayouts": "true", "snapGaps": "true", "keepSnapped": "true",
                 # windows and screens on Huginn's own compositor
                 "reopenApps": "true", "rememberPlaces": "true", "adaptiveSync": "auto", "gameTesting": "auto", "sharpX11": "true", "allowTearing": "true", "gameMode": "true",
+                # Settings › Displays › While you judge colour: Easel and Clips drop their tint and glow
+                "quietWhileJudging": "true",
                 # Settings › Appearance › Wallpaper: a picture of your own (its path), or a live wallpaper someone made
                 # (its wallpaper.json), instead of the realm's scene; the stamp changes when that one is edited
                 "wallpaper": "", "wallpaperStamp": "0",
@@ -380,7 +431,7 @@ class Settings(QObject):
     PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".avif", ".heic", ".jxl")
     SWITCHES = ("clock24", "barDate", "batteryPercent", "barEverywhere", "dockMakeRoom", "dockDots", "dockFollows", "frameTimes", "gameStats", "autoUpdate", "liveWallpaper", "contrast", "reduceTransparency", "reduceMotion",
                 "dockClickHides", "hotCorner", "spacesAllScreens", "fillButtonLayouts", "snapGaps", "keepSnapped", "reopenApps", "rememberPlaces", "sharpX11", "allowTearing", "gameMode",
-                "notifHistory", "keySheet", "captions", "desktopFiles", "dockEverywhere")
+                "quietWhileJudging", "notifHistory", "keySheet", "captions", "desktopFiles", "dockEverywhere")
     QUICK_TILES = ("dnd", "night", "dark", "captions", "mute", "shot", "lookup", "saver", "spatial")
     SCALES = ("1", "1.25", "1.5", "1.75", "2")
 
@@ -512,6 +563,7 @@ class Settings(QObject):
     adaptiveSync = Property(str, lambda self: self._values["adaptiveSync"], notify=changed)
     gameTesting = Property(str, lambda self: self._values["gameTesting"], notify=changed)        # the game testing tools: auto (for game makers), on, off
     sharpX11 = Property(bool, lambda self: self._values["sharpX11"] == "true", notify=changed)
+    quietWhileJudging = Property(bool, lambda self: self._values.get("quietWhileJudging", "true") == "true", notify=changed)
     allowTearing = Property(bool, lambda self: self._values["allowTearing"] == "true", notify=changed)
     gameMode = Property(bool, lambda self: self._values["gameMode"] == "true", notify=changed)        # GameMode for games, by itself
     wallpaper = Property(str, lambda self: self._values["wallpaper"], notify=changed)

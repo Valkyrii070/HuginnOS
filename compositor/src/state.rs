@@ -1407,6 +1407,22 @@ pub trait Backend {
     }
     /// A colour filter over every screen (access.rs).
     fn set_filter(&mut self, _filter: &crate::access::Filter) {}
+    /// Every screen's colour curves again: a profile changed, or someone started or stopped judging colour (night
+    /// light steps aside) (displays.rs).
+    fn refresh_colour(&mut self) {}
+    /// The screen's EDID, as it sent it (its colours, for "From the display").
+    fn edid(&self, _output: &Output) -> Option<Vec<u8>> {
+        None
+    }
+    /// Whether the screen's hardware curve (its gamma LUT) can carry a colour profile's response and calibration;
+    /// without it the colours are still converted, and the curve is left as sRGB's.
+    fn colour_hardware(&self, _output: &Output) -> bool {
+        false
+    }
+    /// Bits a colour the screen is drawn with (10 where the GPU and screen take it, else 8).
+    fn bits(&self, _output: &Output) -> u32 {
+        8
+    }
     /// Mice and touchpads, as Settings lists them (input.rs).
     fn pointers(&mut self) -> Vec<serde_json::Value> {
         Vec::new()

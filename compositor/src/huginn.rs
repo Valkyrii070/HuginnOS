@@ -169,6 +169,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             })
             .expect("can't listen to the bus thread");
         self.huginn.out = Some(dbus::start(to_loop, self.huginn.shared.clone()));
+        crate::displays::load_colour_settings();
         self.wm_start();
         self.reload_access();
         self.huginn.shared.touched();
@@ -202,8 +203,18 @@ impl<B: Backend + 'static> HuginnState<B> {
         self.huginn.lock.is_some()
     }
 
+    /// Night light steps aside while colour is judged, and comes back when nobody is (or an app's word ran out).
+    fn colour_tick(&mut self) {
+        static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let now = crate::displays::night_paused();
+        if PAUSED.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+            self.backend_data.refresh_colour();
+        }
+    }
+
     fn tick(&mut self) {
         self.sync_toplevels();
+        self.colour_tick();
         #[cfg(feature = "rdp")]
         self.share_tick();
         self.afar_tick();
@@ -282,6 +293,10 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let _ = tx.send(self.configure_display(&name, &change));
             }
             Request::NightLight(kelvin) => self.backend_data.set_warmth(crate::displays::warmth(kelvin)),
+            Request::JudgeColour(who, on) => {
+                crate::displays::set_judging(&who, on);
+                self.colour_tick();
+            }
             Request::Capture(tx) => {
                 let outputs: Vec<_> = self.space.outputs().cloned().collect();
                 if outputs.is_empty() {

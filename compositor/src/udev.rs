@@ -364,6 +364,48 @@ impl Backend for UdevData {
         self.filter = filter.clone();
         self.colour();
     }
+
+    fn refresh_colour(&mut self) {
+        self.colour();
+    }
+
+    fn edid(&self, output: &Output) -> Option<Vec<u8>> {
+        use smithay::reexports::drm::control::{Device as _, property};
+        let id = output.user_data().get::<UdevOutputId>()?;
+        let device = self.backends.get(&id.device_id)?;
+        let surface = device.surfaces.get(&id.crtc)?;
+        let conn = surface.drm_output.with_compositor(|c| c.surface().current_connectors().into_iter().next())?;
+        let drm = device.drm_output_manager.device();
+        let props = drm.get_properties(conn).ok()?;
+        let (handles, values) = props.as_props_and_values();
+        handles.iter().zip(values.iter()).find_map(|(h, v)| {
+            let info = drm.get_property(*h).ok()?;
+            if info.name().to_str() != Ok("EDID") {
+                return None;
+            }
+            match info.value_type().convert_value(*v) {
+                property::Value::Blob(blob) if blob != 0 => drm.get_property_blob(blob).ok(),
+                _ => None,
+            }
+        })
+    }
+
+    fn colour_hardware(&self, output: &Output) -> bool {
+        use smithay::reexports::drm::control::Device as _;
+        let Some(id) = output.user_data().get::<UdevOutputId>() else { return false };
+        let Some(device) = self.backends.get(&id.device_id) else { return false };
+        device.drm_output_manager.device().get_crtc(id.crtc).is_ok_and(|info| info.gamma_length() >= 2)
+    }
+
+    fn bits(&self, output: &Output) -> u32 {
+        let Some(id) = output.user_data().get::<UdevOutputId>() else { return 8 };
+        let Some(surface) = self.backends.get(&id.device_id).and_then(|d| d.surfaces.get(&id.crtc)) else { return 8 };
+        match surface.drm_output.format() {
+            Fourcc::Abgr2101010 | Fourcc::Argb2101010 | Fourcc::Xbgr2101010 | Fourcc::Xrgb2101010 => 10,
+            Fourcc::Abgr16161616f | Fourcc::Xbgr16161616f => 16,
+            _ => 8,
+        }
+    }
 }
 
 impl UdevData {
@@ -386,19 +428,39 @@ impl UdevData {
         Some((conn, named))
     }
 
-    /// Every screen's gamma (night light's warmth, turned over for inverted colours) and colour matrix (colour
-    /// filters), where the hardware has them.
+    /// Every screen's gamma (night light's warmth, turned over for inverted colours; with a colour profile, the
+    /// screen's own response and its calibration: displays.rs, icc.rs) and colour matrix (colour filters), where the
+    /// hardware has them; and its link's bits a colour (10 while it has a profile, so the converted colours don't
+    /// band).
     fn colour(&mut self) {
         use smithay::reexports::drm::control::Device as _;
+        // night light steps aside while someone judges colour, if Settings says so
+        let warmth = if crate::displays::night_paused() { [1.0; 3] } else { self.warmth };
         for device in self.backends.values() {
             let drm = device.drm_output_manager.device();
             for (crtc, surf) in device.surfaces.iter() {
                 // an HDR screen's signal is PQ: night light and inverted colours would bend it out of shape
                 let hdr = crate::displays::hdr_sdr(&surf.output).is_some();
+                let profile = crate::displays::profile(&surf.output);
+                // (the driver's own choice is left alone otherwise: it may be higher already)
+                if !hdr && profile.is_some() {
+                    if let Some((conn, props)) = self.connector_props(&surf.output) {
+                        if let Some((_, bpc)) = props.iter().find(|(n, _)| n == "max bpc") {
+                            let _ = drm.set_property(conn, *bpc, 10);
+                        }
+                    }
+                }
                 if let Ok(info) = drm.get_crtc(*crtc) {
                     let n = info.gamma_length() as usize;
                     if n >= 2 {
-                        let ramp = |k: f64| -> Vec<u16> {
+                        let ramp = |ch: usize, k: f64| -> Vec<u16> {
+                            if let Some(p) = profile.as_ref().filter(|_| !hdr) {
+                                let mut lut = p.lut(ch, n, k);
+                                if self.filter.invert {
+                                    lut.reverse();
+                                }
+                                return lut;
+                            }
                             (0..n)
                                 .map(|i| {
                                     let v = i as f64 / (n - 1) as f64;
@@ -407,7 +469,7 @@ impl UdevData {
                                 })
                                 .collect()
                         };
-                        let (r, g, b) = (ramp(self.warmth[0]), ramp(self.warmth[1]), ramp(self.warmth[2]));
+                        let (r, g, b) = (ramp(0, warmth[0]), ramp(1, warmth[1]), ramp(2, warmth[2]));
                         if let Err(err) = drm.set_gamma(*crtc, &r, &g, &b) {
                             warn!("The screen's gamma couldn't be set: {err}");
                         }
@@ -2353,40 +2415,31 @@ fn render_surface<'a>(
     } else {
         FrameFlags::DEFAULT
     };
-    // HDR (displays.rs): what's drawn turned into the HDR signal, over everything; screen pictures don't get it
-    let hdr = crate::displays::hdr_sdr(output);
+    // the display pass (color.rs, look.rs): an HDR screen's signal, a colour profile's colours, apps' HDR and
+    // wide-colour pictures. Over everything (the pointer too, as sRGB) when the whole screen is converted; else
+    // under the pointer, and under zoom so it magnifies what's been converted.
+    let whole = crate::displays::hdr_sdr(output).is_some() || crate::displays::profile(output).is_some();
+    let bits = match surface.drm_output.format() {
+        Fourcc::Abgr2101010 | Fourcc::Argb2101010 | Fourcc::Xbgr2101010 | Fourcc::Xrgb2101010 => 10,
+        _ => 8,
+    };
+    let plan = crate::color::plan(space, output, whole.then_some(pointer_location), lock.is_none() && !view.active(), bits);
+    let converting = !plan.is_empty();
     let mut elements = elements;
-    if let Some(sdr) = hdr {
-        let size = output.current_mode().map(|m| output.current_transform().transform_size(m.size)).unwrap_or_default();
-        elements.insert(
-            0,
-            OutputRenderElements::Hdr(crate::look::HdrElement::new(
-                crate::displays::hdr_of(output).id.clone(),
-                smithay::utils::Rectangle::from_size(size),
-                sdr,
-                if view.active() { Vec::new() } else { crate::color::hdr_parts(space, output, pointer_location) },
-            )),
-        );
-    }
-    // apps' HDR pictures on a screen not in HDR: shown in sRGB (color.rs), under the pointer, and under zoom so it
-    // magnifies what's been converted (where it is, screen pictures without the pointer still get it)
-    let from_hdr =
-        if hdr.is_none() && lock.is_none() && !view.active() { crate::color::sdr_parts(space, output) } else { Vec::new() };
-    let converting = !from_hdr.is_empty();
     if converting {
         let size = output.current_mode().map(|m| output.current_transform().transform_size(m.size)).unwrap_or_default();
-        let at = (cursor_n + (view.zoom > 1.0) as usize).min(elements.len());
+        let at = if whole { 0 } else { (cursor_n + (view.zoom > 1.0) as usize).min(elements.len()) };
         elements.insert(
             at,
-            OutputRenderElements::Hdr(crate::look::HdrElement::from_hdr(
+            OutputRenderElements::Colour(crate::look::ColourPass::new(
                 crate::displays::hdr_of(output).id.clone(),
                 smithay::utils::Rectangle::from_size(size),
-                from_hdr,
+                plan,
             )),
         );
     }
-    // both passes draw from the framebuffer, so nothing may go straight to the screen
-    let frame_mode = if hdr.is_some() || converting { FrameFlags::empty() } else { frame_mode };
+    // the pass draws from the framebuffer, so nothing may go straight to the screen
+    let frame_mode = if converting { FrameFlags::empty() } else { frame_mode };
     let (rendered, states) = surface
         .drm_output
         .render_frame(renderer, &elements, clear_color, frame_mode)
@@ -2411,7 +2464,8 @@ fn render_surface<'a>(
 
     update_primary_scanout_output(space, output, dnd_icon, cursor_status, &states);
     let now = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
-    let shown = if hdr.is_some() { &elements[1..] } else { &elements[..] };
+    // screen pictures and sharing get sRGB: not the whole screen's conversion into the screen's own signal
+    let shown = if converting && whole { &elements[1..] } else { &elements[..] };
     crate::capture::serve(renderer, output, shown, cursor_n, clear_color, now.into());
     #[cfg(feature = "rdp")]
     crate::rdp::serve(renderer, output, shown, clear_color);

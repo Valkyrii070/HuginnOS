@@ -68,7 +68,7 @@ smithay::backend::renderer::element::render_elements! {
     Backdrop=crate::look::Backdrop,
     Zoom=crate::look::ZoomElement,
     Ghost=RescaleRenderElement<MemoryRenderBufferRenderElement<R>>,
-    Hdr=crate::look::HdrElement,
+    Colour=crate::look::ColourPass,
 }
 
 impl<R: Look, E: RenderElement<R> + std::fmt::Debug> std::fmt::Debug
@@ -86,7 +86,7 @@ impl<R: Look, E: RenderElement<R> + std::fmt::Debug> std::fmt::Debug
             Self::Backdrop(arg0) => f.debug_tuple("Backdrop").field(arg0).finish(),
             Self::Zoom(arg0) => f.debug_tuple("Zoom").field(arg0).finish(),
             Self::Ghost(arg0) => f.debug_tuple("Ghost").field(arg0).finish(),
-            Self::Hdr(arg0) => f.debug_tuple("Hdr").field(arg0).finish(),
+            Self::Colour(arg0) => f.debug_tuple("Colour").field(arg0).finish(),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
         }
     }
@@ -648,18 +648,13 @@ where
 {
     let (mut elements, clear_color) =
         output_elements(output, space, custom_elements, renderer, show_window_preview, lock, view);
-    // HUGINN_DEBUG_HDR (in a window, with HDR turned on in Displays): the HDR conversion drawn as on an HDR screen
-    if let Some(sdr) = crate::displays::hdr_sdr(output) {
+    // the display pass (color.rs, look.rs): apps' HDR and wide-colour pictures, a colour profile, HDR (in a window,
+    // HUGINN_DEBUG_HDR with HDR turned on in Displays: the conversion drawn as on an HDR screen)
+    let plan = crate::color::plan(space, output, None, lock.is_none(), 8);
+    if !plan.is_empty() {
         let size = output.current_mode().map(|m| output.current_transform().transform_size(m.size)).unwrap_or_default();
-        let skip = crate::color::hdr_parts(space, output, (-1000.0, -1000.0).into());
-        elements.insert(0, OutputRenderElements::Hdr(crate::look::HdrElement::new(crate::displays::hdr_of(output).id.clone(), Rectangle::from_size(size), sdr, skip)));
-    } else {
-        // apps' HDR pictures on a screen not in HDR, shown in sRGB (as on a real screen: udev.rs)
-        let parts = crate::color::sdr_parts(space, output);
-        if !parts.is_empty() {
-            let size = output.current_mode().map(|m| output.current_transform().transform_size(m.size)).unwrap_or_default();
-            elements.insert(0, OutputRenderElements::Hdr(crate::look::HdrElement::from_hdr(crate::displays::hdr_of(output).id.clone(), Rectangle::from_size(size), parts)));
-        }
+        let id = crate::displays::hdr_of(output).id.clone();
+        elements.insert(0, OutputRenderElements::Colour(crate::look::ColourPass::new(id, Rectangle::from_size(size), plan)));
     }
     damage_tracker.render_output(renderer, framebuffer, age, &elements, clear_color)
 }

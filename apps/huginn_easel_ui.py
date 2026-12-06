@@ -20,6 +20,7 @@ from PySide6.QtGui import (QBrush, QColor, QCursor, QFontDatabase, QGuiApplicati
 from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem
 
 import huginn_easel as ez
+import huginn_colour as hcolour
 import huginn_easel_more as more
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
@@ -89,6 +90,9 @@ class Easel(QObject):
         super().__init__()
         self._demo = demo
         self.doc = None
+        # proofing (View › Proof Colours): the picture as it will come out on a press, a printer or another screen
+        self._proof = {"on": False, "profile": "", "intent": "perceptual", "gamut": False, "paper": False}
+        self._installed = None                          # the computer's colour profiles, read when first wanted
         self.tool, self.persona = "brush", "pixel"
         self.fg, self.bg = "#2B6CF0", "#FFFFFF"
         self.brush_key = "round"
@@ -190,6 +194,10 @@ class Easel(QObject):
     presets = Property("QVariantList", lambda self: [{"name": n, "w": w, "h": h} for n, w, h in PRESETS], constant=True)
     recent = Property("QVariantList", lambda self: [{"path": r, "name": Path(r).name, "folder": str(Path(r).parent).replace(str(Path.home()), "~")} for r in self._recent if Path(r).exists()], notify=changed)
     canUndo = Property(bool, lambda self: bool(self._undo), notify=changed)
+    colour = Property("QVariantMap", lambda self: self._colour_info(), notify=changed)
+    profileChoices = Property("QVariantList", lambda self: self._profile_choices(), notify=changed)
+    proofChoices = Property("QVariantList", lambda self: self._proof_choices(), notify=changed)
+    proofIntents = Property("QVariantList", lambda self: [{"id": k, "name": n} for k, n in hcolour.INTENT_NAMES], constant=True)
     canRedo = Property(bool, lambda self: bool(self._redo), notify=changed)
     steps = Property("QVariantList", lambda self: [name for name, _ in self._undo[-14:]], notify=changed)
     hasSelection = Property(bool, lambda self: bool(self.doc and self.doc.selection is not None), notify=changed)
@@ -1028,20 +1036,152 @@ class Easel(QObject):
         f = self.frame_rect(k)
         d = self._drag
         if d and self._live is not None and d.get("which", "image") == "image" and (d.get("kind") == "brush" or d.get("patch") is not None):
-            return self._brush_frame(d, f, k), f, k
+            return self._shown(self._brush_frame(d, f, k)), f, k
         key = self._view_key(f, k) if self._live is None else None
         last = getattr(self, "_last_view", None)
         if key is not None and last is not None and last[0] == key:   # nothing that shows has changed: the same picture
             return last[1], f, k
-        img = self.doc.composite_view(f, k, self._live)
+        img = self._shown(self.doc.composite_view(f, k, self._live))
         self._last_view = (key, img) if key is not None else None
         return img, f, k
+
+    # -------------------------------------------------------------- colour: the picture's profile, and proofing
+    def _shown(self, img):
+        """The canvas's picture as the screen gets it: the picture's numbers turned from its profile into sRGB (the
+        compositor shows sRGB right on the screen, with the screen's own profile), or while proofing, into how it
+        will come out on the proofing device, then sRGB. Colours that device can't make: flat grey (Gamut Warning)."""
+        doc = self.doc
+        try:
+            if self._proof["on"] and self._proof["profile"]:
+                t = hcolour.proof_transform(doc.icc or hcolour.standard("srgb"), hcolour.load(self._proof["profile"]),
+                                            self._proof["intent"], self._proof["gamut"], self._proof["paper"])
+                return hcolour.apply_qimage(img, t)
+            if doc.icc:
+                return hcolour.to_srgb(img, doc.icc)
+        except Exception as err:                                      # noqa: BLE001  (a profile Little CMS can't use)
+            if not getattr(self, "_colour_warned", False):
+                self._colour_warned = True
+                self.said.emit(f"The colour profile couldn't be used, so the picture shows as sRGB ({err}).", True)
+        return img
+
+    def _colour_key(self) -> tuple:
+        doc = self.doc
+        p = self._proof
+        return (hash(doc.icc) if doc and doc.icc else 0, p["on"], p["profile"], p["intent"], p["gamut"], p["paper"])
+
+    def _installed_profiles(self) -> list:
+        if self._installed is None:
+            skip = ("swapped", "bluish", "crayon", "x11", "gamma5", "gamma6", "cineon", "cinelog", "lstar", "itulab", "gray-cie", "ciergb", "cie-rgb")
+            self._installed = [p for p in hcolour.installed() if not any(w in (p["name"] + p["id"]).lower().replace(" ", "") for w in skip)]
+        return self._installed
+
+    def _colour_info(self) -> dict:
+        doc = self.doc
+        p = self._proof
+        proof_name = next((c["name"] for c in self._proof_choices() if c["id"] == p["profile"]), "") if p["profile"] else ""
+        return {"profile": hcolour.name_of(doc.icc) if doc else "", "srgb": not (doc and doc.icc), "bits": 8,
+                "proofing": bool(p["on"] and p["profile"]), "proofProfile": p["profile"], "proofName": proof_name,
+                "intent": p["intent"], "gamut": p["gamut"], "paper": p["paper"],
+                "printProfiles": any(c["space"] == "CMYK" for c in self._installed_profiles())}
+
+    def _profile_choices(self) -> list:
+        """Working spaces to assign or convert to: the standard ones, then RGB profiles installed on the computer."""
+        out = [{"id": sid, "name": v[0], "note": hcolour.SPACE_NOTES.get(sid, ""), "standard": True} for sid, v in hcolour.SPACES.items()]
+        std_names = {v[0].lower() for v in hcolour.SPACES.values()} | {"srgb iec61966-2.1", "compatible with adobe rgb (1998)"}
+        for p in self._installed_profiles():
+            if p["space"] == "RGB" and p["class"] in ("display", "space", "input") and p["name"].lower() not in std_names:
+                out.append({"id": p["id"], "name": p["name"], "note": "Installed", "standard": False})
+        return out
+
+    def _proof_choices(self) -> list:
+        """What to proof for: print (the CMYK profiles installed: presses, papers), then screens (sRGB, phones'
+        Display P3), then other RGB devices installed (photo printers)."""
+        inst = self._installed_profiles()
+        out = [{"id": p["id"], "name": p["name"], "space": "CMYK", "kind": "Print"} for p in inst if p["space"] == "CMYK"]
+        out += [{"id": sid, "name": hcolour.SPACES[sid][0], "space": "RGB", "kind": "Screen"} for sid in ("srgb", "display-p3")]
+        out += [{"id": p["id"], "name": p["name"], "space": "RGB", "kind": "Printer"} for p in inst if p["space"] == "RGB" and p["class"] == "output"]
+        return out
+
+    @Slot(str, bool)
+    def setDocProfile(self, pid: str, convert: bool) -> None:
+        """Image › Colour Profile: give the picture another profile. Convert: the colours stay as they look and the
+        numbers change (each pixel layer turned into the new profile). Assign: the numbers stay and the look changes
+        (for a picture that came without a profile, or with the wrong one)."""
+        if not self.doc:
+            return
+        try:
+            new = hcolour.load(pid)
+        except (OSError, ValueError) as err:
+            self.said.emit(str(err) or "That profile can't be read.", True)
+            return
+        if hcolour.info(new).get("space") != "RGB":
+            self.said.emit("A picture's profile has to be an RGB one.", True)
+            return
+        new = None if pid == "srgb" else new
+        if (new or b"") == (self.doc.icc or b""):
+            return
+        self._push(("Convert to " if convert else "Assign ") + hcolour.name_of(new))
+        if convert:
+            src = self.doc.icc or hcolour.standard("srgb")
+            dst = new or hcolour.standard("srgb")
+            for l in self.doc.layers:
+                for key in ("image", "source"):
+                    if l.get(key) is not None and l["kind"] in ("pixel", "smart"):
+                        l[key] = hcolour.convert_qimage(l[key], src, dst, "relative")
+                l["v"] = ez.next_v()
+        self.doc.icc = new
+        self.doc.touch()
+        self._last_view = None
+        self.changed.emit()
+        self.painted.emit()
+        self.said.emit(("Converted to " if convert else "Now ") + hcolour.name_of(new) + ("." if convert else ": the numbers are the same, so the colours look different."), False)
+
+    @Slot(str, "QVariant")
+    def setProof(self, key: str, value) -> None:
+        """View › Proof Colours and its setup: "on", "profile", "intent", "gamut" (Gamut Warning), "paper" (the
+        paper's white and the ink's black)."""
+        if key not in self._proof:
+            return
+        if key == "intent" and value not in hcolour.INTENTS:
+            return
+        if key == "profile":
+            value = str(value or "")
+            if value and value not in [c["id"] for c in self._proof_choices()]:
+                return
+        if key in ("on", "gamut", "paper"):
+            value = bool(value)
+        self._proof[key] = value
+        if key == "on" and value and not self._proof["profile"]:
+            choices = self._proof_choices()
+            first = next((c for c in choices if c["space"] == "CMYK" and "fogra39" in c["name"].lower().replace(" ", "")), None) or (choices[0] if choices else None)
+            self._proof["profile"] = first["id"] if first else ""
+        self._last_view = None
+        self.changed.emit()
+        self.painted.emit()
+        if key == "gamut" and value and self._proof["on"] and self.doc:
+            try:
+                share = hcolour.gamut_share(self.doc.flattened(), self.doc.icc, hcolour.load(self._proof["profile"]), self._proof["intent"])
+                self.said.emit("Every colour can be made." if share < 0.005 else f"About {max(1, round(share * 100))}% of the picture can't be made exactly: it shows grey.", False)
+            except Exception:                                         # noqa: BLE001
+                pass
+
+    @Slot(str)
+    def addProfile(self, path: str) -> None:
+        """A profile from a print shop or a printer's maker, kept with the computer's (~/.local/share/icc)."""
+        try:
+            hcolour.add(path)
+        except (OSError, ValueError) as err:
+            self.said.emit(str(err) or "That profile can't be read.", True)
+            return
+        self._installed = None
+        self.changed.emit()
+        self.said.emit("Added. It's in the list now.", False)
 
     def _view_key(self, f: QRect, k: int) -> tuple:
         """Everything the canvas's picture depends on, for knowing it hasn't changed: each layer's version and how it
         shows, the window and the size."""
         doc = self.doc
-        return (id(doc), doc.w, doc.h, f.x(), f.y(), f.width(), f.height(), k,
+        return (id(doc), doc.w, doc.h, f.x(), f.y(), f.width(), f.height(), k, self._colour_key(),
                 tuple((l["id"], l.get("v", 0), l["visible"], l["opacity"], l["blend"], l.get("maskOn", True), bool(l.get("clip")), bool(l.get("lockAlpha")),
                        l.get("group"), l.get("adjust"), more.dumps(l.get("fx")), more.dumps(l.get("params")), more.dumps(l.get("sfilters")),
                        l["mask"].cacheKey() if l.get("mask") is not None else 0) for l in doc.layers))

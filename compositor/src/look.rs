@@ -859,6 +859,34 @@ fn copies(frame: &GlesFrame<'_, '_>) -> Copies {
     ud.get::<Copies>().map(Rc::clone).unwrap_or_default()
 }
 
+/// The colour pass's copies (ColourPass): half floats where GLES 3 has them, so a 10-bit screen isn't cut to 8 on its
+/// way through; kept apart from the 8-bit ones, by size, as those are.
+struct DeepCopies(Copies);
+
+fn deep_copies(frame: &GlesFrame<'_, '_>) -> Copies {
+    let ud = frame.egl_context().user_data();
+    ud.insert_if_missing(|| DeepCopies(Copies::default()));
+    ud.get::<DeepCopies>().map(|d| Rc::clone(&d.0)).unwrap_or_default()
+}
+
+unsafe fn copy_of_deep(gl: &ffi::Gles2, cache: &Copies, w: i32, h: i32) -> (u32, u32) {
+    unsafe {
+        let mut c = cache.borrow_mut();
+        if let Some(l) = c.iter().find(|l| l.w == w && l.h == h) {
+            return (l.tex, l.fbo);
+        }
+        if c.len() >= 4 {
+            let old = c.remove(0);
+            gl.DeleteFramebuffers(1, &old.fbo);
+            gl.DeleteTextures(1, &old.tex);
+        }
+        let l = level_deep(gl, w, h);
+        let made = (l.tex, l.fbo);
+        c.push(l);
+        made
+    }
+}
+
 /// A copy of `w`×`h` (texture, framebuffer) from `cache`: kept, or made (the oldest let go past four sizes).
 unsafe fn copy_of(gl: &ffi::Gles2, cache: &Copies, w: i32, h: i32) -> (u32, u32) {
     unsafe {
@@ -959,6 +987,36 @@ fn kawase(frame: &mut GlesFrame<'_, '_>) -> Option<Rc<Kawase>> {
 }
 
 const QUAD: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+
+/// A copy of the framebuffer for the colour pass, as precise as a 10-bit screen's: half floats where the GPU can
+/// draw into them (GLES 3), else 8 bits as before.
+unsafe fn level_deep(gl: &ffi::Gles2, w: i32, h: i32) -> Level {
+    unsafe {
+        let mut tex = 0;
+        gl.GenTextures(1, &mut tex);
+        gl.BindTexture(ffi::TEXTURE_2D, tex);
+        // GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT
+        gl.TexImage2D(ffi::TEXTURE_2D, 0, 0x881A, w, h, 0, ffi::RGBA, 0x140B, std::ptr::null());
+        if gl.GetError() != ffi::NO_ERROR {
+            gl.DeleteTextures(1, &tex);
+            return level(gl, w, h);
+        }
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::NEAREST as i32);
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::NEAREST as i32);
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE as i32);
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE as i32);
+        let mut fbo = 0;
+        gl.GenFramebuffers(1, &mut fbo);
+        gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
+        gl.FramebufferTexture2D(ffi::FRAMEBUFFER, ffi::COLOR_ATTACHMENT0, ffi::TEXTURE_2D, tex, 0);
+        if gl.CheckFramebufferStatus(ffi::FRAMEBUFFER) != ffi::FRAMEBUFFER_COMPLETE {
+            gl.DeleteFramebuffers(1, &fbo);
+            gl.DeleteTextures(1, &tex);
+            return level(gl, w, h);
+        }
+        Level { tex, fbo, w, h }
+    }
+}
 
 unsafe fn level(gl: &ffi::Gles2, w: i32, h: i32) -> Level {
     unsafe {
@@ -1552,122 +1610,124 @@ impl<R: Look> RenderElement<R> for ZoomElement {
     }
 }
 
-// ------------------------------------------------------------------------------------------------------ HDR
-/// HDR on a screen (displays.rs): what's been drawn (sRGB, as every app draws) is turned into the screen's HDR
-/// signal: BT.2020 colours, PQ brightness, SDR white at `sdr` nits. Over everything, in the damaged parts only (the
-/// rest of the framebuffer is converted already).
-const HDR_FRAG: &str = r#"#version 100
+// ------------------------------------------------------------------------------------------------- colour
+/// The display pass (color.rs: Plan): over what's been drawn, each part turned from its own colours into the
+/// screen's: an HDR screen's BT.2020 and PQ (sRGB windows at the SDR white Settings sets), a screen with a colour
+/// profile's own colours (its response and calibration are in its hardware curve: udev.rs), or sRGB. In the damaged
+/// parts only (the rest of the framebuffer is converted already).
+const CONVERT_FRAG: &str = r#"#version 100
 precision highp float;
 uniform sampler2D tex;
-uniform float sdr;
+uniform mat3 m;
+uniform vec4 tf; // how the part is encoded: 0 sRGB, 1 power, 2 PQ, 3 HLG, 4 linear, 5 ST 428; gamma; reference white, brightest (nits)
+uniform vec4 to; // 0 SDR (sRGB's curve) or 1 HDR (PQ); the SDR white (nits); 1 keep hue; dither step
 varying vec2 uv;
-vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
-vec3 pq(vec3 l) {
-    vec3 p = pow(max(l, vec3(0.0)), vec3(0.1593017578125));
-    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), vec3(78.84375));
-}
-void main() {
-    vec3 c = linear(texture2D(tex, uv).rgb);
-    mat3 to2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
-    gl_FragColor = vec4(pq(to2020 * c * sdr / 10000.0), 1.0);
-}
-"#;
-
-/// The other way, on a screen not in HDR: an app's HDR picture (PQ, BT.2020: color.rs) shown in sRGB. Brightness
-/// above a knee is rolled off so the picture's brightest just reaches the screen's white (the app's reference white
-/// lands a little under it, leaving room for highlights); wider colours are brought into sRGB's.
-const SDR_FRAG: &str = r#"#version 100
-precision highp float;
-uniform sampler2D tex;
-uniform vec4 lum; // reference white (nits), the picture's brightest (nits), PQ? 1/0, BT.2020? 1/0
-varying vec2 uv;
-vec3 linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 srgb_dec(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 srgb_enc(vec3 l) { return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, l)); }
 vec3 unpq(vec3 e) {
     vec3 p = pow(clamp(e, 0.0, 1.0), vec3(1.0 / 78.84375));
     return 10000.0 * pow(max(p - 0.8359375, vec3(0.0)) / (18.8515625 - 18.6875 * p), vec3(1.0 / 0.1593017578125));
 }
-vec3 srgb(vec3 l) { return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, l)); }
+vec3 pq(vec3 l) {
+    vec3 p = pow(max(l, vec3(0.0)), vec3(0.1593017578125));
+    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), vec3(78.84375));
+}
+// HLG: the signal back to scene light, then BT.2100's OOTF for a 1000-nit screen (system gamma 1.2)
+vec3 unhlg(vec3 e) {
+    e = clamp(e, 0.0, 1.0);
+    vec3 s = mix(e * e / 3.0, (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0, step(0.5, e));
+    float y = dot(s, vec3(0.2627, 0.6780, 0.0593));
+    return 1000.0 * pow(max(y, 1e-6), 0.2) * s;
+}
 void main() {
     vec3 e = texture2D(tex, uv).rgb;
-    vec3 w = lum.w > 0.5 ? vec3(0.2627, 0.6780, 0.0593) : vec3(0.2126, 0.7152, 0.0722);
+    float k = tf.x;
+    bool hdr = k > 1.5 && k < 3.5;
     vec3 c;
-    if (lum.z > 0.5) {
-        c = unpq(e) / lum.x;
-        float m = lum.y / lum.x;
-        float y = dot(c, w);
-        float k = 0.6;
-        if (m > 1.0 && y > k) {
-            float x = (y - k) / (1.0 - k);
-            float xm = (m - k) / (1.0 - k);
-            c *= (k + (1.0 - k) * x * (1.0 + x / (xm * xm)) / (1.0 + x)) / y;
+    if (k < 0.5) c = srgb_dec(e);
+    else if (k < 1.5) c = pow(max(e, vec3(0.0)), vec3(tf.y));
+    else if (k < 2.5) c = unpq(e);
+    else if (k < 3.5) c = unhlg(e);
+    else if (k < 4.5) c = e;
+    else c = 1.0910 * pow(max(e, vec3(0.0)), vec3(tf.y)); // ST 428: 52.37 nits at full, white at 48
+    c = m * c;
+    vec3 o;
+    if (to.x < 0.5) {
+        if (hdr) {
+            // brightness above a knee rolled off so the picture's brightest just reaches the screen's white
+            c = c / tf.z;
+            float mx = tf.w / tf.z;
+            float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            float kn = 0.6;
+            if (mx > 1.0 && y > kn) {
+                float x = (y - kn) / (1.0 - kn);
+                float xm = (mx - kn) / (1.0 - kn);
+                c *= (kn + (1.0 - kn) * x * (1.0 + x / (xm * xm)) / (1.0 + x)) / y;
+            }
         }
+        if (to.z > 0.5) {
+            // colours the screen can't show: towards their own grey until they fit, so the hue stays
+            float y = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+            float lo = min(min(c.r, c.g), c.b);
+            if (lo < 0.0) c = mix(vec3(y), c, y / max(y - lo, 1e-6));
+            float hi = max(max(c.r, c.g), c.b);
+            if (hi > 1.0) c = mix(vec3(y), c, (1.0 - y) / max(hi - y, 1e-6));
+        }
+        o = srgb_enc(clamp(c, 0.0, 1.0));
     } else {
-        c = linear(e);
+        o = pq(clamp(hdr ? c : c * to.y, 0.0, 10000.0) / 10000.0);
     }
-    if (lum.w > 0.5) {
-        c = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * c;
-    }
-    gl_FragColor = vec4(srgb(clamp(c, 0.0, 1.0)), 1.0);
+    // a fraction of a step of noise, so gradients don't band
+    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    gl_FragColor = vec4(o + (n - 0.5) * to.w, 1.0);
 }
 "#;
 
-/// The two HDR shaders, linked once per GPU: (program, tex, its own uniform: sdr or lum, pos)
-#[derive(Default)]
-struct PassShared {
-    to_hdr: std::cell::Cell<Option<Option<(u32, i32, i32, i32)>>>,
-    from_hdr: std::cell::Cell<Option<Option<(u32, i32, i32, i32)>>>,
-}
+/// The shader, linked once per GPU: (program, tex, m, tf, to, pos)
+type ConvertShared = std::cell::Cell<Option<Option<(u32, i32, i32, i32, i32, i32)>>>;
 
-fn pass_program(frame: &mut GlesFrame<'_, '_>, to_hdr: bool) -> Option<(u32, i32, i32, i32)> {
-    let pick = |s: &PassShared| if to_hdr { s.to_hdr.get() } else { s.from_hdr.get() };
+fn convert_program(frame: &mut GlesFrame<'_, '_>) -> Option<(u32, i32, i32, i32, i32, i32)> {
     let ud = frame.egl_context().user_data();
-    ud.insert_if_missing(PassShared::default);
-    if let Some(done) = pick(ud.get::<PassShared>().unwrap()) {
+    ud.insert_if_missing(ConvertShared::default);
+    if let Some(done) = ud.get::<ConvertShared>().unwrap().get() {
         return done;
     }
-    let (frag, name) = if to_hdr { (HDR_FRAG, c"sdr") } else { (SDR_FRAG, c"lum") };
     let made = frame
-        .with_context(|gl| unsafe { link(gl, frag).map(|(p, tex, _, _, pos)| (p, tex, gl.GetUniformLocation(p, name.as_ptr()), pos)) })
+        .with_context(|gl| unsafe {
+            link(gl, CONVERT_FRAG).map(|(p, tex, _, _, pos)| {
+                let loc = |n: &std::ffi::CStr| gl.GetUniformLocation(p, n.as_ptr());
+                (p, tex, loc(c"m"), loc(c"tf"), loc(c"to"), pos)
+            })
+        })
         .ok()
         .flatten();
     if made.is_none() {
-        warn!(to_hdr, "no shader for HDR on this GPU");
+        warn!("no shader for colour conversion on this GPU");
     }
-    let shared = frame.egl_context().user_data().get::<PassShared>().unwrap();
-    if to_hdr { shared.to_hdr.set(Some(made)) } else { shared.from_hdr.set(Some(made)) }
+    frame.egl_context().user_data().get::<ConvertShared>().unwrap().set(Some(made));
     made
 }
 
 #[derive(Debug)]
-pub struct HdrElement {
+pub struct ColourPass {
     id: Id,
     whole: Rectangle<i32, Physical>,
-    pass: Pass,
+    /// for everything not described (None: left as it is)
+    all: Option<crate::color::Conv>,
+    /// described parts, each with its own conversion
+    parts: Vec<(Rectangle<i32, Physical>, crate::color::Conv)>,
+    /// left as they are (an HDR screen's own signal)
+    skip: Vec<Rectangle<i32, Physical>>,
 }
 
-#[derive(Debug)]
-enum Pass {
-    /// everything into the screen's HDR signal, SDR white at `sdr` nits; HDR pictures from apps (color.rs) with
-    /// nothing over them left as they are
-    ToHdr { sdr: f32, skip: Vec<Rectangle<i32, Physical>> },
-    /// on a screen not in HDR: apps' HDR (or wide-colour) pictures into sRGB, each with its [reference white,
-    /// brightest, PQ?, BT.2020?]
-    FromHdr(Vec<(Rectangle<i32, Physical>, [f32; 4])>),
-}
-
-impl HdrElement {
+impl ColourPass {
     /// `id`: the screen's own, kept from frame to frame (only what changed is converted)
-    pub fn new(id: Id, whole: Rectangle<i32, Physical>, sdr: f64, skip: Vec<Rectangle<i32, Physical>>) -> Self {
-        Self { id, whole, pass: Pass::ToHdr { sdr: sdr as f32, skip } }
-    }
-
-    /// On a screen not in HDR: apps' HDR pictures (color.rs: sdr_parts) shown in sRGB.
-    pub fn from_hdr(id: Id, whole: Rectangle<i32, Physical>, parts: Vec<(Rectangle<i32, Physical>, [f32; 4])>) -> Self {
-        Self { id, whole, pass: Pass::FromHdr(parts) }
+    pub fn new(id: Id, whole: Rectangle<i32, Physical>, plan: crate::color::Plan) -> Self {
+        Self { id, whole, all: plan.whole, parts: plan.parts, skip: plan.skip }
     }
 }
 
-impl Element for HdrElement {
+impl Element for ColourPass {
     fn id(&self) -> &Id {
         &self.id
     }
@@ -1688,7 +1748,7 @@ impl Element for HdrElement {
     }
 }
 
-impl<R: Look> RenderElement<R> for HdrElement {
+impl<R: Look> RenderElement<R> for ColourPass {
     fn draw(
         &self,
         frame: &mut R::Frame<'_, '_>,
@@ -1702,31 +1762,24 @@ impl<R: Look> RenderElement<R> for HdrElement {
         if damage.is_empty() || !gles.capabilities().contains(&Capability::Blit) {
             return Ok(());
         }
-        let Some(p) = pass_program(gles, matches!(self.pass, Pass::ToHdr { .. })) else { return Ok(()) };
+        let Some(p) = convert_program(gles) else { return Ok(()) };
         let Some(to) = to_gl(gles, self.whole.to_f64()) else { return Ok(()) };
         let damaged: Vec<Rectangle<i32, Physical>> = damage.iter().map(|d| Rectangle::new(d.loc + dst.loc, d.size)).collect();
-        // what to draw over (GL coordinates), with the uniform for it
-        let jobs: Vec<(Vec<[f32; 4]>, [f32; 4])> = match &self.pass {
-            Pass::ToHdr { sdr, skip } => vec![(
-                Rectangle::subtract_rects_many(damaged.iter().copied(), skip.iter().copied())
-                    .into_iter()
-                    .filter_map(|d| to_gl(gles, d.to_f64()))
-                    .collect(),
-                [*sdr, 0.0, 0.0, 0.0],
-            )],
-            Pass::FromHdr(parts) => parts
-                .iter()
-                .map(|(r, u)| {
-                    (damaged.iter().filter_map(|d| d.intersection(*r)).filter_map(|d| to_gl(gles, d.to_f64())).collect(), *u)
-                })
-                .collect(),
-        };
+        // what to draw over (GL coordinates), with the conversion for it
+        let mut jobs: Vec<(Vec<[f32; 4]>, crate::color::Conv)> = Vec::new();
+        if let Some(all) = self.all {
+            let not_all = self.parts.iter().map(|(r, _)| *r).chain(self.skip.iter().copied());
+            let rects = Rectangle::subtract_rects_many(damaged.iter().copied(), not_all);
+            jobs.push((rects.into_iter().filter_map(|d| to_gl(gles, d.to_f64())).collect(), all));
+        }
+        for (r, c) in &self.parts {
+            jobs.push((damaged.iter().filter_map(|d| d.intersection(*r)).filter_map(|d| to_gl(gles, d.to_f64())).collect(), *c));
+        }
         if jobs.iter().all(|(rects, _)| rects.is_empty()) {
             return Ok(());
         }
         let instancing = gles.capabilities().contains(&Capability::Instancing);
-        let to_hdr = matches!(self.pass, Pass::ToHdr { .. });
-        let cache = copies(gles);
+        let cache = deep_copies(gles);
         gles.with_context(|gl| unsafe {
             let (tx, ty, tw, th) = (to[0] as i32, to[1] as i32, to[2] as i32, to[3] as i32);
             let mut fbo = 0;
@@ -1743,8 +1796,9 @@ impl<R: Look> RenderElement<R> for HdrElement {
             gl.ActiveTexture(ffi::TEXTURE0);
             let mut tex0 = 0;
             gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut tex0);
-            // what's there now, copied (a framebuffer can't be read while drawn to)
-            let (copy_tex, copy_fbo) = copy_of(gl, &cache, tw.max(1), th.max(1));
+            // what's there now, copied (a framebuffer can't be read while drawn to), as precisely as it's kept: kept
+            // from frame to frame by size, as the other copies are
+            let (copy_tex, copy_fbo) = copy_of_deep(gl, &cache, tw.max(1), th.max(1));
             gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, fbo as u32);
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, copy_fbo);
             gl.BlitFramebuffer(tx, ty, tx + tw, ty + th, 0, 0, tw, th, ffi::COLOR_BUFFER_BIT, ffi::NEAREST);
@@ -1756,18 +1810,19 @@ impl<R: Look> RenderElement<R> for HdrElement {
             gl.BindTexture(ffi::TEXTURE_2D, copy_tex);
             gl.Uniform1i(p.1, 0);
             gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
-            let pos = p.3 as u32;
+            let pos = p.5 as u32;
             gl.EnableVertexAttribArray(pos);
             if instancing {
                 gl.VertexAttribDivisor(pos, 0);
             }
             gl.VertexAttribPointer(pos, 2, ffi::FLOAT, ffi::FALSE, 0, QUAD.as_ptr() as *const _);
-            for (rects, u) in &jobs {
-                if to_hdr {
-                    gl.Uniform1f(p.2, u[0]);
-                } else {
-                    gl.Uniform4f(p.2, u[0], u[1], u[2], u[3]);
+            for (rects, c) in &jobs {
+                if rects.is_empty() {
+                    continue;
                 }
+                gl.UniformMatrix3fv(p.2, 1, ffi::FALSE, c.m.as_ptr());
+                gl.Uniform4f(p.3, c.tf[0], c.tf[1], c.tf[2], c.tf[3]);
+                gl.Uniform4f(p.4, c.to[0], c.to[1], c.to[2], c.to[3]);
                 for r in rects {
                     // exactly the damaged pixels: one more (as before) turned a line beside each damaged part a second
                     // time on every frame, which shows as a trail where the pointer went

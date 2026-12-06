@@ -5874,3 +5874,83 @@ The rest of the everyday report's Mediums and Lows, after the capstone round. Te
   table borders, footnotes, comment replies, checklists), Writer's per-keystroke work (W-M4), rename and trash in the
   document lists (D-M2), crash recovery (D-M8) and screen-reader names inside the editors' canvases: each a feature
   of its own, next.
+
+## Colour: screens' profiles, every standard, judging colour, proofing (2026-12-05)
+
+The mockups (canvas "Huginn OS: pro apps work mode", row "Keeping Easel's look") chose 2 + 3 (the window drops its
+own colour and light only while colour is judged) and 4 (colour management: proofing in Easel, a profile per screen
+in Settings). The neutral "work mode" and the grey mat were turned down: Easel and Forge keep their look.
+
+**The compositor** (`compositor/src/icc.rs` new, `color.rs`, `look.rs`, `displays.rs`, `udev.rs`, `dbus.rs`)
+- `icc.rs`: primaries and white points, Bradford adaptation, relative and absolute conversions; ICC version 2 and
+  4 display profiles read (colorants, `curv` and `para` curves, `desc`/`mluc`, Apple's `vcgt` as table or
+  formula; LUT-only profiles are refused with what to make instead); a screen's own primaries and gamma from its
+  EDID. 7 tests, against the known sRGB and BT.2020 matrices and a profile written by the test itself.
+- A colour profile per screen (Settings › Displays › Colour): none (as before), "edid", or "file:<path>", kept in
+  displays.json (`colourProfile`). With one, the display pass turns every window from its colours into the
+  screen's (a 3×3 matrix in linear light, sRGB's curve both sides; hue-keeping for colours a narrower screen can't
+  show) and the CRTC's gamma LUT carries the screen's inverted response, the profile's calibration and night light.
+  So sRGB looks right on a wide-gamut screen and wide colour shows in full. Max bpc is raised to 10 meanwhile.
+  Screenshots, recording and sharing still get sRGB (the whole-screen pass is left out of what they're served).
+- Apps' colour (wp-color-management-v1): named primaries sRGB/BT.709, BT.2020, Display P3, DCI-P3, Adobe RGB,
+  BT.601 PAL and NTSC, PAL-M, generic film, CIE XYZ, and custom primaries; transfer functions sRGB, gamma 2.2 and
+  2.8, any power (1.0–10.0), BT.1886, PQ, HLG (with BT.2100's OOTF), SMPTE ST 428; luminances, mastering
+  luminance and MaxCLL (HDR→SDR roll-off); ICC profiles from apps (matrix/TRC, read from the fd); all five
+  intents (perceptual keeps hue, relative clips, absolute keeps the source's white). scRGB is still refused: it
+  needs a floating-point composition buffer.
+- One conversion pass replaces the two HDR ones (`look.rs: ColourPass`, CONVERT_FRAG): per part, decode (sRGB,
+  power, PQ, HLG, linear, ST 428) → matrix → fit → encode for an SDR screen (sRGB's curve) or an HDR one (PQ at
+  Settings' SDR white). HDR10 parts on an HDR screen still go out untouched. Everything converted is dithered by a
+  fraction of a step; the framebuffer copy is half-float where GLES 3 has it, so a 10-bit screen isn't cut to 8.
+  The screen's description tells apps its own primaries when it has a wide-gamut profile.
+- Judging colour: `JudgeColour(b)` on org.huginn.Compositor (renewed every 30 s; an app's word lasts 75 s). While
+  anyone judges and Settings says so (`judging-pause.on/off`, displays.json `_colour.pauseNightLight`), night
+  light steps aside on every screen.
+- `cargo test`: 14 pass; the shader validates as GLSL ES 1.00 (glslangValidator). The ready-built compositor in
+  `prebuilt/` is for these sources.
+
+**Judging colour in the apps** (`shell/huginn_shell.py` Theme, `apps/qml/GlassWindow.qml`)
+- `Theme.setJudging(on)`: the app's tint, glow and accent go neutral (Theme.t.judging), and the compositor is told.
+  GlassWindow fades the base, the light and the islands over 250 ms (none with Reduce Motion); the light fades in
+  the app's own colour (Theme.t.appColour) rather than jumping to grey. Settings › Displays › "Quiet the window"
+  (`quietWhileJudging`) turns it off.
+- Easel judges while an adjustment layer is picked (its controls are open) or while proofing; Clips while its
+  Colour tab is open.
+
+**Easel** (`apps/huginn_colour.py` new, `huginn_easel.py`, `huginn_easel_ui.py`, `qml/Easel.qml`)
+- `huginn_colour.py`: sRGB, Display P3, Adobe RGB (1998), ProPhoto RGB and Rec. 2020 written as ICC v2 profiles
+  (our sRGB matches Little CMS's own to the step); the computer's profiles; transforms and soft proofing through
+  Little CMS (Pillow ImageCms), cached (a 1.6-megapixel canvas: 27 ms once built).
+- A document has a profile (`Document.icc`, None = sRGB): kept from a picture's embedded profile when it's an RGB
+  one that isn't sRGB (a phone's Display P3 photo stays P3), in `.easel` (`profile.icc`), in the history, and
+  written into PNG, JPEG, WebP and TIFF on export. Image › Colour Profile…: Convert (colours kept, pixel and smart
+  layers' numbers changed) or Assign (numbers kept); Add a Profile…. The canvas is shown through the picture's
+  profile into sRGB (the compositor does the rest), or while proofing, through the proofing device.
+- View › Proof Colours (Ctrl+Y), Proof Setup…, Gamut Warning (Ctrl+Shift+Y): an island beside the layers (print
+  profiles installed, sRGB and Display P3 screens, photo printers), the four intents, colours it can't make shown
+  grey (and how much of the picture that is), paper and ink simulated. FOGRA39 is picked first when it's there.
+- The bottom island says the picture's profile and bits, and has Proof Colours.
+- The bug hunt had made a wide-gamut photo open converted into sRGB (Easel had no colour management then); it now
+  keeps its profile instead, as Photoshop does by default, and `easel_round14_test.py` checks that (and that a
+  picture without one still exports saying sRGB).
+- Not yet: 16 bits a channel (every pixel routine is 8-bit; the next Easel colour round), shapes' colours on
+  Convert, PSD's embedded profile.
+
+**Settings › Displays** (`apps/huginn_settings.py`, `qml/SetDisplays.qml`): a Colour card per screen (Huginn's own
+compositor only): its profile (Off, From the display, the computer's screen profiles), how many of sRGB's colours it
+has, calibrated or not, bits a colour; Calibrate… (DisplayCAL, here or from Flathub, with a colour sensor) and Add
+a profile… (kept in ~/.local/share/icc). While you judge colour: Pause night light, Quiet the window. Search finds
+both.
+
+**Clips** (`apps/huginn_clips.py`, `qml/Clips.qml`): every export now says Rec. 709 (matrix, primaries, curve): MLT
+had been writing BT.601's matrix into HD video, and untagged files are guessed differently by every player. H.265
+and AV1 can be 10-bit (Main 10). HDR grading (HLG, PQ) needs a scene-referred, high-bit-depth pipeline in MLT: its
+own round.
+
+**Image**: colord-data and icc-profiles-free (FOGRA, GRACoL, SWOP and newsprint conditions for proofing).
+
+**Tests**: `colour_round_test.py` (48: the working spaces, conversions, proofing and gamut, a P3 PNG through
+.easel and every export, then Easel in its window: proofing and the island, judging and its fade, Curves, the
+profile sheet, convert and undo, assign, the setting off), `settings_colour_ui.py` (11), `clips_colour_ui.py` (13,
+and real exports with melt read back by ffprobe as bt709/10-bit). Easel's rounds 11–13, its layers menu and
+formats, the glass islands and Clips' round six window still pass.

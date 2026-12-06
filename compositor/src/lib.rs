@@ -11,6 +11,7 @@
 pub mod access;
 pub mod capture;
 pub mod color;
+pub mod icc;
 pub mod cursor;
 pub mod dbus;
 pub mod displays;

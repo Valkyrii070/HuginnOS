@@ -156,8 +156,10 @@ except ValueError:
     ok("a Photoshop layer 30000 pixels a side is refused before anything is set aside", True)
 ok("true isn't a number in a file", ez._number(True, 0, 10, 5) == 5 and ez._number(3, 0, 10, 5) == 3)
 
-# ================================================================ colour: wide-gamut photos come into sRGB; exports say sRGB
+# ================================================================ colour: a wide-gamut photo keeps its profile (the colour round:
+# Easel manages colour now, so its numbers are kept and it's shown through its profile); exports say what they are
 from PySide6.QtGui import QColorSpace  # noqa: E402
+import huginn_colour  # noqa: E402
 p3 = QImage(8, 8, QImage.Format.Format_RGB32)
 p3.fill(QColor(40, 200, 60))
 p3.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.DisplayP3))
@@ -165,11 +167,16 @@ p3f = Path(home) / "p3.png"
 p3.save(str(p3f))
 doc = ez.open_any(str(p3f))
 px = doc.layers[0]["image"].pixelColor(4, 4)
-ok("a Display P3 photo opens converted to sRGB (its green is greener in sRGB numbers)", px.green() > 200 and px.red() < 40, (px.red(), px.green(), px.blue()))
+ok("a Display P3 photo opens as Display P3, its numbers kept", doc.icc is not None and (px.red(), px.green(), px.blue()) == (40, 200, 60), (px.red(), px.green(), px.blue()))
+shown = QColor(huginn_colour.to_srgb(doc.layers[0]["image"], doc.icc).pixel(4, 4))
+ok("…shown through its profile (its green is greener in sRGB numbers)", shown.green() > 200 and shown.red() < 40, shown.getRgb())
 outp = Path(home) / "out.png"
 doc.export(str(outp))
 back = QImage(str(outp))
-ok("…and an export says its colours are sRGB", back.colorSpace() == QColorSpace(QColorSpace.NamedColorSpace.SRgb))
+ok("…and an export says its colours are Display P3", back.colorSpace().isValid() and back.colorSpace().primaries() == QColorSpace.Primaries.DciP3D65)
+plain = ez.Document(8, 8)
+plain.export(str(Path(home) / "plain.png"))
+ok("a picture without a profile exports saying sRGB", QImage(str(Path(home) / "plain.png")).colorSpace() == QColorSpace(QColorSpace.NamedColorSpace.SRgb))
 doc.dpi = 300
 doc.export(str(outp))
 ok("…and keeps the picture's print size (300 dpi)", round(QImage(str(outp)).dotsPerMeterX() * 0.0254) == 300)

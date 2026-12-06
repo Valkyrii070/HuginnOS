@@ -31,3 +31,7 @@ ddcutil
 # Appearance › Icons and Pointer: a few more to choose from (besides Huginn's own and Adwaita)
 elementary-icon-theme
 dmz-cursor-theme
+# Colour: free colour profiles for proofing in Easel (colord's FOGRA, GRACoL, SWOP and newsprint press conditions)
+# and standard spaces; screens' own profiles come from a calibration (DisplayCAL, in the App Store) or a maker
+colord-data
+icc-profiles-free
