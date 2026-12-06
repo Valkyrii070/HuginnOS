@@ -209,8 +209,12 @@ def proxy_command(path: str, target: Path) -> list:
 
 
 # ============================================================================================ the project
+def nearest_rate(fps: float) -> int:
+    return min(RATES, key=lambda rate: abs(rate - fps))
+
+
 def new_project(name: str = "My Movie") -> dict:
-    return {"version": 2, "name": name, "size": "1080p", "fps": 30, "media": [], "bins": ["Footage"],
+    return {"version": 2, "name": name, "size": "1080p", "fps": 30, "fpsPending": True, "media": [], "bins": ["Footage"],
             "tracks": [{"id": "v2", "kind": "video", "name": "V2", "hidden": False, "locked": False},
                        {"id": "v1", "kind": "video", "name": "V1", "hidden": False, "locked": False},
                        {"id": "a1", "kind": "audio", "name": "Music", "role": "music", "muted": False, "locked": False},
@@ -223,6 +227,7 @@ def migrate(old: dict) -> dict:
     if old.get("version") == 2:
         return old
     p = new_project(old.get("name") or "My Movie")
+    p["fpsPending"] = False
     p["size"] = {"1080": "1080p", "720": "720p", "vertical": "vertical", "square": "square"}.get(old.get("size"), "1080p")
     at, n = 0.0, 1
     for c in old.get("clips") or []:
@@ -337,7 +342,8 @@ def tidy_project(p) -> dict:
     if p.get("size") not in SIZES:
         p["size"] = "1080p"
     fps = _fnum(p.get("fps"), 1.0, 240.0, 30.0)
-    p["fps"] = min(RATES, key=lambda r: abs(r - fps))           # (Clips plays at whole frame rates)
+    p["fps"] = nearest_rate(fps)                               # (Clips plays at whole frame rates)
+    p["fpsPending"] = p.get("fpsPending") is True
     p["media"] = [m for m in (p.get("media") if isinstance(p.get("media"), list) else [])
                   if isinstance(m, dict) and isinstance(m.get("id"), str) and ID_OK.fullmatch(m["id"]) and isinstance(m.get("path", ""), str)]
     for m in p["media"]:
@@ -2466,6 +2472,7 @@ class Clips(QObject):
         self._p = new_project()
         self._root, self._path = self._p, []                # the film, and the compound clips opened inside it
         self._undo, self._redo = [], []
+        self._import_generation = 0
         self._picked, self._head, self._frame_no = [], 0.0, 0
         self._rate = 1.0                                    # how fast it's playing (J and L)
         self._zoom = 60.0                                   # pixels a second on the timeline
@@ -2589,6 +2596,7 @@ class Clips(QObject):
 
     def _demo_fill(self) -> None:
         p = new_project("Tromsø, November")
+        p["fpsPending"] = False
         p["media"] = [
             {"id": "m1", "path": "/demo/harbour.mp4", "name": "Harbour at dawn.mp4", "kind": "video", "duration": 18.0, "width": 3840, "height": 2160, "fps": 30, "audio": True, "bin": "Footage"},
             {"id": "m2", "path": "/demo/ferry.mov", "name": "Ferry deck.mov", "kind": "video", "duration": 12.0, "width": 1920, "height": 1080, "fps": 30, "audio": True, "bin": "Footage"},
@@ -2728,6 +2736,7 @@ class Clips(QObject):
         found = [f for f in found if str(f) not in known]
         if not found:
             return
+        generation = self._import_generation
 
         def look():
             out = []
@@ -2739,6 +2748,8 @@ class Clips(QObject):
             return out
 
         def done(result):
+            if generation != self._import_generation:
+                return
             if isinstance(result, Exception):
                 self.said.emit(str(result), True)
                 return
@@ -2748,6 +2759,11 @@ class Clips(QObject):
                 if isinstance(info, str):
                     self.said.emit(info, True)
                     continue
+                if self._p.get("fpsPending") and info["kind"] == "video":
+                    fps = info["fps"]
+                    if math.isfinite(fps) and fps > 0:
+                        self._p["fps"] = nearest_rate(fps)
+                        self._p["fpsPending"] = False
                 bin_name = "Music" if info["kind"] == "audio" else "Footage"
                 if bin_name not in self._p["bins"]:
                     self._p["bins"].append(bin_name)
@@ -3716,12 +3732,15 @@ class Clips(QObject):
             return
         self._before()
         self._p[key] = value
+        if key == "fps":
+            self._p["fpsPending"] = False
         self._keep()
 
     @Slot()
     def startOver(self) -> None:
         self.pause()
         self._before()
+        self._import_generation += 1
         self._p = new_project()
         self._root, self._path = self._p, []
         self._picked, self._head = [], 0.0
