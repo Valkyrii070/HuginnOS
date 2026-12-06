@@ -40,8 +40,8 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "hugi
 VIDEO = (".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".3gp", ".ogv", ".wmv", ".mpg", ".mpeg", ".mxf")
 AUDIO = (".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".wma")
 IMAGE = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic")
-SIZES = {"1080p": (1920, 1080, "Wide · 1080p"), "4k": (3840, 2160, "Wide · 4K"), "720p": (1280, 720, "Wide · 720p"),
-         "vertical": (1080, 1920, "Upright · phones"), "square": (1080, 1080, "Square")}
+SIZES = {"1080p": (1920, 1080, "Wide · 1080p"), "1440p": (2560, 1440, "Wide · 1440p"), "4k": (3840, 2160, "Wide · 4K"),
+         "720p": (1280, 720, "Wide · 720p"), "vertical": (1080, 1920, "Upright · phones"), "square": (1080, 1080, "Square")}
 RATES = [24, 25, 30, 50, 60]
 TRANSITIONS = {"dissolve": ("Cross dissolve", ""), "wipe-left": ("Wipe left", "wipe-left.pgm"), "wipe-right": ("Wipe right", "wipe-right.pgm"),
                "wipe-down": ("Wipe down", "wipe-down.pgm"), "wipe-up": ("Wipe up", "wipe-up.pgm"), "circle": ("Circle", "circle.pgm"),

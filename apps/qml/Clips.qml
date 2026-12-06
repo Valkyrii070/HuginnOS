@@ -393,7 +393,7 @@ GlassWindow {
                             onChosen: function (id) { win.sheet = Object.assign({}, win.sheet, { quality: id }) } } }
                     Row { spacing: 8; visible: !!(win.sheet && ["m4a", "wav"].indexOf(win.sheet.preset) < 0)
                         Label { text: "Size"; width: 70; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }
-                        Chips { width: 380; items: [["", "Project's"], ["4k", "4K"], ["1080p", "1080p"], ["720p", "720p"], ["half", "Half"]]; current: (win.sheet && win.sheet.size) || ""
+                        Chips { width: 430; items: [["", "Project's"], ["4k", "4K"], ["1440p", "1440p"], ["1080p", "1080p"], ["720p", "720p"], ["half", "Half"]]; current: (win.sheet && win.sheet.size) || ""
                             onChosen: function (id) { win.sheet = Object.assign({}, win.sheet, { size: id }) } } }
                     Row { objectName: "depthRow"; spacing: 8; visible: !!(win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0)
                         Label { text: "Colour"; width: 70; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12 }

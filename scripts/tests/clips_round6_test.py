@@ -313,5 +313,23 @@ check("…its chapters in a list alongside", os.path.isfile(eclipsa[:-4] + " cha
 c.setProject("chapters", False)
 check("chapters can be left out", not c.chaptersOn)
 
+# ---------------------------------------------------------------- 1440p, as a project size and an export size
+short = os.path.join(work, "short.mp4")          # three seconds of moving picture
+ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", short)
+c, ids = fresh([short])
+check("1440p is in the list of sizes", {"id": "1440p", "name": "Wide · 1440p", "w": 2560, "h": 1440} in c.sizes, c.sizes)
+c.setProject("size", "1440p")
+check("a project can be 1440p", c._p["size"] == "1440p" and abs(c.aspect - 16 / 9) < 1e-9, c._p["size"])
+kept = hc.tidy_project(json.loads(json.dumps(c._p)))
+check("saved at 1440p, it opens at 1440p (not 1080p)", kept["size"] == "1440p", kept["size"])
+c.place(ids["short.mp4"], "v1", 0.0)
+c.setProject("name", "Wide 1440")
+c._export["path"] = ""
+c.export("h264", "small", "1440p")
+check("exported at 1440p", wait(lambda: not c._export["busy"] and bool(c._export["path"]), 300) and os.path.isfile(c._export["path"]), c._export.get("log", "")[-300:])
+dims = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", c._export["path"]],
+                      capture_output=True, text=True).stdout.strip()
+check("the file is 2560 wide and 1440 tall", dims == "2560,1440", dims)
+
 print(f"{ok} passed, {bad} failed")
 sys.exit(1 if bad else 0)
