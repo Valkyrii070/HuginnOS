@@ -294,7 +294,7 @@ if not WINDOW and hd.has_debugpy():
     finish(dbg)
 
     dbg = session(lambda d: (d.edit(S, ADD, "i == 3", "", ""), d.enable(S, ADD, False)), until=lambda d: d.state == "idle" and any("end" == x["text"].strip() for x in d.output))
-    ok("a breakpoint turned off isn't stopped at", dbg.state == "idle" and "result 45" in " ".join(" ".join(x["text"].split()) for x in dbg.output), dbg.output[-5:])
+    ok("a breakpoint turned off isn't stopped at", dbg.state == "idle" and "result 45" in " ".join(" ".join(x["text"] for x in dbg.output).split()), dbg.output[-5:])
     finish(dbg)
 
     def exc(d):

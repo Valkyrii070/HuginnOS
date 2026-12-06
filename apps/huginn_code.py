@@ -282,9 +282,46 @@ def rank_symbols(query: str, items: list, cap: int = 200) -> list:
 
 
 # ============================================================================================ colouring
+# The language helper's semantic tokens (what each name is: a parameter, a property, a type…) as the styler's kinds.
+# Comments, strings, numbers, key words and operators are left to the styler's own reading of the line.
+SEM_TYPES = ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event",
+             "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "label"]
+SEM_MODS = ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary"]
+SEM_KIND = {"namespace": "ns", "type": "type", "class": "type", "enum": "type", "interface": "type", "struct": "type", "typeParameter": "type",
+            "concept": "type", "parameter": "param", "property": "prop", "field": "prop", "enumMember": "enumm", "event": "prop", "function": "func",
+            "method": "func", "member": "func", "macro": "deco", "decorator": "deco", "attribute": "deco", "label": "deco", "variable": "plain"}
+
+
+def decode_semantic(data: list, types: list, lines: list) -> dict:
+    """LSP's semantic tokens (five numbers each: lines down, characters along in UTF-16, length, type, modifiers) as
+    {line: [(start, length, kind)]} in the line's own characters."""
+    from huginn_code_more import from16
+    out, line, col = {}, 0, 0
+    for k in range(0, len(data) - 4, 5):
+        try:
+            dl, ds, n, tt = int(data[k]), int(data[k + 1]), int(data[k + 2]), int(data[k + 3])
+        except (TypeError, ValueError):
+            return out
+        if dl:
+            line, col = line + dl, ds
+        else:
+            col += ds
+        kind = SEM_KIND.get(types[tt]) if 0 <= tt < len(types) else None
+        if kind is None or line >= len(lines) or n <= 0:
+            continue
+        text = lines[line]
+        a, b = from16(text, col), from16(text, col + n)
+        if b > a:
+            out.setdefault(line, []).append((a, b - a, kind))
+    return out
+
+
 class CodeStyler(QSyntaxHighlighter):
     """Comments (line and block), strings (including Python's triple quotes), numbers, key words, types, function
-    names, decorators and preprocessor lines, carried across lines with the block state."""
+    names, decorators and preprocessor lines, carried across lines with the block state; brackets by how deep they
+    are (the depth carried in the state too: state = what's open % 8 + depth * 8); and, laid over those, what the
+    language's helper says each name is (semantic tokens), for lines that still read as they did when it said."""
+    BRACKETS = "()[]{}"
     WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     NUMBER = re.compile(r"0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(\.\d+)?([eE][+-]?\d+)?")
     COLON = re.compile(r"\s*:")
@@ -302,15 +339,19 @@ class CodeStyler(QSyntaxHighlighter):
         # a run of characters that can't start anything coloured is passed over in one step (the same colours as
         # looking at each, many times faster): not a word's or a number's, a quote, @ $ %, nor a comment's first
         starts = "".join(sorted({c[0] for c in (self.line, *(self.block or ())) if c}))
-        self.plain = re.compile(r"[^\w\"'`@$%%%s]+" % re.escape(starts))
+        self.pairs = bool(colours.get("br0")) and language not in ("Text", "Markdown", "Diff")
+        self.plain = re.compile(r"[^\w\"'`@$%%%s%s]+" % (re.escape(starts), re.escape(self.BRACKETS) if self.pairs else ""))
         self.fmt = {}
-        for name in ("key", "comment", "string", "number", "type", "func", "deco", "head"):
+        for name in ("key", "comment", "string", "number", "type", "func", "deco", "head", "br0", "br1", "br2", "param", "prop", "ns", "enumm", "plain"):
             f = QTextCharFormat()
-            f.setForeground(QColor(colours.get(name) or colours.get("key", "#888888")))
+            f.setForeground(QColor(colours.get(name) or (colours.get("type") if name in ("ns", "enumm") else colours.get("plain") if name in ("param", "prop") else None)
+                                   or colours.get("key", "#888888")))
             self.fmt[name] = f
         self.fmt["key"].setFontWeight(QFont.Weight.DemiBold)
         self.fmt["head"].setFontWeight(QFont.Weight.Bold)
         self.fmt["comment"].setFontItalic(True)
+        self.fmt["param"].setFontItalic(True)
+        self.sem = {}                                         # line -> (its text when the helper said, ((start, length, kind)…))
         if document is not None and lazy and language not in ("Text", "Markdown", "Diff"):
             self.frontier = 0
             self.lazy = True
@@ -344,14 +385,24 @@ class CodeStyler(QSyntaxHighlighter):
             return out, st
         if len(text) > self.LONG:
             text = text[:self.LONG]
+        out, st = self._scan(text, state)
+        return out, st
+
+    def _scan(self, text: str, state: int) -> tuple:
+        base, depth = (state % 8, state // 8) if state >= 0 else (-1, 0)
+        out, st = self._code(text, base, depth)
+        return out, st
+
+    def _code(self, text: str, state: int, depth: int) -> tuple:
+        out, lang, pairs = [], self.lang, self.pairs
         i, n = 0, len(text)
-        st = (0)
+        st = 0
         if state == 1 and self.block:                        # inside a block comment
             end = text.find(self.block[1])
             if end < 0:
                 out.append((0, n, "comment"))
-                st = (1)
-                return out, st
+                st = 1
+                return out, st + depth * 8
             out.append((0, end + len(self.block[1]), "comment"))
             i = end + len(self.block[1])
         elif state in (2, 3):                                # inside a Python triple-quoted string
@@ -360,17 +411,17 @@ class CodeStyler(QSyntaxHighlighter):
             if end < 0:
                 out.append((0, n, "string"))
                 st = (state)
-                return out, st
+                return out, st + depth * 8
             out.append((0, end + 3, "string"))
             i = end + 3
         if lang in HASH_LINES and text.lstrip().startswith("#"):
             out.append((0, n, "deco"))
-            return out, st
+            return out, st + depth * 8
         if lang in ("Settings", "Godot Resource"):
             lead = text.lstrip()
             if lang == "Settings" and lead.startswith(";"):            # (Windows-style .ini files, Unreal's among them)
                 out.append((0, n, "comment"))
-                return out, st
+                return out, st + depth * 8
             if lead.startswith("[") and (lang == "Settings" or state != 1):
                 end = text.find(" ") if lang == "Godot Resource" and " " in text else n
                 out.append((0, end, "head"))               # [Section], or [node …] with its attributes after
@@ -388,7 +439,7 @@ class CodeStyler(QSyntaxHighlighter):
                 if end < 0:
                     out.append((i, n - i, "comment"))
                     st = (1)
-                    return out, st
+                    return out, st + depth * 8
                 out.append((i, end + len(self.block[1]) - i, "comment"))
                 i = end + len(self.block[1])
                 continue
@@ -397,14 +448,14 @@ class CodeStyler(QSyntaxHighlighter):
                     i += 1
                     continue
                 out.append((i, n - i, "comment"))
-                return out, st
+                return out, st + depth * 8
             if lang in ("Python", "GDScript") and text.startswith(('"""', "'''"), i):
                 quote = text[i:i + 3]
                 end = text.find(quote, i + 3)
                 if end < 0:
                     out.append((i, n - i, "string"))
                     st = (2 if quote == '"""' else 3)
-                    return out, st
+                    return out, st + depth * 8
                 out.append((i, end + 3 - i, "string"))
                 i = end + 3
                 continue
@@ -432,6 +483,16 @@ class CodeStyler(QSyntaxHighlighter):
                     out.append((i, m.end() - i, "deco"))
                     i = m.end()
                     continue
+            if pairs and ch in "([{":
+                out.append((i, 1, ("br0", "br1", "br2")[depth % 3]))
+                depth += 1
+                i += 1
+                continue
+            if pairs and ch in ")]}":
+                depth = max(0, depth - 1)
+                out.append((i, 1, ("br0", "br1", "br2")[depth % 3]))
+                i += 1
+                continue
             if ch.isdigit() and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
                 m = self.NUMBER.match(text, i)
                 if m:
@@ -454,7 +515,7 @@ class CodeStyler(QSyntaxHighlighter):
                 i = m.end()
                 continue
             i += 1
-        return out, st
+        return out, st + depth * 8
 
     def highlightBlock(self, text: str) -> None:
         if self.frontier is not None and self.currentBlock().position() >= self.frontier:
@@ -464,8 +525,60 @@ class CodeStyler(QSyntaxHighlighter):
         fmt = self.fmt
         for start, length, kind in spans:
             self.setFormat(start, length, fmt[kind])
+        sem = self.sem.get(self.currentBlock().blockNumber()) if self.sem else None
+        if sem and sem[0] == text:                            # (a line changed since the helper said waits for it to say again)
+            for start, length, kind in sem[1]:
+                self.setFormat(start, length, fmt[kind])
         if st != -1 or self.currentBlockState() != -1:
             self.setCurrentBlockState(st)
+
+    # ---- what the language's helper says each name is
+    def set_semantic(self, spans: dict, lines: list) -> int:
+        """The helper's tokens for the whole text ({line: [(start, length, kind)]}, as `lines` read): the lines whose
+        colours change are coloured again, together. Returns how many."""
+        new = {ln: (lines[ln], tuple(sp)) for ln, sp in spans.items() if 0 <= ln < len(lines)}
+        old, self.sem = self.sem, new
+        changed = sorted(ln for ln in set(old) | set(new) if old.get(ln) != new.get(ln))
+        self._restyle(changed)
+        return len(changed)
+
+    def shift(self, at_line: int, delta: int) -> None:
+        """Lines were added (delta > 0) or removed below at_line: what the helper said moves with its lines."""
+        if delta and self.sem:
+            self.sem = {(ln + delta if ln > at_line else ln): v for ln, v in self.sem.items() if not (delta < 0 and at_line < ln <= at_line - delta)}
+
+    def _restyle(self, lines: list) -> None:
+        doc = self.document()
+        if doc is None or not lines:
+            return
+        if len(lines) <= 40:
+            for ln in lines:
+                b = doc.findBlockByNumber(ln)
+                if b.isValid():
+                    self.rehighlightBlock(b)
+            return
+        # many lines: their formats set straight on their layouts and the document laid out once (as the long pass)
+        fmt, first, last = self.fmt, None, None
+        for ln in lines:
+            b = doc.findBlockByNumber(ln)
+            if not b.isValid() or (self.frontier is not None and b.position() >= self.frontier):
+                continue
+            prev = b.previous()
+            spans, _st = self.scan(b.text(), prev.userState() if prev.isValid() else -1)
+            sem = self.sem.get(ln)
+            if sem and sem[0] == b.text():
+                spans = spans + list(sem[1])
+            ranges = []
+            for a, n, kind in spans:
+                if n > 0:
+                    r = QTextLayout.FormatRange()
+                    r.start, r.length, r.format = a, n, fmt[kind]
+                    ranges.append(r)
+            b.layout().setFormats(ranges)
+            first = b.position() if first is None else min(first, b.position())
+            last = max(last or 0, b.position() + b.length())
+        if first is not None:
+            doc.markContentsDirty(first, min(last, doc.characterCount()) - first)
 
     # A long text is coloured a slice at a time after it's shown, from the top: each slice's lines get their colours
     # and the document lays out that stretch once (line by line, a long file would be laid out thousands of times).
@@ -548,7 +661,10 @@ class LspClient(QObject):
                 "hover": {"contentFormat": ["plaintext", "markdown"]}, "definition": {}, "references": {}, "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
                 "documentHighlight": {},
                 "rename": {"prepareSupport": False},
-                "publishDiagnostics": {"relatedInformation": False}, "formatting": {}, "inlayHint": {}},
+                "publishDiagnostics": {"relatedInformation": False}, "formatting": {}, "inlayHint": {},
+                "selectionRange": {}, "callHierarchy": {}, "typeHierarchy": {}, "codeLens": {},
+                "semanticTokens": {"requests": {"full": True, "range": False}, "tokenTypes": SEM_TYPES, "tokenModifiers": SEM_MODS, "formats": ["relative"],
+                                   "multilineTokenSupport": False, "overlappingTokenSupport": False, "augmentsSyntaxTokens": True}},
                 "workspace": {"workspaceFolders": True, "configuration": True, "workspaceEdit": {"documentChanges": True}, "applyEdit": True, "executeCommand": {}}}},
             self._started, early=True)
 
@@ -2458,11 +2574,18 @@ def advice(sky: Sky) -> str:
         if self.setting("files.autoSave") == "afterDelay":
             self._auto_save.start()
         delta = seg.count("\n") - was.count("\n")
-        if delta and self._dbg.lines_for(d.path):            # breakpoints below an added or removed line move with their code
-            start = new.rfind("\n", 0, at) + 1                 # (the change's own line: if it reads the same, it stays put)
-            old_end, new_end = d.text.find("\n", at), new.find("\n", at)
-            same = d.text[start:old_end if old_end >= 0 else len(d.text)] == new[start:new_end if new_end >= 0 else len(new)]
-            self._dbg.shift(d.path, new.count("\n", 0, at) + (1 if same else 0), delta)
+        styler = getattr(d, "styler", None)
+        if delta and (self._dbg.lines_for(d.path) or (styler is not None and styler.sem)):
+            # breakpoints and the helper's colours below an added or removed line move with their code. Lines after
+            # the change's first line move; that line itself too when whole lines went in or out before it (Enter at
+            # its start, or lines cut from there): it used to stay put when Enter was pressed at the end of the line
+            # above it, and move when pressed in the middle of it
+            first = new.count("\n", 0, at)
+            col = at - (new.rfind("\n", 0, at) + 1)
+            at_line = first - 1 if col == 0 and (seg.endswith("\n") or was.endswith("\n")) else first
+            self._dbg.shift(d.path, at_line, delta)
+            if styler is not None:
+                styler.shift(at_line, delta)
         was_dirty = d.dirty
         d.text = new
         d.version += 1
@@ -5477,8 +5600,269 @@ def advice(sky: Sky) -> str:
         if not 0 <= i < len(self._docs):
             return False
         c = self._client_for(self._docs[i], start=False)
-        cap = {"highlight": "documentHighlightProvider", "resolve": "completionProvider"}.get(what)
+        cap = {"highlight": "documentHighlightProvider", "resolve": "completionProvider", "selection": "selectionRangeProvider",
+               "calls": "callHierarchyProvider", "types": "typeHierarchyProvider"}.get(what)
         return bool(c and c.up and cap and c.caps.get(cap))
+
+    # ---------------------------------------------------------------- expand the selection (Shift+Alt+Right)
+    selectionRanges = Signal(int, "QVariantList")        # tab, [[line, col, end line, end col]…] from the innermost out
+
+    @Slot(int, int, int)
+    def askSelectionRanges(self, i: int, line: int, col: int) -> None:
+        """The helper's own idea of the ranges around a place (the expression, the statement, the block, the
+        function…): selectionRanges(tab, ranges), or ranges [] when it has none."""
+        if not 0 <= i < len(self._docs):
+            return
+        d = self._docs[i]
+        c = self._client_for(d, start=False)
+        if not c or not c.up or not c.caps.get("selectionRangeProvider"):
+            self.selectionRanges.emit(i, [])
+            return
+        self._push_changes()
+
+        def got(result, error):
+            out = []
+            node = result[0] if isinstance(result, list) and result and isinstance(result[0], dict) else None
+            while isinstance(node, dict) and len(out) < 60:
+                r = node.get("range") or {}
+                a, b = r.get("start") or {}, r.get("end") or {}
+                out.append([int(a.get("line", 0)), int(a.get("character", 0)), int(b.get("line", 0)), int(b.get("character", 0))])
+                node = node.get("parent")
+            if d in self._docs:
+                self.selectionRanges.emit(self._docs.index(d), out)
+        c.request("textDocument/selectionRange", {"textDocument": {"uri": d.uri}, "positions": [{"line": line, "character": col}]}, got)
+
+    # ---------------------------------------------------------------- call and type hierarchy
+    hierarchyChanged = Signal()
+
+    def _hier_row(self, item: dict, depth: int, at: dict = None) -> dict:
+        """One row of the tree: where it's defined (or, for a call, where the call is)."""
+        path = QUrl(item.get("uri", "")).toLocalFile()
+        pos = (at or item.get("selectionRange") or item.get("range") or {}).get("start") or {}
+        self._hier_n = getattr(self, "_hier_n", 0) + 1
+        key = str(self._hier_n)
+        self._hier_items[key] = item
+        rel = path
+        if self._root:
+            try:
+                rel = str(Path(path).relative_to(self._root))
+            except ValueError:
+                pass
+        return {"key": key, "depth": depth, "name": str(item.get("name", "?"))[:120], "detail": str(item.get("detail") or "")[:120], "path": path, "rel": rel,
+                "line": int(pos.get("line", 0)), "col": int(pos.get("character", 0)), "open": False, "none": False, "kind": int(item.get("kind", 0) or 0)}
+
+    @Property("QVariantMap", notify=hierarchyChanged)
+    def hierarchy(self):
+        h = getattr(self, "_hier", None) or {}
+        return {"way": h.get("way", ""), "title": h.get("title", ""), "rows": h.get("rows", []), "busy": h.get("busy", False)}
+
+    @Slot(int, int, int, str)
+    def showHierarchy(self, i: int, line: int, col: int, what: str) -> None:
+        """The calls to the function under the cursor (what "calls"), or the types above and below the type there
+        ("types"), as a tree in the Search panel, a level at a time."""
+        if not 0 <= i < len(self._docs):
+            return
+        d = self._docs[i]
+        c = self._client_for(d, start=False)
+        cap = "callHierarchyProvider" if what == "calls" else "typeHierarchyProvider"
+        if c and not c.up:
+            self._once_ready(c, lambda: self.showHierarchy(i, line, col, what), lambda: None)
+            return
+        if not c or not c.caps.get(cap):
+            self.said.emit(("Who calls what" if what == "calls" else "The types above and below") + f" needs a language helper that knows it ({d.lang}'s here doesn't).", True)
+            return
+        self._push_changes()
+
+        def got(result, error):
+            items = [x for x in result if isinstance(x, dict)] if isinstance(result, list) else []
+            if not items:
+                self.said.emit("No function there the helper knows." if what == "calls" else "No type there the helper knows.", True)
+                return
+            self._hier_items, self._hier_client = {}, c
+            root = self._hier_row(items[0], 0)
+            self._hier = {"way": "in" if what == "calls" else "sub", "title": root["name"], "rows": [root], "root": items[0]}
+            self.hierarchyChanged.emit()
+            self.expandHierarchy(root["key"])
+        c.request("textDocument/prepareCallHierarchy" if what == "calls" else "textDocument/prepareTypeHierarchy",
+                  {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}}, got)
+
+    @Slot(str)
+    def expandHierarchy(self, key: str) -> None:
+        """Open (or close) a row: the next level (its callers, what it calls, its subtypes or supertypes)."""
+        h = getattr(self, "_hier", None)
+        c = getattr(self, "_hier_client", None)
+        if not h or c is None:
+            return
+        rows = h["rows"]
+        at = next((k for k, r in enumerate(rows) if r["key"] == key), -1)
+        if at < 0:
+            return
+        row = rows[at]
+        if row["open"]:
+            end = at + 1
+            while end < len(rows) and rows[end]["depth"] > row["depth"]:
+                end += 1
+            row["open"] = False
+            h["rows"] = rows[:at + 1] + rows[end:]
+            self.hierarchyChanged.emit()
+            return
+        if row["depth"] >= 12:
+            return
+        way, item = h["way"], self._hier_items.get(key)
+        method = {"in": "callHierarchy/incomingCalls", "out": "callHierarchy/outgoingCalls", "super": "typeHierarchy/supertypes", "sub": "typeHierarchy/subtypes"}[way]
+        h["busy"] = True
+        self.hierarchyChanged.emit()
+
+        def got(result, error):
+            if getattr(self, "_hier", None) is not h:
+                return
+            h["busy"] = False
+            kids = []
+            for x in (result if isinstance(result, list) else [])[:300]:
+                if not isinstance(x, dict):
+                    continue
+                if way == "in" and isinstance(x.get("from"), dict):     # a caller, shown where its call is
+                    calls = x.get("fromRanges") or []
+                    kids.append(self._hier_row(x["from"], row["depth"] + 1, calls[0] if calls else None))
+                elif way == "out" and isinstance(x.get("to"), dict):    # a function it calls, shown where that's defined
+                    kids.append(self._hier_row(x["to"], row["depth"] + 1))
+                elif way in ("super", "sub"):
+                    kids.append(self._hier_row(x, row["depth"] + 1))
+            i = next((k for k, r in enumerate(h["rows"]) if r["key"] == key), -1)
+            if i >= 0:
+                h["rows"][i]["open"] = True
+                h["rows"][i]["none"] = not kids
+                h["rows"] = h["rows"][:i + 1] + kids + h["rows"][i + 1:]
+            self.hierarchyChanged.emit()
+        c.request(method, {"item": item}, got)
+
+    @Slot()
+    def flipHierarchy(self) -> None:
+        """Calls to it ⇄ what it calls; subtypes ⇄ supertypes."""
+        h = getattr(self, "_hier", None)
+        if not h:
+            return
+        self._hier_items = {}
+        root = self._hier_row(h["root"], 0)
+        self._hier = {"way": {"in": "out", "out": "in", "sub": "super", "super": "sub"}[h["way"]], "title": h["title"], "rows": [root], "root": h["root"]}
+        self.hierarchyChanged.emit()
+        self.expandHierarchy(root["key"])
+
+    @Slot()
+    def closeHierarchy(self) -> None:
+        self._hier, self._hier_items = None, {}
+        self.hierarchyChanged.emit()
+
+    # ---------------------------------------------------------------- CodeLens: what can be done at a line
+    lensed = Signal(int, "QVariantList")                 # tab, [{line, title, key}]
+
+    @Slot(int)
+    def codeLenses(self, i: int) -> None:
+        """The lenses for tab i, at the end of their lines: ▶ Run Test on each test the Tests panel knows in the
+        file (with how it went), and the helper's own where Forge can do what they say (references; a server's own
+        command; rust-analyzer's Run)."""
+        if not 0 <= i < len(self._docs) or not self.setting("editor.codeLens"):
+            return
+        d = self._docs[i]
+        rel = self._name_of(d.path) if d.path else ""
+        lenses, self._lens_do = [], getattr(self, "_lens_do", {})
+        mark = {"passed": "✓ ", "failed": "✗ "}
+        for t in self._tests:
+            if t.get("file") and t.get("line", -1) >= 0 and (t["file"] == rel or str(self._root / t["file"]) == d.path if self._root else t["file"] == d.path):
+                key = f"t{i}:{t['id']}"
+                self._lens_do[key] = ("test", t["id"])
+                lenses.append({"line": int(t["line"]), "title": mark.get(t.get("status"), "") + "Run Test", "key": key})
+        c = self._client_for(d, start=False)
+        if not c or not c.up or not c.caps.get("codeLensProvider"):
+            self.lensed.emit(i, lenses)
+            return
+        self._push_changes()
+        can_run = set((c.caps.get("executeCommandProvider") or {}).get("commands") or [])
+        resolve = bool((c.caps.get("codeLensProvider") or {}).get("resolveProvider")) if isinstance(c.caps.get("codeLensProvider"), dict) else False
+
+        def usable(cmd) -> str:
+            name = str(cmd.get("command", "")) if isinstance(cmd, dict) else ""
+            if not name:
+                return ""
+            if name.endswith("showReferences") and isinstance(cmd.get("arguments"), list) and len(cmd["arguments"]) >= 3:
+                return "refs"
+            if name in can_run:
+                return "server"
+            if name in ("rust-analyzer.runSingle", "rust-analyzer.debugSingle") and cmd.get("arguments"):
+                return "cargo"
+            return ""
+
+        def add(lens):
+            cmd = lens.get("command") if isinstance(lens, dict) else None
+            how = usable(cmd)
+            if not how:
+                return
+            n = len(self._lens_do)
+            key = f"l{i}:{n}"
+            self._lens_do[key] = (how, cmd)
+            line = int(((lens.get("range") or {}).get("start") or {}).get("line", 0))
+            lenses.append({"line": line, "title": str(cmd.get("title", ""))[:60], "key": key})
+
+        def got(result, error):
+            todo = [x for x in result if isinstance(x, dict)][:400] if isinstance(result, list) else []
+            waiting = [0]
+
+            def done():
+                if d in self._docs:
+                    self.lensed.emit(self._docs.index(d), sorted(lenses, key=lambda x: (x["line"], x["title"])))
+            for lens in todo:
+                if lens.get("command") or not resolve:
+                    add(lens)
+                else:
+                    waiting[0] += 1
+
+                    def back(r, e, lens=lens):
+                        add(r if isinstance(r, dict) else lens)
+                        waiting[0] -= 1
+                        if not waiting[0]:
+                            done()
+                    c.request("codeLens/resolve", lens, back)
+            if not waiting[0]:
+                done()
+        c.request("textDocument/codeLens", {"textDocument": {"uri": d.uri}}, got)
+
+    @Slot(str, result=str)
+    def useLens(self, key: str) -> str:
+        """A lens clicked: run its test, list its references, ask the helper to do it, or run cargo's command.
+        Returns the panel that shows what came of it ("tests", "search", "terminal" or "")."""
+        how, what = getattr(self, "_lens_do", {}).get(key, ("", None))
+        if how == "test":
+            self.runTests([what])
+            return "tests"
+        elif how == "refs":
+            args = what.get("arguments") or []
+            hits = []
+            for loc in args[2] if isinstance(args[2], list) else []:
+                path = QUrl(loc.get("uri", "")).toLocalFile()
+                start = ((loc.get("range") or {}).get("start") or {})
+                text = ""
+                try:
+                    text = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")[int(start.get("line", 0))][:400]
+                except (OSError, IndexError, ValueError):
+                    pass
+                hits.append({"path": path, "line": int(start.get("line", 0)), "col": int(start.get("character", 0)), "length": 0, "text": text})
+            self._show_refs(str(what.get("title", "")), hits, exact=True)
+            return "search"
+        if how == "server":
+            c = next((x for x in self._servers.values() if x and x.up), None)
+            if c:
+                c.request("workspace/executeCommand", {"command": what["command"], "arguments": what.get("arguments") or []},
+                          lambda r, e: self.said.emit(str(e.get("message", e)) if isinstance(e, dict) else str(e), True) if e else None)
+            return ""
+        if how == "cargo":
+            spec = (what.get("arguments") or [{}])[0] or {}
+            args = (spec.get("args") or {}) if isinstance(spec, dict) else {}
+            parts = ["cargo"] + [str(a) for a in args.get("cargoArgs") or []]
+            if args.get("executableArgs"):
+                parts += ["--"] + [str(a) for a in args["executableArgs"]]
+            self.run(shlex.join(parts))
+            return "terminal"
+        return ""
 
     @Slot(int, int, int, int)
     def highlights(self, i: int, line: int, col: int, ticket: int) -> None:
@@ -5630,6 +6014,39 @@ def advice(sky: Sky) -> str:
             if d in self._docs:
                 self.hinted.emit(self._docs.index(d), out)
         c.request("textDocument/inlayHint", {"textDocument": {"uri": d.uri}, "range": {"start": {"line": first, "character": 0}, "end": {"line": last + 1, "character": 0}}}, got)
+
+    @Slot(int)
+    def semantic(self, i: int) -> None:
+        """Ask the helper what each name in tab i is (semantic tokens), when the text changed since it last said: the
+        styler lays its colours over its own."""
+        if not 0 <= i < len(self._docs) or not self.setting("editor.semanticHighlighting.enabled"):
+            return
+        d = self._docs[i]
+        c = self._client_for(d, start=False)
+        prov = c.caps.get("semanticTokensProvider") if c and c.up else None
+        styler = getattr(d, "styler", None)
+        if not isinstance(prov, dict) or not prov.get("full") or styler is None or len(d.text) > 3_000_000:
+            return
+        if getattr(d, "sem_asked", None) == (d.version, id(c)):
+            return
+        self._push_changes()
+        d.sem_asked, version = (d.version, id(c)), d.version
+        types = [str(t) for t in ((prov.get("legend") or {}).get("tokenTypes") or [])]
+
+        def got(result, error):
+            if error or not isinstance(result, dict) or d not in self._docs or d.version != version:
+                if d.version != version and d in self._docs:   # (changed meanwhile: what it said is for older text; asked again)
+                    d.sem_asked = None
+                    QTimer.singleShot(400, lambda: self.semantic(self._docs.index(d)) if d in self._docs else None)
+                return
+            lines = d.text.split("\n")
+            st = getattr(d, "styler", None)
+            if st is not None:
+                try:
+                    st.set_semantic(decode_semantic(result.get("data") or [], types, lines), lines)
+                except RuntimeError:                            # (the editor went meanwhile)
+                    pass
+        c.request("textDocument/semanticTokens/full", {"textDocument": {"uri": d.uri}}, got)
 
     # ---------------------------------------------------------------- folding
     folded = Signal(int)                                 # tab: what is folded changed (the editor lays its text out again)
@@ -6878,7 +7295,8 @@ def advice(sky: Sky) -> str:
     options = Property("QVariantMap", lambda self: {"formatOnSave": bool(self.setting("editor.formatOnSave")), "trimOnSave": bool(self.setting("files.trimTrailingWhitespace")),
                                                     "guides": bool(self.setting("editor.guides.indentation")), "occurrences": bool(self.setting("editor.occurrencesHighlight")),
                                                     "sticky": bool(self.setting("editor.stickyScroll.enabled")), "folding": bool(self.setting("editor.folding")),
-                                                    "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")), "rulers": self.setting("editor.rulers"),
+                                                    "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")),
+                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
                                                     "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
                                                     "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
                        notify=changed)

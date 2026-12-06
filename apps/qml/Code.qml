@@ -102,7 +102,12 @@ GlassWindow {
         var d = codeDark, t = themed ? vsTheme : ({})
         return { key: t.key || (d ? "#C792EA" : "#7C3AED"), comment: t.comment || (d ? "#6B7385" : "#8A909C"), string: t.string || (d ? "#A5D6A7" : "#2E7D32"),
                  number: t.number || (d ? "#F78C6C" : "#C2410C"), type: t.type || (d ? "#7FDBCA" : "#0F766E"), func: t.func || (d ? "#82AAFF" : "#1D4ED8"),
-                 deco: t.deco || (d ? "#FF8FA3" : "#BE185D"), head: t.head || Theme.t.accent }
+                 deco: t.deco || (d ? "#FF8FA3" : "#BE185D"), head: t.head || Theme.t.accent,
+                 // what the language's helper knows each name is (semantic colours)
+                 param: d ? "#F2C38F" : "#B45309", prop: d ? "#B2CCD6" : "#0E7490", ns: d ? "#FFCB6B" : "#A16207", enumm: d ? "#F78C6C" : "#C2410C", plain: String(codeInk),
+                 // brackets by how deep they are (VS Code's three)
+                 br0: Backend.options.brackets ? (d ? "#FFD700" : "#0431FA") : "", br1: Backend.options.brackets ? (d ? "#DA70D6" : "#319331") : "",
+                 br2: Backend.options.brackets ? (d ? "#179FFF" : "#7B3814") : "" }
     }
     function view() { return docs.itemAt(Backend.current) }
     function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
@@ -231,6 +236,10 @@ GlassWindow {
         { name: "Debug: Remove All Breakpoints", key: "", run: function () { win.sure({ title: "Remove every breakpoint?", text: "In every file of the project, and the function breakpoints too.", button: "Remove All", danger: true,
                                                                                          act: function () { win.dbg.removeAll(); Backend.refreshMarks(); return "" } }) } },
         { name: "Debug: Show the Breakpoints", key: "", run: function () { win.bottom = "debug"; win.term = true; dbgPanel.leftShows = "bps" } },
+        { name: "Expand the Selection", key: "Shift+Alt+Right", run: function () { var v = win.view(); if (v) v.growSel(true) } },
+        { name: "Shrink the Selection", key: "Shift+Alt+Left", run: function () { var v = win.view(); if (v) v.growSel(false) } },
+        { name: "Show Call Hierarchy (who calls this)", key: "Shift+Alt+H", run: function () { var v = win.view(); if (!v) return; var lc = v.lineCol(); win.showPanel("search"); Backend.showHierarchy(Backend.current, lc[0], lc[1], "calls") } },
+        { name: "Show Type Hierarchy", key: "", run: function () { var v = win.view(); if (!v) return; var lc = v.lineCol(); win.showPanel("search"); Backend.showHierarchy(Backend.current, lc[0], lc[1], "types") } },
         { name: "Rename Symbol…", key: "F2", run: function () { var v = win.view(); if (v) v.renameHere() } },
         { name: "Find All References", key: "Shift+F12", run: function () { var v = win.view(); if (v) v.referencesHere() } },
         { name: "Split the Editor", key: "Ctrl+\\", run: function () { win.toggleSplit() } },
@@ -594,6 +603,7 @@ GlassWindow {
     Shortcut { sequence: "Shift+F5"; enabled: win.free("Shift+F5"); onActivated: win.dbg.stop() }
     Shortcut { sequence: "F6"; enabled: win.free("F6"); onActivated: win.dbg.pause() }
     Shortcut { sequence: "F10"; enabled: win.free("F10"); onActivated: win.dbg.stepOver() }
+    Shortcut { sequence: "Shift+Alt+H"; enabled: win.free("Shift+Alt+H"); onActivated: { var v = win.view(); if (!v) return; var lc = v.lineCol(); win.showPanel("search"); Backend.showHierarchy(Backend.current, lc[0], lc[1], "calls") } }
     Shortcut { sequence: "Ctrl+F10"; enabled: win.free("Ctrl+F10"); onActivated: { var v = win.view(); if (v) Backend.runToCursor(Backend.current, v.lineCol()[0]) } }
     Shortcut { sequence: "F11"; enabled: win.free("F11"); onActivated: win.dbg.stepIn() }
     Shortcut { sequence: "Shift+F11"; enabled: win.free("Shift+F11"); onActivated: win.dbg.stepOut() }
@@ -1263,7 +1273,7 @@ GlassWindow {
 
         // ---- search
         Item { visible: win.panel === "search"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
-            Column { id: sCol; width: parent.width; spacing: 8
+            Column { id: sCol; visible: !hierView.visible; width: parent.width; spacing: 8
                 TextBox { id: searchBox; objectName: "searchBox"; width: parent.width; placeholder: "Search the project"; onAccepted: win.runSearch(); onEdited: searchTimer.restart() }
                 Row { spacing: 4
                     Seg { id: sCase; text: "Aa"; tip: "Match case"; property bool on2: false; on: on2; onClicked: { on2 = !on2; win.runSearch() } }
@@ -1283,7 +1293,32 @@ GlassWindow {
                                              + (pv.closed ? "; the " + pv.closed + " not open are saved, and what they held is kept in their earlier versions." : "."),
                                        button: "Replace All", danger: true,
                                        act: function () { var n = Backend.replaceAll(q, r, c, re, w); toast.say("Replaced " + n + (n === 1 ? " place." : " places."), false); return "" } }) } } } }
-            ListView { id: hits; objectName: "hits"; y: sCol.height + 10; width: parent.width; height: parent.height - y; clip: true; boundsBehavior: Flickable.StopAtBounds; reuseItems: true
+            // call or type hierarchy: a tree, a level at a time (shown over the results; × goes back to them)
+            Rectangle { id: hierView; objectName: "hierView"; visible: Backend.hierarchy.rows.length > 0; z: 4; anchors.fill: parent; color: "transparent"
+                readonly property var h: Backend.hierarchy
+                Column { id: hierHead; width: parent.width; spacing: 6
+                    Row { width: parent.width; spacing: 6
+                        Label { width: parent.width - 30; elide: Text.ElideRight; font.pixelSize: 12; font.weight: Font.DemiBold
+                            text: ({ "in": "Calls to ", "out": "Calls from ", "super": "Types above ", "sub": "Types below " })[hierView.h.way] + "“" + hierView.h.title + "”" }
+                        Text { text: "×"; font.pixelSize: 16; color: Theme.t.text_secondary; MouseArea { anchors.fill: parent; anchors.margins: -6; onClicked: Backend.closeHierarchy() } } }
+                    Row { spacing: 2
+                        Seg { objectName: "hierIn"; text: hierView.h.way === "in" || hierView.h.way === "out" ? "Callers" : "Subtypes"; on: hierView.h.way === "in" || hierView.h.way === "sub"
+                            onClicked: if (!on) Backend.flipHierarchy() }
+                        Seg { objectName: "hierOut"; text: hierView.h.way === "in" || hierView.h.way === "out" ? "Calls" : "Supertypes"; on: hierView.h.way === "out" || hierView.h.way === "super"
+                            onClicked: if (!on) Backend.flipHierarchy() } } }
+                ListView { id: hierList; objectName: "hierList"; y: hierHead.height + 8; width: parent.width; height: parent.height - y; clip: true; boundsBehavior: Flickable.StopAtBounds
+                    model: hierView.h.rows
+                    delegate: Pressable { id: hRow; required property var modelData; width: hierList.width; height: 34; radius: 6; color: hovered ? Theme.t.hover : "transparent"
+                        onClicked: Backend.openAt(modelData.path, modelData.line)
+                        Text { x: hRow.modelData.depth * 14 + 2; width: 14; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.text_secondary; font.pixelSize: 11
+                            text: hRow.modelData.none ? "" : hRow.modelData.open ? "▾" : "▸"
+                            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: Backend.expandHierarchy(hRow.modelData.key) } }
+                        Column { x: hRow.modelData.depth * 14 + 18; width: parent.width - x - 4; anchors.verticalCenter: parent.verticalCenter
+                            Text { width: parent.width; elide: Text.ElideRight; font.family: win.mono; font.pixelSize: 12; color: Theme.t.text; textFormat: Text.PlainText; text: hRow.modelData.name }
+                            Text { width: parent.width; elide: Text.ElideLeft; font.pixelSize: 10; color: Theme.t.text_secondary; textFormat: Text.PlainText
+                                text: hRow.modelData.rel + ":" + (hRow.modelData.line + 1) + (hRow.modelData.detail ? "   " + hRow.modelData.detail : "") } } }
+                    footer: Label { visible: hierView.h.busy; width: hierList.width; secondary: true; font.pixelSize: 11; topPadding: 6; text: "Asking the language helper…" } } }
+            ListView { id: hits; objectName: "hits"; visible: !hierView.visible; y: sCol.height + 10; width: parent.width; height: parent.height - y; clip: true; boundsBehavior: Flickable.StopAtBounds; reuseItems: true
                 model: win.searchRows(Backend.results)
                 delegate: Pressable { required property var modelData; width: hits.width; height: modelData.header ? 28 : 24; radius: 6; color: hovered && !modelData.header ? Theme.t.hover : "transparent"
                     onClicked: if (!modelData.header && modelData.line >= 0) Backend.openRel(modelData.path, modelData.line, modelData.col)
@@ -1807,7 +1842,7 @@ GlassWindow {
                 function typed() {
                     if (snip && !multiBusy) snipShift(edit.length - snip.len)
                     if (!multiBusy && extra.length) extra = []
-                    conflictTick.restart(); stickyTick.restart(); decoTick.restart(); foldTick.restart(); hintTick.restart()
+                    conflictTick.restart(); stickyTick.restart(); decoTick.restart(); foldTick.restart(); hintTick.restart(); semTick.restart(); lensTick.restart()
                     if (peekAt) peekAt = null
                     rev++
                     mmTick.restart(); if (mdShown) mdTick.restart(); if (shaderShown) shaderTick.restart()
@@ -1833,6 +1868,8 @@ GlassWindow {
                 // ---- inlay hints (from the language's helper), gathered at the end of their lines
                 property var hints: []
                 property var peekAt: null                    // {path, name, line, first, text}: a definition shown here
+                Timer { id: semTick; interval: 450; onTriggered: if (Backend.options.semantic && v.visible) Backend.semantic(v.index) }
+                Connections { target: Backend; function onChanged() { if (v.visible && Backend.options.semantic) semTick.restart() } }
                 Timer { id: hintTick; interval: 500; onTriggered: if (Backend.options.inlay && v.visible) Backend.inlayHints(v.index, v.topLine, v.lineAt(v.row(v.topLine) + Math.ceil(scroll.height / v.lh) + 2)) }
                 readonly property var info: (index >= 0 && index < Backend.tabs.length && Backend.tabs[index]) || ({})
                 // ---- a notebook (.ipynb) is shown as cells over its text; "As JSON" shows the text itself
@@ -1850,6 +1887,10 @@ GlassWindow {
                 function refresh() { marks = Backend.marksOf(index); probs = Backend.problemsOf(index); bps = Backend.breakpointsOf(index); bpm = Backend.breakpointMarks(index) }
                 property var bpm: []                         // the breakpoints as drawn: [{line, kind, verified, condition, hit, log}]
                 property var inl: []                         // while paused: the values beside the code ([{line, text}])
+                property var lenses: []                      // CodeLens: [{line, title, key}] (▶ Run Test, the helper's)
+                Connections { target: Backend; function onLensed(i, rows) { if (i === v.index) v.lenses = rows } }
+                Connections { target: Backend; function onTestsChanged() { if (v.visible) lensTick.restart() } }
+                Timer { id: lensTick; interval: 700; onTriggered: if (v.visible && Backend.options.lens) Backend.codeLenses(v.index); else v.lenses = [] }
                 property var bpEdit: null                    // the breakpoint being edited in place: {line, mode ("condition", "hit", "log"), condition, hit, log}
                 property var tipAnchor: null                 // a tip shown for where the pointer rests: {x, y, h} (else it's by the cursor)
                 property string excHidden: ""                // the exception whose box was closed
@@ -2000,6 +2041,71 @@ GlassWindow {
                     snip = { stops: snip.stops, same: snip.same, k: snip.k, len: edit.length }
                     edit.select(r[0], r[1])
                 }
+                // ---- the selection grown (Shift+Alt+Right) and shrunk back (Shift+Alt+Left), as VS Code's smart select:
+                // the helper's own ranges where it has them (the expression, the statement, the block…), else word → name
+                // with its dots → a string's inside → the string → a bracket's inside → with the brackets → the line →
+                // the block (and the line that opens it) → everything
+                property var growStack: []
+                property var grownTo: null
+                property var growAsk: null                 // [from, to] while the helper is asked
+                function growTo(r, a, b) { growStack = growStack.concat([[a, b]]); grownTo = [r[0], r[1]]; edit.select(r[0], r[1]) }
+                function growSel(more) {
+                    var a = edit.selectionStart, b = edit.selectionEnd
+                    if (!grownTo || grownTo[0] !== a || grownTo[1] !== b) growStack = []
+                    if (!more) { if (!growStack.length) return; var back = growStack[growStack.length - 1]; growStack = growStack.slice(0, -1)
+                                 grownTo = [back[0], back[1]]; edit.select(back[0], back[1]); return }
+                    if (Backend.helperCan(index, "selection")) { growAsk = [a, b]; var lc = Backend.lineColOf(index, a); Backend.askSelectionRanges(index, lc[0], lc[1]); return }
+                    growLocal(a, b) }
+                Connections { target: Backend
+                    function onSelectionRanges(i, ranges) {
+                        if (i !== v.index || !v.growAsk) return
+                        var a = v.growAsk[0], b = v.growAsk[1]; v.growAsk = null
+                        for (var k = 0; k < ranges.length; k++) { var s = v.posOf(ranges[k][0], ranges[k][1]), e = v.posOf(ranges[k][2], ranges[k][3])
+                            if (s <= a && e >= b && (s < a || e > b)) { v.growTo([s, e], a, b); return } }
+                        v.growLocal(a, b) } }
+                function growLocal(a, b) {
+                    var lo = Math.max(0, a - 20000), hi = Math.min(edit.length, b + 20000), t = edit.getText(lo, hi), A = a - lo, B = b - lo, best = null
+                    function add(s, e) { if (s <= A && e >= B && (s < A || e > B) && (!best || e - s < best[1] - best[0])) best = [s, e] }
+                    var s = A, e = B
+                    while (s > 0 && /\w/.test(t.charAt(s - 1))) s--; while (e < t.length && /\w/.test(t.charAt(e))) e++; add(s, e)
+                    while (s > 0 && /[\w.]/.test(t.charAt(s - 1))) s--; while (e < t.length && /[\w.]/.test(t.charAt(e))) e++; add(s, e)
+                    var ls = t.lastIndexOf("\n", A - 1) + 1, le = t.indexOf("\n", B); if (le < 0) le = t.length
+                    var quotes = "\"'`"
+                    for (var qi = 0; qi < 3; qi++) {                      // a string on this line around the selection
+                        var q = quotes.charAt(qi), open = -1
+                        for (var k = ls; k < le; k++) if (t.charAt(k) === q && t.charAt(k - 1) !== "\\") {
+                            if (open < 0) open = k; else { if (open < A && k >= B) { add(open + 1, k); add(open, k + 1) } open = -1 } } }
+                    var depth = 0, opener = -1                            // the brackets around it
+                    for (k = A - 1; k >= 0; k--) { var c = t.charAt(k); if (")]}".indexOf(c) >= 0) depth++; else if ("([{".indexOf(c) >= 0) { if (!depth) { opener = k; break } depth-- } }
+                    if (opener >= 0) {
+                        depth = 0; var closer = -1
+                        for (k = B; k < t.length; k++) { c = t.charAt(k); if ("([{".indexOf(c) >= 0) depth++; else if (")]}".indexOf(c) >= 0) { if (!depth) { closer = k; break } depth-- } }
+                        if (closer >= 0) { var is = opener + 1, ie = closer; while (is < ie && /\s/.test(t.charAt(is))) is++; while (ie > is && /\s/.test(t.charAt(ie - 1))) ie--
+                            add(is, ie); add(opener + 1, closer); add(opener, closer + 1) } }
+                    var ts = ls; while (ts < le && /[ \t]/.test(t.charAt(ts))) ts++
+                    var lastEnd = t.indexOf("\n", Math.max(B - 1, A)); if (lastEnd < 0) lastEnd = t.length
+                    add(ts, Math.max(le, lastEnd))
+                    function ind(st) { var n = 0; while (st + n < t.length && (t.charAt(st + n) === " " || t.charAt(st + n) === "\t")) n++; return n }
+                    function blank(st) { var en = t.indexOf("\n", st); return t.substring(st, en < 0 ? t.length : en).trim() === "" }
+                    var deep = ind(ls), bs = ls, be = Math.max(le, lastEnd)           // the block: the lines around at least as deep
+                    while (bs > 0) { var ps = t.lastIndexOf("\n", bs - 2) + 1; if (!blank(ps) && ind(ps) < deep) break; bs = ps }
+                    while (be < t.length) { var ns = be + 1, ne = t.indexOf("\n", ns); if (ne < 0) ne = t.length; if (!blank(ns) && ind(ns) < deep) break; be = ne }
+                    while (bs < ls && blank(bs)) bs = t.indexOf("\n", bs) + 1
+                    add(bs + ind(bs), be)
+                    if (bs > 0) { var hs = t.lastIndexOf("\n", bs - 2) + 1; add(hs + ind(hs), be) }     // with the line that opens it
+                    if (lo === 0 && hi === edit.length) add(0, t.length)
+                    if (best) growTo([lo + best[0], lo + best[1]], a, b) }
+                // ---- a box of text: Shift+Alt+drag (or the middle button) puts a selection on each line, between the same
+                // two places across (each line's own characters under the pointer: tabs line up as shown)
+                function boxTo(x1, y1, x2, y2) {
+                    var l1 = lineAt(Math.max(0, Math.floor(y1 / lh))), l2 = lineAt(Math.max(0, Math.floor(y2 / lh))), out = [], last = Backend.lineColOf(index, edit.length)[0]
+                    l1 = Math.min(l1, last); l2 = Math.min(l2, last)
+                    var step = l2 >= l1 ? 1 : -1
+                    for (var L = l1; L !== l2 + step; L += step) {
+                        if (hid.length && isHidden(L)) continue
+                        var y = row(L) * lh + lh / 2, a = edit.positionAt(x1, y), p = edit.positionAt(x2, y)
+                        if (L === l2) { multiBusy = true; edit.select(a, p); multiBusy = false } else out.push({ a: a, p: p }) }
+                    extra = out }
                 // ---- more than one cursor
                 property var extra: []                     // [{a, p}]: where each extra selection starts, and its caret
                 property bool multiBusy: false
@@ -2201,7 +2307,7 @@ GlassWindow {
                 property var guides: []
                 Timer { id: placeTick; interval: 900; onTriggered: Backend.setPlace(v.index, edit.cursorPosition) }
                 Timer { id: decoTick; interval: 90; onTriggered: v.decorate() }
-                onVisibleChanged: { if (visible) decoTick.restart(); refreshInline() }
+                onVisibleChanged: { if (visible) { decoTick.restart(); lensTick.restart() } refreshInline() }
                 onHeightChanged: decoTick.restart()
                 Connections { target: Backend; function onChanged() { if (v.visible && (!Backend.options.guides && v.guides.length || !Backend.options.occurrences && v.occ.at.length || Backend.options.guides && !v.guides.length)) decoTick.restart() } }
                 function decorate() {
@@ -2355,6 +2461,21 @@ GlassWindow {
                             readonly property rect at: { v.rev; return edit.positionToRectangle(Math.max(0, v.posOf(modelData.line + 1, 0) - 1)) }
                             x: edit.x + at.x + 28; y: edit.y + at.y; height: v.lh; verticalAlignment: Text.AlignVCenter
                             text: modelData.text; textFormat: Text.PlainText; font.family: win.mono; font.pixelSize: Math.max(9, Backend.size - 2); font.italic: true; color: win.gutterInk } }
+                    // CodeLens: what can be done at a line, at the right of the view (▶ Run Test; the helper's references, Run)
+                    Repeater { model: Backend.wrap ? [] : v.lenses
+                        Row { id: lensRow; required property var modelData; required property int index; z: 4; spacing: 6; visible: !v.hid.length || !v.isHidden(modelData.line)
+                            readonly property var same: v.lenses.filter(function (l) { return l.line === lensRow.modelData.line })
+                            readonly property bool first: same.length && same[0].key === modelData.key
+                            y: edit.y + v.row(modelData.line) * v.lh + (v.lh - height) / 2
+                            x: scroll.contentX + scroll.width - width - (Backend.minimap ? 96 : 18)
+                            Repeater { model: lensRow.first ? lensRow.same : []
+                                Rectangle { required property var modelData; objectName: "lens"; height: Math.max(16, v.lh - 4); width: lensText.width + 12; radius: 6
+                                    color: lensHover.hovered ? Qt.alpha(Theme.t.accent, 0.22) : Qt.alpha(Theme.t.accent, 0.1)
+                                    HoverHandler { id: lensHover; cursorShape: Qt.PointingHandCursor }
+                                    Text { id: lensText; x: 6; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.title; textFormat: Text.PlainText; font.pixelSize: Math.max(9, Backend.size - 3)
+                                        color: parent.modelData.title.indexOf("✗") === 0 ? win.delInk : parent.modelData.title.indexOf("✓") === 0 ? win.addInk : Theme.t.accent }
+                                    TapHandler { onTapped: { var to = Backend.useLens(parent.modelData.key); if (to === "tests") win.showPanel("tests"); else if (to === "search") win.showPanel("search")
+                                                             else if (to === "terminal") { win.bottom = "terminal"; win.term = true } } } } } } }
                     // while paused: what the variables hold, at the end of the lines of the function that stopped
                     Repeater { model: Backend.wrap ? [] : v.inl
                         Rectangle { required property var modelData; z: 3; visible: !v.hid.length || !v.isHidden(modelData.line)
@@ -2435,6 +2556,13 @@ GlassWindow {
                             Rectangle { visible: !Backend.wrap; x: 6; y: edit.y + parent.a.y + parent.a.height / 2 - 4; width: 8; height: 8; radius: 4; color: parent.ink }
                             Rectangle { x: edit.x + parent.a.x; y: edit.y + parent.a.y + parent.a.height - 2; width: Math.max(8, (parent.b.y === parent.a.y ? parent.b.x : edit.contentWidth) - parent.a.x); height: 2; color: parent.ink; opacity: 0.85 } } }
                     TextEdit { id: edit; objectName: "editor"; x: Backend.wrap ? 20 : gutter.width + 6; y: 12
+                        MouseArea { objectName: "boxSelect"; anchors.fill: parent; z: 2; enabled: !Backend.wrap; acceptedButtons: Qt.LeftButton | Qt.MiddleButton; cursorShape: Qt.IBeamCursor
+                            property point from: Qt.point(-1, -1)
+                            onPressed: function (m) {
+                                if (m.button !== Qt.MiddleButton && !((m.modifiers & Qt.ShiftModifier) && (m.modifiers & Qt.AltModifier))) { m.accepted = false; return }
+                                from = Qt.point(m.x, m.y); edit.forceActiveFocus(); v.boxTo(m.x, m.y, m.x, m.y) }
+                            onPositionChanged: function (m) { if (from.x >= 0) v.boxTo(from.x, from.y, m.x, m.y) }
+                            onReleased: from = Qt.point(-1, -1) }
                         HoverHandler { id: restHover; onPointChanged: { restTimer.restart(); if (v.restShown && !restLeave.running) restLeave.restart() }
                                        onHoveredChanged: if (!hovered) { restTimer.stop(); restLeave.restart() } }
                         width: Backend.wrap ? scroll.width - 40 : Math.max(contentWidth + 20, scroll.width - x - 10)
@@ -2510,6 +2638,7 @@ GlassWindow {
                             if (e.key === Qt.Key_F7 && win.edFree(shift ? "Shift+F7" : "F7")) { v.goChange(shift ? -1 : 1); e.accepted = true; return }
                             if (ctrl && !shift && e.key === Qt.Key_D && win.edFree("Ctrl+D")) { v.addNext(); e.accepted = true; return }
                             if (ctrl && shift && e.key === Qt.Key_L && win.edFree("Ctrl+Shift+L")) { v.selectEvery(); e.accepted = true; return }
+                            if (shift && alt && !ctrl && (e.key === Qt.Key_Right || e.key === Qt.Key_Left) && win.edFree(e.key === Qt.Key_Right ? "Shift+Alt+Right" : "Shift+Alt+Left")) { v.growSel(e.key === Qt.Key_Right); e.accepted = true; return }
                             if (ctrl && alt && (e.key === Qt.Key_Down || e.key === Qt.Key_Up) && win.edFree(e.key === Qt.Key_Down ? "Ctrl+Alt+Down" : "Ctrl+Alt+Up")) { v.addVertical(e.key === Qt.Key_Down ? 1 : -1); e.accepted = true; return }
                             if (ctrl && e.key === Qt.Key_Period && win.edFree("Ctrl+.")) { v.fixHere(); e.accepted = true; return }
                             if (v.snip && e.key === Qt.Key_Tab && !shift) { v.nextStop(); e.accepted = true; return }

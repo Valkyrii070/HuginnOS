@@ -17,6 +17,18 @@ Each step opens in place, and every one is optional. A clone that needs you to s
 ## Get anywhere fast
 Ctrl+P finds a file as you type part of its name. Start with > for every command, : for a line number, @ for a function or class in this file, or # for one anywhere in the project. Ctrl+Shift+P goes straight to the commands, Ctrl+T to the project's functions, classes and signals (GDScript, C#, C++, shaders and the rest; add-ons' come after your own). Letters in order are enough: pp finds _physics_process.
 
+## Colours that mean something
+Each pair of brackets has its own colour, by how deep it is, so the one that closes a block is easy to find. Where the language's helper knows (clangd for C and C++, rust-analyzer, gopls, C#'s), names are coloured by what they are: parameters slanted, properties, types, functions and namespaces each in their own colour. Both can be turned off in Settings (Colour matching brackets, Colour names by what they are).
+
+## Selecting more at once
+Shift+Alt+Right grows the selection a step at a time: the word, the name with its dots, the string, what's in the brackets, the brackets, the call, the line, the block, everything (with a helper that knows the language's structure, its own steps). Shift+Alt+Left takes it back a step. Shift+Alt+drag (or drag with the middle button) selects a box: the same columns on each line, with a cursor on each, so you can type on all of them at once.
+
+## Who calls this, and what's above it
+Shift+Alt+H (Show Call Hierarchy) lists in the Search panel every function that calls the one under the cursor, each where its call is; open one to see who calls that, a level at a time. Calls turns it round: what this one calls. Show Type Hierarchy in the command list does the same for a class: the types below it, or (Supertypes) above. Both need a language helper that knows (clangd, rust-analyzer, gopls, C#'s).
+
+## CodeLens
+Beside each test the Tests panel knows (GUT, gdUnit4, pytest, Rust, Go, .NET, CTest) is ▶ Run Test, with a ✓ or ✗ once it has run: click it to run just that test. Where the language's helper offers more beside a line (how many references, Run with rust-analyzer) those are there too: click to list the references in the Search panel or run it. Settings › CodeLens turns them off.
+
 ## Editing helpers
 Enter keeps the indent (and adds one after a colon or an opening bracket). Brackets and quotes close themselves. Tab and Shift+Tab indent and outdent the lines you've selected (with a selection inside one line, Tab puts an indent in its place). Ctrl+/ comments lines out and back in. Ctrl+= and Ctrl+- change the letter size; Alt+Z wraps long lines.
 
