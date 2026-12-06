@@ -334,6 +334,13 @@ se.DECIMAL = "."
 check("Sheet references told apart without regard to case (S-H8)",
       se.move_refs("=sheet1!A5+SHEET1!A6", "Mine", "Sheet1", "r", 0, 1) == "=sheet1!A6+SHEET1!A7"
       and se.rename_sheet_refs("=sheet1!A1", "Sheet1", "New") == "=New!A1")
+
+sh["raw"].update({(0, 1): "10", (0, 2): "ten", (1, 1): "20", (1, 2): "twenty",
+                  (3, 1): "10", (3, 2): "20", (4, 1): "ten", (4, 2): "twenty"})
+check("VLOOKUP with an empty fourth argument requires an exact match", ev("=VLOOKUP(15,B1:C2,2, )") == se.Err("#N/A"))
+check("VLOOKUP with FALSE requires an exact match", ev("=VLOOKUP(15,B1:C2,2,FALSE)") == se.Err("#N/A"))
+check("VLOOKUP with TRUE finds an approximate match", ev("=VLOOKUP(15,B1:C2,2,TRUE)") == "ten")
+check("HLOOKUP with an empty fourth argument requires an exact match", ev("=HLOOKUP(15,B4:C5,2, )") == se.Err("#N/A"))
 sh["raw"].clear()
 sh["raw"][(0, 1)] = "1"
 for i in range(1, 2500):

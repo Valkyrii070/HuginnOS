@@ -1040,7 +1040,7 @@ def _vlookup(value, table, col, approx=True, horizontal=False):
     if col < 0 or (rows and col >= len(rows[0])):
         raise Err("#REF!")
     keys = [r[0] for r in rows]
-    exact = not truth(approx) if approx is not BLANK else False
+    exact = not truth(approx) if approx is not BLANK else True
     i = _match(value, keys, 0 if exact else 1)
     return rows[i][col]
 
