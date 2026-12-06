@@ -1,0 +1,42 @@
+# Backlog
+
+This is the list of things to fix, in plain English. Work is picked from here and handed out as tasks, one app at a
+time.
+
+- **Number (#):** each item keeps its number for good, even after it is done, so it can be referred to as "item 3".
+- **Status:** one of **open** (not started), **in progress** (a task is working on it), **done** (fixed, and the
+  change is named), or **blocked** (stuck, with the reason written next to it).
+- **How I'll know it works:** what you should be able to see or do once the item is fixed. An item is only done when
+  this is true.
+
+## Clips
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 1 | Only one video project at a time. Starting a new video wipes the timeline, so I can't keep last week's edit or an intro template. | I can open a second project without losing the first. | open |
+| 2 | Music ducks under game sound. With gameplay audio on, the music stays turned down for the whole video. | Music only ducks under voiceover, not under game sound. | open |
+| 3 | Frame rate trap. New projects always start at 30 fps, so 60 fps gameplay exports at 30 if I forget to change it. | A fresh project takes its frame rate from the first clip I import. | in progress |
+| 4 | Long recordings need extra steps. For a recording over one hour, only the first hour goes in and I have to drag the end out. | Importing a 2-hour recording brings the whole thing onto the timeline. | open |
+| 5 | 1440p export. Project and export sizes now include 1440p (commit aa9e036). | 1440p is offered as a project size and an export size. | done |
+
+## Easel
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 6 | No one-click subject cut-out. Cutting out my character for a thumbnail means painting over it by hand. | I can select a subject with one click, and the cut-out is clean enough to use. | in progress |
+
+## Tempo
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 7 | Tempo loses unsaved work. Closing the audio editor throws away edits without asking. | Closing Tempo with unsaved changes asks me first, and a backup exists. | in progress |
+
+## Office (Writer, Sheets, Slides)
+
+My partner's track. Lower priority for now.
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 8 | Writer loses rich edits on .md and .txt files. A comment or footnote added to a markdown file is silently thrown away at the next autosave. | Rich edits to .md and .txt files either survive, or I'm told before they're lost. | open |
+| 9 | Track Changes misses deletions when using Replace. Rejecting the change leaves a gap, because the original text is gone. | With Track Changes on, using Replace and then rejecting the change brings back the original text. | open |
+| 10 | Opening a .docx, .xlsx or .pptx file makes a copy and never updates the original. Saving makes "Report 2.docx", "Report 3.docx" and so on, and edits to the original look lost. | Opening, editing and saving a real Office file updates it in place, or tells me clearly where my edits went. | open |
