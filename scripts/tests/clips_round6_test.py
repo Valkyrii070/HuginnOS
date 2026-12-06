@@ -31,7 +31,7 @@ app = QGuiApplication(["x", "-platform", "offscreen"])
 import numpy as np
 import huginn_clips as hc
 
-ok = bad = 0
+ok = bad = skipped = 0
 def check(name, cond, extra=""):
     global ok, bad
     if cond:
@@ -306,10 +306,17 @@ c._export["path"] = ""
 c.export("iamf", "small", "half")
 check("With Eclipsa Audio: made", wait(lambda: not c._export["busy"] and bool(c._export["path"]), 300) and os.path.isfile(c._export["path"]), c._export.get("log", "")[-300:])
 eclipsa = c._export["path"]
-info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_stream_groups", "-show_streams", "-of", "json", eclipsa], capture_output=True, text=True).stdout or "{}")
-check("…the picture kept, the sound now IAMF, no part file left", eclipsa.endswith(".mp4") and any(x.get("codec_type") == "video" for x in info.get("streams", []))
-      and any(g.get("type", "").startswith("IAMF Audio Element") for g in info.get("stream_groups", [])) and not list(Path(eclipsa).parent.glob(".*.part.*")), info.get("stream_groups"))
-check("…its chapters in a list alongside", os.path.isfile(eclipsa[:-4] + " chapters.txt"))
+# writing IAMF needs ffmpeg's iamf muxer (ffmpeg 7.1+); ask ffmpeg rather than read its version. Without it ffmpeg
+# says "Unknown format 'iamf'", so look for the muxer's own heading, not just the word
+iamf_ok = "Muxer iamf" in subprocess.run(["ffmpeg", "-hide_banner", "-h", "muxer=iamf"], capture_output=True, text=True).stdout
+if iamf_ok:
+    info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_stream_groups", "-show_streams", "-of", "json", eclipsa], capture_output=True, text=True).stdout or "{}")
+    check("…the picture kept, the sound now IAMF, no part file left", eclipsa.endswith(".mp4") and any(x.get("codec_type") == "video" for x in info.get("streams", []))
+          and any(g.get("type", "").startswith("IAMF Audio Element") for g in info.get("stream_groups", [])) and not list(Path(eclipsa).parent.glob(".*.part.*")), info.get("stream_groups"))
+    check("…its chapters in a list alongside", os.path.isfile(eclipsa[:-4] + " chapters.txt"))
+else:
+    print("SKIP: ffmpeg on this machine cannot write IAMF; skipping 2 IAMF export checks", flush=True)
+    skipped += 2
 c.setProject("chapters", False)
 check("chapters can be left out", not c.chaptersOn)
 
@@ -331,5 +338,5 @@ dims = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-sho
                       capture_output=True, text=True).stdout.strip()
 check("the file is 2560 wide and 1440 tall", dims == "2560,1440", dims)
 
-print(f"{ok} passed, {bad} failed")
+print(f"{ok} passed, {bad} failed, {skipped} skipped")
 sys.exit(1 if bad else 0)
