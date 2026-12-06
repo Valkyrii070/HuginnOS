@@ -5986,3 +5986,76 @@ formats, the glass islands and Clips' round six window still pass.
   rebuilt for these sources. Not tried on real hardware: the CRTC properties, FP16 dmabufs from a game and the HDR
   output need a run on a real screen (an AMD card, a P3 or HDR monitor, a game with HDR on under Proton's Wayland
   driver). Checked statically in `compositor_hw_colour_test.py` (13 checks).
+
+## Round 3's verification: trust gates, Tempo's plugin host, the lock screen and the bus (2026-12-06)
+
+- **Forge.** Code help for GDScript starts a headless Godot only for a project you trust (asked once; "no" holds for
+  the session), and so do the studio's Godot import and the build's godot tasks; a project Forge made is trusted. The
+  language-server bridge refuses a port another program is listening on.
+- **Tempo: LV2 plugins in plugin-host processes of their own** (`huginn_tempo_lv2.py --host`, up to four). A plugin
+  that crashes or hangs is turned off (its sound passes through), named once, and kept out until the plugins change
+  (`crashed.json`); the others carry on. `HUGINN_TEMPO_LV2_INPROC=1` runs them in Tempo itself, for debugging.
+- **The compositor.** logind's unlock is honoured only from a local text console signed in to after the lock began
+  (killing the lock screen no longer opens the session); the lock screen runs as `/usr/bin/python3 -I` with a cleared
+  environment. The window, space, dock, Overview, screen, night light, colour, mouse, layout and shortcut methods on
+  the bus answer Huginn's own programs only. DEGAMMA_LUT is cleared off the hardware colour path, a half-set hardware
+  profile is undone, extended linear is accepted only as scRGB. `xwm_state` returns an Option at every call site of
+  the vendored Smithay; a minimised window asking to maximise is maximised where it waits. `prebuilt/` rebuilt.
+- Also: the phone daemon answers only Huginn's own programs; the live installer's pkexec rule covers only apt-get and
+  Huginn's helpers; Wi-Fi carried over by the installer keeps its security (WPA3 stays SAE, 802.1X never downgraded).
+- Tested offscreen in the 26.04 test root: `compositor_round3_test` (41) and `tempo_plugin_host_test` (25), both in
+  CI now; the compositor's unit tests and clippy there. Not on hardware: the lock and unlock with a real logind seat.
+
+## Forge toward VS Code: debugger, reading code, search, speed, colouring (2026-12-06)
+
+Five rounds, each measured against what VS Code does.
+- **The debugger.** Breakpoints with a condition, a hit count (GDB's ignore count is N-1) or a message to log; off and
+  on; on a function's name; edited in place; drawn by kind. Exceptions to stop on, as the adapter offers them. Watch
+  list, values on hover and beside the code while paused, threads, run to cursor (Ctrl+F10), set a value. LLDB
+  (lldb-dap) as a choice; C# with netcoredbg (fetched on request) for Godot .NET games. `code_debug_test` (86) runs
+  real debugpy and GDB sessions; a real C# session wasn't run (netcoredbg isn't in the test system).
+- **Reading code.** Brackets coloured by depth; semantic tokens from the language helper laid over Forge's colours and
+  kept with their lines; expand/shrink selection; box selection; call and type hierarchy; CodeLens (Run Test, and the
+  helper's lenses Forge can act on). Fixed: breakpoints didn't move with their code on Enter at a line's end.
+  `code_reading_test` (44) uses a scripted helper, not clangd or rust-analyzer themselves.
+- **Search and going places.** Files to include/exclude written as VS Code writes them, only the open files, unsaved
+  changes searched as they are in their tabs, Preserve Case; Go to Implementations, Type Definition, Declaration; the
+  find bar's Find in Selection, Preserve Case, $1 in replacements, Replace All as one undo. `code_search_test` (47).
+- **Speed.** Typing in a 100k-line file: ~800 ms a key → 25–45 ms (the editor widened by a letter whenever the longest
+  line grew, and each width change laid out every line; it now grows in steps). A minified file (a line of 2.5 MB)
+  opens in 0.1 s instead of 12 s, cut and read-only, with Format It (JSON) and Open It Whole; lines over 20,000
+  characters aren't coloured, as in VS Code. Ligatures off by default (JetBrains Mono shapes 2.3× slower with them).
+  The terminal's lines go to QML as a row model told only what changed: 60,000 lines in 1.3 s instead of over two
+  minutes. `code_speed_test` (46).
+- **Colouring with VS Code's grammars** (`huginn_textmate.py`, on `python3-regex`). Oniguruma's patterns are translated
+  for the regex module (17,367 of the 17,368 in VS Code's grammars compile) and run with vscode-textmate's rules
+  (\G and \A, ends made from what began them, while rules, captures with patterns, injections, grammars inside others),
+  a time limit per search and per line. VS Code's grammars are bundled in `apps/data/grammars` (commit 3a1b4ed of
+  microsoft/vscode; MIT, each grammar's origin in its `cgmanifest.json`, licences in `ThirdPartyNotices.txt`):
+  about 75 languages, Ruby, PHP, PowerShell, LaTeX and log files among the new ones. An extension's grammar is used too.
+  A VS Code theme colours with all its rules. Python: about 3,000–6,000 lines a second; a long file is coloured from
+  the top in the background, and an opening `"""` near the top of a long file costs 49 ms a key, the rest handed to
+  that pass. Editor > VS Code's grammars turns it off. `code_grammars_test` (73).
+- All of Forge's suites pass offscreen in the 26.04 test root (2-core); ci-smoke 59/59. Timings are from that machine.
+  Not tried in a VM or on hardware this time.
+
+## Easel: speed at 100% on big pictures (2026-12-06)
+
+Measured on 4000×3000 with six layers, a drop shadow and Hue & Saturation, at 100% in a 1600×1000 window, on the
+2-core test machine. At "fit to window" these were already quick (25–32 ms); at 100% they weren't.
+- **While something is dragged** (a layer moved, a free transform, an adjustment's slider) the canvas puts together
+  only what shows, not the 30% margin round it (a pan afterwards asks for the rest, as before); for a move or a
+  transform only what changed, where the layer was and is, grown by its styles' reach, into a copy of the last frame.
+  Moving a layer: 142 ms a step → 15 ms; free transform 165 → 21; a slider 140 → 21.
+- **Painting on a layer with styles** was styled whole for every frame (over a second a frame at 100%); now the patch
+  the dabs touch is styled with as much round it as the styles reach: 6 ms. A styled layer moved whole slides its
+  styled picture, made once (when it has no mask and stays inside the picture).
+- **Hue & Saturation** in one affine OpenCV pass (hue, saturation and lightness are one 3×4 matrix): about four times
+  quicker, at most a shade from the per-pixel sums where the picture is solid. **Magic wand** 409 → 150 ms, **bucket
+  fill** 283 → 120 ms: OpenCV's flood fill (the same region), the selection's picture made in one step.
+- **Fixed:** a picture with a damaged colour profile (a damaged WebP; found by `easel_files_fuzz`) opened but couldn't
+  be saved: libpng refused the profile; layers are packed without it then (the document keeps its own profile).
+- Every frame while dragging or painting is checked against the slow, whole composite: exact. `easel_round16_test`
+  (24); all of Easel's suites and fuzzers pass offscreen in the 26.04 test root. Not tried in a VM or on hardware.
+- Still slow at 100%: moving a styled layer whose styles reach the picture's edge (84 ms a step), and the first frame
+  after a change near a styled layer (layer styles are worked out in numpy).
