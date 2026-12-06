@@ -24,9 +24,19 @@ def _arr(img: QImage) -> np.ndarray:
     return a.reshape(h, w, 4).astype(np.float32) / 255.0
 
 
-def _img(a: np.ndarray) -> QImage:
+def _img(a: np.ndarray, own: bool = False) -> QImage:
+    """Floats 0..1 back to a picture. `own`: a is the caller's to spoil (worked in place: the same numbers, without
+    three more pictures' worth of memory made and filled)."""
     h, w = a.shape[:2]
-    data = np.ascontiguousarray(a) if a.dtype == np.uint8 else np.ascontiguousarray(np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8))
+    if a.dtype == np.uint8:
+        data = np.ascontiguousarray(a)
+    elif own:
+        a *= 255.0
+        a += 0.5
+        np.clip(a, 0, 255, out=a)
+        data = np.ascontiguousarray(a.astype(np.uint8))
+    else:
+        data = np.ascontiguousarray(np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8))
     return QImage(data.data, w, h, w * 4, FMT).copy()
 
 
@@ -157,12 +167,23 @@ def fx_at(layer: dict, k: int) -> dict:
 
 def _flat(alpha: np.ndarray, colour: str, opacity: float) -> np.ndarray:
     """A plain colour with this coverage, premultiplied."""
-    a = np.clip(alpha * opacity, 0, 1)[..., None]
-    return np.concatenate([_rgb(colour)[None, None, :] * a, a], axis=2)
+    out = np.empty(alpha.shape + (4,), np.float32)
+    a = out[..., 3]
+    np.multiply(alpha, opacity, out=a)
+    np.clip(a, 0, 1, out=a)
+    np.multiply(_rgb(colour)[None, None, :], a[..., None], out=out[..., :3])
+    return out
 
 
 def _over(top: np.ndarray, under: np.ndarray) -> np.ndarray:
-    return top + under * (1.0 - top[..., 3:4])
+    """top over under (premultiplied). An under of None is nothing: top itself."""
+    if under is None:
+        return top
+    if top is None:
+        return under
+    out = under * (1.0 - top[..., 3:4])
+    out += top
+    return out
 
 
 def _atop(top: np.ndarray, base: np.ndarray) -> np.ndarray:
@@ -179,7 +200,7 @@ def render_fx(img: QImage, layer: dict) -> QImage:
     base = _arr(img)
     alpha = base[..., 3]
     out = base
-    under = np.zeros_like(base)
+    under = None                                              # (nothing under it yet: no all-clear picture to put things on)
     s = style_of(layer, "shadow")
     if s["on"]:
         a = alpha
@@ -212,7 +233,7 @@ def render_fx(img: QImage, layer: dict) -> QImage:
         reach = w if st["where"] == "inside" else w / 2
         a = np.clip(reach + 1.0 - distance_inside(alpha), 0, 1)
         out = _atop(_flat(a, st["colour"], st["opacity"]), out)
-    return _img(_over(out, under))
+    return _img(_over(out, under), own=True)
 
 
 # ------------------------------------------------------------------ layer groups (in a flat list, bottom first)

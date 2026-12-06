@@ -174,10 +174,8 @@ def alpha_of(img: QImage) -> np.ndarray:
 def alpha_image(a: np.ndarray) -> QImage:
     """An image that is white, with this alpha (masks and selections are kept like this)."""
     h, w = a.shape
-    rgba = np.empty((h, w, 4), np.uint8)
-    rgba[..., :3] = 255
-    rgba[..., 3] = a
-    return array_to_image(rgba)
+    px = np.ascontiguousarray(a, np.uint8).astype(np.uint32) * 0x01010101      # white at this alpha, premultiplied: a in all four
+    return QImage(px.data, w, h, w * 4, FMT).copy()
 
 
 def png_bytes(img: QImage, quick: bool = False) -> bytes:
@@ -188,6 +186,16 @@ def png_bytes(img: QImage, quick: bool = False) -> bytes:
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
     good = img.save(buf, "PNG", 70 if quick else -1)
     buf.close()
+    if not good or not data.size():
+        # a picture that came with a damaged colour profile (libpng won't write it): packed without it. The
+        # document keeps its own profile (Document.icc); a layer's copy of one changes nothing that's saved
+        plain = QImage(img)
+        plain.setColorSpace(QColorSpace())
+        data = QByteArray()
+        buf = QBuffer(data)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        good = plain.save(buf, "PNG", 70 if quick else -1)
+        buf.close()
     if not good or not data.size():                        # (never a layer saved as nothing)
         raise OSError("A layer's picture couldn't be packed for saving.")
     return bytes(data)
@@ -977,12 +985,53 @@ def apply_adjust_run(below: QImage, run: list) -> QImage:
     return array_to_image(out)
 
 
+def colour_affine(p: dict) -> np.ndarray:
+    """Hue, saturation and lightness (adjust_array's "colour") as the one affine step they are: each is a linear mix
+    of the channels plus a constant, so together they're a 3×4 matrix on 0..1 RGB (the clip comes after, as there)."""
+    m = np.eye(3)
+    if p.get("hue"):
+        a = math.radians(p["hue"] * 180)
+        c, s = math.cos(a), math.sin(a)
+        to_yiq = np.array([[0.299, 0.587, 0.114], [0.596, -0.274, -0.322], [0.211, -0.523, 0.312]])
+        m = np.linalg.inv(to_yiq) @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) @ to_yiq
+    k = 1 + p.get("saturation", 0)
+    lum = np.array([0.2126, 0.7152, 0.0722])
+    m = (k * np.eye(3) + (1 - k) * np.outer(np.ones(3), lum)) @ m
+    light, add = p.get("lightness", 0), np.zeros(3)
+    if light > 0:
+        m, add = m * (1 - light * 0.8), np.full(3, light * 0.8)
+    elif light < 0:
+        m = m * (1 + light * 0.8)
+    return np.hstack([m, add[:, None]])
+
+
+def apply_affine_image(below: QImage, m: np.ndarray) -> QImage:
+    """An affine colour step (3×4 on 0..1 RGB) on a picture, by OpenCV in one pass over the pixels (rounded and held
+    to 0..255 as it goes; alpha kept as it was): some ten times quicker than the same sums in numpy."""
+    src = image_to_array(below)
+    full = np.zeros((4, 5), np.float32)
+    full[:3, :3], full[:3, 4] = m[:, :3], m[:, 3] * 255.0
+    full[3, 3] = 1.0
+    h = src.shape[0]
+    if h * src.shape[1] < 400_000:
+        return array_to_image(cv2.transform(src, full))
+    out = np.empty_like(src)                                        # (bands side by side: OpenCV lets the others run)
+
+    def band(rows: slice) -> None:
+        out[rows] = cv2.transform(src[rows], full)
+    step = max(16, min(256, 400_000 // max(1, src.shape[1])))
+    list(pool().map(band, [slice(y, min(h, y + step)) for y in range(0, h, step)]))
+    return array_to_image(out)
+
+
 def apply_adjust_image(below: QImage, kind: str, params: dict) -> QImage:
     """An adjustment layer's doing: every pixel under it changed, each on its own. Worked a band of rows at a time
     (the numbers for a band fit in the processor's cache, where the whole picture's don't) and the bands side by side
     on every core: about four times quicker on a big picture, and the same answer to the last bit."""
     if kind in PER_CHANNEL:
         return apply_adjust_run(below, [(kind, params)])
+    if kind == "colour" and cv2 is not None:
+        return apply_affine_image(below, colour_affine(params))
     src = image_to_array(below)
     h = src.shape[0]
 
@@ -1146,6 +1195,10 @@ def flood(ok: np.ndarray, x: int, y: int) -> np.ndarray:
     out = np.zeros_like(ok)
     if not (0 <= x < w and 0 <= y < h) or not ok[y, x]:
         return out
+    if cv2 is not None:                                              # the same fill (four neighbours), in one pass in C++
+        grid = ok.astype(np.uint8)
+        cv2.floodFill(grid, None, (int(x), int(y)), 2, 0, 0, 4)
+        return grid == 2
     stack = [(x, y)]
     while stack:
         x, y = stack.pop()
@@ -1543,6 +1596,24 @@ class Document:
         self._fx_cache[("win", head["id"])] = ([(key, QRect(region), img)] + kept)[:3]
         return img.copy(win.translated(-region.x(), -region.y()))
 
+    def _styled_live(self, layer: dict, live, win: QRect, k: int) -> QImage:
+        """A window of the layer being painted, with its styles: the window and as far round it as they reach, from the
+        stroke's own patch maker, styled, then cut back (at 1/k: from its small patch, the styles' sizes at 1/k). As
+        _styled_window, for a layer that changes every frame: painting on a layer with a shadow costs the patch the
+        dabs touched, not the whole layer styled again for every frame."""
+        import huginn_easel_more as more
+        if len(live) > 5 and live[5] is not None:                  # (a maker that knows a quicker way: a moved layer slides)
+            got = live[5](QRect(win), k)
+            if got is not None:
+                return got
+        m = more.fx_reach(layer)
+        region = aligned(win.adjusted(-m, -m, m, m).intersected(QRect(0, 0, self.w, self.h)), k, self.w, self.h)
+        if k > 1:
+            img = more.render_fx(live[4](QRect(region), k), more.fx_at(layer, k))
+        else:
+            img = more.render_fx(self._masked(layer, live[2](QRect(region))), layer)
+        return img.copy(QRect((win.x() - region.x()) // k, (win.y() - region.y()) // k, -(-win.width() // k), -(-win.height() // k)))
+
     def _small_styled(self, layer: dict, extra=None) -> QImage:
         """A layer at 1/k (k = self._mip) as it shows: its picture shrunk, then its styles drawn on that with their
         sizes at 1/k (a shadow on a 48-megapixel layer is worked out on the small copy in a few hundredths of a
@@ -1691,6 +1762,8 @@ class Document:
             if isinstance(it, tuple) and not more.has_fx(it[1]):   # a group: its insides, windowed the same way
                 return self._masked(it[1], self._stack(it[2], live)), it[1]
             if live and not isinstance(it, tuple) and live[0] == it["id"] and len(live) > 4 and live[4] is not None:
+                if it["kind"] == "pixel" and more.has_fx(it):
+                    return self._styled_live(it, live, QRect(self._win), self._mip), it
                 return live[4](QRect(self._win), self._mip), it    # (the live layer's window, made small by its maker)
             win = self._win                                        # a layer (or a styled group): its kept 1/k copy, cut
             self._win = None
@@ -1749,6 +1822,8 @@ class Document:
                 if it["kind"] == "adjust":
                     return None
                 if live and live[0] == it["id"] and len(live) > 2 and live[2] is not None:
+                    if it["kind"] == "pixel" and more.has_fx(it):
+                        return self._styled_live(it, live, win, 1), it
                     return self._masked(it, live[2](win)), it
                 if live and live[0] == it["id"] and live[1] is not None:   # (no maker for a patch: the whole, cut)
                     return self.styled_image(it, live[1]).copy(win), it
@@ -2009,7 +2084,10 @@ class Document:
         # as fine so one-pixel specks and gaps keep their shape; the line runs a quarter of a pixel inside the edge.
         k = 2 if self.w * self.h <= 30_000_000 else 1
         grid = np.zeros((self.h * k + 2, self.w * k + 2), np.uint8)
-        grid[1:-1, 1:-1] = np.repeat(np.repeat(a, k, axis=0), k, axis=1) if k > 1 else a
+        if k > 1 and cv2 is not None:
+            grid[1:-1, 1:-1] = cv2.resize(a.astype(np.uint8), (self.w * k, self.h * k), interpolation=cv2.INTER_NEAREST)
+        else:
+            grid[1:-1, 1:-1] = np.repeat(np.repeat(a, k, axis=0), k, axis=1) if k > 1 else a
         found, _ = cv2.findContours(grid, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         if len(found) > 30_000:
             # specks by the hundred thousand (a colour range over film grain): an outline round every one took many

@@ -74,7 +74,7 @@ ok("…a patch at a time", patchy == (True, False), patchy)
 inside = next(l for l in e.doc.layers if l.get("group")); e.selectLayer(inside["id"]); patchy = paint_and_compare(e, "painting inside the group")
 ok("…a patch at a time", patchy == (True, False), patchy)
 styled = next(l for l in e.doc.layers if l.get("fx")); e.selectLayer(styled["id"]); patchy = paint_and_compare(e, "painting on the layer with a shadow")
-ok("…the whole picture each frame there (a shadow reaches past a patch)", patchy == (False, False), patchy)
+ok("…a patch at a time there too: the shadow worked out for the patch and as far round it as it reaches", patchy == (True, False), patchy)
 e2, _ = fresh(); blob(e2); e2.setTool("brush"); patchy = paint_and_compare(e2, "a plain picture")
 ok("…by the two-halves short cut, as before", patchy == (False, True), patchy)
 
@@ -89,7 +89,14 @@ def plain_adjust(kind, params):
 for kind in ez.ADJUSTMENTS:
     params = dict(ez.ADJUST_DEFAULTS.get(kind, {}), **{k: 0.3 for k, _ in ez.ADJUST_PARAMS.get(kind, [])})
     got = ez.image_to_array(ez.apply_adjust_image(img, kind, params))
-    ok(f"{ez.ADJUSTMENTS[kind]}: worked in bands, bit for bit what it was", got.tobytes() == ez.image_to_array(ez.array_to_image(plain_adjust(kind, params))).tobytes())
+    want = ez.image_to_array(ez.array_to_image(plain_adjust(kind, params)))
+    if kind == "colour" and ez.cv2 is not None:                   # one affine pass by OpenCV: the same sums in another order
+        d = np.abs(got.astype(int) - want.astype(int))
+        solid = want[..., 3] == 255
+        ok(f"{ez.ADJUSTMENTS[kind]}: in one pass, a shade at most from the per-pixel sums where solid, the same nearly everywhere",
+           d[solid].max() <= 1 and np.count_nonzero(d) / d.size < 0.001, (d[solid].max(), np.count_nonzero(d) / d.size))
+        continue
+    ok(f"{ez.ADJUSTMENTS[kind]}: worked in bands, bit for bit what it was", got.tobytes() == want.tobytes())
 
 # ---- what each format keeps
 e, paint, _ = rich()

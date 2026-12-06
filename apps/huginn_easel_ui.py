@@ -75,6 +75,15 @@ def _hex(c: QColor) -> str:
     return c.name(QColor.NameFormat.HexArgb) if c.alpha() < 255 else c.name()
 
 
+def _alpha_box(img: QImage) -> QRect:
+    """The smallest rectangle holding everything not see-through in a picture (empty for none)."""
+    a = ez.alpha_of(img)
+    rows, cols = np.nonzero(a.any(axis=1))[0], np.nonzero(a.any(axis=0))[0]
+    if not len(rows):
+        return QRect()
+    return QRect(int(cols[0]), int(rows[0]), int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1))
+
+
 class Easel(QObject):
     changed = Signal()                      # layers, tools, settings: what the panels show
     painted = Signal()                      # the canvas needs drawing again
@@ -114,6 +123,7 @@ class Easel(QObject):
         self._actions = self._load_actions()
         self._drag = None
         self._live = None
+        self._live_last, self._tweak_until = None, 0.0           # (frames while dragging: _live_frame)
         self._viewport = None                                     # what the canvas shows: (rectangle of the picture, zoom)
         self._picked = []
         self._layer_picked = False                                    # the last thing picked was a layer: Delete takes it away
@@ -1011,7 +1021,7 @@ class Easel(QObject):
         if isinstance(view, QRectF) and all(math.isfinite(v) for v in (view.x(), view.y(), view.width(), view.height())):
             self._viewport = (QRectF(view), float(zoom) if isinstance(zoom, (int, float)) and math.isfinite(zoom) and zoom > 0 else self.zoom)
 
-    def frame_rect(self, k: int) -> QRect:
+    def frame_rect(self, k: int, margin: bool = True) -> QRect:
         """The part of the picture the canvas's picture covers: what shows, and some way past it on every side (in
         whole k×k blocks). The whole picture when nothing has said what shows."""
         doc = self.doc
@@ -1021,7 +1031,7 @@ class Easel(QObject):
         v = self._viewport[0].intersected(QRectF(whole))
         if v.isEmpty():
             return ez.aligned(QRect(0, 0, 1, 1), k, doc.w, doc.h)
-        mx, my = v.width() * VIEW_MARGIN, v.height() * VIEW_MARGIN
+        mx, my = (v.width() * VIEW_MARGIN, v.height() * VIEW_MARGIN) if margin else (1, 1)
         return ez.aligned(v.adjusted(-mx, -my, mx, my).toAlignedRect().intersected(whole), k, doc.w, doc.h)
 
     def render_view(self, view: QRectF = None, zoom: float = None) -> tuple:
@@ -1037,6 +1047,14 @@ class Easel(QObject):
         d = self._drag
         if d and self._live is not None and d.get("which", "image") == "image" and (d.get("kind") == "brush" or d.get("patch") is not None):
             return self._shown(self._brush_frame(d, f, k)), f, k
+        if self._live is not None or time.monotonic() < self._tweak_until:
+            return self._live_frame(k)
+        lv = self._live_last                                           # a slider's last frame, nothing changed since: kept
+        if lv is not None and len(lv) > 4 and lv[4] is not None and lv[2] == k:   # (only what shows: a pan past it asks again)
+            fl = self.frame_rect(k, margin=False)
+            if lv[1] == fl and lv[4] == self._view_key(fl, k):
+                return lv[3], fl, k
+        self._live_last = None
         key = self._view_key(f, k) if self._live is None else None
         last = getattr(self, "_last_view", None)
         if key is not None and last is not None and last[0] == key:   # nothing that shows has changed: the same picture
@@ -1044,6 +1062,71 @@ class Easel(QObject):
         img = self._shown(self.doc.composite_view(f, k, self._live))
         self._last_view = (key, img) if key is not None else None
         return img, f, k
+
+    def _live_frame(self, k: int) -> tuple:
+        """A frame while something is dragged (a layer moved, a transform, a slider): only what shows, not the margin
+        round it (2.6 times less to put together; a pan afterwards asks for the rest), and when what changed since the
+        last frame is known (a moved layer: where it was and where it is), only that part put together again, into a
+        copy of the last frame. The same picture as putting all of it together: each part of the picture is worked out
+        from the same part of every layer."""
+        doc = self.doc
+        f = self.frame_rect(k, margin=False)
+        token = (id(self._drag), id(self._xform), id(doc), doc.w, doc.h, self._colour_key())
+        last = self._live_last
+        key = self._view_key(f, k) if self._live is None else None     # (a slider: nothing new since the last frame, the same)
+        if key is not None and last is not None and len(last) > 4 and last[4] == key:
+            return last[3], f, k
+        changed = self._live_changed()
+        if last is not None and last[0] == token and last[1] == f and last[2] == k and changed is not None:
+            r = ez.aligned(changed.intersected(f), k, doc.w, doc.h).intersected(f)
+            img = last[3]
+            if not r.isEmpty():
+                img = img.copy()
+                patch = self._shown(doc.composite_view(r, k, self._live))
+                p = QPainter(img)
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                p.drawImage(QPointF((r.x() - f.x()) / k, (r.y() - f.y()) / k), patch)
+                p.end()
+        else:
+            img = self._shown(doc.composite_view(f, k, self._live))
+        self._live_last = (token, QRect(f), k, img, key)
+        return img, f, k
+
+    def _live_changed(self):
+        """The part of the picture that may look different from the last live frame (None: not known, all of it)."""
+        x = self._xform
+        if x is not None and self._live is not None and x.get("floating") is not None:      # a free transform: where the
+            if "extent" not in x:                                                            # picture was and is drawn
+                x["extent"] = _alpha_box(x["floating"])
+            if x["extent"].isEmpty():
+                return QRect()
+            now = self._xform_matrix().mapRect(QRectF(x["extent"])).toAlignedRect().adjusted(-2, -2, 2, 2)
+            was = x.get("shown_box")
+            x["shown_box"] = now
+            return None if was is None else was.united(now)
+        d = self._drag
+        if not d or d.get("kind") != "move" or "members" in d or d["layer"]["kind"] != "pixel":
+            return None
+        if "reach" not in d:                                           # styles draw past what a layer holds (a shadow): its
+            doc, l = self.doc, d["layer"]                              # own, and a styled group's it's in
+            d["reach"] = max([more.fx_reach(l) if more.has_fx(l) else 0]
+                             + [more.fx_reach(g) for g in (doc.layer(x) for x in more.ancestors(doc.layers, l)) if g and more.has_fx(g)])
+        if "moved_box" not in d:                                       # (what the layer holds, found once a drag)
+            d["moved_box"] = _alpha_box(d.get("floating", d["layer"]["image"]))
+        ext = d["moved_box"]
+        now = (round(d["dx"]), round(d["dy"]))
+        was = d.get("shown_at")
+        d["shown_at"] = now
+        if was is None:
+            return None
+        if ext.isEmpty():
+            return QRect()
+        g = d["reach"] + 1
+        return ext.translated(*was).united(ext.translated(*now)).adjusted(-g, -g, g, g)
+
+    def tweaking(self) -> None:
+        """A slider is being dragged: frames show only what shows until it rests (see _live_frame)."""
+        self._tweak_until = time.monotonic() + 0.25
 
     # -------------------------------------------------------------- colour: the picture's profile, and proofing
     def _shown(self, img):
@@ -1306,8 +1389,9 @@ class Easel(QObject):
             # doesn't hold, but a patch of the picture can still be put together on its own (styles on the painted
             # layer, or on a group it's in, are the one thing that can't)
             d["parts"] = self._stroke_parts(layer) if whole else self._stroke_parts(layer, f, k)
-            d["patchy"] = d["parts"] is None and layer["kind"] == "pixel" and not more.has_fx(layer) \
+            d["patchy"] = d["parts"] is None and layer["kind"] == "pixel" \
                 and not any(more.has_fx(doc.layer(g)) for g in more.ancestors(doc.layers, layer))
+            d["reach"] = more.fx_reach(layer) if more.has_fx(layer) else 0    # (a styled layer's dabs change the picture this much further out)
             d["mip"], d["fkey"], d["frect"] = k, key, QRect(f)       # (the frame is kept at the size the canvas shows it)
             last = getattr(self, "_last_view", None)
             if first and not whole and (d["parts"] is not None or d["patchy"]) and last is not None and last[0] == self._view_key(f, k):
@@ -1324,7 +1408,8 @@ class Easel(QObject):
         d["new"] = None
         if patch is None:
             return d["frame"]
-        r = ez.aligned(patch.toAlignedRect().intersected(f), k, doc.w, doc.h)    # out to the small frame's own pixels
+        grow = d.get("reach", 0)
+        r = ez.aligned(patch.toAlignedRect().adjusted(-grow, -grow, grow, grow).intersected(f), k, doc.w, doc.h)    # out to the small frame's own pixels
         if r.isEmpty():
             return d["frame"]
         if d["parts"] is None:
@@ -1733,6 +1818,7 @@ class Easel(QObject):
     def _push_drag(self, name: str, mark) -> None:
         """One undo step for a slider's whole drag: the first change of `mark` pushes one; more of the same within a
         moment and a half are part of it (whether or not the slider said it was starting with markLayer)."""
+        self.tweaking()                                              # (frames show only what shows while it moves)
         last = getattr(self, "_drag_mark", None)
         now = time.monotonic()
         if last and last[0] == "marked" and now - last[1] < 1.5 and not str(mark[0]).endswith("-once"):
@@ -2931,7 +3017,8 @@ class Easel(QObject):
                 self.doc.touch(x)
             return
         if l["kind"] == "pixel":
-            self._live = (l["id"], lambda img, d=d: self._shifted(d), lambda r, d=d: self._shifted_window(d, r), lambda k, d=d: self._shifted_small(d, k))
+            self._live = (l["id"], lambda img, d=d: self._shifted(d), lambda r, d=d: self._shifted_window(d, r), lambda k, d=d: self._shifted_small(d, k),
+                          None, lambda r, k, d=d: self._shifted_styled(d, r, k))
         else:
             if "shapes0" not in d:
                 d["shapes0"] = json.loads(json.dumps(l["shapes"]))
@@ -2976,6 +3063,33 @@ class Easel(QObject):
         out = d["rest"].copy(r) if "rest" in d else ez.new_image(r.width(), r.height())
         p = QPainter(out)
         p.drawImage(QPointF(round(d["dx"]) - r.x(), round(d["dy"]) - r.y()), d.get("floating", d["layer"]["image"]))
+        p.end()
+        return out
+
+    def _shifted_styled(self, d: dict, r: QRect, k: int):
+        """A styled layer being moved, the window r of it as it shows (styles and all), or None when it has to be
+        worked out afresh. Styles move with what they're on: when the whole layer moves, has no mask, and what it holds
+        and as far as its styles reach stays inside the picture, it's the picture styled once (only the part it holds)
+        and slid across, the same as styling the moved layer each step (only at full size: the small copies are slid
+        by fractions of a pixel)."""
+        l = d["layer"]
+        if k != 1 or "rest" in d or "floating" in d or (l.get("mask") is not None and l.get("maskOn", True)):
+            return None
+        reach = more.fx_reach(l)
+        if "moved_box" not in d:
+            d["moved_box"] = _alpha_box(l["image"])
+        if d["moved_box"].isEmpty():
+            return ez.new_image(r.width(), r.height())
+        whole = QRect(0, 0, self.doc.w, self.doc.h)
+        around = d["moved_box"].adjusted(-reach, -reach, reach, reach)
+        dx, dy = round(d["dx"]), round(d["dy"])
+        if not whole.contains(around) or not whole.contains(around.translated(dx, dy)):
+            return None
+        if d.get("styled") is None:
+            d["styled"] = more.render_fx(l["image"].copy(around), l)
+        out = ez.new_image(r.width(), r.height())
+        p = QPainter(out)
+        p.drawImage(QPointF(around.x() + dx - r.x(), around.y() + dy - r.y()), d["styled"])
         p.end()
         return out
 
