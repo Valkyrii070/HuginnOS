@@ -1592,7 +1592,7 @@ class Document:
                 img = self._masked(head, head["image"].copy(region))
         finally:
             self._win = win
-        img = more.render_fx(img, head)
+        img = more.render_fx(img, head, (region.x(), region.y(), 1), self._fx_box(head))
         self._fx_cache[("win", head["id"])] = ([(key, QRect(region), img)] + kept)[:3]
         return img.copy(win.translated(-region.x(), -region.y()))
 
@@ -1609,10 +1609,32 @@ class Document:
         m = more.fx_reach(layer)
         region = aligned(win.adjusted(-m, -m, m, m).intersected(QRect(0, 0, self.w, self.h)), k, self.w, self.h)
         if k > 1:
-            img = more.render_fx(live[4](QRect(region), k), more.fx_at(layer, k))
+            img = more.render_fx(live[4](QRect(region), k), more.fx_at(layer, k), (region.x(), region.y(), k), self._fx_box(layer))
         else:
-            img = more.render_fx(self._masked(layer, live[2](QRect(region))), layer)
+            img = more.render_fx(self._masked(layer, live[2](QRect(region))), layer, (region.x(), region.y(), 1), self._fx_box(layer))
         return img.copy(QRect((win.x() - region.x()) // k, (win.y() - region.y()) // k, -(-win.width() // k), -(-win.height() // k)))
+
+    def _fx_box(self, layer: dict):
+        """What a layer holds, (x, y, w, h) in the picture, for a gradient overlay to span: the same for every window
+        and size it's drawn at. None when no style needs it (or for a group: its own picture's is used). While a
+        stroke goes on it's what the layer held before it (it's worked out again when the stroke is done)."""
+        import huginn_easel_more as more
+        if layer.get("kind") not in ("pixel", "vector", "smart") or not more.style_of(layer, "gradient").get("on"):
+            return None
+        key = (layer.get("v", 0), self.w, self.h)
+        got = self._fx_cache.get(("box", layer["id"]))
+        if got is not None and got[0] == key:
+            return got[1]
+        mip, win = self._mip, self._win
+        self._mip, self._win = 0, None
+        try:
+            img = self.layer_image(layer)                         # (through its mask, as it's styled)
+        finally:
+            self._mip, self._win = mip, win
+        found = more._box_of(alpha_of(img) > 0) if img is not None else None
+        box = (found[2], found[0], found[3] - found[2], found[1] - found[0]) if found else None
+        self._fx_cache[("box", layer["id"])] = (key, box)
+        return box
 
     def _small_styled(self, layer: dict, extra=None) -> QImage:
         """A layer at 1/k (k = self._mip) as it shows: its picture shrunk, then its styles drawn on that with their
@@ -1626,7 +1648,7 @@ class Document:
         finally:
             self._mip = k
         small = shrink(img, k) if img is not None else new_image(*self.small_size(k))
-        return more.render_fx(small, more.fx_at(layer, k)) if more.has_fx(layer) else small
+        return more.render_fx(small, more.fx_at(layer, k), (0, 0, k), self._fx_box(layer)) if more.has_fx(layer) else small
 
     def _win_small(self) -> QRect:
         """The window being put together (whole k×k blocks), in the pixels of the 1/k copies."""

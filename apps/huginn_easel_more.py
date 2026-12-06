@@ -120,8 +120,44 @@ STYLES = {
     "shadow": {"name": "Drop shadow", "on": False, "colour": "#000000", "opacity": 0.55, "angle": 120.0, "distance": 12.0, "size": 14.0, "spread": 0.0},
     "glow": {"name": "Outer glow", "on": False, "colour": "#FFE48A", "opacity": 0.75, "size": 18.0, "spread": 0.1},
     "stroke": {"name": "Outline", "on": False, "colour": "#14171C", "opacity": 1.0, "width": 4.0, "where": "outside"},
-    "inner": {"name": "Inner shadow", "on": False, "colour": "#000000", "opacity": 0.5, "angle": 120.0, "distance": 6.0, "size": 8.0},
-    "overlay": {"name": "Colour overlay", "on": False, "colour": "#E5484D", "opacity": 1.0},
+    "inner": {"name": "Inner shadow", "on": False, "colour": "#000000", "opacity": 0.5, "angle": 120.0, "distance": 6.0, "size": 8.0, "blend": "multiply"},
+    "innerglow": {"name": "Inner glow", "on": False, "colour": "#FFF4C2", "opacity": 0.75, "size": 10.0, "choke": 0.0, "source": "edge", "blend": "screen"},
+    "overlay": {"name": "Colour overlay", "on": False, "colour": "#E5484D", "opacity": 1.0, "blend": "normal"},
+    "gradient": {"name": "Gradient overlay", "on": False, "gradient": "sunset", "angle": 90.0, "scale": 1.0, "reverse": False, "opacity": 1.0, "blend": "normal"},
+    "bevel": {"name": "Bevel and emboss", "on": False, "kind": "inner", "direction": "up", "depth": 1.0, "size": 8.0, "soften": 1.0, "angle": 120.0,
+              "altitude": 30.0, "highlight": "#FFFFFF", "hopacity": 0.75, "hblend": "screen", "shadowc": "#000000", "sopacity": 0.75, "sblend": "multiply"},
+    "fill": {"name": "Fill", "on": False, "amount": 1.0},
+}
+# the choices a style's setting can have (the rest are numbers, colours and switches)
+CHOICES = {"where": ("outside", "centre", "inside"), "source": ("edge", "centre"), "kind": ("inner", "outer", "emboss", "pillow"),
+           "direction": ("up", "down"), "blend": None, "hblend": None, "sblend": None, "gradient": None}
+COLOURS = ("colour", "highlight", "shadowc")
+SWITCHES = ("on", "reverse")
+# blends a style that sits on the layer can have: worked out against the layer's own pixels (see _atop_blend)
+FX_BLENDS = ("normal", "multiply", "screen", "overlay", "soft", "add", "darken", "lighten")
+# gradients an overlay can be (Easel's own, as huginn_easel.GRADIENTS has them; "bw" black to white)
+FX_GRADIENTS = {"bw": ("Black to White", [(0, "#000000"), (1, "#FFFFFF")]),
+                "sunset": ("Sunset", [(0, "#1B1464"), (0.35, "#8E2A8B"), (0.62, "#E8505B"), (0.82, "#F9A03F"), (1, "#FFE9A8")]),
+                "sky": ("Sky", [(0, "#0B3C7D"), (0.5, "#3F8FE0"), (0.85, "#BFE1FF"), (1, "#FFFFFF")]),
+                "fire": ("Fire", [(0, "#000000"), (0.3, "#7A0A00"), (0.55, "#E8450A"), (0.8, "#FFC21A"), (1, "#FFFFE0")]),
+                "chrome": ("Chrome", [(0, "#F4F7FA"), (0.42, "#8D99A6"), (0.5, "#2B3138"), (0.58, "#B9C3CC"), (1, "#FFFFFF")]),
+                "gold": ("Gold", [(0, "#5B3A00"), (0.3, "#D9A521"), (0.5, "#FFF3B0"), (0.7, "#D9A521"), (1, "#6B4500")]),
+                "spectrum": ("Spectrum", [(0, "#FF0000"), (0.17, "#FFFF00"), (0.33, "#00FF00"), (0.5, "#00FFFF"), (0.67, "#0000FF"), (0.83, "#FF00FF"), (1, "#FF0000")]),
+                "aurora": ("Aurora", [(0, "#05101F"), (0.4, "#0E6B5C"), (0.65, "#3DDC97"), (0.85, "#9B5DE5"), (1, "#0B1026")])}
+# looks to start from: a few styles together, put on with one click (each replaces the layer's styles)
+PRESETS = {
+    "soft": ("Soft shadow", {"shadow": {"on": True, "opacity": 0.35, "distance": 8.0, "size": 22.0}}),
+    "sticker": ("Sticker", {"stroke": {"on": True, "colour": "#FFFFFF", "width": 10.0, "where": "outside"},
+                            "shadow": {"on": True, "opacity": 0.4, "distance": 6.0, "size": 10.0}}),
+    "neon": ("Neon", {"glow": {"on": True, "colour": "#3DF2FF", "opacity": 0.9, "size": 26.0, "spread": 0.25},
+                      "innerglow": {"on": True, "colour": "#FFFFFF", "opacity": 0.8, "size": 6.0, "blend": "screen"}}),
+    "embossed": ("Embossed", {"bevel": {"on": True, "kind": "inner", "size": 10.0, "soften": 2.0, "depth": 1.2},
+                              "shadow": {"on": True, "opacity": 0.3, "distance": 4.0, "size": 8.0}}),
+    "pressed": ("Pressed in", {"inner": {"on": True, "opacity": 0.6, "distance": 4.0, "size": 6.0},
+                               "bevel": {"on": True, "kind": "pillow", "size": 6.0, "depth": 0.8}}),
+    "gold": ("Gold letters", {"gradient": {"on": True, "gradient": "gold", "angle": 90.0},
+                              "bevel": {"on": True, "kind": "inner", "size": 6.0, "soften": 1.0, "depth": 1.5},
+                              "shadow": {"on": True, "opacity": 0.45, "distance": 5.0, "size": 9.0}}),
 }
 
 
@@ -135,18 +171,23 @@ def has_fx(layer: dict) -> bool:
     return any(((layer.get("fx") or {}).get(k) or {}).get("on") for k in STYLES)
 
 
-SIZED = {"shadow": ("distance", "size"), "glow": ("size",), "stroke": ("width",), "inner": ("distance", "size")}
+SIZED = {"shadow": ("distance", "size"), "glow": ("size",), "stroke": ("width",), "inner": ("distance", "size"), "innerglow": ("size",),
+         "bevel": ("size", "soften")}
 
 
 def fx_reach(layer: dict) -> int:
     """How far a layer's styles reach past what's painted on it, in pixels (a shadow's distance and blur, a glow,
-    an outline): a window of the styled layer only needs that much more of the layer round it to be exact."""
+    an outline, an outer bevel; an inner glow's blur too, which looks that far outside): a window of the styled layer
+    only needs that much more of the layer round it to be exact."""
     reach = 0.0
     for key in STYLES:
         st = style_of(layer, key)
         if not st.get("on"):
             continue
         size = float(st.get("size", 0) or 0)
+        if key == "bevel":
+            reach = max(reach, size * 2.0 + float(st.get("soften", 0) or 0) * 3.0 + 2.0)
+            continue
         reach = max(reach, float(st.get("distance", 0) or 0) + 2.0 * size + 3.0 * size * float(st.get("spread", 0) or 0) + float(st.get("width", 0) or 0))
     return int(math.ceil(reach)) + 8
 
@@ -186,19 +227,149 @@ def _over(top: np.ndarray, under: np.ndarray) -> np.ndarray:
     return out
 
 
-def _atop(top: np.ndarray, base: np.ndarray) -> np.ndarray:
-    """top drawn only where base is, base's coverage kept."""
-    ab = base[..., 3:4]
+def _atop(top: np.ndarray, base: np.ndarray, cover: np.ndarray = None) -> np.ndarray:
+    """top drawn only where base is, base's coverage kept. `cover`: the layer's shape when its own pixels are faded
+    (Fill below 100%): what's drawn on it still covers the whole shape."""
+    ab = base[..., 3:4] if cover is None else cover[..., None]
     return top * ab + base * (1.0 - top[..., 3:4])
 
 
-def render_fx(img: QImage, layer: dict) -> QImage:
-    """A layer's picture with its styles: shadow, glow and an outside outline under it; the colour overlay, inner
-    shadow and an inside outline on it (only where it is)."""
+def _mix(mode: str, cb: np.ndarray, cs: np.ndarray) -> np.ndarray:
+    """A separable blend of a colour cs onto cb (both straight, 0..1), as W3C's compositing defines them."""
+    if mode == "multiply":
+        return cb * cs
+    if mode == "screen":
+        return cb + cs - cb * cs
+    if mode == "overlay":
+        return np.where(cb <= 0.5, 2 * cb * cs, 1 - 2 * (1 - cb) * (1 - cs))
+    if mode == "soft":
+        d = np.where(cb <= 0.25, ((16 * cb - 12) * cb + 4) * cb, np.sqrt(np.maximum(cb, 0)))
+        return np.where(cs <= 0.5, cb - (1 - 2 * cs) * cb * (1 - cb), cb + (2 * cs - 1) * (d - cb))
+    if mode == "add":
+        return np.minimum(1.0, cb + cs)
+    if mode == "darken":
+        return np.minimum(cb, cs)
+    if mode == "lighten":
+        return np.maximum(cb, cs)
+    return cs
+
+
+def _atop_blend(top: np.ndarray, base: np.ndarray, mode: str, cover: np.ndarray = None) -> np.ndarray:
+    """_atop with a blend: the style's colour mixed with the layer's own pixels under it (multiply darkens what's
+    there, screen lightens it…), then drawn only where the layer is. Normal is _atop itself, to the last bit."""
+    if mode not in FX_BLENDS or mode == "normal":
+        return _atop(top, base, cover)
+    ts, tb = top[..., 3:4], base[..., 3:4]
+    shape = tb if cover is None else cover[..., None]
+    cs = np.where(ts > 0, top[..., :3] / np.maximum(ts, 1e-6), 0)
+    cb = np.where(tb > 0, base[..., :3] / np.maximum(tb, 1e-6), 0)
+    there = np.clip(np.where(shape > 0, tb / np.maximum(shape, 1e-6), 0), 0, 1)     # how much of the layer's own is under it
+    mixed = (1 - there) * cs + there * _mix(mode, cb, cs)
+    out = np.empty_like(base)
+    out[..., :3] = mixed * ts * shape + base[..., :3] * (1 - ts)
+    out[..., 3:4] = ts * shape + tb * (1 - ts)
+    return out
+
+
+def _gradient_lut(key: str, reverse: bool) -> np.ndarray:
+    """A gradient as 256 premultiplied-ready BGR colours (0..1)."""
+    stops = FX_GRADIENTS.get(key, FX_GRADIENTS["bw"])[1]
+    t = np.linspace(0, 1, 256)
+    xs = [s[0] for s in stops]
+    cols = [QColor(s[1]) for s in stops]
+    out = np.stack([np.interp(t, xs, [c.blueF() for c in cols]), np.interp(t, xs, [c.greenF() for c in cols]),
+                    np.interp(t, xs, [c.redF() for c in cols])], axis=1).astype(np.float32)
+    return out[::-1].copy() if reverse else out
+
+
+def _heights(alpha: np.ndarray, kind: str, size: float) -> tuple:
+    """A bevel's surface from the shape: (height inside, height outside), each 0..1 (None where the kind has none).
+    Inner: rises from the edge inward over `size`; outer: from the edge outward; emboss: both, one slope; pillow:
+    both rising away from the edge, so the edge is pressed in."""
+    size = max(0.5, size)
+    smooth = lambda h: h * h * (3 - 2 * h)                    # noqa: E731  (a smooth shoulder, not a chisel)
+    inside = smooth(np.clip(distance_inside(alpha) / size, 0, 1)) if kind in ("inner", "emboss", "pillow") else None
+    outside = None
+    if kind in ("outer", "emboss", "pillow"):
+        d = np.clip(distance_outside(alpha) / size, 0, 1)
+        outside = smooth(d) if kind == "pillow" else smooth(1 - d)
+    return inside, outside
+
+
+def _bevel_light(alpha: np.ndarray, st: dict) -> tuple:
+    """A bevel's light and shade (each 0..1 per pixel): the surface's slope against a light from `angle` at
+    `altitude`, as Photoshop lights its bevels."""
+    kind, size = st["kind"], float(st["size"])
+    inside, outside = _heights(alpha, kind, size)
+    a = alpha
+    if kind == "emboss":
+        h = np.where(a >= 0.5, 0.5 + 0.5 * inside, 0.5 * outside)
+    elif kind == "pillow":
+        h = np.where(a >= 0.5, inside, outside)
+    elif kind == "outer":
+        h = np.where(a >= 0.5, 1.0, outside)
+    else:
+        h = inside
+    h = h.astype(np.float32)
+    if float(st.get("soften", 0) or 0) > 0:
+        h = blur(h, float(st["soften"]))
+    if st.get("direction") == "down":
+        h = -h
+    s = float(st.get("depth", 1.0)) * max(0.5, size)
+    gy, gx = np.gradient(h)
+    nx, ny, nz = -gx * s, -gy * s, np.ones_like(h)
+    norm = np.sqrt(nx * nx + ny * ny + nz * nz)
+    th, al = math.radians(float(st.get("angle", 120))), math.radians(max(1.0, min(90.0, float(st.get("altitude", 30)))))
+    lx, ly, lz = math.cos(th) * math.cos(al), -math.sin(th) * math.cos(al), math.sin(al)     # (y runs down the picture)
+    shade = (nx * lx + ny * ly + nz * lz) / norm
+    flat = lz
+    light = np.clip((shade - flat) / max(1e-3, 1 - flat), 0, 1)
+    dark = np.clip((flat - shade) / max(1e-3, flat), 0, 1)
+    return light, dark
+
+
+def _box_of(alpha: np.ndarray):
+    """The rows and columns that hold anything: (y0, y1, x0, x1), or None for an empty picture."""
+    rows = np.flatnonzero(alpha.any(axis=1))
+    if not len(rows):
+        return None
+    cols = np.flatnonzero(alpha.any(axis=0))
+    return int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+
+
+def render_fx(img: QImage, layer: dict, at=(0, 0, 1), box=None) -> QImage:
+    """A layer's picture with its styles, as Photoshop stacks them: under it the drop shadow, the outer glow, the
+    outside of a bevel and an outside outline; then its own pixels (faded by Fill), and on them, only where it is, a
+    gradient overlay, a colour overlay, an inner glow, an inner shadow, an inside outline and the bevel's light and
+    shade (each with its blend, against the layer's own pixels). Worked out only round what the layer holds (and as
+    far as the styles reach): a styled line of text on a big picture costs the text's size, not the picture's.
+    `at` (x, y, k): where this picture sits in the document and how many times smaller it is (a window, a small copy);
+    `box` (x, y, w, h): the layer's whole content in the document, which a gradient overlay spans (None: this
+    picture's own)."""
     if not has_fx(layer):
         return img
-    base = _arr(img)
+    full = _arr(img)
+    alpha_all = full[..., 3]
+    found = _box_of(alpha_all > 0)
+    if found is None:
+        return img
+    m = fx_reach(layer)
+    h, w = alpha_all.shape
+    y0, y1, x0, x1 = max(0, found[0] - m), min(h, found[1] + m), max(0, found[2] - m), min(w, found[3] + m)
+    whole = (y0, y1, x0, x1) == (0, h, 0, w)
+    base = full if whole else full[y0:y1, x0:x1].copy()
+    out = _styled(base, layer, (at[0] + x0 * at[2], at[1] + y0 * at[2], at[2]),
+                  box if box is not None else (at[0] + found[2] * at[2], at[1] + found[0] * at[2], (found[3] - found[2]) * at[2], (found[1] - found[0]) * at[2]))
+    if whole:
+        return _img(out, own=True)
+    canvas = np.zeros_like(full)
+    canvas[y0:y1, x0:x1] = out
+    return _img(canvas, own=True)
+
+
+def _styled(base: np.ndarray, layer: dict, at: tuple, box: tuple) -> np.ndarray:
     alpha = base[..., 3]
+    shape = None
     out = base
     under = None                                              # (nothing under it yet: no all-clear picture to put things on)
     s = style_of(layer, "shadow")
@@ -213,27 +384,70 @@ def render_fx(img: QImage, layer: dict) -> QImage:
     if g["on"]:
         a = np.clip(blur(alpha, g["size"] / 2) * (1 + 6 * g["spread"]), 0, 1)
         under = _over(_flat(a, g["colour"], g["opacity"]), under)
+    b = style_of(layer, "bevel")
+    if b["on"]:
+        light, dark = _bevel_light(alpha, b)
+        if b["kind"] != "inner":                              # its outside part lies under the layer, past its edge
+            out_side = np.clip(1.0 - alpha, 0, 1)
+            under = _over(_flat(dark * out_side, b["shadowc"], b["sopacity"]), under)
+            under = _over(_flat(light * out_side, b["highlight"], b["hopacity"]), under)
     st = style_of(layer, "stroke")
     w = max(0.0, float(st["width"]))
+    fill = style_of(layer, "fill")
+    faded = fill["on"] and float(fill["amount"]) < 1
     if st["on"] and w > 0 and st["where"] in ("outside", "centre"):
         reach = w if st["where"] == "outside" else w / 2
         a = np.clip(reach + 1.0 - distance_outside(alpha), 0, 1)              # distances are between pixel centres; the edge is half a pixel in
-        a = np.maximum(a, alpha) if st["where"] == "outside" else a
+        if faded:                                             # (the layer's own pixels don't cover what's under them: only the ring)
+            a = np.clip(a - alpha, 0, 1)
+        else:
+            a = np.maximum(a, alpha) if st["where"] == "outside" else a
         under = _over(_flat(a, st["colour"], st["opacity"]), under)
+    if faded:                                                 # its own pixels faded; what's drawn on it still covers the shape
+        shape = alpha.copy()
+        out = base * max(0.0, float(fill["amount"]))
+    gr = style_of(layer, "gradient")
+    if gr["on"]:
+        ox, oy, k = at
+        hh, ww = alpha.shape
+        bx, by, bw, bh = box
+        ph = math.radians(float(gr["angle"]))
+        dx, dy = math.cos(ph), -math.sin(ph)                  # (90°: from the bottom up)
+        span = max(1.0, (abs(bw * dx) + abs(bh * dy)) * max(0.05, float(gr["scale"])))
+        xs = ox + (np.arange(ww, dtype=np.float32) + 0.5) * k - (bx + bw / 2)
+        ys = oy + (np.arange(hh, dtype=np.float32) + 0.5) * k - (by + bh / 2)
+        t = np.clip((xs[None, :] * dx + ys[:, None] * dy) / span + 0.5, 0, 1)
+        lut = _gradient_lut(gr["gradient"], bool(gr["reverse"]))
+        a = np.full(alpha.shape, max(0.0, min(1.0, float(gr["opacity"]))), np.float32)
+        top = np.empty(alpha.shape + (4,), np.float32)
+        top[..., :3] = lut[(t * 255 + 0.5).astype(np.int32)] * a[..., None]
+        top[..., 3] = a
+        out = _atop_blend(top, out, gr["blend"], shape)
     o = style_of(layer, "overlay")
     if o["on"]:
-        out = _atop(_flat(np.ones_like(alpha), o["colour"], o["opacity"]), out)
+        top = _flat(np.ones_like(alpha), o["colour"], o["opacity"])
+        out = _atop(top, out, shape) if o.get("blend", "normal") == "normal" else _atop_blend(top, out, o["blend"], shape)
+    ig = style_of(layer, "innerglow")
+    if ig["on"]:
+        e = np.clip(blur(np.clip(1.0 - alpha, 0, 1), ig["size"] / 2) * (1 + 6 * float(ig["choke"])), 0, 1)
+        out = _atop_blend(_flat(e if ig["source"] == "edge" else 1.0 - e, ig["colour"], ig["opacity"]), out, ig["blend"], shape)
     n = style_of(layer, "inner")
     if n["on"]:
         ang = math.radians(n["angle"])
         hole = 1.0 - _shift(alpha, -math.cos(ang) * n["distance"], math.sin(ang) * n["distance"])   # beyond the edge counts as outside
         a = blur(hole, n["size"] / 2)
-        out = _atop(_flat(a, n["colour"], n["opacity"]), out)
+        top = _flat(a, n["colour"], n["opacity"])
+        out = _atop(top, out, shape) if n.get("blend", "multiply") in ("normal", "multiply") and n["colour"].upper() == "#000000" \
+            else _atop_blend(top, out, n["blend"], shape)     # (black: multiply is the same as normal, and stays as it was)
     if st["on"] and w > 0 and st["where"] in ("inside", "centre"):
         reach = w if st["where"] == "inside" else w / 2
         a = np.clip(reach + 1.0 - distance_inside(alpha), 0, 1)
-        out = _atop(_flat(a, st["colour"], st["opacity"]), out)
-    return _img(_over(out, under), own=True)
+        out = _atop(_flat(a, st["colour"], st["opacity"]), out, shape)
+    if b["on"] and b["kind"] != "outer":
+        inside = np.clip(alpha, 0, 1)
+        out = _atop_blend(_flat(dark * inside, b["shadowc"], b["sopacity"]), out, b["sblend"], shape)
+        out = _atop_blend(_flat(light * inside, b["highlight"], b["hopacity"]), out, b["hblend"], shape)
+    return _over(out, under)
 
 
 # ------------------------------------------------------------------ layer groups (in a flat list, bottom first)
