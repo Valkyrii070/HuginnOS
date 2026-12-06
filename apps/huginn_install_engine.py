@@ -12,7 +12,10 @@ disk) and writes one JSON line per step to stdout: {"step", "label", "fraction"}
                   "locale": "nb_NO.UTF-8", "keyboard": {"layout": "no", "variant": ""}, "kernelArgs": "",
                   "recoveryKey": "fjord-lantern-…" (encrypted: a second key that opens the disk),
                   "extras": {"codecs": "download" | "build" | "none", "msfonts", "scripts", "printers", "nvidia", "lhdc"},
-                  "apps": {"gamedev", "flathub", "fromWindows": ["discord", …]},
+                  "apps": {"gamedev", "flathub", "fromWindows": ["discord", …], "leaveOut": ["clips", …] (huginn_included's
+                  apps: their launchers hidden, the packages only they use removed)},
+                  "network": {"wifi": "SSID", "password": "…"} (the Wi‑Fi joined in the Installer: joined on the installed
+                  system too, its password with it),
                   "windows": {"part": "/dev/sda3", "user": "Astrid", "folders": ["documents", …], "how": "copy" | "link"},
                   "windowsStays": true (Windows is on this computer and stays, on this disk or another: the clock is
                   kept in local time as Windows keeps it, and the boot menu looks for Windows),
@@ -43,6 +46,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import huginn_included as included                       # noqa: E402  (the included apps that may be left out)
+
 TARGET = Path("/target")
 LOG = Path("/var/log/huginn-installer.log")
 MAPPER = "huginn"                     # the unlocked disk is /dev/mapper/huginn ("Please unlock disk huginn")
@@ -67,7 +73,8 @@ CODEC_PACKAGES = ["ubuntu-restricted-addons", "libavcodec-extra", "gstreamer1.0-
 SCRIPT_FONTS = ["fonts-noto-cjk", "fonts-noto-core", "fonts-noto-color-emoji"]
 PRINTER_PACKAGES = ["printer-driver-all", "hplip"]
 GAMEDEV_PACKAGES = ["git", "git-lfs", "podman", "build-essential", "clang", "cmake", "ninja-build", "python3-venv"]
-GAMEDEV_FLATPAKS = ["org.godotengine.Godot"]
+# (Godot itself is Godot's own build, in Godot Manager: fetched while installing when online, else at the first start)
+GAMEDEV_FLATPAKS = []
 MSFONTS_EULA = "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula boolean true"
 # apps people use on Windows that have a Linux version on Flathub: key -> (name, Flathub id, what Windows calls it)
 WINDOWS_APPS = {
@@ -111,13 +118,15 @@ def first_start_tasks(plan: dict, windows_uuid: str = "") -> dict:
         packages += SCRIPT_FONTS
     if ex.get("printers"):
         packages += PRINTER_PACKAGES
+    godot = ""
     if apps.get("gamedev"):
         packages += GAMEDEV_PACKAGES
         flatpaks += GAMEDEV_FLATPAKS
+        godot = "here" if apps.get("godotHere") else "fetch"     # (here: fetched while installing; only its launcher to put in place)
     flatpaks += [WINDOWS_APPS[k][1] for k in (apps.get("fromWindows") or []) if k in WINDOWS_APPS]
     tasks = {"owner": (plan.get("user") or {}).get("name", ""), "packages": list(dict.fromkeys(packages)), "debconf": debconf,
              "flatpaks": list(dict.fromkeys(flatpaks)), "flathub": apps.get("flathub", True) is not False, "build": build,
-             "drivers": bool(ex.get("nvidia")), "windows": None}
+             "drivers": bool(ex.get("nvidia")), "windows": None, "godot": godot}
     if windows_uuid and win.get("user") and (win.get("folders") or win.get("how") == "link" or win.get("bookmarks")):
         tasks["windows"] = {"uuid": windows_uuid, "user": str(win["user"]), "how": "link" if win.get("how") == "link" else "copy",
                             "folders": [f for f in (win.get("folders") or []) if f in WINDOWS_FOLDERS], "bookmarks": bool(win.get("bookmarks"))}
@@ -441,6 +450,17 @@ def check_plan(p: dict) -> list:
         problems.append("The recovery key isn't one the installer made.")
     if (p.get("extras") or {}).get("codecs", "none") not in ("download", "build", "none"):
         problems.append("No way to add the media formats was chosen.")
+    out = (p.get("apps") or {}).get("leaveOut") or []
+    if not isinstance(out, list) or any(k not in included.APPS for k in out):
+        problems.append("An app to leave out isn't one of Huginn's included apps.")
+    elif {"code", "godot"} & set(out) and (p.get("apps") or {}).get("gamedev"):
+        problems.append("The game-development tools are Forge's and Godot Manager's: they can't come without them.")
+    ssid = (p.get("network") or {}).get("wifi")
+    if ssid is not None and (not isinstance(ssid, str) or not 0 < len(ssid.encode()) <= 32 or any(ord(c) < 32 for c in ssid)):
+        problems.append("The Wi‑Fi network's name isn't one.")
+    key = (p.get("network") or {}).get("password")
+    if key is not None and (not isinstance(key, str) or len(key) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in key)):
+        problems.append("The Wi‑Fi password isn't one.")
     win = p.get("windows") or {}
     if win and (win.get("user") or win.get("folders")) and not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", str(win.get("part", ""))):
         problems.append("Windows' partition wasn't named.")
@@ -471,6 +491,63 @@ def mounted_devices() -> set:
         return set()
 
 
+def nm_value(text: str, section: str, key: str):
+    """A key's value in a NetworkManager keyfile's section (None when it isn't there)."""
+    on = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            on = line == f"[{section}]"
+        elif on and line.split("=", 1)[0].strip() == key and "=" in line:
+            return line.split("=", 1)[1].strip()
+    return None
+
+
+def nm_set(text: str, section: str, key: str, value) -> str:
+    """The keyfile with one key set (or taken out, value None), the section made when it isn't there."""
+    out, on, done, seen = [], False, False, False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            if on and not done and value is not None:
+                while out and not out[-1].strip():
+                    out.pop()
+                out += [f"{key}={value}", ""]
+                done = True
+            on = s == f"[{section}]"
+            seen = seen or on
+        elif on and s.split("=", 1)[0].strip() == key and "=" in s:
+            if value is not None and not done:
+                out.append(f"{key}={value}")
+                done = True
+            continue
+        out.append(line)
+    if value is not None and not done:
+        if not seen:
+            out += ["", f"[{section}]"]
+        out.append(f"{key}={value}")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def nm_escape(value: str) -> str:
+    """A value as GLib's key files keep it (a backslash doubled; a space at the start kept)."""
+    value = value.replace("\\", "\\\\")
+    return "\\s" + value[1:] if value.startswith(" ") else value
+
+
+def wifi_profile(ssid: str, key: str = "") -> str:
+    """A NetworkManager profile for a Wi‑Fi network: WPA/WPA2 (and WPA3 networks that also take WPA2) with its
+    password, or an open one. A name with characters a key file treats specially is kept as its bytes."""
+    import uuid
+    plain = re.fullmatch(r"[A-Za-z0-9_.@+-][A-Za-z0-9 _.@+-]*[A-Za-z0-9_.@+-]|[A-Za-z0-9_.@+-]", ssid)
+    lines = ["[connection]", "id=" + nm_escape(ssid), f"uuid={uuid.uuid4()}", "type=wifi", "", "[wifi]", "mode=infrastructure",
+             "ssid=" + (ssid if plain else "".join(f"{b};" for b in ssid.encode())), ""]
+    if key:
+        lines += ["[wifi-security]", "key-mgmt=wpa-psk", "psk=" + nm_escape(key), ""]
+    lines += ["[ipv4]", "method=auto", "", "[ipv6]", "addr-gen-mode=default", "method=auto", ""]
+    return "\n".join(lines)
+
+
 class Engine:
     def __init__(self, plan: dict, emit=None, target: Path = TARGET, medium: Path = None, log: Path = LOG):
         self.p = plan
@@ -487,7 +564,7 @@ class Engine:
 
     # ---------------------------------------------------------------- running things
     def log(self, text: str) -> None:
-        for secret in (self.p.get("passphrase"), (self.p.get("user") or {}).get("password")):
+        for secret in (self.p.get("passphrase"), (self.p.get("user") or {}).get("password"), (self.p.get("network") or {}).get("password")):
             if secret:
                 text = text.replace(secret, "••••")
         self.lines.append(text)
@@ -864,6 +941,9 @@ class Engine:
             if q.exists() or q.is_symlink():
                 q.unlink()
         self.run(["apt-get", "-y", "purge", "casper"], chroot=True, check=False, timeout=900)
+        self.leave_out()
+        self.carry_wifi()
+        self.godot()
         try:                                       # Ubuntu's live archive, not the build's dated snapshot (A1-H2)
             import huginn_release
             huginn_release.live_sources(t)
@@ -888,6 +968,113 @@ class Engine:
             adj.write_text("0.0 0 0.0\n0\nLOCAL\n")
         elif adj.exists() and "LOCAL" in adj.read_text(errors="replace"):
             adj.unlink()                                          # (a copied live system's, if it had one: UTC is the default)
+
+    def leave_out(self) -> None:
+        """The included apps the person left out (the Installer's Apps step): their launchers hidden, the packages only
+        they use removed (those apt can take away by themselves, and what only they needed), and the list kept, for
+        Software Update (it doesn't bring them back) and the App Store (it adds one back)."""
+        keys = included.clean((self.p.get("apps") or {}).get("leaveOut"))
+        if not keys:
+            return
+        included.hide(self.t, keys)
+        included.save(self.t, keys)
+
+        def simulate(pkgs):
+            try:
+                return True, included.removed_by(self.run(["apt-get", "-s", "purge"] + pkgs, chroot=True, timeout=600))
+            except Failed:
+                return False, []
+        gone = included.removable(keys, simulate)
+        if gone:
+            before = set(self._orphans())
+            self.run(["apt-get", "-y", "purge"] + gone, chroot=True, check=False, timeout=1800)
+            # what only they needed (Steam's 32-bit libraries): apt's own list of what's no longer needed, less what was
+            # on it before, and never a library Huginn's apps load themselves (Python, Qt and GObject's)
+            new = sorted(p for p in set(self._orphans()) - before if not re.match(r"(python3-|qml6-|qt6-|libqt6|libpyside6|gir1\.2-|fonts-)", p))
+            if new:
+                self.run(["apt-get", "-y", "purge"] + new, chroot=True, check=False, timeout=1800)
+            if ":i386" not in self.run(["dpkg-query", "-W", "-f", "${binary:Package}\n"], chroot=True, check=False, timeout=300):
+                self.run(["dpkg", "--remove-architecture", "i386"], chroot=True, check=False, timeout=60)
+        self.log(f"Left out {', '.join(keys)}: launchers hidden, {len(gone)} of their own packages removed")
+
+    def _orphans(self) -> list:
+        try:
+            return included.removed_by(self.run(["apt-get", "-s", "autoremove"], chroot=True, timeout=600))
+        except Failed:
+            return []
+
+    LIVE = Path("/")                 # the live system the Installer ran on (tests point it at a folder)
+
+    def carry_wifi(self) -> None:
+        """The Wi‑Fi network joined in the Installer, joined on the installed system too, so it's online from the first
+        start with nothing typed again: the live system's NetworkManager profile copied (made the system's, not only
+        the live session's person's, who isn't on the installed system), with the password the Installer was given
+        put in when the profile doesn't keep it; or, no profile, a new one from the name and password."""
+        net = self.p.get("network") or {}
+        ssid, key = net.get("wifi"), net.get("password")
+        if not ssid:
+            return
+        src = self.LIVE / "etc/NetworkManager/system-connections"
+        text, name = None, ""
+        for f in sorted(src.glob("*.nmconnection")) if src.is_dir() else []:
+            try:
+                st = f.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_size > 65536:
+                    continue
+                got = f.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if nm_value(got, "connection", "type") in ("wifi", "802-11-wireless") and nm_value(got, "wifi", "ssid") == ssid:
+                text, name = got, f.name
+                break
+        if text is not None:
+            text = "\n".join(line for line in text.splitlines() if not re.match(r"\s*permissions\s*=", line)) + "\n"
+            if key and nm_value(text, "wifi-security", "key-mgmt") in ("wpa-psk", "sae") and (not nm_value(text, "wifi-security", "psk") or nm_value(text, "wifi-security", "psk-flags") not in (None, "0")):
+                text = nm_set(nm_set(text, "wifi-security", "psk-flags", None), "wifi-security", "psk", nm_escape(key))
+        else:
+            text, name = wifi_profile(ssid, key), "huginn-" + re.sub(r"[^A-Za-z0-9_-]", "_", ssid)[:40] + ".nmconnection"
+        dest = self.t / "etc/NetworkManager/system-connections" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(dest, 0o600)
+        self.log(f"Wi‑Fi: {ssid} is joined on the installed system too")
+
+    def godot(self) -> None:
+        """Game-development tools chosen: Godot's own build (the newest stable, checked against Godot's SHA-512 sums)
+        fetched while installing, when this computer is online, into the person's Godot Manager folder, so it's there
+        at the first start. The download runs as nobody into a folder of its own on the new disk, then is moved in
+        place and given to the person. Offline, or if it doesn't come, the first start gets it."""
+        u = (self.p.get("user") or {}).get("name", "")
+        if not (self.p.get("apps") or {}).get("gamedev") or not good_username(u):
+            return
+        if subprocess.run(["getent", "hosts", "github.com"], capture_output=True, timeout=20).returncode != 0:
+            self.log("Godot: not online now, so the first start gets it")
+            return
+        self.step("settings", 0.8, "Getting Godot")
+        stage = Path(tempfile.mkdtemp(prefix="huginn-godot-", dir=self.t / "var/tmp" if (self.t / "var/tmp").is_dir() else None))
+        try:
+            os.chown(stage, 65534, 65534)
+            r = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--", sys.executable, "-I",
+                                str(Path(__file__).resolve().parent / "huginn_godot.py"), "--fetch-newest", "--into", str(stage)],
+                               env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": str(stage), "LC_ALL": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen"},
+                               capture_output=True, text=True, timeout=1800)
+            self.log(((r.stdout or "") + (r.stderr or "")).strip()[-1000:] or "Godot: fetched")
+            got = [g for g in (stage / "huginn/godot").glob("*") if g.is_dir() and not g.is_symlink() and not g.name.startswith(".")] if r.returncode == 0 else []
+            if not got:
+                self.log("Godot: it didn't come now, so the first start gets it")
+                return
+            dest = self.t / "home" / u / ".local/share/huginn/godot"
+            dest.mkdir(parents=True, exist_ok=True)
+            for g in got:
+                shutil.move(str(g), str(dest / g.name))
+            self.run(["chown", "-R", f"{u}:{u}", f"/home/{u}/.local"], chroot=True, check=False)
+            self.p.setdefault("apps", {})["godotHere"] = True
+        except (OSError, subprocess.SubprocessError) as why:
+            self.log(f"Godot: {why}; the first start gets it")
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
 
     def safety(self) -> None:
         """The firewall, restore points before updates, and updates by themselves, as chosen."""

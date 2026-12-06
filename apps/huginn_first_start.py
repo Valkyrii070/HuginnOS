@@ -1,7 +1,7 @@
 """What was chosen while installing that needs the internet, or time, done in the background after the first start
 (huginn-first-start.service, as root): media formats from Ubuntu or built here, fonts, printer drivers, NVIDIA's
-driver, game-development tools, LHDC for Bluetooth headphones built here, apps from Flathub, and the person's things
-from Windows.
+driver, game-development tools (and Godot, unless the installer already fetched it), LHDC for Bluetooth headphones
+built here, apps from Flathub, and the person's things from Windows.
 
     huginn_first_start.py                   do what /var/lib/huginn/first-start.json asks; exits 75 while offline,
                                             so systemd tries again later; the file becomes first-start.done at the end
@@ -91,6 +91,17 @@ def plan_steps(tasks: dict) -> list:
         steps.append(("flathub", "Adding Flathub", [["flatpak", "remote-add", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"]]))
         for app in tasks["flatpaks"]:
             steps.append((f"flatpak-{app}", f"Adding {app.split('.')[-1]}", [["flatpak", "install", "-y", "--noninteractive", "flathub", app]]))
+    if tasks.get("godot") in ("fetch", "here") and tasks.get("owner"):
+        # Godot's own build in Godot Manager, with its launcher and the `godot` command, as the person (never as root).
+        # Fetched while installing ("here"): only the launcher is left to do, no internet needed. Offline it exits 75.
+        owner = str(tasks["owner"])
+        try:
+            import pwd
+            home = pwd.getpwnam(owner).pw_dir
+        except (KeyError, ImportError):
+            home = f"/home/{owner}"
+        steps.append(("godot-here" if tasks["godot"] == "here" else "godot", "Adding Godot",
+                      [["runuser", "-u", owner, "--", "env", f"HOME={home}", "python3", "-I", "/usr/share/huginn-apps/huginn_godot.py", "--fetch-newest"]]))
     win = tasks.get("windows")
     if win:
         if win.get("how") == "link":
@@ -101,7 +112,7 @@ def plan_steps(tasks: dict) -> list:
 
 
 def needs_internet(steps: list) -> bool:
-    return any(k != "windows" and k != "debconf" for k, _w, _c in steps)
+    return any(k not in ("windows", "debconf", "godot-here") for k, _w, _c in steps)
 
 
 def online() -> bool:

@@ -9,19 +9,28 @@ Where things are:
     ~/.local/bin/godot, godot4, godot3, godot-mono   the defaults, as commands (links)
     ~/.local/share/godot/export_templates/<4.3.stable[.mono]>/   export templates, where Godot itself puts them
     ~/.config/huginn/godot.json                       the default, the projects added here, whether previews show
-The releases come from github.com/godotengine/godot-builds (Godot's own archive of every build)."""
+The releases come from github.com/godotengine/godot-builds (Godot's own archive of every build).
+
+    huginn_godot.py --fetch-newest [--into DIR]   (never as root) the newest stable Godot, unless one is here, and its
+                                                  launcher and command; exits 75 while offline. --into: only the
+                                                  download, into DIR/huginn/godot (the installer moves it in place)
+Game development chosen when installing: the installer fetches it (online), or the first start does."""
+import errno
 import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import socket
+import sys
 import threading
 import time
+import urllib.error
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
+from PySide6.QtCore import Property, QObject, QProcess, QTimer, Signal, Slot
 
 RELEASES = "https://api.github.com/repos/godotengine/godot-builds/releases?per_page=100"
 TAG = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?-(stable|rc\d*|beta\d*|alpha\d*|dev\d*)$")
@@ -187,6 +196,102 @@ def ident(tag: str, edition: str) -> str:
     return tag + ("-dotnet" if edition == "dotnet" else "")
 
 
+OFFLINE = 75                                              # (EX_TEMPFAIL: the first start tries again later)
+
+
+def net_words(err: Exception) -> tuple:
+    """(offline, plain words) for a fetch from GitHub that failed."""
+    if isinstance(err, urllib.error.HTTPError):
+        if err.code in (403, 429):
+            return False, "GitHub is limiting how often it's asked. Try again in a few minutes."
+        if err.code >= 500:
+            return False, "GitHub isn't answering properly right now. Try again later."
+        return False, f"GitHub answered {err.code} ({err.reason})."
+    inner = getattr(err, "reason", None)
+    inner = inner if isinstance(inner, BaseException) else err
+    text = str(inner).lower()
+    if isinstance(inner, socket.gaierror) or "name resolution" in text or "name or service" in text \
+            or (isinstance(inner, OSError) and inner.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.ECONNREFUSED)) \
+            or "unreachable" in text:
+        return True, "This computer isn't online."
+    if isinstance(inner, (TimeoutError, socket.timeout)) or "timed out" in text:
+        return False, "GitHub took too long to answer."
+    return False, str(inner)[:200]
+
+
+def install_release(rel: dict, edition: str, home: Path, get=None, progress=None, stop=None) -> str:
+    """One of Godot's builds into home/<id>: downloaded, checked against the release's SHA-512 sums, unpacked (only
+    inside the folder), with huginn-godot.json saying what it is. Returns the id. Raises on any problem, leaving
+    nothing half made."""
+    get = get or _get
+    job = ident(rel["tag"], edition)
+    part = staging = None
+    try:
+        asset = rel["editions"][edition]
+        with get(rel["sums"], 20) as r:
+            expect = sum_for(r.read().decode("utf-8", "replace"), asset["file"])
+        if not expect:
+            raise ValueError("Godot's checksums don't list this download, so it wasn't installed.")
+        home.mkdir(parents=True, exist_ok=True)
+        part = home / f".{job}.zip.part"
+        download(asset["url"], part, expect, (lambda got, total: progress(got / total * 0.95 if total else 0.0)) if progress else None, stop, get)
+        staging = home / f".{job}.unpacking"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir()
+        with zipfile.ZipFile(part) as z:
+            names = safe_extract(z, staging)
+        editor = find_editor(names)
+        if not editor:
+            raise ValueError("The download has no Godot editor in it.")
+        (staging / editor).chmod(0o755)
+        (staging / "huginn-godot.json").write_text(json.dumps({"tag": rel["tag"], "edition": edition, "bin": editor}), encoding="utf-8")
+        dest = home / job
+        if dest.exists():
+            shutil.rmtree(dest)
+        staging.rename(dest)
+        staging = None
+        return job
+    finally:
+        if part is not None:
+            part.unlink(missing_ok=True)
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def write_entries(p: dict, default: str = "") -> None:
+    """Each version here in the app list, and the default ones as commands. Raises OSError."""
+    have = installed(p["home"])
+    p["apps"].mkdir(parents=True, exist_ok=True)
+    mine = {f"huginn-godot-{v['id']}.desktop": desktop_entry(v) for v in have}
+    for old in p["apps"].glob("huginn-godot-*.desktop"):
+        if old.name not in mine:
+            old.unlink(missing_ok=True)
+    for name, text in mine.items():
+        (p["apps"] / name).write_text(text, encoding="utf-8")
+    link_defaults(have, default or (have[0]["id"] if have else ""), p["bin"])
+
+
+def fetch_newest(p: dict = None, get=None, log=print, entries: bool = True) -> str:
+    """The newest stable Godot (standard edition, for this processor) into Godot Manager's folder, unless a stable one
+    is already there; then its launcher and the `godot` command. Returns its id."""
+    p = p or places()
+    have = [v for v in installed(p["home"]) if v["stable"]]
+    if have:
+        vid = have[0]["id"]
+    else:
+        with (get or _get)(RELEASES + "&page=1", 20) as r:
+            rels = parse_releases(json.loads(r.read().decode("utf-8")))
+        rel = next((x for x in rels if x["stable"] and "standard" in x["editions"]), None)
+        if not rel:
+            raise ValueError("Godot's releases have no stable build for this computer.")
+        log(f"Getting Godot {rel['name']}…")
+        vid = install_release(rel, "standard", p["home"], get)
+        log(f"Godot {rel['name']} is installed.")
+    if entries:
+        write_entries(p, load_config(p["config"]).get("default", "") or vid)
+    return vid
+
+
 def installed(home: Path = None) -> list:
     """The versions here, newest first: {"id", "tag", "name", "edition", "bin", "major", "minor", "stable"}."""
     home = home or places()["home"]
@@ -337,10 +442,31 @@ class GodotManager(QObject):
         self._progress.connect(self._on_progress)
         self._finished.connect(self._on_finished)
         self._listed.connect(self._on_listed)
+        self._offline = False
+        self._retry = QTimer(self)                         # offline: look again every minute, and when the network says so
+        self._retry.setInterval(60_000)
+        self._retry.timeout.connect(self.refresh)
         if demo:
             self._releases = parse_releases(demo_releases())
         else:
             self._read_cache()
+            self._watch_network()
+            if self._installed() and not any(self._p["apps"].glob("huginn-godot-*.desktop")):
+                self._write_entries()                      # (a version the installer fetched: its launcher, the first time)
+            self.refresh()
+
+    def _watch_network(self) -> None:
+        try:
+            from PySide6.QtNetwork import QNetworkInformation
+            if QNetworkInformation.instance() is None and not QNetworkInformation.loadDefaultBackend():
+                return
+            QNetworkInformation.instance().reachabilityChanged.connect(self._reach)
+        except Exception:                                  # noqa: BLE001  (no backend: the minute's timer still looks)
+            pass
+
+    def _reach(self, reach) -> None:
+        from PySide6.QtNetwork import QNetworkInformation
+        if reach == QNetworkInformation.Reachability.Online and self._offline and not self._listing:
             self.refresh()
 
     # ------------------------------------------------------------------ what the window shows
@@ -398,6 +524,7 @@ class GodotManager(QObject):
     showPreviews = Property(bool, lambda self: bool(self._cfg.get("previews", False)), notify=changed)
     listing = Property(bool, lambda self: self._listing, notify=changed)
     listProblem = Property(str, lambda self: self._list_problem, notify=changed)
+    offline = Property(bool, lambda self: self._offline, notify=changed)
     cpu = Property(str, lambda self: arch(), constant=True)
 
     # ------------------------------------------------------------------ the releases
@@ -426,11 +553,22 @@ class GodotManager(QObject):
                         break
                 self._listed.emit(json.dumps(parse_releases(pages)), "")
             except Exception as err:                       # noqa: BLE001  (offline, GitHub busy, an odd answer)
-                self._listed.emit("", f"Couldn't reach Godot's releases: {getattr(err, 'reason', None) or err}")
+                offline, words = net_words(err)
+                self._listed.emit("", "offline" if offline else words)
         threading.Thread(target=work, daemon=True).start()
+
+    def _words(self, err: Exception) -> str:
+        offline, words = net_words(err)
+        return "This computer isn't online, so it couldn't be downloaded. Try again once it's connected." if offline else words
 
     def _on_listed(self, data: str, problem: str) -> None:
         self._listing = False
+        self._offline = problem == "offline"
+        if problem == "offline":                           # asked again by itself once it's online (and every minute meanwhile)
+            problem = "This computer isn't online, so Godot's versions can't be listed. They appear by themselves once it's connected."
+            self._retry.start()
+        else:
+            self._retry.stop()
         if data:
             self._releases, self._fetched = json.loads(data), time.time()
             try:
@@ -438,7 +576,10 @@ class GodotManager(QObject):
                 self._p["cache"].write_text(json.dumps({"at": self._fetched, "releases": self._releases}), encoding="utf-8")
             except OSError:
                 pass
-        self._list_problem = problem if not self._releases else ("" if not problem else problem + " (showing the list from before)")
+        if problem and self._releases:                     # (the list from before still shows)
+            problem = ("Not online: this is the list from before, and it updates by itself once this computer is connected." if self._offline
+                       else problem + " This is the list from before.")
+        self._list_problem = problem
         self.changed.emit()
 
     @Slot(bool)
@@ -470,42 +611,13 @@ class GodotManager(QObject):
         threading.Thread(target=self._install_work, args=(rel, edition, job, stop), daemon=True).start()
 
     def _install_work(self, rel: dict, edition: str, job: str, stop) -> None:
-        home = self._p["home"]
-        part = staging = None
         try:
-            asset = rel["editions"][edition]
-            with self._get(rel["sums"], 20) as r:
-                expect = sum_for(r.read().decode("utf-8", "replace"), asset["file"])
-            if not expect:
-                raise ValueError("Godot's checksums don't list this download, so it wasn't installed.")
-            home.mkdir(parents=True, exist_ok=True)
-            part = home / f".{job}.zip.part"
-            download(asset["url"], part, expect, lambda got, total: self._progress.emit(job, got / total * 0.95 if total else 0.0), stop, self._get)
-            staging = home / f".{job}.unpacking"
-            shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir()
-            with zipfile.ZipFile(part) as z:
-                names = safe_extract(z, staging)
-            editor = find_editor(names)
-            if not editor:
-                raise ValueError("The download has no Godot editor in it.")
-            (staging / editor).chmod(0o755)
-            (staging / "huginn-godot.json").write_text(json.dumps({"tag": rel["tag"], "edition": edition, "bin": editor}), encoding="utf-8")
-            dest = home / job
-            if dest.exists():
-                shutil.rmtree(dest)
-            staging.rename(dest)
-            staging = None
+            install_release(rel, edition, self._p["home"], self._get, lambda f: self._progress.emit(job, f), stop)
             self._finished.emit(job, "", "install")
         except InterruptedError:
             self._finished.emit(job, "stopped", "install")
         except Exception as err:                           # noqa: BLE001
-            self._finished.emit(job, str(getattr(err, "reason", None) or err), "install")
-        finally:
-            if part is not None:
-                part.unlink(missing_ok=True)
-            if staging is not None:
-                shutil.rmtree(staging, ignore_errors=True)
+            self._finished.emit(job, self._words(err), "install")
 
     def _on_progress(self, job: str, fraction: float) -> None:
         if job in self._jobs and fraction - self._jobs[job]["fraction"] >= 0.01:
@@ -561,16 +673,8 @@ class GodotManager(QObject):
 
     def _write_entries(self) -> None:
         """Each version in the app list, and the default ones as commands."""
-        have = self._installed()
         try:
-            self._p["apps"].mkdir(parents=True, exist_ok=True)
-            mine = {f"huginn-godot-{v['id']}.desktop": desktop_entry(v) for v in have}
-            for old in self._p["apps"].glob("huginn-godot-*.desktop"):
-                if old.name not in mine:
-                    old.unlink(missing_ok=True)
-            for name, text in mine.items():
-                (self._p["apps"] / name).write_text(text, encoding="utf-8")
-            link_defaults(have, self._cfg.get("default", "") or (have[0]["id"] if have else ""), self._p["bin"])
+            write_entries(self._p, self._cfg.get("default", ""))
         except OSError as err:
             self.said.emit(f"Couldn't add Godot to the app list: {err.strerror or err}", True)
 
@@ -630,7 +734,7 @@ class GodotManager(QObject):
         except InterruptedError:
             self._finished.emit(job, "stopped", "templates")
         except Exception as err:                           # noqa: BLE001
-            self._finished.emit(job, str(getattr(err, "reason", None) or err), "templates")
+            self._finished.emit(job, self._words(err), "templates")
         finally:
             if part is not None:
                 part.unlink(missing_ok=True)
@@ -728,3 +832,31 @@ DEMO_PROJECTS = [
     {"path": "/home/astrid/Godot/Tide Pool", "name": "Tide Pool", "major": 4, "minor": 3, "dotnet": True, "icon": "", "godotVersion": "4.3"},
     {"path": "/home/astrid/Godot/Old Jam Game", "name": "Old Jam Game", "major": 3, "minor": 6, "dotnet": False, "icon": "", "godotVersion": "3.6"},
 ]
+
+
+def fetch_main(argv: list) -> int:
+    """--fetch-newest [--into DIR]: for the installer (as nobody, into a folder of its own) and the first start (as the
+    person). Never as root."""
+    if os.geteuid() == 0:
+        print("huginn_godot: not as root", file=sys.stderr)
+        return 2
+    p = places()
+    entries = True
+    if argv[:1] == ["--into"] and len(argv) == 2:
+        into = Path(argv[1])
+        p = dict(p, home=into / "huginn" / "godot", config=into / "godot.json")
+        entries = False
+    elif argv:
+        print("usage: huginn_godot.py --fetch-newest [--into DIR]", file=sys.stderr)
+        return 2
+    try:
+        fetch_newest(p, entries=entries)
+        return 0
+    except Exception as err:                               # noqa: BLE001
+        offline, words = net_words(err)
+        print(f"Godot couldn't be fetched: {words}", file=sys.stderr)
+        return OFFLINE if offline else 1
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--fetch-newest"]:
+    sys.exit(fetch_main(sys.argv[2:]))

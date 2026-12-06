@@ -29,7 +29,6 @@ Window {
     property string langFilter: ""
     property string layoutFilter: ""
     property string openWifi: ""
-    property bool wifiOpen: false
     property bool showLog: false
     property bool showAccess: false
     property string encOne: ""
@@ -90,7 +89,7 @@ Window {
                 Row { id: netRow; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Glyph { name: Backend.wifi.wired ? "ethernet" : (Backend.wifi.connected ? "wifi" : "wifioff"); size: 14; anchors.verticalCenter: parent.verticalCenter }
                     Label { text: Backend.wifi.wired ? "Cable" : (Backend.wifi.connected || "Offline"); font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
-                MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: { win.wifiOpen = true; Backend.goTo(win.indexOf("check")); Backend.refreshWifi() } } }
+                MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: { Backend.goTo(win.indexOf("network")); Backend.refreshWifi() } } }
             Row { spacing: 6; anchors.verticalCenter: parent.verticalCenter; visible: Backend.check.some(function (r) { return r.key === "power" })
                 Glyph { name: "battery"; size: 14; anchors.verticalCenter: parent.verticalCenter }
                 Label { font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter
@@ -127,10 +126,11 @@ Window {
             readonly property var headings: ({
                 welcome: ["Welcome to Huginn OS", "Velkommen · Bienvenue · Willkommen · Bienvenido · ようこそ"],
                 keyboard: ["Keyboard", "Pick the layout printed on your keys, then try it below."],
+                network: ["Connect to the internet", "Join a Wi‑Fi network or plug in a cable. No internet here? Skip this step: Huginn installs without it."],
                 check: ["Is this computer ready?", "Huginn looked it over before asking you anything else."],
                 disk: ["Where should Huginn live?", "Nothing changes until you press Install."],
                 extras: ["Make it play, open and run everything", "Some of this can't ship inside Huginn, but you can add it now in one go."],
-                apps: ["What should come with it?", "Pick what you'll use. The rest stays in the App Store, one click away."],
+                apps: ["What should come with it?", "Everything is included. Turn off what you won't use: the App Store can add it back later."],
                 windows: ["Bring your things from Windows", "Windows keeps everything; Huginn gets a copy."],
                 you: ["Who will use this computer?", "You can add more people later in Settings › Users."],
                 time: ["Time zone", "The clock and calendar follow it. It changes by itself when you travel, if you like, later."],
@@ -215,15 +215,21 @@ Window {
                 }
 
 
-                // ---------------------------------------------------- is this computer ready?
-                Item { visible: win.stepId === "check"; anchors.fill: parent
-                Item { id: wifiPanel; visible: win.wifiOpen; anchors.fill: parent; z: 4
+                // ---------------------------------------------------- the internet: Wi‑Fi or a cable, or skip it
+                Item { objectName: "networkPage"; visible: win.stepId === "network"; anchors.fill: parent
+                Rectangle { id: netState; objectName: "netState"; width: parent.width; height: 60; radius: 14
+                    color: Backend.online ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.12) : Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: Backend.online ? win.teal : win.edge
+                    Row { x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 12; width: parent.width - 32
+                        Glyph { name: Backend.wifi.wired ? "ethernet" : (Backend.wifi.connected ? "wifi" : "wifioff"); size: 20; ink: Backend.online ? win.teal : Theme.t.text; anchors.verticalCenter: parent.verticalCenter }
+                        Column { anchors.verticalCenter: parent.verticalCenter; spacing: 2; width: parent.width - 40
+                            Label { objectName: "netTitle"; text: Backend.wifi.wired ? "Connected by cable" : (Backend.wifi.connected ? "Connected to " + Backend.wifi.connected : "Not connected"); font.weight: Font.DemiBold }
+                            Label { width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
+                                text: Backend.online ? (Backend.wifi.connected ? "The installed Huginn joins this network too. " : "") + "What you pick in Extras and Apps comes in the background after the first start."
+                                    : Backend.wifi.available === false ? "This computer has no Wi‑Fi. Plug in a network cable, or skip this step."
+                                    : "Pick a Wi‑Fi network below, or plug in a cable." } } } }
+                Item { id: wifiPanel; anchors { top: netState.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: netFoot.top; bottomMargin: 8 }
                     Column { width: parent.width; spacing: 10
-                        Rectangle { visible: !!Backend.wifi.wired; width: parent.width; height: 52; radius: 14; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
-                            Row { x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 12
-                                Glyph { name: "check"; size: 18; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
-                                Label { text: "Connected by cable"; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.DemiBold } } }
-                        Rectangle { width: parent.width; height: Math.min(wifiCol.height + 12, body.height - (Backend.wifi.wired ? 62 : 0)); radius: 14; color: Theme.t.group
+                        Rectangle { width: parent.width; height: Math.min(wifiCol.height + 12, wifiPanel.height - 50); radius: 14; color: Theme.t.group
                             border.width: 1; border.color: Theme.t.islandLine; clip: true
                             Flickable { anchors.fill: parent; anchors.margins: 6; contentHeight: wifiCol.height; clip: true
                                 Column { id: wifiCol; width: parent.width; spacing: 2
@@ -249,9 +255,14 @@ Window {
                                                 TextBox { id: wifiPass; width: 280; secret: true; placeholder: "Password for " + modelData.ssid; onAccepted: { Backend.connectWifi(modelData.ssid, text); text = ""; win.openWifi = "" } }
                                                 Btn { primary: true; text: "Join"; anchors.verticalCenter: parent.verticalCenter; onClicked: { Backend.connectWifi(modelData.ssid, wifiPass.text); wifiPass.text = ""; win.openWifi = "" } } } } } } } }
                         Row { spacing: 8
-                            Btn { text: "Look again"; onClicked: Backend.refreshWifi() } } }
+                            Btn { text: "Look again"; onClicked: Backend.refreshWifi() } } } }
+                Label { id: netFoot; anchors.bottom: parent.bottom; width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 11
+                    text: "Without the internet, Huginn still installs completely. Media formats, drivers and apps you pick come the first time it's online." }
                 }
-                    Flickable { visible: !win.wifiOpen; anchors.fill: parent; contentHeight: Math.max(checkL.height, checkR.height) + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
+
+                // ---------------------------------------------------- is this computer ready?
+                Item { visible: win.stepId === "check"; anchors.fill: parent
+                    Flickable { anchors.fill: parent; contentHeight: Math.max(checkL.height, checkR.height) + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
                         Column { id: checkL; objectName: "checkList"; width: parent.width * 0.56; spacing: 8
                             Small { text: "Before installing" }
                             Repeater { model: Backend.check.length
@@ -264,7 +275,7 @@ Window {
                                     Column { id: ckCol; x: 46; y: 10; width: parent.width - 58; spacing: 2
                                         Label { width: parent.width; text: modelData.title; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
                                         Label { width: parent.width; text: modelData.line; color: win.ink2; font.pixelSize: 12; wrapMode: Text.WordWrap }
-                                        Btn { visible: modelData.action === "wifi"; text: "Join Wi‑Fi"; onClicked: { win.wifiOpen = true; Backend.refreshWifi() } } } } } }
+                                        Btn { objectName: "check-network"; visible: modelData.action === "network"; text: "Set up the internet"; onClicked: Backend.goTo(win.indexOf("network")) } } } } }
                         Column { id: checkR; x: checkL.width + 22; width: parent.width - x; spacing: 8
                             Small { text: "What works out of the box" }
                             Repeater { model: Backend.works.length
@@ -276,7 +287,6 @@ Window {
                                         Label { width: parent.width; text: modelData.line; color: win.ink2; font.pixelSize: 12; wrapMode: Text.WordWrap } } } }
                             Label { visible: Backend.check.some(function (r) { return r.state === "warn" }); width: parent.width; wrapMode: Text.WordWrap; color: win.amber; font.pixelSize: 12; topPadding: 10
                                 text: "You can still go on: what's marked is to stay safe, and the step it matters for says so again." } } }
-                    Btn { visible: win.wifiOpen; anchors { right: parent.right; bottom: parent.bottom } text: "Done"; onClicked: win.wifiOpen = false }
                 }
 
                 // ---------------------------------------------------- extras: media formats, fonts and drivers
@@ -438,19 +448,35 @@ Window {
                 // ---------------------------------------------------- what comes with it
                 Flickable { visible: win.stepId === "apps"; anchors.fill: parent; contentHeight: appCol.height + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
                     Column { id: appCol; width: parent.width; spacing: 8
-                        Repeater { model: [["Essentials", "Always", "Everything for the day: the browser, Files, Mail, Calendar, Notes, Photos, Music, Settings and more."],
-                                           ["Pro Studio", "Included", "For making things: Easel for pictures, Forge for code, Clips for films and Tempo for music."],
-                                           ["Office", "Included", "Writer, Sheets and Slides, which open Word, Excel and PowerPoint files."],
-                                           ["Valhalla", "Included", "Your Steam, Epic, GOG and Amazon games in one place, with Game Mode for full speed."]]
-                            Rectangle { required property var modelData; width: appCol.width; height: 58; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: win.edge
-                                Column { x: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 130; spacing: 2
-                                    Label { text: modelData[0]; font.weight: Font.DemiBold }
-                                    Label { width: parent.width; text: modelData[2]; color: win.ink2; font.pixelSize: 12; elide: Text.ElideRight } }
-                                Rectangle { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } width: incl.width + 18; height: 24; radius: 12; color: Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.15)
-                                    Label { id: incl; anchors.centerIn: parent; text: modelData[1]; color: win.teal; font.pixelSize: 12; font.weight: Font.DemiBold } } } }
+                        Rectangle { width: appCol.width; height: 58; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: win.edge
+                            Column { x: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 130; spacing: 2
+                                Label { text: "Essentials"; font.weight: Font.DemiBold }
+                                Label { width: parent.width; text: "Huginn itself: the browser, Files, Mail, Calendar, Notes, Photos, Music, Settings, the App Store and more."; color: win.ink2; font.pixelSize: 12; elide: Text.ElideRight } }
+                            Rectangle { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } width: alw.width + 18; height: 24; radius: 12; color: Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.15)
+                                Label { id: alw; anchors.centerIn: parent; text: "Always"; color: win.teal; font.pixelSize: 12; font.weight: Font.DemiBold } } }
+                        // each group of included apps: its switch, and each of its apps to keep or leave out
+                        Repeater { model: (Backend.apps.groups || []).length
+                            Rectangle { id: grp; required property int index; readonly property var g: (Backend.apps.groups || [])[index] || ({})
+                                objectName: "group-" + g.key; width: appCol.width; height: grpCol.height + 20; radius: 13
+                                color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: g.on ? win.teal : win.edge
+                                Column { id: grpCol; x: 14; y: 10; width: parent.width - 28; spacing: 6
+                                    Item { width: parent.width; height: grpSw.height
+                                        Switch { id: grpSw; objectName: "groupSwitch-" + grp.g.key; width: parent.width - 90; title: grp.g.name || ""; line: grp.g.line || ""; on: !!grp.g.on
+                                            onFlipped: function (v) { Backend.setApp(v ? "groupOn" : "groupOff", grp.g.key) } }
+                                        Label { anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: (grp.g.apps || []).length > 1 ? grp.g.count : ""; color: grp.g.on ? win.teal : win.ink2; font.pixelSize: 12 } }
+                                    Flow { visible: (grp.g.apps || []).length > 1; width: parent.width; spacing: 6
+                                        Repeater { model: (grp.g.apps || []).length
+                                            Rectangle { required property int index; readonly property var a: (grp.g.apps || [])[index] || ({})
+                                                objectName: "keep-" + a.key; width: kpL.width + 24; height: 30; radius: 15
+                                                color: a.on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.2) : Qt.rgba(1, 1, 1, 0.07); border.width: 1; border.color: a.on ? win.teal : win.edge
+                                                Label { id: kpL; anchors.centerIn: parent; text: (parent.a.on ? "✓ " : "+ ") + parent.a.name; font.pixelSize: 12; opacity: parent.a.on ? 1 : 0.75 }
+                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setApp("app", parent.a.key) } } } } } } }
+                        Label { objectName: "leftOutNote"; visible: (Backend.apps.leftOut || []).length > 0; width: appCol.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
+                            text: "Left out: " + (Backend.apps.leftOut || []).join(", ") + ". They won't be in the launcher, and what only they use isn't installed. The App Store (Your apps) adds any of them back." }
                         Rectangle { width: appCol.width; height: gdev.height + 20; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: Backend.apps.gamedev ? win.teal : win.edge
-                            Switch { id: gdev; objectName: "gamedev"; x: 14; y: 10; width: parent.width - 28; title: "Game development"
-                                line: "Godot, and Forge's tools for games ready to go: Git with large files, compilers for Unreal Engine's builds, and containers."
+                            Switch { id: gdev; objectName: "gamedev"; x: 14; y: 10; width: parent.width - 28; title: "Game development"; enabled_: Backend.apps.forge !== false
+                                line: Backend.apps.forge === false ? "Godot and Forge's tools for games: keep Forge and Godot Manager (in Pro Studio) to add them."
+                                    : "Godot itself (fetched while installing when you're online), and Forge's tools for games: Git with large files, compilers for Unreal Engine's builds, and containers."
                                 on: !!Backend.apps.gamedev; onFlipped: function (v) { Backend.setApp("gamedev", v) } } }
                         Rectangle { width: appCol.width; height: fh.height + 20; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: win.edge
                             Switch { id: fh; x: 14; y: 10; width: parent.width - 28; title: "Flathub in the App Store"
@@ -657,6 +683,10 @@ Window {
             Rectangle { objectName: "back"; width: 92; height: 40; radius: 20; color: backHit.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06); border.width: 1; border.color: win.edge
                 Label { anchors.centerIn: parent; text: "Back" }
                 MouseArea { id: backHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.back() } }
+            Rectangle { objectName: "skip"; visible: win.stepId === "network" && !Backend.online; width: skL.width + 40; height: 40; radius: 20
+                color: skHit.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06); border.width: 1; border.color: win.edge
+                Label { id: skL; anchors.centerIn: parent; text: "Skip for now" }
+                MouseArea { id: skHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.skipNetwork() } }
             Rectangle { id: goBtn; objectName: "continue"; width: goL.width + 48; height: 40; radius: 20
                 readonly property bool last: win.stepId === "ready"
                 readonly property bool wipe: last && Backend.mode === "erase"

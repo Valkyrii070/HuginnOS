@@ -24,13 +24,16 @@ from PySide6.QtCore import Property, QAbstractListModel, QModelIndex, QObject, Q
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import huginn_install_engine as engine                       # noqa: E402  (the plan's checks and names are shared)
+import huginn_included as included                           # noqa: E402  (the apps that may be left out)
 
 ENGINE = "/usr/libexec/huginn-install-engine"
 MIN_BYTES = 20 * 10 ** 9                                    # Huginn OS wants about 20 GB
 GIB = 1 << 30
 SECTOR = 512
-STEPS = ["welcome", "keyboard", "check", "disk", "extras", "apps", "windows", "you", "time", "safety", "ready"]
-LABELS = ["Language", "Keyboard", "Ready?", "Where it lives", "Extras", "Apps", "From Windows", "You", "Time zone", "Safety", "Install"]
+# The internet comes second, right after the keyboard (a Wi‑Fi password is typed with it), so Ready?, Extras and the
+# rest know whether Huginn is online; it can be skipped
+STEPS = ["welcome", "keyboard", "network", "check", "disk", "extras", "apps", "windows", "you", "time", "safety", "ready"]
+LABELS = ["Language", "Keyboard", "Internet", "Ready?", "Where it lives", "Extras", "Apps", "From Windows", "You", "Time zone", "Safety", "Install"]
 
 LANGUAGES = ["en_US", "en_GB", "de_DE", "fr_FR", "es_ES", "es_MX", "it_IT", "pt_BR", "pt_PT", "nl_NL", "sv_SE", "nb_NO",
              "da_DK", "fi_FI", "is_IS", "pl_PL", "cs_CZ", "uk_UA", "ru_RU", "tr_TR", "el_GR", "ar_SA", "he_IL", "hi_IN",
@@ -593,7 +596,10 @@ class Installer(QObject):
             self._power, self._secure, self._gpus, self._hw = power_state(), secure_boot(), graphics(), hardware()
         self._extras = {"codecs": "download", "msfonts": True, "scripts": False, "printers": True,
                         "nvidia": any(g["vendor"] == "nvidia" for g in self._gpus), "lhdc": False}
-        self._apps = {"gamedev": False, "flathub": True, "fromWindows": []}
+        self._apps = {"gamedev": False, "flathub": True, "fromWindows": [], "out": []}      # out: included apps left out
+        self._net_skip = False                               # the Internet step skipped (until Huginn is online anyway)
+        self._wifi_try = ("", "")                            # the network being joined and the password typed for it
+        self._wifi_key = ("", "")                            # …once it joined: carried to the installed system (in memory only)
         self._windows = {"state": "", "part": "", "users": [], "apps": [], "fastStartup": False, "problem": "", "counted": True}
         self._bring = {"user": "", "folders": ["documents", "pictures", "music", "videos", "desktop", "downloads"], "how": "copy", "skip": False, "bookmarks": True}
         self._win_probe = None
@@ -640,6 +646,8 @@ class Installer(QObject):
     def _entered(self) -> None:
         """A step's own reading, the first time it's needed: the Wi‑Fi and Windows for Ready?, Windows for From Windows."""
         here = STEPS[self._step]
+        if here == "network" and not self._demo:
+            QTimer.singleShot(0, self.refreshWifi)
         if here == "check":
             if not self._demo:
                 QTimer.singleShot(0, self.refreshWifi)
@@ -684,6 +692,8 @@ class Installer(QObject):
 
     def _problem(self) -> str:
         s = STEPS[self._step]
+        if s == "network" and not self.online and not self._net_skip:
+            return "Connect to the internet, or skip this step."
         if s == "disk":
             d = self.chosenDisk
             if not d:
@@ -799,6 +809,18 @@ class Installer(QObject):
 
     # ------------------------------------------------------------------ network
     wifi = Property("QVariantMap", lambda self: self._wifi, notify=changed)
+    online = Property(bool, lambda self: bool(self._wifi.get("wired") or self._wifi.get("connected")), notify=changed)
+    networkSkipped = Property(bool, lambda self: self._net_skip and not self.online, notify=changed)
+
+    @Slot()
+    def skipNetwork(self) -> None:
+        """The Internet step's Skip: go on without it (Huginn installs offline; what needs the internet comes the
+        first time it's online)."""
+        if self._state != "setup" or STEPS[self._step] != "network":
+            return
+        self._net_skip = True
+        self.changed.emit()
+        self.next()
 
     @Slot()
     def refreshWifi(self) -> None:
@@ -813,12 +835,17 @@ class Installer(QObject):
         self.changed.emit()
 
     def _joined(self, ssid: str, code: int, message: str) -> None:
+        if code == 0 and self._wifi_try[0] == ssid:
+            self._wifi_key = self._wifi_try
+        self._wifi_try = ("", "")
         self.said.emit(f"Connected to {ssid}." if code == 0 else "That didn't connect: " + message, code != 0)
         self.refreshWifi()
 
     @Slot(str, str)
     def connectWifi(self, ssid: str, password: str) -> None:
+        self._wifi_try = (ssid, password)
         if self._demo:
+            self._wifi_key, self._wifi_try = (ssid, password), ("", "")
             self._wifi = dict(self._wifi, connected=ssid, networks=[dict(n, inUse=n["ssid"] == ssid) for n in self._wifi["networks"]])
             self.changed.emit()
             self.said.emit(f"Connected to {ssid}.", False)
@@ -932,7 +959,7 @@ class Installer(QObject):
                      "title": ("Online by cable" if w.get("wired") else f"Online through {w['connected']}") if net else "Not online",
                      "line": "For media formats, drivers and the latest fixes. Huginn installs without it too." if net
                              else "Huginn installs without it; media formats, drivers and apps then come the first time it's online.",
-                     "action": "" if net or not w.get("available", True) else "wifi"})
+                     "action": "" if net else "network"})
         if self._firmware == "uefi":
             rows.append({"key": "secureboot", "state": "ok", "title": "Secure Boot is on, and that's fine" if self._secure == "on" else "Secure Boot is off",
                          "line": "Huginn starts with it on. Nothing to change in the firmware." if self._secure == "on"
@@ -992,21 +1019,43 @@ class Installer(QObject):
 
     def _apps_view(self) -> dict:
         found = [{"key": k, "name": engine.WINDOWS_APPS[k][0], "on": k in self._apps["fromWindows"]} for k in self._windows.get("apps", []) if k in engine.WINDOWS_APPS]
-        return dict(self._apps, windowsApps=found)
+        out = self._apps["out"]
+        groups = []
+        for key, name, line, apps in included.GROUPS:
+            rows = [{"key": k, "name": n, "on": k not in out} for k, n, _l in apps]
+            kept = sum(1 for r in rows if r["on"])
+            groups.append({"key": key, "name": name, "line": line, "apps": rows, "on": kept > 0, "all": kept == len(rows),
+                           "count": "All " + str(len(rows)) if kept == len(rows) else "None" if not kept else f"{kept} of {len(rows)}"})
+        return dict(self._apps, windowsApps=found, groups=groups, leftOut=[included.APPS[k][0] for k in out],
+                    forge=not ({"code", "godot"} & set(out)))
     apps = Property("QVariantMap", _apps_view, notify=changed)
 
     @Slot(str, "QVariant")
     def setApp(self, key: str, value) -> None:
         value = value.toVariant() if hasattr(value, "toVariant") else value
         if key in ("gamedev", "flathub"):
+            if key == "gamedev" and value and {"code", "godot"} & set(self._apps["out"]):
+                return
             self._apps[key] = bool(value)
         elif key == "windowsApp" and isinstance(value, str) and value in engine.WINDOWS_APPS:
             have = self._apps["fromWindows"]
             self._apps["fromWindows"] = [k for k in have if k != value] if value in have else have + [value]
         elif key == "allWindowsApps":
             self._apps["fromWindows"] = list(self._windows.get("apps", [])) if value else []
+        elif key == "app" and isinstance(value, str) and value in included.APPS:          # one included app in or out
+            out = self._apps["out"]
+            self._apps["out"] = included.clean([k for k in out if k != value] if value in out else out + [value])
+        elif key in ("groupOn", "groupOff") and isinstance(value, str):                   # a group's switch: all in or out
+            group = next((g for g in included.GROUPS if g[0] == value), None)
+            if group is None:
+                return
+            keys = [k for k, _n, _l in group[3]]
+            rest = [k for k in self._apps["out"] if k not in keys]
+            self._apps["out"] = included.clean(rest if key == "groupOn" else rest + keys)
         else:
             return
+        if {"code", "godot"} & set(self._apps["out"]):     # game-development tools are Forge's and Godot Manager's
+            self._apps["gamedev"] = False
         self.changed.emit()
 
     def _windows_part(self) -> str:
@@ -1150,8 +1199,10 @@ class Installer(QObject):
         win = ("Not needed" if not w["here"] else "Skipped" if w["skip"] else f"{len(self._bring['folders'])} folders" if w["state"] == "ok"
                else "Looking…" if w["state"] == "probing" else "Nothing found" if w["state"] == "no" else "")
         out = {"welcome": self.languageLabel.split(" (")[0].replace("American English", "English").replace("British English", "English (UK)"), "keyboard": self._layout.upper(),
+               "network": "Cable" if self._wifi.get("wired") else (self._wifi.get("connected") or ("Skipped" if self._net_skip else "")),
                "check": ("All good" if not warn else f"{warn} to see to"), "disk": where, "extras": codecs,
-               "apps": "+ game tools" if self._apps["gamedev"] else ("+ " + str(len(self._apps["fromWindows"])) + " apps" if self._apps["fromWindows"] else "Included"),
+               "apps": (f"{len(self._apps['out'])} left out" if self._apps["out"] else "+ game tools" if self._apps["gamedev"]
+                        else ("+ " + str(len(self._apps["fromWindows"])) + " apps" if self._apps["fromWindows"] else "Everything")),
                "windows": win, "you": (self._you["name"] or ""), "time": self.zoneCity, "safety": ("Encrypted · chip and PIN" if self._encrypt and self._tpm["on"] and self._can_tpm() else "Encrypted") if self._encrypt else "Not locked", "ready": ""}
         return [{"id": k, "label": l, "answer": out.get(k, ""), "here": i == self._step, "done": i < self._step,
                  "off": k == "windows" and not self._windows_here()} for i, (k, l) in enumerate(zip(STEPS, LABELS))]
@@ -1178,7 +1229,12 @@ class Installer(QObject):
             if self._tpm["on"] and self._can_tpm():
                 p["tpmPin"] = self._tpm["pin"]
         p["extras"] = dict(self._extras)
-        p["apps"] = {"gamedev": self._apps["gamedev"], "flathub": self._apps["flathub"], "fromWindows": list(self._apps["fromWindows"])}
+        p["apps"] = {"gamedev": self._apps["gamedev"], "flathub": self._apps["flathub"], "fromWindows": list(self._apps["fromWindows"]),
+                     "leaveOut": list(self._apps["out"])}
+        if self._wifi.get("connected"):                     # the Wi‑Fi joined here, joined on the installed system too
+            p["network"] = {"wifi": self._wifi["connected"]}
+            if self._wifi_key[0] == self._wifi["connected"] and self._wifi_key[1]:
+                p["network"]["password"] = self._wifi_key[1]
         p["safety"] = dict(self._safety)
         p["access"] = {k: v for k, v in self._access.items() if k != "contrast"}
         b = self._bring
@@ -1202,7 +1258,10 @@ class Installer(QObject):
                     "Microsoft's fonts" if self._extras["msfonts"] else "", "fonts for every script" if self._extras["scripts"] else "",
                     "printer drivers" if self._extras["printers"] else "", "NVIDIA's driver" if self._extras["nvidia"] else "",
                     "LHDC built on this computer" if self._extras["lhdc"] else "") if x) or "None"},
-                {"label": "Apps", "value": "Huginn's own" + (", game-development tools" if self._apps["gamedev"] else "")
+                {"label": "Internet", "value": ("By cable" if self._wifi.get("wired") else f"Wi‑Fi: {self._wifi['connected']}, joined on the installed system too"
+                                                if self._wifi.get("connected") else "Not set up: Huginn installs without it, and you can join a network after")},
+                {"label": "Apps", "value": ("Huginn's own" if not self._apps["out"] else "Huginn's own, leaving out " + ", ".join(included.APPS[k][0] for k in self._apps["out"]))
+                    + (", game-development tools" if self._apps["gamedev"] else "")
                     + (", " + ", ".join(engine.WINDOWS_APPS[k][0] for k in self._apps["fromWindows"]) if self._apps["fromWindows"] else "")
                     + ("; Flathub on" if self._apps["flathub"] else "; Flathub off")},
                 {"label": "You", "value": f"{u['realName'].strip()} ({u['name']})" + (", signing in by yourself" if u["autologin"] else "")},

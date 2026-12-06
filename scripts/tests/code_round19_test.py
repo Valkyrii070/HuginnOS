@@ -102,6 +102,15 @@ if not UI:
     ok("…the engine found (Godot here, Unreal in its folder), so the next step is the one open", steps["engine"]["done"] and "Godot 4.7.2 from this computer" in steps["engine"]["text"]
        and "Unreal Engine 5.6 in ~/UnrealEngine" in steps["engine"]["text"] and s["current"] == "git" and s["doneCount"] == 1, (steps["engine"], s["current"]))
     ok("…a frame budget waits for the project", not steps["budget"]["enabled"] and "Once the project's here" in steps["budget"]["text"])
+    c.studio.skipStep("git"); c.studio.skipStep("nonsense")
+    s = c.studio.property("state")
+    steps = {x["id"]: x for x in s["steps"]}
+    ok("Skip on one step: only it is skipped, the setup stays, and the next step opens", steps["git"]["skipped"] and s["showing"] and s["current"] == "project"
+       and s["skippedCount"] == 1 and not s["allDone"] and not any(steps[k]["skipped"] for k in ("engine", "project", "deck", "budget")), s["current"])
+    c.studio.unskipStep("git")
+    s = c.studio.property("state")
+    ok("…Set Up brings it back, open", not {x["id"]: x for x in s["steps"]}["git"]["skipped"] and s["current"] == "git" and s["skippedCount"] == 0)
+    c.studio.pick("git")                                         # (closed again, as the test goes on from here)
     ok("Git: a name and an e-mail are asked for", c.studio.saveGit("Astrid Berg", "not-an-address") .startswith("A name, and an e-mail")
        and c.studio.saveGit("", "astrid@example.com").startswith("A name"))
     ok("…saved for every repository (git's own settings)", c.studio.saveGit("Astrid Berg", "astrid@example.com") == ""

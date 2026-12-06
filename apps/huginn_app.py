@@ -5892,15 +5892,61 @@ class Store(QObject):
 
     def _kit(self, k: dict) -> dict:
         short = {"godot": "Godot", "gamemode": "Game Mode", "privacy": "Privacy"}     # (under a small icon: the name people say)
-        own = [{"key": o, "name": short.get(o) or APPS.get(o, (o.title(),))[0], "icon": self._front.own_icon(o)} for o in k["own"]]
+        out = set(self._left_keys())
+        own = [{"key": o, "name": short.get(o) or APPS.get(o, (o.title(),))[0], "icon": self._front.own_icon(o),
+                "out": o in out or (o == "gamemode" and "games" in out)} for o in k["own"]]
         apps = [dict(self._apps[i], optional=False, why="", available=True) for i in k["add"] if i in self._apps]
         apps += [dict(self._apps[o["id"]], optional=True, why=o["why"], available=True) for o in k["optional"] if o["id"] in self._apps]
         counted = [a for a in apps if not a["optional"] or a["installed"]]          # (an extra left out doesn't make the kit unfinished)
-        here = len(own) + sum(1 for a in counted if a["installed"])
+        here = sum(1 for o in own if not o["out"]) + sum(1 for a in counted if a["installed"])
         missing = [a["id"] for a in apps if not a["installed"] and not a["optional"]]
         whole = len(own) + len(counted)
         return {**{key: k[key] for key in ("id", "tag", "name", "line", "ink", "tint")}, "own": own, "apps": apps, "missing": missing,
-                "status": "All here" if here == whole else f"{own[0]['name']} is already here" if here == 1 and own else f"{here} of {whole} already here"}
+                "status": "All here" if here == whole else f"{own[0]['name']} is already here" if here == 1 and own and not own[0]["out"] else f"{here} of {whole} already here"}
+
+    # -- Huginn's own apps left out when it was installed (huginn_included): Your apps adds them back -----------
+    def _left_keys(self) -> list:
+        if self._demo:
+            return list(getattr(self, "_demo_left", []))
+        import huginn_included
+        return huginn_included.left_out()
+
+    @Property("QVariantList", notify=changed)
+    def leftOut(self):
+        """[{key, name, busy}]: the included apps left out on this computer."""
+        import huginn_included
+        busy = getattr(self, "_own_busy", "")
+        return [{"key": k, "name": huginn_included.APPS[k][0], "busy": k == busy} for k in self._left_keys()]
+
+    @Slot(str)
+    def addBack(self, key: str) -> None:
+        """Bring one back: its packages and launcher, as root (huginn-system-settings include, which asks for the
+        administrator's password). One at a time."""
+        import huginn_included
+        if key not in self._left_keys() or key not in huginn_included.APPS or getattr(self, "_own_busy", ""):
+            return
+        name = huginn_included.APPS[key][0]
+        if self._demo:
+            self._demo_left = [k for k in self._demo_left if k != key]
+            self.changed.emit()
+            return
+        from PySide6.QtCore import QProcess
+        self._own_busy = key
+        self.changed.emit()
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+
+        def done(code, _status):
+            said = bytes(proc.readAll()).decode(errors="replace").strip().splitlines()
+            self._own_busy = ""
+            if code in (126, 127):
+                self.failed.emit(f"The password prompt was closed, so {name} wasn't added back.")
+            elif code != 0:
+                self.failed.emit(f"{name} couldn't be added back. " + (said[-1][:200] if said else ""))
+            self.changed.emit()
+            proc.deleteLater()
+        proc.finished.connect(done)
+        proc.start("pkexec", ["/usr/libexec/huginn-system-settings", "include", key])
 
     @Property("QVariantList", notify=changed)
     def kits(self):

@@ -76,15 +76,16 @@ GlassWindow {
         Flow { width: shelf.width; spacing: 14
             Repeater { model: shelf.items.slice(0, Math.min(shelf.cap, shelf.cols * Math.ceil(Math.min(shelf.cap, shelf.items.length) / shelf.cols)))
                 AppTile { required property var modelData; item: modelData; width: (shelf.width - 14 * (shelf.cols - 1)) / shelf.cols } } } }
-    // One of Huginn's own apps in a kit: its own icon, ringed, and Open.
+    // One of Huginn's own apps in a kit: its own icon, ringed, and Open (or, left out when Huginn was installed, Add back).
     component OwnChip: Column { id: oc; property var item; property int size: 52; spacing: 5; width: size + 30
-        Rectangle { width: oc.size + 6; height: oc.size + 6; radius: (oc.size + 6) * 0.25; anchors.horizontalCenter: parent.horizontalCenter; color: "transparent"; border.width: 2; border.color: Theme.t.accent
+        Rectangle { width: oc.size + 6; height: oc.size + 6; radius: (oc.size + 6) * 0.25; anchors.horizontalCenter: parent.horizontalCenter; color: "transparent"; border.width: 2
+            border.color: oc.item.out ? Theme.t.separator : Theme.t.accent; opacity: oc.item.out ? 0.55 : 1
             Image { anchors.centerIn: parent; width: oc.size; height: oc.size; source: oc.item.icon || ""; sourceSize.width: 128; sourceSize.height: 128; asynchronous: true }
             Rectangle { visible: !oc.item.icon; anchors.centerIn: parent; width: oc.size; height: oc.size; radius: oc.size * 0.225; color: Theme.t.accent
                 Label { anchors.centerIn: parent; text: oc.item.name.charAt(0); color: Theme.t.onAccent; font.weight: Font.Bold; font.pixelSize: oc.size * 0.42 } }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.openOwn(oc.item.key) } }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: oc.item.out ? Backend.addBack(oc.item.key === "gamemode" ? "games" : oc.item.key) : Backend.openOwn(oc.item.key) } }
         Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: oc.item.name; font.pixelSize: 11; elide: Text.ElideRight }
-        Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "Built in"; color: Theme.t.accent; font.pixelSize: 10 } }
+        Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: oc.item.out ? "Add back" : "Built in"; color: Theme.t.accent; font.pixelSize: 10 } }
     // An app a kit adds: ticked (or not) when it isn't here yet.
     component AddChip: Column { id: ac; property var kit; property var item; property int size: 52; property bool ticks: true; spacing: 5; width: size + 30
         readonly property bool on: win.ticked(kit, item)
@@ -251,6 +252,19 @@ GlassWindow {
                             text: card.upd ? "Update" : "Open"; enabled: !card.upd || (typeof Updates !== "undefined" && Updates.phase === "idle")
                             onClicked: card.upd ? Updates.install(card.upd.id) : Backend.launch(card.modelData.id) } } } }
             Label { visible: lib.shown.length === 0; text: win.libFilter === "updates" ? "Your apps are up to date." : "Apps you get from the store, and web apps you install from Huginn, appear here."; secondary: true }
+            // Huginn's own apps left out when it was installed: each one back with a click (its packages come from Ubuntu)
+            Column { objectName: "leftOut"; visible: win.libFilter === "all" && Backend.leftOut.length > 0; width: parent.width; spacing: 10
+                Label { text: "Left out when Huginn was installed"; font.pixelSize: 17; font.weight: Font.DemiBold }
+                Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                    text: "Huginn's own apps you chose not to have. Add one back and it's in the launcher again; what it needs comes from Ubuntu (this asks for your password, and needs the internet)." }
+                Flow { width: parent.width; spacing: 8
+                    Repeater { model: Backend.leftOut
+                        Rectangle { required property var modelData; objectName: "addBack-" + modelData.key; width: abRow.width + 28; height: 40; radius: 20
+                            color: Theme.t.group; border.width: 1; border.color: Theme.t.separator
+                            Row { id: abRow; anchors.centerIn: parent; spacing: 10
+                                Label { text: modelData.name; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.DemiBold }
+                                Btn { pill: true; radius: 14; height: 28; anchors.verticalCenter: parent.verticalCenter; enabled: !modelData.busy && !Backend.leftOut.some(function (o) { return o.busy })
+                                    text: modelData.busy ? "Adding…" : "Add back"; onClicked: Backend.addBack(modelData.key) } } } } } }
             Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; lineHeight: 1.3
                 text: "With automatic updates on (Settings › Software Update), apps update by themselves every few hours. Apps from Ubuntu update with the rest of the system." } } }
 

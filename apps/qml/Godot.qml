@@ -74,7 +74,8 @@ GlassWindow {
                     Glyph { name: "download"; size: 48; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
                     Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 20; font.weight: Font.Bold; text: "No Godot here yet" }
                     Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
-                        text: "Download has every version Godot has released. Keep as many as you like side by side." }
+                        text: Backend.offline ? "This computer isn't online yet. Once it is, Download has every version Godot has released."
+                                              : "Download has every version Godot has released. Keep as many as you like side by side." }
                     Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "Download Godot"; onClicked: win.page = "download" } } }
             Repeater { model: Backend.installedList
                 Rectangle { id: ver; required property var modelData; objectName: "installed-" + modelData.id
@@ -96,7 +97,16 @@ GlassWindow {
     // ---------------------------------------------------------------- download
     Flickable { objectName: "download"; visible: win.page === "download"; anchors.fill: parent; anchors.rightMargin: 14; contentHeight: dlCol.height + 20; clip: true
         Column { id: dlCol; width: parent.width; spacing: 6
-            Label { visible: Backend.listProblem !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: Backend.listProblem }
+            // couldn't list them: offline (it asks again by itself) or GitHub's trouble, said plainly
+            Item { objectName: "listProblemPanel"; visible: Backend.listProblem !== "" && Backend.releases.length === 0; width: parent.width; height: Math.max(260, win.height - 140)
+                Column { anchors.centerIn: parent; width: Math.min(parent.width - 40, 440); spacing: 12
+                    Glyph { name: Backend.offline ? "wifioff" : "refresh"; size: 46; ink: Theme.t.text_secondary; anchors.horizontalCenter: parent.horizontalCenter }
+                    Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 19; font.weight: Font.Bold; text: Backend.offline ? "Not online" : "Godot's versions didn't come" }
+                    Label { objectName: "listProblem"; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; text: Backend.listProblem }
+                    Btn { anchors.horizontalCenter: parent.horizontalCenter; text: Backend.listing ? "Looking…" : "Try Again"; enabled: !Backend.listing; onClicked: Backend.refresh() } } }
+            Row { visible: Backend.listProblem !== "" && Backend.releases.length > 0; spacing: 8; width: parent.width
+                Glyph { name: Backend.offline ? "wifioff" : "refresh"; size: 14; ink: Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter }
+                Label { width: parent.width - 24; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: Backend.listProblem } }
             Label { visible: Backend.releases.length === 0 && Backend.listProblem === ""; width: parent.width; topPadding: 40; horizontalAlignment: Text.AlignHCenter; secondary: true
                 text: Backend.listing ? "Asking Godot which versions there are…" : "" }
             Label { visible: Backend.releases.length > 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; bottomPadding: 4

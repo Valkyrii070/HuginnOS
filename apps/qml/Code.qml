@@ -2721,35 +2721,40 @@ GlassWindow {
                             Text { visible: !studioView.st.allDone; anchors.centerIn: parent; text: "{ }"; color: Theme.t.onAccent; font.family: win.mono; font.pixelSize: 16; font.bold: true }
                             Glyph { visible: studioView.st.allDone; anchors.centerIn: parent; name: "check"; size: 20; ink: "#3DDC84" } }
                         Column { anchors.verticalCenter: parent.verticalCenter; spacing: 2
-                            Label { text: studioView.st.allDone ? "STUDIO SETUP  ·  DONE" : "STUDIO SETUP  ·  " + (studioView.st.doneCount || 0) + " OF 5 DONE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
-                            Label { objectName: "studioTitle"; text: studioView.st.allDone ? (studioView.st.project || "The project") + " is ready" : "Set up Forge for making games"; font.pixelSize: 22; font.weight: Font.Bold } } }
+                            Label { text: (studioView.st.allDone ? "STUDIO SETUP  ·  DONE" : "STUDIO SETUP  ·  " + (studioView.st.doneCount || 0) + " OF 5 DONE")
+                                          + (studioView.st.skippedCount ? "  ·  " + studioView.st.skippedCount + " SKIPPED" : ""); font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                            Label { objectName: "studioTitle"; text: studioView.st.allDone ? (studioView.st.project ? studioView.st.project + " is ready" : "Forge is set up") : "Set up Forge for making games"; font.pixelSize: 22; font.weight: Font.Bold } } }
                     Label { visible: !studioView.st.allDone; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                        text: "What a studio needs on day one. Each step is optional; Ctrl+Shift+P › Studio Setup brings this back." }
+                        text: "What a studio needs on day one. Skip any step you don't need now (Set Up brings it back); Ctrl+Shift+P › Studio Setup brings all of this back." }
                     // the steps
                     Repeater { model: studioView.steps
                         Rectangle { id: srow; required property var modelData; required property int index
                             readonly property bool cur: studioView.st.current === modelData.id && !studioView.st.allDone
                             width: studioCol.width; height: srCol.height + 28; radius: 12
                             color: cur ? Qt.alpha(Theme.t.accent, 0.10) : Theme.t.hover; border.width: 1; border.color: cur ? Qt.alpha(Theme.t.accent, 0.6) : win.glassLine
-                            opacity: modelData.enabled || modelData.done ? 1 : 0.6
+                            opacity: modelData.skipped ? 0.55 : modelData.enabled || modelData.done ? 1 : 0.6
                             Column { id: srCol; x: 16; y: 14; width: parent.width - 32; spacing: 12
                                 Item { width: parent.width; height: Math.max(36, srText.y + srText.height)
                                     Rectangle { y: 4; width: 26; height: 26; radius: 13; color: srow.modelData.done ? Qt.rgba(0.24, 0.86, 0.52, 0.18) : srow.cur ? Theme.t.accent : "transparent"
                                         border.width: srow.modelData.done || srow.cur ? 0 : 1.5; border.color: win.glassLine
                                         Glyph { visible: srow.modelData.done; anchors.centerIn: parent; name: "check"; size: 13; ink: "#3DDC84" }
-                                        Label { visible: !srow.modelData.done; anchors.centerIn: parent; text: srow.index + 1; font.pixelSize: 11; font.weight: Font.Bold; secondary: !srow.cur } }
-                                    Label { x: 40; width: parent.width - 40 - srBtns.width - 10; text: srow.modelData.title; font.weight: Font.DemiBold; font.pixelSize: 14 }
+                                        Label { visible: !srow.modelData.done; anchors.centerIn: parent; text: srow.modelData.skipped ? "–" : srow.index + 1; font.pixelSize: 11; font.weight: Font.Bold; secondary: !srow.cur } }
+                                    Label { x: 40; width: parent.width - 40 - srBtns.width - 10; text: srow.modelData.title + (srow.modelData.skipped ? "  ·  Skipped" : ""); font.weight: Font.DemiBold; font.pixelSize: 14 }
                                     Label { id: srText; x: 40; y: 21; width: parent.width - 40 - srBtns.width - 10; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: !srow.cur
                                         text: srow.modelData.text }
                                     Row { id: srBtns; anchors.right: parent.right; y: 2; spacing: 6
-                                        Btn { visible: srow.modelData.id === "engine" && !srow.modelData.done && !srow.cur; text: "Get Godot"; onClicked: Backend.studio.getGodot() }
-                                        Btn { visible: srow.modelData.id === "deck" && !studioView.st.allDone; text: srow.modelData.done ? "Change" : "Pair a Deck…"; onClicked: { Backend.decks.checkAll(); win.ask("deck", {}) } }
-                                        Btn { objectName: "studioBudget"; visible: srow.modelData.id === "budget" && !srow.modelData.done; text: "Add"; enabled: srow.modelData.enabled
+                                        readonly property bool live: !srow.modelData.skipped
+                                        Btn { objectName: "studioUnskip-" + srow.modelData.id; visible: !!srow.modelData.skipped && !studioView.st.everyDone; text: "Set Up"; onClicked: Backend.studio.unskipStep(srow.modelData.id) }
+                                        Btn { visible: srBtns.live && srow.modelData.id === "engine" && !srow.modelData.done && !srow.cur; text: "Get Godot"; onClicked: Backend.studio.getGodot() }
+                                        Btn { visible: srBtns.live && srow.modelData.id === "deck" && !studioView.st.allDone; text: srow.modelData.done ? "Change" : "Pair a Deck…"; onClicked: { Backend.decks.checkAll(); win.ask("deck", {}) } }
+                                        Btn { objectName: "studioBudget"; visible: srBtns.live && srow.modelData.id === "budget" && !srow.modelData.done; text: "Add"; enabled: srow.modelData.enabled
                                             onClicked: { var why = Backend.studio.addBudget(); if (why) toast.say(why, true) } }
                                         Btn { visible: srow.modelData.id === "budget" && srow.modelData.done; text: "Show"; onClicked: Backend.openRel("budgets.toml", 0, 0) }
-                                        Btn { visible: srow.modelData.id !== "deck" && srow.modelData.id !== "budget" && (srow.modelData.done || !srow.cur) && !(srow.modelData.id === "engine" && !srow.modelData.done) && !studioView.st.allDone
+                                        Btn { visible: srBtns.live && srow.modelData.id !== "deck" && srow.modelData.id !== "budget" && (srow.modelData.done || !srow.cur) && !(srow.modelData.id === "engine" && !srow.modelData.done) && !studioView.st.allDone
                                             text: srow.cur ? "Done" : srow.modelData.done ? "Change" : "Set Up"; onClicked: Backend.studio.pick(srow.modelData.id) }
-                                        Btn { visible: srow.modelData.id === "engine" && !srow.modelData.done && !srow.cur; text: "Unreal…"; onClicked: Backend.studio.pick("engine") } } }
+                                        Btn { visible: srBtns.live && srow.modelData.id === "engine" && !srow.modelData.done && !srow.cur; text: "Unreal…"; onClicked: Backend.studio.pick("engine") }
+                                        // this step alone, not the whole setup
+                                        Btn { objectName: "studioSkip-" + srow.modelData.id; visible: srBtns.live && !srow.modelData.done; text: "Skip"; onClicked: Backend.studio.skipStep(srow.modelData.id) } } }
                                 // 1: the engine
                                 Column { visible: srow.cur && srow.modelData.id === "engine"; width: parent.width; spacing: 8
                                     Row { spacing: 10; width: parent.width
@@ -2806,7 +2811,7 @@ GlassWindow {
                                                 Label { x: 8; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.weight: Font.DemiBold; font.pixelSize: 12 }
                                                 Label { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: modelData.where; secondary: true; font.pixelSize: 11 } } } } } } } }
                     // all done: try it
-                    Column { visible: !!studioView.st.allDone; width: parent.width; spacing: 10; topPadding: 6
+                    Column { visible: !!studioView.st.allDone && !!studioView.st.project; width: parent.width; spacing: 10; topPadding: 6
                         Label { text: "TRY IT"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                         Row { spacing: 8
                             Btn { objectName: "studioRun"; primary: true; text: "Run the Game"; onClicked: win.runTask("godot:run") }

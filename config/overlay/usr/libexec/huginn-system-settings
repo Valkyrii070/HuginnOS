@@ -11,6 +11,8 @@
 #   firewall on|off          Privacy › Firewall: ufw on (nothing comes in unasked) with what Huginn's own features
 #                            answer let through (the phone link, Screen Sharing while it shares, finding printers and
 #                            phones on the network), or off
+#   include KEY              App Store › Your apps › Add back: one of Huginn's included apps that was left out when
+#                            installing (huginn_included.py: its packages, then its launcher)
 set -eu
 conf=/etc/huginn/signin.conf.d/20-autologin.conf
 case "${1:-}" in
@@ -73,8 +75,13 @@ case "${1:-}" in
         case "${2:-}" in add|remove) ;; *) echo "huginn-system-settings: lhdc add or lhdc remove" >&2; exit 2 ;; esac
         exec /usr/libexec/huginn-lhdc start "$2"
         ;;
+    include)
+        key="${2:-}"
+        printf %s "$key" | grep -Eq '^[a-z]{1,32}$' || { echo "huginn-system-settings: not an app: $key" >&2; exit 2; }
+        exec /usr/bin/python3 -I /usr/share/huginn-apps/huginn_included.py add "$key"
+        ;;
     *)
-        echo "huginn-system-settings: autologin USER|off, locale ll_CC, gpu-level auto|high|low, gpu-apply, lhdc add|remove, or firewall on|off" >&2
+        echo "huginn-system-settings: autologin USER|off, locale ll_CC, gpu-level auto|high|low, gpu-apply, lhdc add|remove, firewall on|off, or include KEY" >&2
         exit 2
         ;;
 esac

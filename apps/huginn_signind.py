@@ -158,10 +158,19 @@ def look_realm(root: Path = Path("/")) -> str:
     return look(root)["realm"]
 
 
+def _games_left_out(root: Path) -> bool:
+    try:
+        import huginn_included
+        return "games" in huginn_included.left_out(root)
+    except Exception:                                   # noqa: BLE001  (no such module on an older system)
+        return False
+
+
 def sessions(root: Path = Path("/")) -> list:
-    """The sessions there are to choose from: Huginn OS always, Game Mode when its entry is installed."""
+    """The sessions there are to choose from: Huginn OS always, Game Mode when its entry is installed (and Valhalla
+    wasn't left out when Huginn was installed: Steam's big-screen mode is what Game Mode is)."""
     out = [{"id": "huginn", "name": SESSIONS["huginn"][0]}]
-    if (root / "usr/share/wayland-sessions/huginn-game.desktop").exists():
+    if (root / "usr/share/wayland-sessions/huginn-game.desktop").exists() and not _games_left_out(root):
         out.append({"id": "game", "name": SESSIONS["game"][0]})
     return out
 

@@ -302,9 +302,20 @@ def listed_packages(kit: Path, only_multiarch: bool = False) -> list:
     return sorted(names)
 
 
+def kept_out() -> set:
+    """Packages of the included apps left out when installing (huginn_included): not brought back by an update."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import huginn_included
+        return huginn_included.kept_out_packages("/")
+    except Exception:                                             # noqa: BLE001  (an older system: nothing was left out)
+        return set()
+
+
 def missing_packages(kit: Path, runner=run) -> list:
-    """The packages the tree's lists name that this computer doesn't have installed."""
-    want = [p for p in listed_packages(kit) if p not in LIVE_ONLY_PACKAGES]
+    """The packages the tree's lists name that this computer doesn't have installed (less those of apps left out)."""
+    out = kept_out()
+    want = [p for p in listed_packages(kit) if p not in LIVE_ONLY_PACKAGES and p not in out]
     # (binary:Package names a second architecture's package with it, libvulkan1:i386, and this one's without)
     code, out = runner(["dpkg-query", "-W", "-f", "${binary:Package} ${db:Status-Status}\n"] + want, 120)
     have = {line.split()[0] for line in out.splitlines() if line.endswith(" installed")}

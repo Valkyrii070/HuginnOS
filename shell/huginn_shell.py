@@ -988,7 +988,8 @@ class Apps(QObject):
                     entry = parser["Desktop Entry"]
                 except (configparser.Error, KeyError, UnicodeDecodeError):
                     continue
-                if entry.get("Type") != "Application" or entry.get("NoDisplay", "false").lower() == "true":
+                if entry.get("Type") != "Application" or entry.get("NoDisplay", "false").lower() == "true" \
+                        or entry.get("Hidden", "false").lower() == "true":      # (Hidden: as if deleted, hiding the same name further on)
                     continue
                 command = re.sub(r"\s*%[a-zA-Z]", "", entry.get("Exec", ""))
                 name = entry.get("Name", path.stem)

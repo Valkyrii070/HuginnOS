@@ -8,7 +8,9 @@ Build › Studio Setup for a game project).
     4 Steam Deck    paired (huginn_remote_deck.py), optional
     5 Frame budget  the main scene at 60 fps in budgets.toml (huginn_budgets.py), optional, once there's a project
 
-When all five are done it says so, with Run the Game, Run on the Steam Deck and Run the Tests.
+Each step can be skipped on its own (Skip on its row; Set Up brings it back), or the whole setup at once (Skip
+Setup). When every step is done or skipped it says so, with Run the Game, Run on the Steam Deck and Run the Tests
+once there's a project.
 """
 from __future__ import annotations
 
@@ -251,15 +253,23 @@ class StudioSetup(QObject):
              "enabled": bool(root and (root / "project.godot").is_file() and scene)},
         ]
 
+    def _skipped(self) -> list:
+        got = self._flags().get("skippedSteps")
+        return [s for s in got if s in STEPS] if isinstance(got, list) else []
+
     def _state_view(self) -> dict:
         flags = self._flags()
-        steps = self._steps()
+        skipped = self._skipped()
+        steps = [dict(s, skipped=s["id"] in skipped and not s["done"]) for s in self._steps()]
         done = sum(1 for s in steps if s["done"])
+        passed = sum(1 for s in steps if s["skipped"])
         root = self._code._root
         showing = not flags.get("skipped") and not flags.get("closed") and (root is None or self._game_root() is not None)
-        current = self._current if self._current in STEPS else next((s["id"] for s in steps if not s["done"] and s["enabled"]), "")
+        current = self._current if self._current in STEPS else next((s["id"] for s in steps if not s["done"] and not s["skipped"] and s["enabled"]), "")
         deck = rd.find()
-        return {"showing": showing, "looked": bool(self._found), "steps": steps, "doneCount": done, "allDone": done == len(steps), "current": current,
+        # allDone: every step done or skipped (the checklist is finished); everyDone: all five really done
+        return {"showing": showing, "looked": bool(self._found), "steps": steps, "doneCount": done, "skippedCount": passed,
+                "allDone": done + passed == len(steps), "everyDone": done == len(steps), "current": current,
                 "clone": dict(self._clone), "home": str(Path.home()), "games": str(Path.home() / "Games"), "deck": deck["name"] if deck else "",
                 "project": project_name(self._game_root()) if self._game_root() else "", "scene": main_scene(root) if root else ""}
 
@@ -273,7 +283,27 @@ class StudioSetup(QObject):
 
     @Slot()
     def skip(self) -> None:
+        """Skip Setup: the whole checklist, now (Ctrl+Shift+P › Studio Setup brings it back)."""
         self._set_flags(skipped=True)
+        self.changed.emit()
+
+    @Slot(str)
+    def skipStep(self, step: str) -> None:
+        """Skip one step and go on to the next; the others stay."""
+        if step not in STEPS:
+            return
+        self._set_flags(skippedSteps=[s for s in STEPS if s in self._skipped() or s == step])
+        if self._current == step:
+            self._current = ""
+        self.changed.emit()
+
+    @Slot(str)
+    def unskipStep(self, step: str) -> None:
+        """A skipped step's Set Up: it's back in the checklist, open."""
+        if step not in STEPS:
+            return
+        self._set_flags(skippedSteps=[s for s in self._skipped() if s != step])
+        self._current = step
         self.changed.emit()
 
     @Slot()
