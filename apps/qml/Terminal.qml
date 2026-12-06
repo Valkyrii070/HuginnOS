@@ -60,11 +60,11 @@ GlassWindow {
     TextMetrics { id: cell; font: probe.font; text: "MMMMMMMMMM" }
     Text { id: probe; visible: false; font.family: Backend.font; font.pixelSize: win.fontPx; text: "M" }
     readonly property real cellW: cell.advanceWidth / 10
-    ListView { id: screen; anchors { fill: parent; leftMargin: 18; rightMargin: 14 } clip: true; model: Backend.lines; boundsBehavior: Flickable.StopAtBounds
+    ListView { id: screen; anchors { fill: parent; leftMargin: 18; rightMargin: 14 } clip: true; model: Backend.rows; boundsBehavior: Flickable.StopAtBounds
         property bool atEnd: true
         onMovementEnded: atEnd = atYEnd
         onWidthChanged: refit.restart(); onHeightChanged: refit.restart()
-        delegate: Item { id: row; required property string modelData; required property int index; width: screen.width; height: probe.height
+        delegate: Item { id: row; required property string line; required property int index; width: screen.width; height: probe.height
             // the part of this line that's selected, and the line Find is on
             readonly property var s: win.hasSel ? win.selOrdered() : null
             readonly property bool inSel: s !== null && index >= s.r0 && index <= s.r1
@@ -72,7 +72,7 @@ GlassWindow {
             Rectangle { visible: row.inSel; height: parent.height; color: Theme.t.accent; opacity: 0.35
                 x: row.inSel && row.index === row.s.r0 ? row.s.c0 * win.cellW : 0
                 width: row.inSel ? (row.index === row.s.r1 ? (row.s.c1 + 1) * win.cellW : parent.width) - x : 0 }
-            Text { anchors.fill: parent; textFormat: Text.RichText; text: row.modelData; font: probe.font; color: Theme.t.text; renderType: Text.NativeRendering } }
+            Text { anchors.fill: parent; textFormat: Text.RichText; text: row.line; font: probe.font; color: Theme.t.text; renderType: Text.NativeRendering } }
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton; cursorShape: Qt.IBeamCursor
             function cellAt(m) { var r = screen.indexAt(4, screen.contentY + Math.max(0, Math.min(height - 1, m.y)))
                 return { r: r < 0 ? screen.count - 1 : r, c: Math.max(0, Math.floor(m.x / win.cellW)) } }

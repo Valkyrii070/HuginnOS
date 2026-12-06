@@ -383,6 +383,8 @@ class CodeStyler(QSyntaxHighlighter):
             elif text.startswith("@@"):
                 out.append((0, len(text), "type"))
             return out, st
+        if len(text) > LONG_LINE:                             # (as VS Code: a line this long isn't coloured. Drawn in coloured
+            return out, state                                 # pieces, it took seconds a key, the line laid out again for each)
         if len(text) > self.LONG:
             text = text[:self.LONG]
         out, st = self._scan(text, state)
@@ -854,6 +856,10 @@ class Doc:
         alone = text.count("\r") - pairs                               # a bare carriage return: the editor shows it as a line end too
         self.mixed = (pairs > 0 and pairs != text.count("\n")) or alone > 0   # (some of each: left as they are until something is changed)
         self.text = self.saved = text.replace("\r\n", "\n").replace("\r", "\n") if (pairs or alone) else text
+        # a line of tens of thousands of characters (a minified .json or .js) takes the editor seconds to lay out, and
+        # as long again for each key typed in it: such a file is shown with its long lines cut, read-only, until asked
+        self.longest = max((len(x) for x in self.text.split("\n")), default=0) if len(self.text) > LONG_LINE else 0
+        self.cut = self.longest > LONG_LINE
         self.mtime = p.stat().st_mtime
         self.lang = language_of(self.path, text[:200])
         if not os.access(p, os.W_OK):
@@ -907,6 +913,16 @@ class Doc:
             f.truncate()
             f.flush()
             os.fsync(f.fileno())
+
+
+LONG_LINE = 20_000                                          # characters: a line longer than this is shown cut (see Doc.load)
+SHOWN_OF_LONG = 4_000                                       # …at this many
+
+
+def cut_long(text: str) -> str:
+    """The text as shown while its long lines are cut: each cut at SHOWN_OF_LONG characters, with how much more there is."""
+    return "\n".join(x if len(x) <= LONG_LINE else f"{x[:SHOWN_OF_LONG]}  … {len(x) - SHOWN_OF_LONG:,} more characters on this line"
+                     for x in text.split("\n"))
 
 
 def indent_of(text: str) -> str:
@@ -1627,6 +1643,7 @@ class Code(QObject):
         self._vcs = dict(VCS_EMPTY)                                 # Git LFS and its locks, or Perforce: what's known of the project
         self._vcs_seq, self._vcs_shown, self._locks_shown = 0, 0, 0  # each asking numbered: an older answer never covers a newer one
         self._vcs_done.connect(self._vcs_after)
+        self.changed.connect(self._tabs_stale)              # (and after: for anything that announces it without _changed)
         self.changed.connect(self.vcsChanged)
         self._dbg.landed.connect(self._landed)
         self._dbg.said.connect(self.said.emit)
@@ -1728,7 +1745,7 @@ class Code(QObject):
             self._soon.start()
         if key == "huginn.keymap":
             self.keysChanged.emit()
-        self.changed.emit()
+        self._changed()
 
     @Slot(str)
     def resetSetting(self, key: str) -> None:
@@ -1762,7 +1779,7 @@ class Code(QObject):
         self._theme = got
         self._set_user("workbench.colorTheme", got["name"])
         self._keep()
-        self.changed.emit()
+        self._changed()
         return ""
 
     @Slot()
@@ -1770,7 +1787,7 @@ class Code(QObject):
         self._theme = {}
         self._set_user("workbench.colorTheme", "")
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     # ---------------------------------------------------------------- extensions (huginn_extensions.py says what they can be)
     def _ext_data(self) -> dict:
@@ -1783,7 +1800,7 @@ class Code(QObject):
         self._apply_settings()
         self._read_project()
         self.keysChanged.emit()
-        self.changed.emit()
+        self._changed()
 
     extensions = Property("QVariantList", lambda self: [{k: v for k, v in row.items() if k != "manifest"} for row in hx.installed()], notify=changed)
     extensionThemes = Property("QVariantList", lambda self: list(self._ext_data()["themes"]), notify=changed)
@@ -1825,7 +1842,7 @@ class Code(QObject):
             self._theme = dict(self._theme, name=label, ext=ident)
             self._set_user("workbench.colorTheme", label)
             self._keep()
-            self.changed.emit()
+            self._changed()
         return why
 
     @Slot(int)
@@ -1907,7 +1924,7 @@ class Code(QObject):
         self._read_project()
         self._keep()
         self.keysChanged.emit()
-        self.changed.emit()
+        self._changed()
         parts = [f"{took} setting{'' if took == 1 else 's'}", f"{count} snippet{'' if count == 1 else 's'}", f"{len(got['keys'])} key binding{'' if len(got['keys']) == 1 else 's'}"]
         note = f" Its colour theme, {got['theme']}, lives inside an extension: import the theme's .json file to use it." if got["theme"] else ""
         return "Brought from VS Code: " + ", ".join(parts) + "." + note
@@ -2057,7 +2074,7 @@ def advice(sky: Sky) -> str:
         d.marks = {14: "mod", 15: "mod", 22: "add", 23: "add"}
         d.problems = [{"line": 17, "col": 11, "endLine": 17, "endCol": 15, "severity": 2, "message": "'base' could be negative when kp is below zero", "source": "demo"}]
         d.text = d.text.replace("    s = score(sky)", "    s = score(sky)  # one number for the window")
-        self.changed.emit()
+        self._changed()
 
     # ---------------------------------------------------------------- the project
     @Slot(str)
@@ -2075,7 +2092,7 @@ def advice(sky: Sky) -> str:
             self._dbg.set_all(saved)
             self._dbg.restore(saved_debug)
             self._keep()
-            self.changed.emit()
+            self._changed()
 
     def _open_folder(self, path: str, restore: bool = True) -> None:
         if not path.strip():                                  # (no path isn't "the folder Code happened to start in")
@@ -2143,7 +2160,7 @@ def advice(sky: Sky) -> str:
         self._game.set_root(root)
         self._scenes.look()
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     def _close_all(self) -> None:
         self._nb_flush_all()
@@ -2173,7 +2190,7 @@ def advice(sky: Sky) -> str:
         self._scenes.look()
         self._keep()
         self.treeChanged.emit()
-        self.changed.emit()
+        self._changed()
 
     def _build_tree(self) -> None:
         rows = []
@@ -2413,7 +2430,7 @@ def advice(sky: Sky) -> str:
         if n:
             self.said.emit(f"{'Renamed' if how == 'rename' else 'Moved'}; {n} res:// path{'s' if n != 1 else ''} in {files} file{'s' if files != 1 else ''} "
                            f"now name{'' if n != 1 else 's'} it (open files are changed but not saved).", False)
-        self.changed.emit()
+        self._changed()
         return ""
 
     @Slot(str, result=str)
@@ -2440,7 +2457,7 @@ def advice(sky: Sky) -> str:
         self._files_cache = None
         self._build_tree()
         self.refreshGit()
-        self.changed.emit()
+        self._changed()
         return ""
 
     @Slot(str)
@@ -2487,7 +2504,7 @@ def advice(sky: Sky) -> str:
             self._follow(d.path)
         elif self._at < 0:
             self._at = 0
-        self.changed.emit()
+        self._changed()
         self.textLoaded.emit(idx)
         if line >= 0:
             self.jump.emit(idx, line, col)
@@ -2498,7 +2515,7 @@ def advice(sky: Sky) -> str:
         if 0 <= i < len(self._docs):
             self._at = i
             self._follow(self._docs[i].path)
-            self.changed.emit()
+            self._changed()
             self._keep()
 
     @Slot(int, bool, result=str)
@@ -2522,7 +2539,7 @@ def advice(sky: Sky) -> str:
             self._at -= 1
         elif self._at == i:
             self._at = min(i, len(self._docs) - 1)
-        self.changed.emit()
+        self._changed()
         self._keep()
         return ""
 
@@ -2544,7 +2561,7 @@ def advice(sky: Sky) -> str:
                 self.openFile(p)
                 return
         self.said.emit("No closed file to open again.", False)
-        self.changed.emit()
+        self._changed()
 
     @Slot(int, result=int)
     def placeOf(self, i: int) -> int:
@@ -2568,7 +2585,7 @@ def advice(sky: Sky) -> str:
             d = self._docs.pop(i)
             self._docs.insert(to, d)
             self._at = to
-            self.changed.emit()
+            self._changed()
 
     # ---------------------------------------------------------------- the editor's document, followed as it changes
     typed = Signal(int)                                       # tab: its text was changed in the editor (not merely coloured)
@@ -2619,7 +2636,7 @@ def advice(sky: Sky) -> str:
         """The editor's document changed (typing, pasting, Undo, an edit Code made in it). Colouring doesn't come here:
         only the text does."""
         q = d.qdoc
-        if q is None or d not in self._docs:
+        if q is None or d not in self._docs or getattr(d, "cut", False):   # (shown cut, read-only: what it shows isn't the text)
             return
         old = d.text
         try:
@@ -2677,7 +2694,7 @@ def advice(sky: Sky) -> str:
         self._live.start()
         self._stash.start()
         if d.dirty != was_dirty:
-            self.changed.emit()
+            self._changed()
         if d.guard and not d.claiming:                        # a checked-in or lockable file: yours first
             self._claim_soon(d)
         self.typed.emit(i)
@@ -2757,7 +2774,39 @@ def advice(sky: Sky) -> str:
 
     @Slot(int, result=str)
     def textOf(self, i: int) -> str:
-        return self._docs[i].text if 0 <= i < len(self._docs) else ""
+        if not 0 <= i < len(self._docs):
+            return ""
+        d = self._docs[i]
+        return cut_long(d.text) if getattr(d, "cut", False) else d.text
+
+    @Slot(int)
+    def showWhole(self, i: int) -> None:
+        """A file shown with its long lines cut: show and edit all of it (slowly: each key typed in such a line takes
+        the editor a second or more)."""
+        if 0 <= i < len(self._docs) and getattr(self._docs[i], "cut", False):
+            d = self._docs[i]
+            d.cut, d.unsynced = False, True
+            self.textLoaded.emit(i)
+            self._changed()
+
+    @Slot(int, result=str)
+    def formatLong(self, i: int) -> str:
+        """A one-line JSON file laid out a value to a line, as a change not yet saved: "" when done, or why not."""
+        if not 0 <= i < len(self._docs):
+            return ""
+        d = self._docs[i]
+        try:
+            data = json.loads(d.text)
+        except (ValueError, RecursionError) as err:
+            return f"It isn't JSON Forge can read ({err}), so it can't be laid out. Open It Whole shows it as it is."
+        cfg = self._config(d)
+        size = str(cfg.get("indent_size", ""))
+        indent = "\t" if cfg.get("indent_style") == "tab" else int(size) if size.isdigit() and 0 < int(size) <= 8 else 2
+        d.cut = False
+        self.edit(i, json.dumps(data, indent=indent, ensure_ascii=False) + "\n")
+        self.textLoaded.emit(i)
+        self._changed()
+        return ""
 
     @Slot(int, bool, result=str)
     def save(self, i: int, force: bool = False) -> str:
@@ -2805,7 +2854,7 @@ def advice(sky: Sky) -> str:
         self._marks(d)
         self._saved_file(d)
         self.refreshGit()
-        self.changed.emit()
+        self._changed()
         return ""
 
     def _saved_file(self, d: Doc) -> None:
@@ -2876,7 +2925,7 @@ def advice(sky: Sky) -> str:
             self._lint.start()
             self._marks(d)
             self.textLoaded.emit(i)
-            self.changed.emit()
+            self._changed()
 
     def _unsaved_in(self, paths) -> str:
         """The name of an open tab among these files with changes not saved, or ""."""
@@ -2928,7 +2977,7 @@ def advice(sky: Sky) -> str:
         if not pack or self._demo or lang in getattr(self, "_adding", set()):
             return
         self._adding = getattr(self, "_adding", set()) | {lang}
-        self.changed.emit()
+        self._changed()
         self.said.emit(f"Adding {lang}…" + (" The system may ask for your password." if pack.get("apt") else " This comes from Flathub and can take a few minutes."), False)
 
         def work():
@@ -2972,7 +3021,7 @@ def advice(sky: Sky) -> str:
         self._servers.pop(lang, None)                  # look for its helper again
         for alias in ("JavaScript", "TypeScript") if lang in ("JavaScript", "TypeScript") else ("HTML", "CSS", "JSON") if lang in ("HTML", "CSS", "JSON") else ():
             self._servers.pop(alias, None)
-        self.changed.emit()
+        self._changed()
         self.said.emit(why or f"{lang} is ready: suggestions, problems and go-to-definition work in its files now.", bool(why))
         if not why:
             for d in self._docs:
@@ -3001,7 +3050,9 @@ def advice(sky: Sky) -> str:
 
     # ---------------------------------------------------------------- what QML sees
     def _tab(self, d: Doc) -> dict:
-        return {"path": d.path, "name": Path(d.path).name, "dirty": d.dirty, "lang": d.lang, "readOnly": d.read_only, "why": d.why,
+        cut = getattr(d, "cut", False)
+        return {"path": d.path, "name": Path(d.path).name, "dirty": d.dirty, "lang": d.lang, "readOnly": d.read_only or cut, "why": d.why,
+                "cut": cut, "longest": getattr(d, "longest", 0),
                 "rel": os.path.relpath(d.path, self._root) if self._root and d.path.startswith(str(self._root)) else d.path, "vcs": self._vcs_note(d),
                 "errors": sum(1 for p in d.problems if p["severity"] == 1), "binary": d.binary, "notebook": d.path.lower().endswith(".ipynb") and not d.binary}
 
@@ -3023,7 +3074,21 @@ def advice(sky: Sky) -> str:
                 out.append(dict(p, tab=i, name=Path(d.path).name, path=d.path))
         return sorted(out, key=lambda p: (p["severity"], p["name"], p["line"]))
 
-    tabs = Property("QVariantList", lambda self: [self._tab(d) for d in self._docs], notify=changed)
+    def _get_tabs(self) -> list:
+        """The open tabs, worked out once each time something changes, not once for each place the window reads them."""
+        if getattr(self, "_tabs_were", None) is None or self._tabs_were[0] != len(self._docs):
+            self._tabs_were = (len(self._docs), [self._tab(d) for d in self._docs])
+        return self._tabs_were[1]
+
+    def _tabs_stale(self) -> None:
+        self._tabs_were = None
+
+    def _changed(self) -> None:
+        """`changed`, with the tabs worked out again (the window reads them as it hears it: before any slot of ours)."""
+        self._tabs_were = None
+        self.changed.emit()
+
+    tabs = Property("QVariantList", _get_tabs, notify=changed)
     current = Property(int, lambda self: self._at, notify=changed)
     tree = Property("QVariantList", lambda self: self._tree, notify=treeChanged)
     root = Property(str, lambda self: str(self._root) if self._root else "", notify=changed)
@@ -3117,7 +3182,7 @@ def advice(sky: Sky) -> str:
         if not pack or self._demo or name in adding:
             return
         self._adding = adding | {name}
-        self.changed.emit()
+        self._changed()
         self.said.emit(f"Adding {name}…" + (" The system may ask for your password." if pack.get("apt") else " This comes from Flathub and can take a few minutes."), False)
 
         def work():
@@ -3128,7 +3193,7 @@ def advice(sky: Sky) -> str:
         self._adding = getattr(self, "_adding", set()) - {name}
         self._servers = {k: v for k, v in self._servers.items() if v is not None}        # helpers that weren't there may be now
         self._build.refresh()
-        self.changed.emit()
+        self._changed()
         self.said.emit(why or f"{name} is ready.", bool(why))
 
     addingTools = Property("QVariantList", lambda self: sorted(getattr(self, "_adding", set())), notify=changed)
@@ -3149,13 +3214,13 @@ def advice(sky: Sky) -> str:
     def setSize(self, n: int) -> None:
         self._set_user("editor.fontSize", max(9, min(32, n)))
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     @Slot(bool)
     def setWrap(self, on: bool) -> None:
         self._set_user("editor.wordWrap", "on" if on else "off")
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     @Slot(int, "QVariantMap")
     def style(self, i: int, payload) -> None:
@@ -3288,7 +3353,7 @@ def advice(sky: Sky) -> str:
         self._build.set_root(root)
         self._game.set_root(root)
         self._scenes.look()
-        self.changed.emit()
+        self._changed()
 
     def _get_folders(self) -> list:
         names = self._root_names()
@@ -3321,7 +3386,7 @@ def advice(sky: Sky) -> str:
         self._space_cache = None
         self._build_tree()
         self._keep()
-        self.changed.emit()
+        self._changed()
         return ""
 
     @Slot(str, result=str)
@@ -3348,7 +3413,7 @@ def advice(sky: Sky) -> str:
             self._set_active(others[0])
         self._build_tree()
         self._keep()
-        self.changed.emit()
+        self._changed()
         return ""
 
     @Slot(str, result=str)
@@ -3380,7 +3445,7 @@ def advice(sky: Sky) -> str:
         except OSError as err:
             return f"Couldn't write {target.name}: {err.strerror or err}"
         self._space_file = str(target)
-        self.changed.emit()
+        self._changed()
         return ""
 
     # ---------------------------------------------------------------- another computer, over SSH
@@ -3766,7 +3831,7 @@ def advice(sky: Sky) -> str:
         now = hc.state(box)
         if now == "running":
             self._box = box
-            self.changed.emit()
+            self._changed()
             return ""
         term = self._get_term()
         if term is None:
@@ -3782,7 +3847,7 @@ def advice(sky: Sky) -> str:
             send((line + "\r").encode())
         self._box_cfg, self._box_tries, self._box_status = box, 0, status
         self._box_poll.start()
-        self.changed.emit()
+        self._changed()
         return ""
 
     def _box_check(self) -> None:
@@ -3797,7 +3862,7 @@ def advice(sky: Sky) -> str:
         if box and ended not in (None, 0):                           # the build or the start failed: say so now, not after a long wait
             self._box_poll.stop()
             self._box_cfg = None
-            self.changed.emit()
+            self._changed()
             self.said.emit("The container didn't start. The terminal shows what the engine said.", True)
             return
         if box and ended is None and self._box_tries % 4:           # (still building: the engine is asked only now and then)
@@ -3805,12 +3870,12 @@ def advice(sky: Sky) -> str:
         if box and hc.state(box) == "running":
             self._box_poll.stop()
             self._box, self._box_cfg = box, None
-            self.changed.emit()
+            self._changed()
             self.said.emit(f"Working in the container “{box['label']}”. Run, Build and the debugger happen inside it; the terminal here is still this computer (Container: Open a Shell for one inside).", False)
         elif not box or self._box_tries > 1200:                      # (a first image can take a long while to fetch)
             self._box_poll.stop()
             self._box_cfg = None
-            self.changed.emit()
+            self._changed()
 
     @Slot(bool)
     def containerStop(self, remove: bool = False) -> None:
@@ -3824,7 +3889,7 @@ def advice(sky: Sky) -> str:
             except ValueError:
                 box = None
         self._box = self._box_cfg = None
-        self.changed.emit()
+        self._changed()
         if box is None or self._demo:
             return
         if self._dbg.active:
@@ -4170,7 +4235,7 @@ def advice(sky: Sky) -> str:
         if failed:
             self.said.emit(f"Not changed, because {'it' if len(failed) == 1 else 'they'} changed on disk or couldn't be written: "
                            + ", ".join(failed[:5]) + ("…" if len(failed) > 5 else "") + ".", True)
-        self.changed.emit()
+        self._changed()
         self.search(query, case, regex, word)
         return count
 
@@ -4389,7 +4454,7 @@ def advice(sky: Sky) -> str:
             self._repos = self._other_repos()
             self._build_tree()
             self._vcs_refresh(network=False)                      # (Perforce, maybe)
-            self.changed.emit()
+            self._changed()
             return
         branch, changes = got[1], got[2]
         self._git, self._branch, self._changes = True, branch.split("...")[0].replace("No commits yet on ", ""), changes
@@ -4397,7 +4462,7 @@ def advice(sky: Sky) -> str:
         self._repos = self._other_repos()
         self._build_tree()
         self._vcs_refresh(network=False)
-        self.changed.emit()
+        self._changed()
 
     def _status_of(self, folder: Path):
         """(branch, changes) of the repository a folder is in, its paths from the folder; None when it isn't in one."""
@@ -4471,7 +4536,7 @@ def advice(sky: Sky) -> str:
                 marks = more.change_marks(self._found(d), d.text.count("\n") + 1)
                 moved, d.marks = moved or marks != d.marks, marks
         if moved:
-            self.changed.emit()
+            self._changed()
 
     @Slot(int, int, int, result=int)
     def changeNear(self, i: int, line: int, way: int) -> int:
@@ -4651,7 +4716,7 @@ def advice(sky: Sky) -> str:
         self.refreshGit()
         for d in self._docs:
             self._marks(d)
-        self.changed.emit()
+        self._changed()
         if out.returncode != 0:
             return (out.stderr or out.stdout).strip().split("\n")[-1][:300] or "Git said no."
         if then_say:
@@ -4777,7 +4842,7 @@ def advice(sky: Sky) -> str:
             if not d.claiming:
                 self._guard(d)
         if [(d.guard, d.guard_who, d.read_only) for d in self._docs] != before[1]:     # a file became (or stopped being) yours to change
-            self.changed.emit()
+            self._changed()
         elif self._vcs != before[0]:                         # only what the panel and the status bar show
             self.vcsChanged.emit()
 
@@ -4862,7 +4927,7 @@ def advice(sky: Sky) -> str:
                     self.said.emit(f"{name}: {why} Your changes stay here until it's yours to save.", True)
                 else:
                     self.said.emit(f"Checked out {name}" if kind == "p4" else f"Locked {name} for you", False)
-                self.changed.emit()
+                self._changed()
                 self._vcs_refresh(network=True)
             self._back.emit(back)
         threading.Thread(target=work, daemon=True).start()
@@ -4913,7 +4978,7 @@ def advice(sky: Sky) -> str:
     def _vcs_busy(self, what: str, work, done) -> None:
         """Something slow (a download, a sync, a submit) on a worker thread, said while it runs; done(result) after."""
         self._vcs["busy"] = what
-        self.changed.emit()
+        self._changed()
 
         def run():
             try:
@@ -4926,7 +4991,7 @@ def advice(sky: Sky) -> str:
                 done(res)
                 self.refreshGit() if self._git else None
                 self._vcs_refresh(network=True)
-                self.changed.emit()
+                self._changed()
             self._back.emit(back)
         threading.Thread(target=run, daemon=True).start()
 
@@ -5039,7 +5104,7 @@ def advice(sky: Sky) -> str:
         for d in self._docs:
             if d.path == path:
                 self._guard(d)
-        self.changed.emit()
+        self._changed()
         return why
 
     @Slot()
@@ -5072,7 +5137,7 @@ def advice(sky: Sky) -> str:
         self._vcs_refresh(network=True, wait=True)
         for d in self._docs:
             self._guard(d)
-        self.changed.emit()
+        self._changed()
         return why
 
     @Slot(bool, result="QVariantList")
@@ -5121,7 +5186,7 @@ def advice(sky: Sky) -> str:
         """Switch to a branch. Unsaved files are saved first; git keeps changes that don't clash with the branch."""
         if self._demo:
             self._branch = name
-            self.changed.emit()
+            self._changed()
             return ""
         if not re.fullmatch(r"[^\s~^:?*\[\\]+", name or "") or name.startswith("-"):
             return "That isn't a branch name."
@@ -5152,7 +5217,7 @@ def advice(sky: Sky) -> str:
             return "Give it a name."
         if self._demo:
             self._branch = name
-            self.changed.emit()
+            self._changed()
             return ""
         check = git(self._root, "check-ref-format", "--branch", name, timeout=5) if self._root else None
         if check is not None and check.returncode != 0:
@@ -5183,7 +5248,7 @@ def advice(sky: Sky) -> str:
         if not self._root or what not in ("pull", "push", "sync"):
             return
         self._busy = {"pull": "pulling", "push": "pushing", "sync": "syncing"}[what]
-        self.changed.emit()
+        self._changed()
         root = self._root
 
         def go():
@@ -5216,7 +5281,7 @@ def advice(sky: Sky) -> str:
                             pass
                 if msgs:
                     self.said.emit(*msgs[-1])
-                self.changed.emit()
+                self._changed()
             self._back.emit(done)
         threading.Thread(target=go, daemon=True).start()
 
@@ -5241,7 +5306,7 @@ def advice(sky: Sky) -> str:
             QTimer.singleShot(0, self.terminalsChanged.emit)
         else:
             self.terminalsChanged.emit()
-            self.changed.emit()
+            self._changed()
         return t
 
     def _drop_term(self, t, stop: bool = True) -> None:
@@ -5256,7 +5321,7 @@ def advice(sky: Sky) -> str:
         if not self._terms:                                 # first, so the panel closes before anything asks for a terminal again
             self.lastTerminalClosed.emit()
         self.terminalsChanged.emit()
-        self.changed.emit()
+        self._changed()
 
     @Slot()
     def newTerminal(self) -> None:
@@ -5270,7 +5335,7 @@ def advice(sky: Sky) -> str:
         if 0 <= i < len(self._terms) and i != self._term_at:
             self._term_at = i
             self.terminalsChanged.emit()
-            self.changed.emit()
+            self._changed()
 
     @Slot(int)
     def closeTerminal(self, i: int) -> None:
@@ -5442,7 +5507,7 @@ def advice(sky: Sky) -> str:
         client.applyEdit.connect(self._workspace_edit)
         client.failed.connect(lambda why, l=lang: (self._server_note.__setitem__(l, ""), self.said.emit(f"{l} helper: {why}", True)) if l != "GDScript" else None)
         client.ready.connect(lambda l=lang, name="Godot (in the background)" if quiet else "Godot" if lang == "GDScript" else os.path.basename(argv[0]):
-                             (self._server_note.__setitem__(l, name), self.changed.emit()))
+                             (self._server_note.__setitem__(l, name), self._changed()))
         self._servers[lang] = client
         self._server_note[lang] = "starting Godot in the background (the first time, it imports the project)" if quiet else "starting " + os.path.basename(argv[0])
         return client
@@ -5468,7 +5533,7 @@ def advice(sky: Sky) -> str:
             self._quiet_failed = getattr(self, "_quiet_failed", set()) | {str(client.root)}
             note = "Godot didn't start in the background: open the project in Godot for suggestions"
         self._server_note["GDScript"] = note
-        self.changed.emit()
+        self._changed()
 
     def _helper_stopped(self, lang: str, client) -> None:
         """A language helper ended on its own: started again (a few times a session), and told about every open file
@@ -5482,12 +5547,12 @@ def advice(sky: Sky) -> str:
             self._servers[lang] = None
             self._server_note[lang] = "stopped"
             self.said.emit(f"The {lang} helper keeps stopping, so suggestions and checks for {lang} are off until Forge starts again.", True)
-            self.changed.emit()
+            self._changed()
             return
         self.said.emit(f"The {lang} helper stopped; it's starting again.", True)
         for d in [d for d in self._docs if d.lang == lang]:
             self._lsp_open(d)
-        self.changed.emit()
+        self._changed()
 
     def _lsp_open(self, d: Doc) -> None:
         if d.binary:
@@ -5537,7 +5602,7 @@ def advice(sky: Sky) -> str:
                 d.problems = [{"line": getattr(e, "lineno", 1) - 1, "col": getattr(e, "colno", 1) - 1, "endLine": getattr(e, "lineno", 1) - 1, "endCol": getattr(e, "colno", 1),
                                "severity": 1, "message": getattr(e, "msg", str(e)), "source": "json"}]
         if d.problems != before:
-            self.changed.emit()
+            self._changed()
 
     LINT_FAR = ("import sys, json\ntext = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\ntry:\n"
                 "    compile(text, sys.argv[1], 'exec', dont_inherit=True)\n    print('[]')\nexcept SyntaxError as e:\n"
@@ -5573,13 +5638,13 @@ def advice(sky: Sky) -> str:
         d.problems = [{"line": max(0, got[0] - 1), "col": max(0, got[1] - 1), "endLine": max(0, got[0] - 1), "endCol": max(0, got[1]),
                        "severity": 1, "message": got[2], "source": "python"}] if got else []
         if d.problems != before:
-            self.changed.emit()
+            self._changed()
 
     def _got_diagnostics(self, uri: str, items: list) -> None:
         for d in self._docs:
             if d.uri == uri:
                 d.problems = items
-                self.changed.emit()
+                self._changed()
                 return
 
     @Slot(int, int, int)
@@ -6985,7 +7050,7 @@ def advice(sky: Sky) -> str:
             d.text = text
             d.version += 1
             self.textLoaded.emit(i)
-            self.changed.emit()
+            self._changed()
             self.said.emit(f"Renamed {n} use{'s' if n != 1 else ''} in this file (no language helper to look further)." + scenes_too(), False)
         if c and not c.up:
             self._once_ready(c, lambda: self.renameSymbol(i, line, col, new), in_this_file)
@@ -7077,7 +7142,7 @@ def advice(sky: Sky) -> str:
                 except OSError:
                     continue
             done += 1
-        self.changed.emit()
+        self._changed()
         return done
 
     # ================================================================ round four
@@ -7086,7 +7151,7 @@ def advice(sky: Sky) -> str:
         shows them at once and tells the rest of Code through its usual way (the text changed)."""
         styler = getattr(d, "styler", None)
         doc = styler.document() if styler is not None else None
-        if doc is None:
+        if doc is None or getattr(d, "cut", False):           # (shown cut: its editor holds something else; the text is changed)
             return False
         base = d.text
         cur = QTextCursor(doc)
@@ -7117,7 +7182,7 @@ def advice(sky: Sky) -> str:
         self._pending = getattr(self, "_pending", set()) | {i}
         self._lint.start()
         self.textLoaded.emit(i)
-        self.changed.emit()
+        self._changed()
 
     @Slot(int, "QVariantList", bool)
     def multiEdit(self, i: int, edits, join: bool = False) -> None:
@@ -7129,6 +7194,8 @@ def advice(sky: Sky) -> str:
                 return                                     # (each edit is [start, end, text])
             edits = [list(e) for e in raw]
             if not all(isinstance(a, (int, float)) and isinstance(b, (int, float)) and isinstance(t, str) for a, b, t in edits):
+                return
+            if getattr(self._docs[i], "cut", False):           # (offsets into the cut text the editor shows: not the file's)
                 return
             if not self._doc_edit(self._docs[i], edits, qt_offsets=True, join=join):
                 self._edit_text(i, edits)
@@ -7473,7 +7540,7 @@ def advice(sky: Sky) -> str:
                                                     "guides": bool(self.setting("editor.guides.indentation")), "occurrences": bool(self.setting("editor.occurrencesHighlight")),
                                                     "sticky": bool(self.setting("editor.stickyScroll.enabled")), "folding": bool(self.setting("editor.folding")),
                                                     "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")),
-                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
+                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "ligatures": bool(self.setting("editor.fontLigatures")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
                                                     "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
                                                     "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
                        notify=changed)
@@ -7483,7 +7550,7 @@ def advice(sky: Sky) -> str:
     def setMinimap(self, on: bool) -> None:
         self._set_user("editor.minimap.enabled", bool(on))
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     # ---------------------------------------------------------------- debugging
     def _dbg_changed(self) -> None:
@@ -7505,7 +7572,7 @@ def advice(sky: Sky) -> str:
         if 0 <= i < len(self._docs) and self._docs[i].path:
             self._dbg.toggle(self._docs[i].path, line)
             self._keep()
-            self.changed.emit()
+            self._changed()
 
     @Slot(int, result="QVariantList")
     def breakpointsOf(self, i: int) -> list:
@@ -7522,19 +7589,19 @@ def advice(sky: Sky) -> str:
         if 0 <= i < len(self._docs) and self._docs[i].path:
             self._dbg.edit(self._docs[i].path, line, condition, hit, log)
             self._keep()
-            self.changed.emit()
+            self._changed()
 
     @Slot(str, int, bool)
     def enableBreakpoint(self, path: str, line: int, on: bool) -> None:
         self._dbg.enable(path, line, on)
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     @Slot(str, int)
     def removeBreakpoint(self, path: str, line: int) -> None:
         self._dbg.remove(path, line)
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     @Property("QVariantList", notify=changed)
     def breakpointList(self) -> list:
@@ -7550,7 +7617,7 @@ def advice(sky: Sky) -> str:
     def refreshMarks(self) -> None:
         """The breakpoints changed from the debugger's side (all off, all removed): the gutters draw them again."""
         self._keep()
-        self.changed.emit()
+        self._changed()
 
     @Slot()
     def keepDebug(self) -> None:
@@ -7665,7 +7732,7 @@ def advice(sky: Sky) -> str:
         def work():
             try:
                 ver = hd.get_netcoredbg()
-                self._back.emit(lambda: (self.said.emit(f"netcoredbg is ready ({ver}). Press F5 again to debug.", False), self.changed.emit()))
+                self._back.emit(lambda: (self.said.emit(f"netcoredbg is ready ({ver}). Press F5 again to debug.", False), self._changed()))
             except (OSError, ValueError) as err:
                 self._back.emit(lambda err=err: self.said.emit(f"netcoredbg couldn't be fetched: {err}", True))
         threading.Thread(target=work, daemon=True).start()

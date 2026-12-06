@@ -618,7 +618,7 @@ if QObject is not None:
                               for e in out["errors"] if e["line"] >= 0] + \
                              [{"line": e["line"], "col": 0, "endLine": e["line"], "endCol": 400, "severity": 3, "message": e["message"], "source": "shader preview"}
                               for e in out.get("notes", [])]
-                self._code.changed.emit()
+                self._code._changed()
             self.changed.emit()
 
         @Slot(int, str, str, "QVariantList", result="QVariantMap")

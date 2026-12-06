@@ -82,6 +82,8 @@ GlassWindow {
     // light coming through. Reduce Transparency makes them solid; a VS Code theme you imported keeps its own paper.
     // (glass, glassLine, glassHover and topGlass are GlassWindow's: the same in Clips and Tempo)
     readonly property bool clear: clearGlass
+    // ligatures (-> != as joined glyphs) only when asked for, as VS Code: shaping them makes laying out a long file over twice as slow
+    readonly property var fontFeatures: Backend.options.ligatures ? ({}) : ({ "calt": 0, "liga": 0 })
     readonly property string mono: Qt.fontFamilies().indexOf(Theme.t.fontMono) >= 0 ? Theme.t.fontMono : Qt.fontFamilies().indexOf("DejaVu Sans Mono") >= 0 ? "DejaVu Sans Mono" : "monospace"
     readonly property var tab: Backend.current >= 0 && Backend.current < Backend.tabs.length ? Backend.tabs[Backend.current] : null
     // A VS Code colour theme you imported (Backend.theme) takes the editor's colours; without one, the system's light and dark.
@@ -2416,7 +2418,18 @@ GlassWindow {
                     MouseArea { width: parent.width; height: mmImg.height; cursorShape: Qt.PointingHandCursor
                         function go(y) { scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height, y / Math.max(1, mmImg.height) * scroll.contentHeight - scroll.height / 2)) }
                         onPressed: function (m) { go(m.y) } onPositionChanged: function (m) { go(m.y) } } }
-                Flickable { id: scroll; objectName: "codeScroll"; visible: !v.info.binary; anchors { fill: parent; margins: 2; bottomMargin: findBar.visible && v.visible ? 0 : 2; rightMargin: (win.mdPreview && v.info.lang === "Markdown") || v.shaderShown ? v.width / 2 + 4 : mm.visible ? 104 : 2 } clip: true; boundsBehavior: Flickable.StopAtBounds
+                Rectangle { id: cutBar; objectName: "cutBar"; visible: !!v.info.cut && !v.info.binary; z: 5
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 2 } height: cutRow.height + 16; radius: 8
+                    color: win.glass; border.width: 1; border.color: win.glassLine
+                    Row { id: cutRow; x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 10; width: parent.width - 24
+                        Text { width: parent.width - cutFmt.width - cutWhole.width - 20; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap
+                            color: Theme.t.text_secondary; font.pixelSize: 12; textFormat: Text.PlainText
+                            text: "A line here is " + Number(v.info.longest || 0).toLocaleString(Qt.locale(), "f", 0) + " characters long, so long lines are cut short and the file "
+                                  + "is read-only. Editing it whole is slow: each key can take a second or more." }
+                        Btn { id: cutFmt; objectName: "cutFormat"; visible: v.info.lang === "JSON"; primary: true; text: "Format It"
+                            onClicked: { var why = Backend.formatLong(v.index); toast.say(why || "Laid out a value to a line: save to keep it.", !!why) } }
+                        Btn { id: cutWhole; objectName: "cutWhole"; text: "Open It Whole"; onClicked: Backend.showWhole(v.index) } } }
+                Flickable { id: scroll; objectName: "codeScroll"; visible: !v.info.binary; anchors { fill: parent; margins: 2; topMargin: cutBar.visible ? cutBar.height + 6 : 2; bottomMargin: findBar.visible && v.visible ? 0 : 2; rightMargin: (win.mdPreview && v.info.lang === "Markdown") || v.shaderShown ? v.width / 2 + 4 : mm.visible ? 104 : 2 } clip: true; boundsBehavior: Flickable.StopAtBounds
                     contentWidth: Backend.wrap ? width : Math.max(width, edit.x + edit.contentWidth + 60); contentHeight: edit.height + height * 0.5
                     function follow(r) {
                         if (r.y + edit.y - 10 < contentY) contentY = Math.max(0, r.y + edit.y - 10); else if (r.y + edit.y + r.height + 40 > contentY + height) contentY = r.y + edit.y + r.height + 40 - height
@@ -2618,9 +2631,13 @@ GlassWindow {
                             onReleased: from = Qt.point(-1, -1) }
                         HoverHandler { id: restHover; onPointChanged: { restTimer.restart(); if (v.restShown && !restLeave.running) restLeave.restart() }
                                        onHoveredChanged: if (!hovered) { restTimer.stop(); restLeave.restart() } }
-                        width: Backend.wrap ? scroll.width - 40 : Math.max(contentWidth + 20, scroll.width - x - 10)
+                        // a change of width lays out every line again (seconds, in a long file): so it grows in steps, with
+                        // room to spare, not by a letter's width each time the longest line gets one longer
+                        property real wideAs: 0
+                        onContentWidthChanged: { var need = contentWidth + 20; if (need > wideAs || need < wideAs * 0.5) wideAs = Math.ceil(need * 1.25 / 256) * 256 }
+                        width: Backend.wrap ? scroll.width - 40 : Math.max(wideAs, scroll.width - x - 10)
                         color: win.codeInk; selectionColor: win.themed && win.vsTheme.select ? win.vsTheme.select : Qt.alpha(Theme.t.accent, 0.45); selectedTextColor: win.codeInk
-                        font.family: win.mono; font.pixelSize: Backend.size; wrapMode: Backend.wrap ? TextEdit.Wrap : TextEdit.NoWrap; textFormat: TextEdit.PlainText
+                        font.family: win.mono; font.pixelSize: Backend.size; font.features: win.fontFeatures; wrapMode: Backend.wrap ? TextEdit.Wrap : TextEdit.NoWrap; textFormat: TextEdit.PlainText
                         readOnly: !!v.info.readOnly; selectByMouse: true; persistentSelection: true; tabStopDistance: win.tabW * widest.advanceWidth; focus: v.index === Backend.current
                         onActiveFocusChanged: if (activeFocus && win.split && v.index !== Backend.current) { var side = v.side; Backend.select(v.index); win.pane = side }
                         TextMetrics { id: widest; font: edit.font; text: " " }
@@ -3352,9 +3369,9 @@ GlassWindow {
         Label { visible: !termBox.sh && win.bottom === "terminal"; anchors.centerIn: parent; secondary: true; text: demo ? "The terminal opens here (Ctrl+`)." : "The terminal needs the “pyte” library." }
         TextMetrics { id: tcell; font: tprobe.font; text: "MMMMMMMMMM" }
         Text { id: tprobe; visible: false; font.family: termBox.sh ? termBox.sh.font : win.mono; font.pixelSize: 13; text: "M" }
-        ListView { id: tscreen; visible: win.bottom === "terminal"; anchors { fill: parent; margins: 10; leftMargin: 14; topMargin: 42 } clip: true; model: termBox.sh ? termBox.sh.lines : []; boundsBehavior: Flickable.StopAtBounds
+        ListView { id: tscreen; visible: win.bottom === "terminal"; anchors { fill: parent; margins: 10; leftMargin: 14; topMargin: 42 } clip: true; model: termBox.sh ? termBox.sh.rows : null; boundsBehavior: Flickable.StopAtBounds
             onWidthChanged: trefit.restart(); onHeightChanged: trefit.restart(); onCountChanged: positionViewAtEnd()
-            delegate: Text { required property string modelData; width: tscreen.width; height: tprobe.height; textFormat: Text.RichText; text: modelData; font: tprobe.font; color: Theme.t.text; renderType: Text.NativeRendering }
+            delegate: Text { required property string line; width: tscreen.width; height: tprobe.height; textFormat: Text.RichText; text: line; font: tprobe.font; color: Theme.t.text; renderType: Text.NativeRendering }
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.MiddleButton; onClicked: function (m) { termKeys.forceActiveFocus(); if (m.button === Qt.MiddleButton && termBox.sh) termBox.sh.paste() } } }
         Timer { id: trefit; interval: 80; onTriggered: if (termBox.sh) termBox.sh.fit(Math.floor(tscreen.width / (tcell.advanceWidth / 10)), Math.floor(tscreen.height / tprobe.height)) }
         onShChanged: trefit.restart()

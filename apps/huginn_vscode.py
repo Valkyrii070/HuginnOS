@@ -698,6 +698,7 @@ def user_import(langs: dict, folder=None) -> dict:
 SETTINGS_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn" / "code-settings.json"
 SCHEMA = [
     ("editor.fontSize", "Editor", "int", 14, "Text size", "In points, 9 to 32.", (9, 32)),
+    ("editor.fontLigatures", "Editor", "bool", False, "Ligatures", "Join character pairs like -> and != into one glyph, where the font has them. Off, long files open and scroll faster.", None),
     ("editor.tabSize", "Editor", "int", 4, "Tab size", "How wide a tab is, and how many spaces one level of indentation is in a new file.", (1, 16)),
     ("editor.insertSpaces", "Editor", "bool", True, "Indent with spaces", "Off: indent with tabs. A file that already indents one way keeps it.", None),
     ("editor.detectIndentation", "Editor", "bool", True, "Follow the file's own indentation", "A file that indents with tabs, or two spaces, keeps doing so whatever is set above.", None),

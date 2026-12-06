@@ -34,7 +34,7 @@ for shell_dir in (HERE.parent / "shell", Path("/usr/share/huginn-shell")):
         sys.path.insert(0, str(shell_dir))
         break
 
-from PySide6.QtCore import Property, QFileSystemWatcher, QLocale, QMimeData, QMimeDatabase, QObject, QSize, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
+from PySide6.QtCore import Property, QAbstractListModel, QModelIndex, QFileSystemWatcher, QLocale, QMimeData, QMimeDatabase, QObject, QSize, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QImage, QImageReader, QPainter,  # noqa: E402
                            QPainterPath, QSyntaxHighlighter, QTextCharFormat)
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
@@ -4398,9 +4398,70 @@ class Clock(QObject):
 
 
 # -------------------------------------------------------------------------------------------- Terminal
+class ShellRows(QAbstractListModel):
+    """A terminal's lines for QML's list, changed a row at a time: lines added, gone off the top, or redrawn. (A whole
+    new list of thousands of lines, many times a second while a build printed, was what kept the terminal slow.)"""
+    LINE = Qt.ItemDataRole.UserRole + 1
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rows = []
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self._rows)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self._rows):
+            return None
+        return self._rows[index.row()] if role in (self.LINE, Qt.ItemDataRole.DisplayRole) else None
+
+    def roleNames(self) -> dict:
+        return {self.LINE: b"line"}
+
+    def update(self, rows: list, dropped: int = -1, added_at: int = -1, added: int = 0) -> None:
+        """The lines are now `rows`. `dropped` lines went off the top and `added` came in at `added_at` (both in terms
+        of the old rows, -1 when not known): those are removed and inserted, and what else differs is redrawn."""
+        old = self._rows
+        if dropped < 0 or added_at < 0 or len(old) - dropped + added != len(rows):
+            if len(old) == len(rows):                        # (same length: only the rows that differ)
+                self._rows = list(rows)
+                self._changed(old, 0)
+                return
+            self.beginResetModel()
+            self._rows = list(rows)
+            self.endResetModel()
+            return
+        if dropped:
+            self.beginRemoveRows(QModelIndex(), 0, dropped - 1)
+            self._rows = old[dropped:]
+            self.endRemoveRows()
+        if added:
+            at = added_at - dropped
+            self.beginInsertRows(QModelIndex(), at, at + added - 1)
+            self._rows = self._rows[:at] + rows[at:at + added] + self._rows[at:]
+            self.endInsertRows()
+        before = self._rows
+        self._rows = list(rows)
+        self._changed(before, 0)
+
+    def _changed(self, before: list, start: int) -> None:
+        rows, first = self._rows, None
+        for i in range(start, len(rows)):
+            if i >= len(before) or before[i] is not rows[i] and before[i] != rows[i]:
+                if first is None:
+                    first = i
+            elif first is not None:
+                self.dataChanged.emit(self.index(first), self.index(i - 1), [self.LINE])
+                first = None
+        if first is not None:
+            self.dataChanged.emit(self.index(first), self.index(len(rows) - 1), [self.LINE])
+
+
 class Shell(QObject):
     """One terminal tab: runs your shell on a pseudo-terminal and draws what it prints.
-    The screen logic is the `pyte` library (a VT100/xterm emulator); this class connects it to the shell and to QML."""
+    The screen logic is the `pyte` library (a VT100/xterm emulator); this class connects it to the shell and to QML.
+    Lines are drawn (as rich text) once: a line gone into the history is kept as it was drawn, and of the screen only
+    the lines pyte says changed (and the cursor's) are drawn again; `rows` tells QML's list only what changed."""
     changed = Signal()
     closed = Signal()
 
@@ -4424,11 +4485,13 @@ class Shell(QObject):
             return
         self._screen = pyte.HistoryScreen(self._cols, self._rows, history=3000, ratio=0.5)
         self._stream = pyte.ByteStream(self._screen)
+        self._model = ShellRows(self)
+        self._hist_src, self._hist_lines, self._live_lines, self._cursor_was, self._busy_until = [], [], [], None, 0.0
         self._paint = QTimer(self)
         self._paint.setSingleShot(True)
         self._paint.setInterval(16)
         self._paint.timeout.connect(self._render)
-        settings.changed.connect(self._render)
+        settings.changed.connect(lambda: self._render(full=True))
         # What's to be typed for the person once the shell is listening (Code's Run). Written the moment the shell
         # is started, it's thrown away: the shell clears what was typed before its first prompt.
         self._ready, self._waiting = False, []
@@ -4484,21 +4547,32 @@ class Shell(QObject):
             fcntl.ioctl(self._fd, termios.TIOCSWINSZ, struct.pack("HHHH", self._rows, self._cols, 0, 0))
 
     def _read(self) -> None:
-        try:
-            data = os.read(self._fd, 65536)
-        except OSError:
-            data = b""
-        if not data:                                      # the shell exited
-            self._notifier.setEnabled(False)
-            self.closed.emit()
-            return
-        self._stream.feed(data)
+        import select
+        chunks, began = [], time.monotonic()
+        while True:                                        # all there is now (up to a few milliseconds' worth), fed at once
+            try:
+                data = os.read(self._fd, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                if not chunks:                                # the shell exited
+                    self._notifier.setEnabled(False)
+                    self.closed.emit()
+                    return
+                break
+            chunks.append(data)
+            if len(chunks) >= 64 or time.monotonic() - began > 0.008 or not select.select([self._fd], [], [], 0)[0]:
+                break
+        self._stream.feed(b"".join(chunks))
         if not self._ready:
             self._settle.start()
         if self._screen.title:
             self._title = plain_title(self._screen.title)
+        now = time.monotonic()
+        if len(chunks) > 1 or sum(map(len, chunks)) > 4096:   # pouring out: drawn less often, so reading keeps up
+            self._busy_until = now + 0.25
         if not self._paint.isActive():
-            self._paint.start()
+            self._paint.start(50 if now < self._busy_until else 16)
 
     def _colour(self, name: str, fallback: str) -> str:
         if name == "default":
@@ -4537,12 +4611,42 @@ class Shell(QObject):
         flush()
         return "".join(out) or "&nbsp;"
 
-    def _render(self) -> None:
+    def _render(self, full: bool = False) -> None:
         scr = self._screen
-        history = [self._line(row) for row in scr.history.top]
         cursor = scr.cursor
-        live = [self._line(scr.buffer[y], cursor.x if (y == cursor.y and not cursor.hidden) else -1) for y in range(scr.lines)]
-        self._lines = history + live
+        here = (cursor.x, cursor.y, cursor.hidden)
+        # the history: pyte only drops lines from its top and adds them at its end, so what's kept is matched by the
+        # line objects themselves and only the new ones are drawn
+        src, old_src = list(scr.history.top), self._hist_src
+        dropped, added_at, added = -1, -1, 0
+        if not full and old_src:
+            first = src[0] if src else None
+            drop = next((k for k, r in enumerate(old_src) if r is first), len(old_src)) if first is not None else len(old_src)
+            kept = len(old_src) - drop
+            if kept <= len(src) and all(src[k] is old_src[drop + k] for k in (0, kept // 2, kept - 1) if 0 <= k < kept):
+                self._hist_lines = self._hist_lines[drop:] + [self._line(r) for r in src[kept:]]
+                dropped, added_at, added = drop, len(old_src), len(src) - kept
+            else:
+                full = True
+        if full or not old_src:
+            self._hist_lines = [self._line(r) for r in src]
+            dropped = -1
+        self._hist_src = src
+        # the screen: the lines pyte marked, the cursor's old and new line, or all of it
+        live = self._live_lines if not full and len(self._live_lines) == scr.lines else [None] * scr.lines
+        redo = set(range(scr.lines)) if full or live is not self._live_lines else set(scr.dirty)
+        if self._cursor_was != here:
+            for c in (self._cursor_was, here):
+                if c is not None:
+                    redo.add(c[1])
+        live = list(live)
+        for y in redo:
+            if 0 <= y < scr.lines:
+                live[y] = self._line(scr.buffer[y], cursor.x if (y == cursor.y and not cursor.hidden) else -1)
+        scr.dirty.clear()
+        self._live_lines, self._cursor_was = live, here
+        self._lines = self._hist_lines + live
+        self._model.update(self._lines, dropped, added_at, added)
         self.changed.emit()
 
     @Property(str, constant=True)
@@ -4554,6 +4658,7 @@ class Shell(QObject):
 
     available = Property(bool, lambda self: self._ok, constant=True)
     lines = Property("QVariantList", lambda self: self._lines, notify=changed)
+    rows = Property(QObject, lambda self: getattr(self, "_model", None), constant=True)
     title = Property(str, lambda self: self._title, notify=changed)
     size = Property(str, lambda self: f"{self._cols} × {self._rows}", notify=changed)
 
@@ -4565,7 +4670,7 @@ class Shell(QObject):
         self._cols, self._rows = cols, rows
         self._screen.resize(rows, cols)
         self._resize()
-        self._render()
+        self._render(full=True)
 
     def _send(self, data: bytes) -> None:
         if self._fd >= 0 and data:
@@ -4749,6 +4854,7 @@ class Terminal(QObject):
     font = Property(str, lambda self: self._now().font, constant=True)
     available = Property(bool, lambda self: self._now()._ok, constant=True)
     lines = Property("QVariantList", lambda self: self._now()._lines, notify=changed)
+    rows = Property(QObject, lambda self: getattr(self._now(), "_model", None), notify=changed)
     title = Property(str, lambda self: self._now().title, notify=changed)
     size = Property(str, lambda self: self._now().size, notify=changed)
     current = Property(int, lambda self: self._at, notify=changed)
