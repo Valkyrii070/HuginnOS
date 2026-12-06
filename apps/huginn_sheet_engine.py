@@ -253,7 +253,7 @@ class Parser:
                 return left
             self.take()
             prec = self.PREC[val]
-            right = self.expr(prec + (0 if val == "^" else 1))
+            right = self.expr(prec + 1)
             left = ("op", val, left, right)
 
     def unary(self):

@@ -314,6 +314,10 @@ check("ISERROR of an error worked out inside (S-H2)", ev("=ISERROR(1/0)") is Tru
 check("REPT can't fill the memory (S-H9)", ev('=REPT("ab",100000000)') == se.Err("#VALUE!"))
 check("text joined is held to Excel's size", ev('=REPT("a",20000)&REPT("b",20000)') == se.Err("#VALUE!"))
 check("-2^2 is 4, as Excel has it (S-H1 checked)", ev("=-2^2") == 4.0)
+# Powers group left to right as in Excel and Calc, and unary minus binds tighter as in Excel, Calc and Google Sheets.
+check("2^3^2 groups left to right", ev("=2^3^2") == 64.0)
+check("2^2^3 groups left to right", ev("=2^2^3") == 64.0)
+check("unary minus binds tighter than power", ev("=-2^2") == 4.0)
 check("A0 and rows past the grid are #REF! (S-M8)", ev("=A0") == se.Err("#REF!") and ev("=A100001") == se.Err("#REF!"))
 check("too big a number is #NUM! (S-L2)", ev("=FACT(171)") == se.Err("#NUM!") and ev("=EXP(1000)") == se.Err("#NUM!"))
 check("CHAR(0) and LEFT(…,-1) are errors (S-L3)", ev("=CHAR(0)") == se.Err("#VALUE!") and ev('=LEFT("abc",-1)') == se.Err("#VALUE!"))
