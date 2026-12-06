@@ -755,26 +755,72 @@ GlassWindow {
                 Flickable { objectName: "stylesSheet"; visible: card.kind === "styles"; x: 20; y: 56; width: parent.width - 40; height: parent.height - 120; clip: true
                     contentHeight: fxCol.height + 10; boundsBehavior: Flickable.StopAtBounds
                     Column { id: fxCol; width: parent.width; spacing: 6
-                        Repeater { model: card.kind === "styles" ? ["shadow", "glow", "stroke", "inner", "overlay"] : []
+                        // looks to start from, and a style from another layer
+                        Flow { width: fxCol.width; spacing: 6
+                            Repeater { model: card.kind === "styles" ? Backend.stylePresets : []
+                                Pressable { required property var modelData; objectName: "fxPreset_" + modelData.id; height: 28; width: presetName.implicitWidth + 22; radius: 8
+                                    color: hovered ? Theme.t.hover : Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
+                                    onClicked: Backend.applyStylePreset(modelData.id)
+                                    Label { id: presetName; anchors.centerIn: parent; text: parent.modelData.name; font.pixelSize: 12 } } }
+                            Pressable { objectName: "fxCopy"; height: 28; width: copyName.implicitWidth + 22; radius: 8; color: hovered ? Theme.t.hover : "transparent"
+                                border.width: 1; border.color: Theme.t.islandLine; onClicked: Backend.copyStyle()
+                                Label { id: copyName; anchors.centerIn: parent; text: "Copy Style"; font.pixelSize: 12 } }
+                            Pressable { objectName: "fxPaste"; visible: Backend.styleCopied; height: 28; width: pasteName.implicitWidth + 22; radius: 8
+                                color: hovered ? Theme.t.hover : "transparent"; border.width: 1; border.color: Theme.t.islandLine; onClicked: Backend.pasteStyle()
+                                Label { id: pasteName; anchors.centerIn: parent; text: "Paste Style"; font.pixelSize: 12 } } }
+                        // Fill: the layer's own pixels, fainter, its styles as they are
+                        Row { spacing: 8; width: fxCol.width; height: 34
+                            Label { text: "Fill"; font.pixelSize: 13; font.weight: Font.DemiBold; width: 90; anchors.verticalCenter: parent.verticalCenter }
+                            SetSlider { objectName: "fxFill"; width: parent.width - 160; anchors.verticalCenter: parent.verticalCenter
+                                value: Backend.styles.fill ? Backend.styles.fill.amount : 1; onMoved: function (v) { Backend.setFx("fill", "amount", v) } }
+                            Label { text: Math.round((Backend.styles.fill ? Backend.styles.fill.amount : 1) * 100) + "%"; font.pixelSize: 11; font.family: Theme.t.fontMono
+                                anchors.verticalCenter: parent.verticalCenter } }
+                        Repeater { model: card.kind === "styles" ? ["shadow", "glow", "stroke", "bevel", "innerglow", "inner", "gradient", "overlay"] : []
                             Column { id: fxSec; required property string modelData; width: fxCol.width; spacing: 4
                                 readonly property var st: Backend.styles[modelData] || ({})
                                 readonly property var knobs: ({ shadow: [["opacity", "See-through", 0, 1, 100, "%"], ["angle", "Light from", 0, 360, 1, "°"], ["distance", "Distance", 0, 100, 1, " px"], ["size", "Softness", 0, 100, 1, " px"], ["spread", "Spread", 0, 1, 100, "%"]],
                                                                 glow: [["opacity", "See-through", 0, 1, 100, "%"], ["size", "Size", 0, 120, 1, " px"], ["spread", "Spread", 0, 1, 100, "%"]],
                                                                 stroke: [["width", "Width", 0, 60, 1, " px"], ["opacity", "See-through", 0, 1, 100, "%"]],
+                                                                bevel: [["depth", "Depth", 0, 3, 100, "%"], ["size", "Size", 0, 60, 1, " px"], ["soften", "Soften", 0, 16, 1, " px"], ["angle", "Light from", 0, 360, 1, "°"],
+                                                                        ["altitude", "Light's height", 0, 90, 1, "°"], ["hopacity", "Light", 0, 1, 100, "%"], ["sopacity", "Shade", 0, 1, 100, "%"]],
+                                                                innerglow: [["opacity", "See-through", 0, 1, 100, "%"], ["size", "Size", 0, 80, 1, " px"], ["choke", "Choke", 0, 1, 100, "%"]],
                                                                 inner: [["opacity", "See-through", 0, 1, 100, "%"], ["angle", "Light from", 0, 360, 1, "°"], ["distance", "Distance", 0, 60, 1, " px"], ["size", "Softness", 0, 60, 1, " px"]],
+                                                                gradient: [["angle", "Angle", 0, 360, 1, "°"], ["scale", "Scale", 0.1, 1.5, 100, "%"], ["opacity", "See-through", 0, 1, 100, "%"]],
                                                                 overlay: [["opacity", "See-through", 0, 1, 100, "%"]] })[modelData]
+                                readonly property var picks: ({ stroke: [["where", [["outside", "Outside"], ["centre", "Centre"], ["inside", "Inside"]]]],
+                                                                bevel: [["kind", [["inner", "Inner"], ["outer", "Outer"], ["emboss", "Emboss"], ["pillow", "Pillow"]]], ["direction", [["up", "Up"], ["down", "Down"]]]],
+                                                                innerglow: [["source", [["edge", "From the edge"], ["centre", "From the centre"]]]] })[modelData] || []
+                                readonly property var paints: ({ bevel: [["highlight", "Light"], ["shadowc", "Shade"]], gradient: [] })[modelData] || [["colour", ""]]
+                                readonly property var blends: ({ inner: [["blend", "Blend"]], innerglow: [["blend", "Blend"]], overlay: [["blend", "Blend"]], gradient: [["blend", "Blend"]],
+                                                                 bevel: [["hblend", "Light's blend"], ["sblend", "Shade's blend"]] })[modelData] || []
                                 Row { spacing: 10; height: 34
                                     Toggle { objectName: "fxToggle_" + fxSec.modelData; anchors.verticalCenter: parent.verticalCenter; on: !!fxSec.st.on; onToggled: function (v) { Backend.setFx(fxSec.modelData, "on", v) } }
                                     Label { anchors.verticalCenter: parent.verticalCenter; text: fxSec.st.name || ""; font.pixelSize: 13; font.weight: Font.DemiBold } }
                                 Column { visible: !!fxSec.st.on; width: parent.width; spacing: 4; leftPadding: 8
-                                    Row { spacing: 4
-                                        Repeater { model: [Backend.fgColour].concat(Backend.swatches.slice(0, 11))
-                                            Rectangle { required property string modelData; width: 22; height: 22; radius: 7; color: modelData
-                                                border.width: fxSec.st.colour && Qt.color(fxSec.st.colour) === Qt.color(modelData) ? 3 : 1
-                                                border.color: fxSec.st.colour && Qt.color(fxSec.st.colour) === Qt.color(modelData) ? Theme.t.accent : Theme.t.islandLine
-                                                MouseArea { anchors.fill: parent; onClicked: Backend.setFx(fxSec.modelData, "colour", parent.modelData) } } } }
-                                    SetChoice { visible: fxSec.modelData === "stroke"; each: 80; value: fxSec.st.where || "outside"
-                                        options: [["outside", "Outside"], ["centre", "Centre"], ["inside", "Inside"]]; onPicked: function (v) { Backend.setFx("stroke", "where", v) } }
+                                    Repeater { model: fxSec.picks
+                                        SetChoice { required property var modelData; objectName: "fxPick_" + fxSec.modelData + "_" + modelData[0]; each: modelData[1].length > 3 ? 78 : 100
+                                            value: fxSec.st[modelData[0]] || modelData[1][0][0]; options: modelData[1]; onPicked: function (v) { Backend.setFx(fxSec.modelData, modelData[0], v) } } }
+                                    Repeater { model: fxSec.paints
+                                        Row { required property var modelData; spacing: 6
+                                            Label { visible: modelData[1] !== ""; text: modelData[1]; font.pixelSize: 11; width: 44; anchors.verticalCenter: parent.verticalCenter }
+                                            Repeater { model: [Backend.fgColour].concat(Backend.swatches.slice(0, modelData[1] !== "" ? 9 : 11))
+                                                Rectangle { id: sw; required property string modelData; width: 22; height: 22; radius: 7; color: modelData
+                                                    readonly property string prop: parent.modelData[0]
+                                                    readonly property bool chosen: !!fxSec.st[prop] && Qt.color(fxSec.st[prop]) === Qt.color(modelData)
+                                                    border.width: chosen ? 3 : 1; border.color: chosen ? Theme.t.accent : Theme.t.islandLine
+                                                    MouseArea { anchors.fill: parent; onClicked: Backend.setFx(fxSec.modelData, sw.prop, sw.modelData) } } } } }
+                                    Flow { visible: fxSec.modelData === "gradient"; width: fxSec.width - 8; spacing: 6
+                                        Repeater { model: fxSec.modelData === "gradient" ? Backend.fxGradients : []
+                                            Rectangle { id: gsw; required property var modelData; objectName: "fxGradient_" + modelData.id; width: 62; height: 24; radius: 6; color: "transparent"
+                                                border.width: fxSec.st.gradient === modelData.id ? 3 : 1; border.color: fxSec.st.gradient === modelData.id ? Theme.t.accent : Theme.t.islandLine
+                                                Canvas { anchors.fill: parent; anchors.margins: 3
+                                                    onPaint: { var c = getContext("2d"); var g = c.createLinearGradient(0, 0, width, 0)
+                                                               for (var i = 0; i < gsw.modelData.stops.length; i++) g.addColorStop(gsw.modelData.stops[i][0], gsw.modelData.stops[i][1])
+                                                               c.fillStyle = g; c.fillRect(0, 0, width, height) } }
+                                                MouseArea { anchors.fill: parent; onClicked: Backend.setFx("gradient", "gradient", gsw.modelData.id) } } }
+                                        Row { spacing: 6; height: 24
+                                            Toggle { objectName: "fxReverse"; anchors.verticalCenter: parent.verticalCenter; on: !!fxSec.st.reverse; onToggled: function (v) { Backend.setFx("gradient", "reverse", v) } }
+                                            Label { text: "Reverse"; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter } } }
                                     Repeater { model: fxSec.knobs
                                         Row { required property var modelData; spacing: 8; width: fxSec.width - 8
                                             Label { text: modelData[1]; font.pixelSize: 11; width: 82; anchors.verticalCenter: parent.verticalCenter }
@@ -782,7 +828,18 @@ GlassWindow {
                                                 value: ((fxSec.st[modelData[0]] || 0) - modelData[2]) / (modelData[3] - modelData[2])
                                                 onMoved: function (v) { Backend.setFx(fxSec.modelData, modelData[0], modelData[2] + v * (modelData[3] - modelData[2])) } }
                                             Label { text: Math.round((fxSec.st[modelData[0]] || 0) * modelData[4]) + modelData[5]; font.pixelSize: 11; font.family: Theme.t.fontMono
-                                                anchors.verticalCenter: parent.verticalCenter } } } } } } } }
+                                                anchors.verticalCenter: parent.verticalCenter } } }
+                                    Repeater { model: fxSec.blends
+                                        Flow { id: blendRow; required property var modelData; width: fxSec.width - 8; spacing: 4
+                                            Label { text: blendRow.modelData[1]; font.pixelSize: 11; width: 82; height: 24; verticalAlignment: Text.AlignVCenter }
+                                            Repeater { model: Backend.fxBlends
+                                                Pressable { required property var modelData; objectName: "fxBlend_" + fxSec.modelData + "_" + blendRow.modelData[0] + "_" + modelData[0]
+                                                    readonly property bool chosen: fxSec.st[blendRow.modelData[0]] === modelData[0]
+                                                    height: 24; width: blendName.implicitWidth + 14; radius: 6; color: chosen ? Theme.t.accent : (hovered ? Theme.t.hover : "transparent")
+                                                    border.width: 1; border.color: chosen ? Theme.t.accent : Theme.t.islandLine
+                                                    onClicked: Backend.setFx(fxSec.modelData, blendRow.modelData[0], modelData[0])
+                                                    Label { id: blendName; anchors.centerIn: parent; text: parent.modelData[1]; font.pixelSize: 11
+                                                        color: parent.chosen ? Theme.t.onAccent : Theme.t.text } } } } } } } } } }
                 // --- a colour
                 Item { visible: card.kind === "colour"; x: 24; y: 58; width: parent.width - 48; height: 280
                     id: picker

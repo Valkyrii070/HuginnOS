@@ -75,6 +75,12 @@ def _hex(c: QColor) -> str:
     return c.name(QColor.NameFormat.HexArgb) if c.alpha() < 255 else c.name()
 
 
+def eu_blend_name(b: str) -> str:
+    """A style's blend, as the styles sheet names it."""
+    return {"normal": "Normal", "multiply": "Multiply", "screen": "Screen", "overlay": "Overlay", "soft": "Soft Light", "add": "Add",
+            "darken": "Darken", "lighten": "Lighten"}.get(b, b.title())
+
+
 def _alpha_box(img: QImage) -> QRect:
     """The smallest rectangle holding everything not see-through in a picture (empty for none)."""
     a = ez.alpha_of(img)
@@ -4889,14 +4895,16 @@ class Easel(QObject):
         cur = more.STYLES[key]
         if prop not in cur or prop == "name":
             return
-        if prop == "colour":
+        if prop in more.COLOURS:
             if not isinstance(value, str) or not QColor(value).isValid():
                 return
             value = _hex(QColor(value))
-        elif prop == "on":
+        elif prop in more.SWITCHES:
             value = bool(value)
-        elif prop == "where":
-            value = value if value in ("outside", "inside", "centre") else "outside"
+        elif prop in more.CHOICES:
+            allowed = more.FX_BLENDS if prop.endswith("blend") else tuple(more.FX_GRADIENTS) if prop == "gradient" else more.CHOICES[prop]
+            if value not in allowed:
+                return
         else:
             value = _f(value, -3600.0, 3600.0)
             if value is None:
@@ -4904,7 +4912,7 @@ class Easel(QObject):
         import time as _time
         mark = (l["id"], key, prop)
         last = getattr(self, "_fx_mark", None)
-        if not last or last[0] != mark or _time.monotonic() - last[1] > 1.5 or prop in ("on", "where", "colour"):
+        if not last or last[0] != mark or _time.monotonic() - last[1] > 1.5 or prop in more.SWITCHES + more.COLOURS + tuple(more.CHOICES):
             self._push("Layer style")                               # one undo step for a whole drag of one slider
         self._fx_mark = (mark, _time.monotonic())
         fx = l.setdefault("fx", {})
@@ -4923,6 +4931,46 @@ class Easel(QObject):
             l.pop("fx", None)
             self.doc.touch(l)
             self._refresh()
+
+    @Slot()
+    def copyStyle(self) -> None:
+        """Copy Layer Style: the active layer's styles, to put on others (Paste Layer Style)."""
+        l = self.doc.layer() if self.doc else None
+        if not l or not more.has_fx(l):
+            self.said.emit("This layer has no style to copy.", True)
+            return
+        self._fx_copied = json.loads(json.dumps(l.get("fx") or {}))
+        self.said.emit("Copied the layer's style.", False)
+        self._refresh()
+
+    @Slot()
+    def pasteStyle(self) -> None:
+        """Paste Layer Style: the copied styles on the active layer, in place of its own."""
+        fx = getattr(self, "_fx_copied", None)
+        l = self.doc.layer() if self.doc else None
+        if not fx or not l or l["kind"] == "adjust":
+            return
+        self._push("Paste layer style")
+        l["fx"] = json.loads(json.dumps(fx))
+        self.doc.touch(l)
+        self._refresh()
+
+    @Slot(str)
+    def applyStylePreset(self, key: str) -> None:
+        """A look to start from (more.PRESETS): its styles in place of the layer's."""
+        l = self.doc.layer() if self.doc else None
+        if not l or l["kind"] == "adjust" or key not in more.PRESETS:
+            return
+        self._push("Layer style")
+        l["fx"] = json.loads(json.dumps(more.PRESETS[key][1]))
+        self.doc.touch(l)
+        self._refresh()
+
+    styleCopied = Property(bool, lambda self: bool(getattr(self, "_fx_copied", None)), notify=changed)
+    stylePresets = Property("QVariantList", lambda self: [{"id": k, "name": v[0]} for k, v in more.PRESETS.items()], constant=True)
+    fxBlends = Property("QVariantList", lambda self: [[b, eu_blend_name(b)] for b in more.FX_BLENDS], constant=True)
+    fxGradients = Property("QVariantList", lambda self: [{"id": k, "name": v[0], "stops": [[t, c] for t, c in v[1]]} for k, v in more.FX_GRADIENTS.items()],
+                           constant=True)
 
     @Property("QVariantMap", notify=changed)
     def styles(self):
