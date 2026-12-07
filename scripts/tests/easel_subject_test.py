@@ -137,7 +137,7 @@ e.newDoc(320, 200, "#FFFFFF")
 ok("Select Subject is a pixel tool", "subject" in [t["id"] for t in e.tools] and eu.TOOL_NAMES["subject"] == "Select subject")
 said.clear()
 e.selectSubject()
-ok("Select › Select Subject picks the tool and says how to use it", e.tool == "subject" and any("Drag a box" in s for s in said), said)
+ok("Select › Select Subject picks the tool and says how to use it", e.tool == "subject" and any(s.startswith("Select Subject:") for s in said), said)
 ok("the network ships with Easel, with its licence", ez.SUBJECT_MODEL.is_file() and ez.SUBJECT_MODEL.stat().st_size > 4_000_000
    and "Apache License" in (ez.SUBJECT_MODEL.parent / "u2netp.LICENSE").read_text(encoding="utf-8"))
 

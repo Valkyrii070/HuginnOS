@@ -295,7 +295,7 @@ GlassWindow {
                 Slide { label: "Opacity"; value: Backend.strokeOpacity; w: 80; onMoved: function (v) { Backend.setBrush("opacity", v) } } }
             // choosing
             Row { visible: ["select", "ellipsesel", "lasso", "wand", "quick", "subject"].indexOf(Backend.toolName) >= 0; spacing: 4; anchors.verticalCenter: parent.verticalCenter
-                Label { visible: Backend.toolName !== "wand"; text: (Backend.toolName === "subject" ? "Drag a box round it, or click · " : "") + "Shift adds · Alt takes away"; font.pixelSize: 11; secondary: true; rightPadding: 6; anchors.verticalCenter: parent.verticalCenter }
+                Label { visible: Backend.toolName !== "wand"; text: "Shift adds · Alt takes away"; font.pixelSize: 11; secondary: true; rightPadding: 6; anchors.verticalCenter: parent.verticalCenter }
                 Seg { text: "All"; onClicked: Backend.selectAll() }
                 Seg { text: "None"; enabled: Backend.hasSelection; onClicked: Backend.deselect() }
                 Seg { text: "Invert"; onClicked: Backend.invertSelection() }

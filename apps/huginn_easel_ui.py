@@ -2967,7 +2967,7 @@ class Easel(QObject):
         self._combine(region.astype(np.uint8) * 255, mods)
         self._refresh()
 
-    # --- Select Subject: drag a box round a character (the sure way), or click it; worked out off the window's thread
+    # --- Select Subject: click a character or drag a box round it; worked out off the window's thread
     _subjected = Signal(object)
 
     def _press_subject(self, pt: QPointF, mods: int) -> None:
@@ -3013,7 +3013,7 @@ class Easel(QObject):
         elif doc is not self.doc or sid != self._sid:              # painted on, undone or another picture since
             self.said.emit("The picture changed while the subject was being found, so it was left out. Try it again.", True)
         elif out is None or not out.any():
-            self.said.emit("Couldn't find a subject in that box." if boxed else "Couldn't find a subject there. Drag a box round it instead.", True)
+            self.said.emit("Couldn't find a subject in that box." if boxed else "Couldn't find a subject there. Try a box round it, or Quick Selection.", True)
         else:
             self._push("Select subject")
             self._combine(out, mods)
@@ -3027,7 +3027,7 @@ class Easel(QObject):
         if self.persona != "pixel":
             self.setPersona("pixel")
         self.setTool("subject")
-        self.said.emit("Drag a box round your character, or click it. Shift adds, Alt takes away.", False)
+        self.said.emit("Select Subject: click a character or drag round it. Shift adds, Alt takes away.", False)
 
     # --- moving a layer (or what's selected on it)
     def _press_move(self, pt: QPointF, mods: int) -> None:
