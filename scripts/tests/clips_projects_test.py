@@ -236,12 +236,49 @@ check("deleting the open project is refused while exporting", a.deleteProject(st
 check("…the project is unchanged, and it's said", now.read_bytes() == now_bytes and any("Wait for the video" in m for m in said), said)
 a._export["busy"] = False
 
+# ================================================================ phase 2: backups restored, the name box, moved footage
+a.openProject(str(X))
+listed = a.backups(str(X))
+check("a project's backups, newest first", len(listed) >= 1 and all(k in listed[0] for k in ("file", "when")) and listed[0]["when"].startswith("today"), listed)
+bfile = Path(listed[0]["file"])
+b_before, x_before = bfile.read_bytes(), (X / "project.json").read_bytes()
+check("restoring a backup outside the project's backups folder is refused", a.restoreBackup(str(X), str(Y / "project.json")) != "" and a._file == X / "project.json")
+a._export["busy"] = True
+check("restoring is refused while exporting", a.restoreBackup(str(X), str(bfile)) != "" and a._file == X / "project.json")
+a._export["busy"] = False
+check("Backups…: a backup opens as a new project", a.restoreBackup(str(X), str(bfile)) == "" and a._file.parent.name.startswith("Beats here (from ")
+      and a._root["name"] == a._file.parent.name[:-len(".clips")] and [x["id"] for x in a._root["clips"]] == ["c1"], a._file)
+check("…the project and the backup are untouched", bfile.read_bytes() == b_before and (X / "project.json").read_bytes() == x_before)
+check("…and it's listed", any(p["name"].startswith("Beats here (from ") and p["open"] for p in a.projects()))
+a.openProject(str(X))
+said = listen(a)
+check("the name box (on Enter): the open project and its folder renamed", a.renameOpen("Beat test") == "" and a._file == root / "Beat test.clips" / "project.json"
+      and a._root["name"] == "Beat test" and not X.exists())
+X = root / "Beat test.clips"
+a.setProject("name", "Other film")                     # (the name as it's typed, saved before Enter)
+check("…a name that's taken is refused and the film's name goes back", a.renameOpen("Other film") != "" and a._root["name"] == "Beat test"
+      and json.loads((X / "project.json").read_text())["name"] == "Beat test" and Y.is_dir())
+check("…the folder's own name: nothing renamed", a.renameOpen("Beat test") == "" and a._file == X / "project.json")
+gone = root / "Gone footage.clips"
+gone.mkdir()
+lost = film("Gone footage")
+lost["media"][0]["path"] = str(Path(home) / "moved-away.mp4")
+(gone / "project.json").write_text(json.dumps(lost), encoding="utf-8")
+said.clear()
+a.openProject(str(gone))
+check("opening a project whose footage has moved says so at once", any("1 file isn't where it was" in m and "Find Missing" in m for m in said), said)
+said.clear()
+a.openProject(str(X))
+check("…and nothing is said when it's all there", not any("isn't where" in m or "aren't where" in m for m in said), said)
+
 # ================================================================ the demo never touches disk
 before = sorted(str(p) for p in root.rglob("*")) + sorted(str(p) for p in store.rglob("*"))
 d = hc.Clips(demo=True)
 check("the demo lists three made-up projects", len(d.projects()) == 3)
 d.newProject("Demo two", "")
 d.addBin("demo bin")
+check("…its backups are made up too", len(d.backups("/demo/Tromsø, November.clips")) == 2 and d.restoreBackup("/demo/x.clips", "/demo/b1.json") == "")
+d.renameOpen("Demo three")
 check("…and writes nothing", sorted(str(p) for p in root.rglob("*")) + sorted(str(p) for p in store.rglob("*")) == before)
 
 shutil.rmtree(home, ignore_errors=True)

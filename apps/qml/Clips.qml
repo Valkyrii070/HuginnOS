@@ -39,6 +39,19 @@ GlassWindow {
     readonly property int toolsY: 64 + topH + 12      // the timeline's tools, as islands; the timeline under them
     function rowH(t) { return t.role === "captions" ? 40 : t.kind === "video" ? 66 : 52 }
     function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
+    // projects, each in its own folder in Videos/Clips/Projects. The card's buttons call these (as the window test
+    // does); a refusal is said by Backend in the toast, and the card stays as it was
+    function showProjects() { if (!Backend.exporting) ask("projects", { list: Backend.projects() }); else toast.say("Wait for the video to finish, or stop it.", true) }
+    function relist() { if (sheet && sheet.kind === "projects") sheet = { kind: "projects", list: Backend.projects() } }
+    function newProject() { if (!Backend.exporting) ask("newProject", { from: "", list: Backend.projects() }); else toast.say("Wait for the video to finish, or stop it.", true) }
+    function makeProject(name, from) { if (!Backend.newProject(name, from || "")) sheet = null }
+    function openProject(path) { if (!Backend.openProject(path)) sheet = null }
+    function duplicateProject(path) { if (Backend.duplicateProject(path)) relist() }
+    function renameProject(path, name) { if (Backend.renameProject(path, name)) return false; relist(); return true }
+    function deleteProject(path) { var why = Backend.deleteProject(path); if (!why) relist(); else sheet = Object.assign({}, sheet, { confirm: "" }) }
+    function showBackups(path, name) { sheet = { kind: "projects", backupsOf: path, name: name, list: Backend.backups(path) } }
+    function restoreBackup(path, file) { if (!Backend.restoreBackup(path, file)) sheet = null }
+    function renameOpen(text) { var why = Backend.renameOpen(text); if (why) filmName.text = Backend.name }
     property string libPick: ""          // the library item picked for Insert ( , ) and Overwrite ( . )
     property string blendFor: ""         // the track whose blend list is open
     property var marker: null            // the marker being named
@@ -110,6 +123,8 @@ GlassWindow {
     Shortcut { sequences: ["=", "+"]; enabled: win.keysFree; onActivated: Backend.setZoom(win.z * 1.4) }
     Shortcut { sequence: "-"; enabled: win.keysFree; onActivated: Backend.setZoom(win.z / 1.4) }
     Shortcut { sequence: "Ctrl+E"; enabled: win.keysFree; onActivated: win.ask("export", { preset: "h264", quality: "high", size: "" }) }
+    Shortcut { sequence: "Ctrl+O"; enabled: win.keysFree; onActivated: win.showProjects() }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.keysFree; onActivated: win.newProject() }
     Shortcut { sequence: "Escape"; onActivated: { if (win.marker) win.marker = null; else if (win.blendFor) win.blendFor = ""; else if (win.boxing) win.boxing = false; else if (win.picking) win.picking = false; else if (win.sheet) win.sheet = null
                                                    else if (win.libPick) win.libPick = ""
                                                    else if (win.mixer) win.mixer = false
@@ -337,11 +352,60 @@ GlassWindow {
             Rectangle { id: card; anchors.centerIn: parent; width: 560; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) + (!!win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
-                        : kind === "startOver" ? 180 : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
+                        : kind === "newProject" ? 290 : kind === "projects" ? Math.min(win.height - 100, 136 + Math.max(1, projRows.count + backRows.count) * 48 + (win.sheet && win.sheet.confirm ? 64 : 0))
+                        : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
                 MouseArea { anchors.fill: parent }
-                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : card.kind === "startOver" ? "Start over?" : "Bring in footage, music and pictures" }
-                Label { visible: card.kind === "startOver"; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                    text: "The timeline is cleared for a new film. Your footage files stay where they are, and Undo (Ctrl+Z) brings the edit back." }
+                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
+                    text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : card.kind === "newProject" ? "New project"
+                        : card.kind === "projects" ? (win.sheet.backupsOf ? "Backups of " + win.sheet.name : "Your projects") : "Bring in footage, music and pictures" }
+                // ---- your projects: newest first; a click opens one (the one open now is already saved)
+                Label { visible: card.kind === "projects"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                    text: win.sheet && win.sheet.backupsOf ? "Saved as you edit, every ten minutes at most. Choosing one opens it as a new project; nothing is written over."
+                        : "Kept in Videos › Clips › Projects. Your footage stays where it is." }
+                Flickable { id: projList; objectName: "projList"; visible: card.kind === "projects"; x: 16; y: 72; width: card.width - 32; height: card.height - 72 - 66 - (win.sheet && win.sheet.confirm ? 64 : 0); clip: true
+                    contentHeight: (projRows.count + backRows.count) * 48; boundsBehavior: Flickable.StopAtBounds
+                    Repeater { id: projRows; model: card.kind === "projects" && !win.sheet.backupsOf ? win.sheet.list : []
+                        Pressable { id: prow; required property var modelData; required property int index; x: 0; y: index * 48; width: projList.width; height: 46; radius: 9
+                            readonly property bool naming: !!win.sheet && win.sheet.renaming === modelData.path
+                            name: modelData.name + (modelData.open ? ", open now" : "") + ", edited " + modelData.when + ", " + Backend.clockOf(modelData.length)
+                            color: modelData.open ? Qt.alpha(Theme.t.accent, 0.14) : hovered ? Theme.t.hover : "transparent"
+                            onClicked: if (!naming) win.openProject(modelData.path)
+                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "video"; size: 15 }
+                            Label { visible: !prow.naming; x: 36; y: 6; width: parent.width - 200; elide: Text.ElideRight; text: prow.modelData.name; font.weight: Font.DemiBold }
+                            Label { visible: !prow.naming; x: 36; y: 25; width: parent.width - 200; elide: Text.ElideRight; font.pixelSize: 11; secondary: true
+                                text: (prow.modelData.open ? "open now · " : "") + "edited " + prow.modelData.when + " · " + Backend.clockOf(prow.modelData.length) }
+                            TextBox { id: newName; visible: prow.naming; x: 36; y: 5; width: parent.width - 200; height: 36; name: "New name for " + prow.modelData.name; placeholder: prow.modelData.name
+                                onVisibleChanged: if (visible) { text = prow.modelData.name; focusIn() }
+                                onAccepted: win.renameProject(prow.modelData.path, text) }
+                            Row { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } spacing: 2
+                                Seg { visible: prow.naming; text: "Rename"; onClicked: win.renameProject(prow.modelData.path, newName.text) }
+                                Seg { visible: prow.naming; icon: "x"; tip: "Don't rename"; onClicked: win.relist() }
+                                Seg { objectName: "projDup"; visible: !prow.naming; icon: "copy"; tip: "Duplicate"; onClicked: win.duplicateProject(prow.modelData.path) }
+                                Seg { objectName: "projRename"; visible: !prow.naming; icon: "edit"; tip: "Rename"; onClicked: win.sheet = Object.assign({}, win.sheet, { renaming: prow.modelData.path, confirm: "" }) }
+                                Seg { objectName: "projBackups"; visible: !prow.naming; icon: "history"; tip: "Backups…"; onClicked: win.showBackups(prow.modelData.path, prow.modelData.name) }
+                                Seg { objectName: "projDelete"; visible: !prow.naming; icon: "trash"; danger: true; tip: "Delete"
+                                    onClicked: win.sheet = Object.assign({}, win.sheet, { confirm: prow.modelData.path, confirmName: prow.modelData.name, renaming: "" }) } } } }
+                    Repeater { id: backRows; model: card.kind === "projects" && win.sheet.backupsOf ? win.sheet.list : []
+                        Pressable { required property var modelData; required property int index; x: 0; y: index * 48; width: projList.width; height: 46; radius: 9
+                            name: "Open the backup from " + modelData.when + " as a new project"; color: hovered ? Theme.t.hover : "transparent"
+                            onClicked: win.restoreBackup(win.sheet.backupsOf, modelData.file)
+                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "history"; size: 15 }
+                            Label { x: 36; anchors.verticalCenter: parent.verticalCenter; text: modelData.when }
+                            Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: "Open as a new project"; secondary: true; font.pixelSize: 11 } } } }
+                Label { visible: card.kind === "projects" && projRows.count + backRows.count === 0; x: 24; y: 84; secondary: true; font.pixelSize: 12
+                    text: win.sheet && win.sheet.backupsOf ? "No backups yet: the first is made when the project opens." : "No projects yet: the one you edit is saved as you go." }
+                Label { visible: card.kind === "projects" && !!(win.sheet && win.sheet.confirm); x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 13
+                    text: win.sheet && win.sheet.confirm ? "Move “" + win.sheet.confirmName + "” to the Trash? Your footage files aren't touched." : "" }
+                // ---- a new project: empty, or a copy of another (an intro made once)
+                Column { visible: card.kind === "newProject"; x: 24; y: 56; width: parent.width - 48; spacing: 10
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "The project you're in stays saved: Projects (Ctrl+O) opens it again." }
+                    TextBox { id: projName; width: parent.width; placeholder: "My Movie"; name: "The new project's name"; onAccepted: win.makeProject(text, win.sheet.from) }
+                    Label { text: "START FROM"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                    Flow { width: parent.width; spacing: 4
+                        Seg { text: "Empty"; on: !!win.sheet && !win.sheet.from; onClicked: win.sheet = Object.assign({}, win.sheet, { from: "" }) }
+                        Repeater { model: card.kind === "newProject" ? win.sheet.list.slice(0, 6) : []
+                            Seg { required property var modelData; text: "A copy of " + modelData.name; on: win.sheet.from === modelData.path; onClicked: win.sheet = Object.assign({}, win.sheet, { from: modelData.path }) } } } }
+                onKindChanged: if (kind === "newProject") { projName.text = ""; projName.focusIn() }
                 Label { visible: card.kind === "import"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                     text: picks.count ? "From Videos, Music, Pictures and Downloads. You can also drop files or folders on the window." : "No videos, music or pictures in Videos, Music, Pictures or Downloads. Drop files on the window instead." }
                 Flickable { id: pickList; visible: card.kind === "import"; x: 16; y: 76; width: card.width - 32; height: card.height - 76 - 66; clip: true
@@ -415,8 +479,12 @@ GlassWindow {
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: card.kind === "export" && !!Backend.exported && !Backend.exporting; text: "Show in Files"; onClicked: Backend.showExported() }
                     Btn { visible: card.kind === "export" && Backend.exporting; danger: true; text: "Stop"; onClicked: Backend.stopExport() }
-                    Btn { text: card.kind === "export" && Backend.exporting ? "Hide" : card.kind === "startOver" ? "Cancel" : "Done"; onClicked: win.sheet = null }
-                    Btn { visible: card.kind === "startOver"; danger: true; text: "Start Over"; onClicked: { win.sheet = null; Backend.startOver() } }
+                    Btn { visible: card.kind === "projects" && !!win.sheet.backupsOf; text: "Back"; onClicked: win.relist() }
+                    Btn { visible: card.kind === "projects" && !!win.sheet.confirm; text: "Cancel"; onClicked: win.sheet = Object.assign({}, win.sheet, { confirm: "" }) }
+                    Btn { objectName: "projTrashBtn"; visible: card.kind === "projects" && !!win.sheet.confirm; danger: true; text: "Move to Trash"; onClicked: win.deleteProject(win.sheet.confirm) }
+                    Btn { visible: card.kind === "projects" && !win.sheet.backupsOf && !win.sheet.confirm; text: "New Project"; onClicked: win.newProject() }
+                    Btn { visible: !(card.kind === "projects" && !!win.sheet.confirm); text: card.kind === "export" && Backend.exporting ? "Hide" : card.kind === "newProject" ? "Cancel" : "Done"; onClicked: win.sheet = null }
+                    Btn { visible: card.kind === "newProject"; primary: true; text: "Make It"; onClicked: win.makeProject(projName.text, win.sheet.from) }
                     Btn { visible: card.kind === "export" && !Backend.exporting; primary: true; text: "Make Video"
                         onClicked: { if (win.sheet.part !== false && Backend.markedRange.length === 2) Backend.exportPart(win.sheet.preset, win.sheet.quality, win.sheet.size)
                                      else Backend.export(win.sheet.preset, win.sheet.quality, win.sheet.size) } } } } }
@@ -476,6 +544,7 @@ GlassWindow {
                 Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
                     text: win.bin && Backend.media.length ? "Nothing in " + win.bin + " yet: All shows everything in the library." : "Drop videos, music and pictures here, or press Import." } } }
         Row { x: 10; anchors { bottom: parent.bottom; bottomMargin: 8 } spacing: 4
+            Seg { objectName: "projectsBtn"; visible: !win.libPick; icon: "folder"; text: Backend.missingCount ? "" : "Projects"; tip: "Your projects (Ctrl+O)"; onClicked: win.showProjects() }
             Seg { visible: !win.libPick && !Backend.missingCount; icon: "plus"; text: "Import"; onClicked: win.ask("import", { list: Backend.mediaChoices() }) }
             Seg { visible: !win.libPick && !Backend.missingCount; text: "Make Proxies"; tip: "Light copies of 4K footage, so editing stays smooth"; onClicked: Backend.makeProxies() }
             Seg { objectName: "insertBtn"; visible: !!win.libPick; text: "Insert"; tip: "( , ) Put it in at the playhead; everything after moves along, on every track"; onClicked: win.editIn("insert") }
@@ -604,7 +673,11 @@ GlassWindow {
                 // ---- nothing picked: the project
                 Column { visible: !win.hasClip; width: parent.width; spacing: 10
                     // (kept as it's typed, as a title is: it was kept only on Enter, and clicking away lost it)
-                    TextBox { id: filmName; width: parent.width; text: Backend.name; placeholder: "The film's name"; onAccepted: Backend.setProject("name", text); onEdited: nameSave.restart() }
+                    // (the project's folder is renamed on Enter or clicking away, not at every pause in the typing)
+                    TextBox { id: filmName; objectName: "filmName"; width: parent.width; text: Backend.name; placeholder: "The film's name"
+                        onAccepted: { nameSave.stop(); win.renameOpen(text) }
+                        onEdited: nameSave.restart() }
+                    Connections { target: filmName.input; function onActiveFocusChanged() { if (!filmName.input.activeFocus && filmName.text.trim() !== "") { nameSave.stop(); win.renameOpen(filmName.text) } } }
                     Timer { id: nameSave; interval: 600; onTriggered: if (filmName.text.trim() !== "") Backend.setProject("name", filmName.text) }
                     Label { text: "SHAPE"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Chips { items: Backend.sizes.map(function (s) { return [s.id, s.name] }); current: Backend.size; onChosen: function (id) { Backend.setProject("size", id) } }
@@ -619,7 +692,10 @@ GlassWindow {
                     Label { text: "OTHER EDITORS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
                     Btn { text: "Save as an MLT Project"; onClicked: Backend.saveMlt() }
                     Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: "Shotcut opens it as it is; Kdenlive can bring it in." }
-                    Btn { danger: true; text: "Start Over"; onClicked: win.ask("startOver") } }
+                    Label { text: "PROJECTS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                    Row { spacing: 8
+                        Btn { objectName: "newProjectBtn"; text: "New Project…"; onClicked: win.newProject() }
+                        Btn { text: "All Projects…"; onClicked: win.showProjects() } } }
 
                 // ---- place: size, position, turn, see-through, crop
                 Column { visible: win.hasClip && win.tab === "video"; width: parent.width; spacing: 6

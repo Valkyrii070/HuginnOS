@@ -17,6 +17,7 @@ import subprocess
 import threading
 import tempfile
 import time
+import weakref
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
@@ -2542,7 +2543,11 @@ class Clips(QObject):
         self._export = {"busy": False, "share": 0.0, "path": "", "proc": None}
         self._dirty_xml, self._xml_size = True, None
         self._cairo = melt_has("transitions", "frei0r.cairoblend") if not demo else True
-        self._engine = Engine(lambda n, img: self._frame.emit(n, img), lambda n: self._back.emit(lambda: self._ended(n)))
+        # (the engine holds the window weakly: a Clips let go of is freed at once, where it's let go of. In a cycle, it was
+        # freed by Python's collector on whichever thread ran it, a worker's too, where Qt can't stop its timers: a crash)
+        me = weakref.ref(self)
+        self._engine = Engine(lambda n, img: me() is not None and me()._frame.emit(n, img),
+                              lambda n: me() is not None and me()._back.emit(lambda: me() is not None and me()._ended(n)))
         self._still = QTimer(self, singleShot=True, interval=60)
         self._still.timeout.connect(self._render_still)
         self._melt_busy = False
@@ -2565,6 +2570,7 @@ class Clips(QObject):
                 QTimer.singleShot(0, lambda: self.said.emit(self._load_problem, True))
             elif self._load_note:
                 QTimer.singleShot(0, lambda: self.said.emit(self._load_note, False))
+            QTimer.singleShot(0, lambda: self._tell_missing())  # (footage that's moved: said at once)
             if target:
                 QTimer.singleShot(0, lambda: self.importFiles([str(target)]))
         self._root, self._path = self._p, []
@@ -3976,6 +3982,7 @@ class Clips(QObject):
         self.pickChanged.emit()
         self.projectChanged.emit()
         self._show_frame()
+        self._tell_missing()
 
     def _busy(self) -> str:
         return self._refuse("Wait for the video to finish, or stop it.") if self._export["busy"] else ""
@@ -4127,6 +4134,74 @@ class Clips(QObject):
                 self._switch(free_folder(projects_root(), "My Movie") / "project.json", new_project())
         self.said.emit(f"Moved “{folder.name[:-len('.clips')]}” to the Trash. Your footage files aren't touched.", False)
         return ""
+
+    @Slot(str, result="QVariantList")
+    def backups(self, path: str) -> list:
+        """A project's backups, newest first: {file, when}."""
+        if self._demo:
+            return [{"file": "/demo/b2.json", "when": "today 13:40"}, {"file": "/demo/b1.json", "when": "yesterday 22:10"}]
+        folder = self._project_folder(path)
+        if folder is None:
+            return []
+        out = []
+        for f in (folder / "backups").glob("*.json*"):
+            try:
+                out.append((f.stat().st_mtime_ns, f))
+            except OSError:
+                pass
+        out.sort(key=lambda x: (x[0], len(x[1].name), x[1].name), reverse=True)
+        today = time.localtime()
+        days = {time.strftime("%Y%m%d", today): "today", time.strftime("%Y%m%d", time.localtime(time.time() - 86400)): "yesterday"}
+        return [{"file": str(f), "when": days.get(time.strftime("%Y%m%d", t), time.strftime("%-d %b", t)) + time.strftime(" %H:%M", t)}
+                for t, f in ((time.localtime(ns / 1e9), f) for ns, f in out)]
+
+    @Slot(str, str, result=str)
+    def restoreBackup(self, path: str, file: str) -> str:
+        """A backup opened as a new project ("Holiday edit (from 3 Dec 13.40)"): the project and the backup stay as
+        they are. "" when done, else why not."""
+        why = self._busy()
+        if why or self._demo:
+            return why
+        folder = self._project_folder(path)
+        f = Path(file)
+        if folder is None or f.parent != folder / "backups" or not f.is_file():
+            return self._refuse("That backup isn't one of this project's.")
+        try:
+            p = tidy_project(json.loads(f.read_text(encoding="utf-8")))
+            stamp = time.strftime("%-d %b %H.%M", time.localtime(f.stat().st_mtime))
+            made = self._make_folder(f"{folder.name[:-len('.clips')]} (from {stamp})", p)
+        except UNREADABLE as e:
+            return self._refuse(f"Couldn't open that backup ({getattr(e, 'strerror', None) or type(e).__name__}).")
+        self._switch(made / "project.json", p)
+        return ""
+
+    @Slot(str, result=str)
+    def renameOpen(self, name: str) -> str:
+        """The name box, on Enter or clicking away: the open project renamed, its folder too. A name that's taken is
+        refused, and the film's name goes back to the folder's, so the two agree. "" when done, else why not."""
+        if self._demo or not self.projectPath:
+            self.setProject("name", name)
+            return ""
+        folder, want = self._file.parent, clean_name(name, "")
+        if not want:
+            return ""
+        if want == folder.name[:-len(".clips")]:                # (the folder's name already: the film's name made to match)
+            if self._root.get("name") != want:
+                self._root["name"] = want
+                self._save_file()
+                self.changed.emit()
+            return ""
+        why = self.renameProject(str(folder), name)
+        if why:
+            self._root["name"] = folder.name[:-len(".clips")]
+            self._save_file()
+            self.changed.emit()
+        return why
+
+    def _tell_missing(self) -> None:
+        n = sum(1 for m in self._root.get("media", []) if missing(m))
+        if n:
+            self.said.emit(f"{n} file{' isn' if n == 1 else 's aren'}'t where {'it was' if n == 1 else 'they were'}. Find Missing looks for {'it' if n == 1 else 'them'}.", False)
 
     # ---------------------------------------------------------------- looking closely
     @Slot(str, result=str)
