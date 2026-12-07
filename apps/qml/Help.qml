@@ -29,8 +29,8 @@ GlassWindow {
             Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(parent.width, 620); height: 56; radius: 28; color: Theme.t.island; border.width: 1; border.color: ask.activeFocus ? Theme.t.accent : Theme.t.islandLine
                 Glyph { x: 20; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 18; ink: Theme.t.accent }
                 TextInput { id: ask; objectName: "ask"; x: 52; width: parent.width - 72; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 17; color: Theme.t.text; clip: true
-                    selectByMouse: true; text: Backend.query; onTextEdited: Backend.search(text)
-                    Text { visible: !ask.text; text: "Ask in your own words: “share my screen”, “add a font”, “lost password”"; font: ask.font; color: Theme.t.text_secondary; elide: Text.ElideRight; width: parent.width } } }
+                    selectByMouse: true; text: Backend.query; onTextEdited: Backend.search(text); Accessible.name: askHint.text
+                    Text { id: askHint; visible: !ask.text; text: "Ask in your own words: “share my screen”, “add a font”, “lost password”"; font: ask.font; color: Theme.t.text_secondary; elide: Text.ElideRight; width: parent.width } } }
             Label { anchors.horizontalCenter: parent.horizontalCenter; visible: Backend.query === ""; secondary: true; font.pixelSize: 12; text: Backend.count + " short guides, all on this computer" }
 
             // answers
