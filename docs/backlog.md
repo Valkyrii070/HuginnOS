@@ -15,7 +15,7 @@ time.
 |---|---|---|---|
 | 1 | Only one video project at a time. Starting a new video wipes the timeline, so I can't keep last week's edit or an intro template. | I can open a second project without losing the first. | open |
 | 2 | Music ducks under game sound. With gameplay audio on, the music stays turned down for the whole video. | Music only ducks under voiceover, not under game sound. | open |
-| 3 | Frame rate trap. New projects always start at 30 fps, so 60 fps gameplay exports at 30 if I forget to change it. | A fresh project takes its frame rate from the first clip I import. | in progress |
+| 3 | Frame rate trap. New projects always start at 30 fps, so 60 fps gameplay exports at 30 if I forget to change it. | A fresh project takes its frame rate from the first clip I import. | done (4b71a34) |
 | 4 | Long recordings need extra steps. For a recording over one hour, only the first hour goes in and I have to drag the end out. | Importing a 2-hour recording brings the whole thing onto the timeline. | open |
 | 5 | 1440p export. Project and export sizes now include 1440p (commit aa9e036). | 1440p is offered as a project size and an export size. | done |
 
@@ -29,7 +29,7 @@ time.
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 7 | Tempo loses unsaved work. Closing the audio editor throws away edits without asking. | Closing Tempo with unsaved changes asks me first, and a backup exists. | in progress |
+| 7 | Tempo loses unsaved work. Closing the audio editor throws away edits without asking. | Closing Tempo with unsaved changes asks me first, and a backup exists. | done (77fa66b) |
 
 ## Office (Writer, Sheets, Slides)
 
@@ -40,3 +40,9 @@ My partner's track. Lower priority for now.
 | 8 | Writer loses rich edits on .md and .txt files. A comment or footnote added to a markdown file is silently thrown away at the next autosave. | Rich edits to .md and .txt files either survive, or I'm told before they're lost. | open |
 | 9 | Track Changes misses deletions when using Replace. Rejecting the change leaves a gap, because the original text is gone. | With Track Changes on, using Replace and then rejecting the change brings back the original text. | open |
 | 10 | Opening a .docx, .xlsx or .pptx file makes a copy and never updates the original. Saving makes "Report 2.docx", "Report 3.docx" and so on, and edits to the original look lost. | Opening, editing and saving a real Office file updates it in place, or tells me clearly where my edits went. | open |
+
+## Shared (all apps)
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 11 | Some text boxes have no name for screen readers. The shared text-box pieces every app uses leave 35 controls unnamed, so the accessibility check fails for every app, not because of any one app's change. | The accessibility check passes with no unnamed controls. | open |
