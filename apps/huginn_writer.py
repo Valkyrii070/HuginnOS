@@ -25,11 +25,11 @@ from PySide6.QtCore import (Property, QBuffer, QByteArray, QDateTime, QIODevice,
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QBrush, QColor, QFont, QFontDatabase, QPageLayout, QPageSize,
                            QPainter, QPdfWriter, QSyntaxHighlighter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextDocumentWriter, QTextFormat, QTextFrameFormat, QTextImageFormat, QTextLength, QTextListFormat,
-                           QTextOption, QTextTableFormat)
+                           QTextOption, QTextTable, QTextTableFormat)
 
 import huginn_docx as docx
 import huginn_review as rv
-from huginn_office import FileList, fresh_path, read_text_file, stamp, write_atomic
+from huginn_office import FileList, fresh_path, note_recent, read_text_file, stamp, write_atomic
 
 PX_PER_MM = 96 / 25.4
 GAP = 28                       # between two sheets of paper on screen (part of each page's bottom margin)
@@ -580,6 +580,8 @@ class Writer(FileList):
             return
         self._path, self._dirty = target, False
         self._seen = stamp(target)
+        if self._kept_as:                                       # (the note about the last document goes with it)
+            self.dismissKept()
         if self._doc is None:
             self._pending = (kind, text)
         else:
@@ -623,6 +625,86 @@ class Writer(FileList):
             meta += f'<meta name="huginn-footnotes" content="{html.escape(json.dumps({"notes": kept, "next": self._foot["next"]}), quote=True)}" />'
         return out.replace("<head>", "<head>" + meta, 1) if "<head>" in out else meta + out
 
+    def _cant_keep(self, kind: str) -> list:
+        """What's in the document that a Markdown (.md) or plain text (.txt) file can't hold, in plain words ([] when
+        it all fits). Markdown keeps headings, bold, italic, lists, links, tables and pictures; plain text only words."""
+        if self._doc is None or kind not in (".md", ".txt"):
+            return []
+        lost = []
+
+        def say(what):
+            if what not in lost:
+                lost.append(what)
+
+        if self._review.get("notes"):
+            say("comments")
+        if self._review.get("changes") or self._review.get("track"):
+            say("tracked changes")
+        if self._foot["notes"] and footnote_refs(self._doc):
+            say("footnotes")
+        if clean_setup(self._setup) != default_setup():
+            say("page setup (paper, margins, header, footer or page numbers)")
+        txt = kind == ".txt"
+        b = self._doc.begin()
+        while b.isValid():
+            bf = b.blockFormat()
+            heading = bf.headingLevel() > 0
+            if bf.hasProperty(QTextFormat.BlockAlignment) and bf.alignment() & Qt.AlignHorizontal_Mask & (Qt.AlignHCenter | Qt.AlignRight | Qt.AlignJustify):
+                say("centred, right-aligned or justified paragraphs")
+            if bf.pageBreakPolicy() != QTextFormat.PageBreak_Auto:
+                say("page breaks")
+            if txt and heading:
+                say("headings")
+            if txt and b.textList() is not None:
+                say("lists")
+            it = b.begin()
+            while not it.atEnd():
+                cf = it.fragment().charFormat()
+                it += 1
+                if cf.isImageFormat():
+                    if txt:
+                        say("pictures")
+                    continue
+                if txt and cf.isAnchor():
+                    say("links")
+                if txt and (cf.fontWeight() > QFont.Normal and not heading or cf.fontItalic() or cf.fontUnderline() or cf.fontStrikeOut()
+                            or cf.verticalAlignment() in (QTextCharFormat.AlignSuperScript, QTextCharFormat.AlignSubScript)):
+                    say("bold, italic and other text styles")
+                code = cf.fontFixedPitch() or "monospace" in (cf.fontFamilies() or [])     # (Markdown's code block says only this)
+                quote = cf.fontItalic() and cf.fontPointSize() == BASE_PT + 1         # (Writer's own Quote style)
+                if (cf.hasProperty(QTextFormat.ForegroundBrush) and cf.foreground().style() != Qt.NoBrush and not cf.isAnchor()
+                        and not heading and not quote):
+                    say("text colours")
+                if cf.hasProperty(QTextFormat.BackgroundBrush) and cf.background().style() != Qt.NoBrush:
+                    say("highlighting")
+                if cf.hasProperty(QTextFormat.FontFamilies) and not code and cf.fontFamilies() not in ([], [self._doc.defaultFont().family()]):
+                    say("fonts")
+                if cf.hasProperty(QTextFormat.FontPointSize) and not (code or heading or quote) and cf.fontPointSize() != BASE_PT:
+                    say("text sizes")
+            b = b.next()
+        frames = list(self._doc.rootFrame().childFrames())
+        while frames:
+            f = frames.pop()
+            frames += f.childFrames()
+            if isinstance(f, QTextTable):
+                if txt:
+                    say("tables")
+                if any(f.cellAt(r, k).rowSpan() > 1 or f.cellAt(r, k).columnSpan() > 1 or f.cellAt(r, k).format().background().style() != Qt.NoBrush
+                       for r in range(f.rows()) for k in range(f.columns())):
+                    say("merged or shaded table cells")
+            elif f.frameFormat().position() != QTextFrameFormat.InFlow:
+                say("pictures with text beside them")
+        return lost
+
+    keptChanged = Signal()
+    keptAs = Property("QVariantMap", lambda self: self._kept_as, notify=keptChanged)
+    _kept_as = {}
+
+    @Slot()
+    def dismissKept(self) -> None:
+        self._kept_as = {}
+        self.keptChanged.emit()
+
     @Slot(result=bool)
     def save(self) -> bool:
         """True when what's open is on the disk (nothing to save counts)."""
@@ -630,6 +712,19 @@ class Writer(FileList):
             return True
         try:
             kind = self._path.suffix.lower()
+            lost = self._cant_keep(kind)
+            if lost:
+                # a Markdown or text file can't hold these: rather than drop them, the document goes on as a Writer
+                # document beside it (the .md or .txt keeps the words as they were), and that's said
+                old = self._path
+                new = self._copy_place(old, ".html")
+                write_atomic(new, self.html_text())
+                self._path, self._seen = new, None
+                note_recent(str(new), self.APP)
+                self._kept_as = {"from": old.name, "to": new.name, "path": str(new), "why": lost,
+                                 "kind": "Markdown" if kind == ".md" else "A plain text file"}
+                self.keptChanged.emit()
+                return self._saved()
             text = self._doc.toMarkdown() if kind == ".md" else self._doc.toPlainText() if kind == ".txt" else self.html_text()
             write_atomic(self._target(), text)
         except OSError as err:
@@ -2040,10 +2135,12 @@ class Writer(FileList):
                 writer = QTextDocumentWriter(str(out), b"odf")
                 if not writer.write(self._print_doc()):
                     raise OSError("the document couldn't be written")
-            elif kind == "md":
-                out.write_text(self._doc.toMarkdown(), encoding="utf-8")
-            elif kind == "txt":
-                out.write_text(self._doc.toPlainText(), encoding="utf-8")
+            elif kind in ("md", "txt"):
+                out.write_text(self._doc.toMarkdown() if kind == "md" else self._doc.toPlainText(), encoding="utf-8")
+                lost = self._cant_keep("." + kind)
+                if lost:                                          # (the copy leaves them out: said, the document keeps them)
+                    self.failed.emit(f"Exported. The {'Markdown' if kind == 'md' else 'plain text'} copy leaves out {', '.join(lost)}; "
+                                     "this document still has them.")
             elif kind == "html":
                 out.write_text(self._doc.toHtml(), encoding="utf-8")
             elif kind == "docx":

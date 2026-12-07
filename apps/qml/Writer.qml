@@ -204,7 +204,8 @@ GlassWindow {
             ExportMenu {
                 choices: [["pdf", "PDF", "For sending and printing, pages as you see them"], ["docx", "Word", "A .docx file for Microsoft Word and others"],
                           ["odt", "OpenDocument", "An .odt file"], ["md", "Markdown", "Plain text with simple marks"], ["txt", "Plain text", "Only the words"]]
-                onChosen: function (key) { var p = Backend.export(key); if (p) { win.exported = p; win.notice = ""; hide.restart() } } } },
+                // (what an export leaves out is said, not wiped as the export ends)
+                onChosen: function (key) { win.notice = ""; var p = Backend.export(key); if (p) { win.exported = p; hide.restart() } } } },
         // find and replace, under the name
         Island { id: findIsland; visible: win.finding && Backend.current !== ""; x: win.pageX + Math.max(0, (win.width - win.pageX - width) / 2); y: bar.y + bar.height + 8; z: 7
             TextBox { id: findBox; width: 200; height: 30; placeholder: "Find"; anchors.verticalCenter: parent.verticalCenter
@@ -453,7 +454,20 @@ GlassWindow {
             contentWidth: Math.max(width, win.pg.w * win.zoom + 80); contentHeight: host.y + (Backend.pages * win.pg.stride - 28) * win.zoom + 120
             WheelHandler { acceptedModifiers: Qt.ControlModifier; onWheel: function (e) { win.zoomBy(e.angleDelta.y > 0 ? 1.1 : 1 / 1.1) } }
             ImportNote { id: note; x: host.x; y: 14; width: win.pg.w * win.zoom; file: Backend.importedFile; dropped: Backend.importedDropped; onDismissed: Backend.dismissNote() }
-            Item { id: host; x: Math.max(40, (scroll.width - win.pg.w * win.zoom) / 2); y: note.visible ? note.height + 28 : 22
+            // a Markdown or text file that can't hold what was added (comments, footnotes…): it went on as a Writer document, and says so
+            Rectangle { id: kept; x: host.x; y: note.visible ? note.height + 22 : 14; width: win.pg.w * win.zoom; visible: !!Backend.keptAs.to
+                height: visible ? keptBody.height + 20 : 0; radius: Theme.t.radiusCard; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
+                Accessible.role: Accessible.AlertMessage; Accessible.name: keptText.text
+                Glyph { x: 12; y: 12; name: "info"; size: 16; ink: Theme.t.accent }
+                Column { id: keptBody; x: 38; y: 10; width: parent.width - 38 - 44; spacing: 6
+                    Label { id: keptText; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; lineHeight: 1.25
+                        text: !kept.visible ? "" : Backend.keptAs.kind + " can't keep " + Backend.keptAs.why.join(", ") + ". So that nothing is lost, this document is now saved as “"
+                              + Backend.keptAs.to + "”, a Writer document. “" + Backend.keptAs.from + "” still has your words from just before. (Export › "
+                              + (Backend.keptAs.kind === "Markdown" ? "Markdown" : "Plain text") + " makes a new copy in that format.)" }
+                    Btn { text: "Show in Files"; onClicked: Backend.reveal(Backend.keptAs.path) } }
+                Pressable { anchors { right: parent.right; rightMargin: 8; top: parent.top; topMargin: 8 } width: 26; height: 26; name: "Dismiss"; onClicked: Backend.dismissKept()
+                    Glyph { anchors.centerIn: parent; name: "x"; size: 12 } } }
+            Item { id: host; x: Math.max(40, (scroll.width - win.pg.w * win.zoom) / 2); y: (note.visible ? note.height + 28 : 22) + (kept.visible ? kept.height + 8 : 0)
                 width: win.pg.w; height: Backend.pages * win.pg.stride; scale: win.zoom; transformOrigin: Item.TopLeft
                 // a sheet of paper behind each page, with its header, footer and number
                 Repeater { model: Backend.pages
