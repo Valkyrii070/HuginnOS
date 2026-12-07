@@ -21,7 +21,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 import numpy as np
-from PySide6.QtCore import Property, QObject, QProcess, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QFile, QObject, QProcess, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QImage
 
 from huginn_lazy import Lazy
@@ -2455,11 +2455,70 @@ def finite(command):
     return inner
 
 
+# ------------------------------------------------------------------------- projects, each in a folder of its own
+BACKUP_EVERY = 600                                            # seconds between backups while editing
+BACKUPS_KEPT = 20
+
+
+def clips_folder() -> Path:
+    """Videos/Clips: where finished videos go, and Projects inside it."""
+    return Path(QStandardPaths.writableLocation(QStandardPaths.MoviesLocation) or Path.home() / "Videos") / "Clips"
+
+
+def projects_root() -> Path:
+    return clips_folder() / "Projects"
+
+
+def clean_name(name, fallback: str = "My Movie") -> str:
+    """A project's name as a folder can hold it (as Tempo does its songs)."""
+    return re.sub(r"\s+", " ", re.sub(r"[\\/:*?\"<>|]+", " ", str(name or ""))).strip()[:120].strip().strip(".") or fallback
+
+
+def free_folder(root: Path, name: str) -> Path:
+    out, n = root / f"{name}.clips", 2
+    while out.exists():
+        out, n = root / f"{name} {n}.clips", n + 1
+    return out
+
+
+def free_name(path: Path) -> Path:
+    """path, or path.2, path.3…: a file kept aside is never written over by the next one."""
+    out, n = path, 2
+    while out.exists():
+        out, n = path.with_name(f"{path.name}.{n}"), n + 1
+    return out
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """A new file, then swapped in: a crash half way can't leave half a project."""
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".project.", suffix=".saving")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def read_back(path: Path) -> bytes:
+    return path.read_bytes()
+
+
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError)
+
+
+def read_project(folder: Path) -> dict:
+    """A project folder's film. Raises if it can't be read (it's then left exactly as it is)."""
+    return tidy_project(json.loads((folder / "project.json").read_text(encoding="utf-8")))
+
+
 class Clips(QObject):
     changed = Signal()
     pickChanged = Signal()          # picking a clip mustn't rebuild the timeline (a drag that starts with the pick would break)
     frameChanged = Signal()
     said = Signal(str, bool)
+    projectChanged = Signal()
     _back = Signal(object)
     _frame = Signal(int, QImage)
 
@@ -2468,11 +2527,13 @@ class Clips(QObject):
         self._back.connect(lambda fn: fn())
         self._frame.connect(self._got_frame)
         self._demo, self._provider = demo, provider
-        self._file = STORE / "project.json"
+        self._file = STORE / "project.json"                 # (the open project's file: set when it's opened)
+        self._backed_at = 0.0
         self._p = new_project()
         self._root, self._path = self._p, []                # the film, and the compound clips opened inside it
         self._undo, self._redo = [], []
         self._import_generation = 0
+        self._project_gen = 0                               # (one more each time another project is opened)
         self._picked, self._head, self._frame_no = [], 0.0, 0
         self._rate = 1.0                                    # how fast it's playing (J and L)
         self._zoom = 60.0                                   # pixels a second on the timeline
@@ -2502,6 +2563,8 @@ class Clips(QObject):
             self._load()
             if self._load_problem:
                 QTimer.singleShot(0, lambda: self.said.emit(self._load_problem, True))
+            elif self._load_note:
+                QTimer.singleShot(0, lambda: self.said.emit(self._load_note, False))
             if target:
                 QTimer.singleShot(0, lambda: self.importFiles([str(target)]))
         self._root, self._path = self._p, []
@@ -2510,23 +2573,123 @@ class Clips(QObject):
 
     # ---------------------------------------------------------------- keeping the project
     def _load(self) -> None:
-        """The project from its file. One that can't be read is kept (as project.json.corrupt, beside it) and said,
-        and a new film starts: never silently written over."""
-        self._load_problem = ""
-        if not self._file.exists():
-            self._p = new_project()
+        """The project to start with: the one project of an older Clips, moved into a folder of its own (first);
+        else the one last worked on; else the newest; else a new film. A project folder that can't be read is said
+        and left exactly as it is."""
+        problems, self._load_note = [], ""
+        legacy = STORE / "project.json"
+        got = self._migrate(legacy, problems) if legacy.exists() else None
+        if got is not None:
+            self._p, self._file = got
+        else:
+            tries = []
+            try:
+                st = json.loads((STORE / "state.json").read_text(encoding="utf-8"))
+                if isinstance(st, dict) and isinstance(st.get("last"), str) and st["last"]:
+                    tries.append(Path(st["last"]))
+            except (OSError, ValueError):
+                pass
+            tries += self._folders()
+            seen = set()
+            for folder in tries:
+                if str(folder) in seen or not (folder / "project.json").is_file():
+                    continue
+                seen.add(str(folder))
+                try:
+                    self._p = read_project(folder)
+                except UNREADABLE as e:
+                    problems.append(f"The project “{folder.stem}” couldn't be read ({type(e).__name__}). It's left as it is.")
+                    continue
+                self._file = folder / "project.json"
+                break
+            else:
+                self._p = new_project()
+                self._file = free_folder(projects_root(), "My Movie") / "project.json"
+        self._load_problem = " ".join(problems)
+        self._remember()
+        self._backup(True)
+
+    def _migrate(self, legacy: Path, problems: list):
+        """The single project.json of an older Clips, copied into Videos/Clips/Projects/<name>.clips, read back to
+        check it's the same to the byte, and only then the old file renamed project.json.moved (kept, never
+        deleted). If any of that fails, the old file stays where it was and is worked from, as before: (film, file).
+        One that can't be read is kept as project.json.corrupt, nothing written over: None."""
+        try:
+            data = legacy.read_bytes()
+            p = tidy_project(json.loads(data.decode("utf-8")))
+        except UNREADABLE as e:
+            kept = free_name(legacy.with_name(legacy.name + ".corrupt"))
+            try:
+                os.replace(legacy, kept)
+                problems.append(f"The project couldn't be read ({type(e).__name__}), so a new film was started. The old file is kept as {kept.name}.")
+            except OSError:
+                problems.append(f"The project couldn't be read ({type(e).__name__}), so a new film was started.")
+            return None
+        made = None
+        try:
+            root = projects_root()
+            root.mkdir(parents=True, exist_ok=True)
+            folder = free_folder(root, clean_name(p.get("name")))
+            folder.mkdir()
+            made = folder
+            write_atomic(folder / "project.json", data)
+            if read_back(folder / "project.json") != data:
+                raise OSError("the copy didn't match the original")
+            moved = free_name(legacy.with_name(legacy.name + ".moved"))
+            os.replace(legacy, moved)
+        except OSError as e:
+            if made is not None:                              # (only what was made here is taken away again)
+                try:
+                    (made / "project.json").unlink(missing_ok=True)
+                    made.rmdir()
+                except OSError:
+                    pass
+            problems.append(f"Couldn't move your project into Videos/Clips/Projects ({e.strerror or e}). "
+                            "It's still in its old place, and Clips will try again next time.")
+            return p, legacy
+        self._load_note = f"Your project is now kept in Videos/Clips/Projects/{made.name}. The old file is kept as {moved.name}."
+        return p, made / "project.json"
+
+    def _folders(self) -> list:
+        """The project folders, newest first."""
+        out = []
+        try:
+            for d in projects_root().glob("*.clips"):
+                try:
+                    out.append((d.stat().st_mtime, d))
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return [d for _, d in sorted(out, key=lambda x: -x[0])]
+
+    def _remember(self) -> None:
+        """The open project, to open again next time (only once it's on disk, and never the old single file)."""
+        if self._demo or self._file.parent.suffix != ".clips" or not self._file.exists():
             return
         try:
-            data = json.loads(self._file.read_text(encoding="utf-8"))
-            self._p = tidy_project(data)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
-            self._p = new_project()
-            kept = self._file.with_name(self._file.name + ".corrupt")
-            try:
-                os.replace(self._file, kept)
-                self._load_problem = f"The project couldn't be read ({type(e).__name__}), so a new film was started. The old file is kept as {kept.name}."
-            except OSError:
-                self._load_problem = f"The project couldn't be read ({type(e).__name__}), so a new film was started."
+            STORE.mkdir(parents=True, exist_ok=True)
+            write_atomic(STORE / "state.json", json.dumps({"last": str(self._file.parent)}).encode("utf-8"))
+        except OSError:
+            pass
+
+    def _backup(self, force: bool = False) -> None:
+        """A copy of the project in its backups folder: when it opens, then at most every BACKUP_EVERY seconds while
+        it's edited. The newest BACKUPS_KEPT are kept. A backup that can't be made never gets in the way."""
+        if self._demo or self._file.parent.suffix != ".clips" or not self._file.is_file():
+            return
+        now = time.time()
+        if not force and now - self._backed_at < BACKUP_EVERY:
+            return
+        try:
+            folder = self._file.parent / "backups"
+            folder.mkdir(exist_ok=True)
+            shutil.copyfile(self._file, free_name(folder / (time.strftime("%Y-%m-%d %H.%M.%S", time.localtime(now)) + ".json")))
+            self._backed_at = now
+            for old in sorted(folder.glob("*.json*"), key=lambda q: (q.stat().st_mtime_ns, len(q.name), q.name))[:-BACKUPS_KEPT]:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _keep(self, undoable: bool = True) -> None:
         """After an edit: the film checked, kept, saved and shown. `undoable` False: a step of a drag already in the
@@ -2548,17 +2711,15 @@ class Clips(QObject):
     def _save_file(self) -> None:
         if not self._demo:
             try:
-                STORE.mkdir(parents=True, exist_ok=True)
-                fd, tmp = tempfile.mkstemp(dir=str(self._file.parent), prefix=".project.", suffix=".saving")
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                        fh.write(json.dumps(self._root))
-                    os.replace(tmp, self._file)
-                except BaseException:
-                    Path(tmp).unlink(missing_ok=True)
-                    raise
+                first = not self._file.exists()
+                self._file.parent.mkdir(parents=True, exist_ok=True)
+                write_atomic(self._file, json.dumps(self._root).encode("utf-8"))
             except OSError as e:
                 self.said.emit(f"Couldn't save the project: {e.strerror or e}", True)
+                return
+            if first:
+                self._remember()
+            self._backup()
 
     def _before(self) -> None:
         self._mixing = None
@@ -2653,7 +2814,16 @@ class Clips(QObject):
                 except OSError:
                     pass
 
-    def _bg(self, work, then) -> None:
+    def _same(self, gen: int, fn):
+        """fn, unless another project was opened (or the film started over) since gen: a job for the old one that
+        finishes late is set aside, never put into the new one."""
+        return lambda *a: fn(*a) if gen == self._project_gen else None
+
+    def _bg(self, work, then, always: bool = False) -> None:
+        """work on a thread, then `then` here with its result. `always` False: not after another project was opened."""
+        if not always:
+            then = self._same(self._project_gen, then)
+
         def go():
             try:
                 result = work()
@@ -3745,6 +3915,219 @@ class Clips(QObject):
         self._keep()
         self.said.emit("Started over. Ctrl+Z brings the last film back.", False)
 
+    # ---------------------------------------------------------------- projects: new, open, copy, rename, delete
+    projectPath = Property(str, lambda self: str(self._file.parent) if self._file.parent.suffix == ".clips" else "", notify=projectChanged)
+
+    def _refuse(self, why: str, result: str = None) -> str:
+        self.said.emit(why, True)
+        return why if result is None else result
+
+    def _flush(self) -> None:
+        """A save waiting (the end of a drag) written now, before anything is done to the project's folder."""
+        if self._save_soon.isActive():
+            self._save_soon.stop()
+            self._save_file()
+
+    def _project_folder(self, path: str):
+        """A project named by the window: only a *.clips folder right inside Videos/Clips/Projects, so a wrong path
+        can never move or delete anything else. None otherwise."""
+        raw = str(path or "")
+        p = Path(QUrl(raw).toLocalFile() if raw.startswith("file:") else raw)
+        try:
+            root = projects_root()
+            if p.suffix == ".clips" and p.parent.resolve() == root.resolve() and p.is_dir() and not p.is_symlink():
+                return root / p.name
+        except (OSError, RuntimeError):
+            pass
+        return None
+
+    def _make_folder(self, name: str, p: dict) -> Path:
+        """A new project folder holding p, named after name (made unique: "My Movie 2")."""
+        root = projects_root()
+        root.mkdir(parents=True, exist_ok=True)
+        folder = free_folder(root, clean_name(name))
+        folder.mkdir()
+        p["name"] = folder.name[:-len(".clips")]
+        write_atomic(folder / "project.json", json.dumps(p).encode("utf-8"))
+        return folder
+
+    def _switch(self, file: Path, p: dict) -> None:
+        """Another project open: the last one is already saved; everything about it here is let go (its undo, its
+        picks, its pictures), and work still running for it is set aside when it finishes (_same)."""
+        self._flush()
+        self.pause()
+        if self._words["busy"]:
+            self.stopTranscribing()
+        self._project_gen += 1
+        self._import_generation += 1
+        self._file, self._p = file, p
+        self._root, self._path = p, []
+        self._picked, self._head = [], 0.0
+        self._undo, self._redo = [], []
+        self._setting = self._mixing = None
+        self._matte = ""
+        self._thumbs, self._waves, self._proxies, self._proxying = {}, {}, {}, set()
+        self._steadying, self._smoothing, self._hearing = {}, {}, set()
+        self._dirty_xml = True
+        self._remember()
+        self._backup(True)
+        self._refresh_media()
+        self.changed.emit()
+        self.pickChanged.emit()
+        self.projectChanged.emit()
+        self._show_frame()
+
+    def _busy(self) -> str:
+        return self._refuse("Wait for the video to finish, or stop it.") if self._export["busy"] else ""
+
+    @Slot(result="QVariantList")
+    def projects(self) -> list:
+        """Every project, newest first: {path, name, when, length (seconds), open}. Only the project files are read."""
+        if self._demo:
+            return [{"path": "/demo/Tromsø, November.clips", "name": "Tromsø, November", "when": "Today, 14:02", "length": 31.5, "open": True},
+                    {"path": "/demo/Intro template.clips", "name": "Intro template", "when": "28 Nov, 10:15", "length": 8.0, "open": False},
+                    {"path": "/demo/Ranked match 3.clips", "name": "Ranked match 3", "when": "21 Nov, 22:40", "length": 700.0, "open": False}]
+        out = []
+        for d in self._folders():
+            try:
+                length = total(read_project(d))
+                when = time.strftime("%-d %b, %H:%M", time.localtime((d / "project.json").stat().st_mtime))
+            except UNREADABLE:
+                continue
+            out.append({"path": str(d), "name": d.name[:-len(".clips")], "when": when, "length": round(float(length), 2), "open": d == self._file.parent})
+        return out
+
+    @Slot(str, str, result=str)
+    def newProject(self, name: str, fromPath: str = "") -> str:
+        """A new project, empty or a copy of another (an intro template), opened. "" when done, else why not."""
+        why = self._busy()
+        if why:
+            return why
+        self._flush()
+        p = new_project()
+        if fromPath:
+            src = self._project_folder(fromPath)
+            if src is None:
+                return self._refuse("That project isn't in Videos/Clips/Projects.")
+            try:
+                p = read_project(src)
+            except UNREADABLE as e:
+                return self._refuse(f"Couldn't read that project ({type(e).__name__}).")
+        if self._demo:
+            p["name"] = clean_name(name)
+            self._switch(Path("/demo") / f"{p['name']}.clips" / "project.json", p)
+            return ""
+        try:
+            folder = self._make_folder(name, p)
+        except OSError as e:
+            return self._refuse(f"Couldn't make the project: {e.strerror or e}")
+        self._switch(folder / "project.json", p)
+        return ""
+
+    @Slot(str, result=str)
+    def openProject(self, path: str) -> str:
+        """Open a project (the one open now is already saved). "" when done, else why not."""
+        why = self._busy()
+        if why:
+            return why
+        if self._demo:
+            return ""
+        folder = self._project_folder(path)
+        if folder is None:
+            return self._refuse("That project isn't in Videos/Clips/Projects.")
+        if folder == self._file.parent:
+            return ""
+        try:
+            p = read_project(folder)
+        except UNREADABLE as e:
+            return self._refuse(f"Couldn't open “{folder.name[:-len('.clips')]}” ({type(e).__name__}). It's left as it is.")
+        self._switch(folder / "project.json", p)
+        return ""
+
+    @Slot(str, result=str)
+    def duplicateProject(self, path: str) -> str:
+        """A copy beside it ("Intro template copy"); the original is untouched and what's open stays open. The new
+        project's folder, or "" (and said) when it can't be made."""
+        if self._demo:
+            return ""
+        self._flush()
+        src = self._project_folder(path)
+        if src is None:
+            return self._refuse("That project isn't in Videos/Clips/Projects.", "")
+        try:
+            return str(self._make_folder(f"{src.name[:-len('.clips')]} copy", read_project(src)))
+        except UNREADABLE as e:
+            return self._refuse(f"Couldn't copy it: {getattr(e, 'strerror', None) or e}", "")
+
+    @Slot(str, str, result=str)
+    def renameProject(self, path: str, name: str) -> str:
+        """Rename a project and its folder. A name that's taken is refused. "" when done, else why not."""
+        if self._demo:
+            return ""
+        self._flush()
+        folder = self._project_folder(path)
+        if folder is None:
+            return self._refuse("That project isn't in Videos/Clips/Projects.")
+        name = clean_name(name, "")
+        if not name:
+            return self._refuse("Give the project a name.")
+        target = folder.with_name(f"{name}.clips")
+        if target == folder:
+            return ""
+        if target.exists():
+            return self._refuse("There's a project with that name already.")
+        try:
+            os.rename(folder, target)
+        except OSError as e:
+            return self._refuse(f"Couldn't rename it: {e.strerror or e}")
+        if folder == self._file.parent:
+            self._file = target / "project.json"
+            self._root["name"] = name
+            self._save_file()
+            self._remember()
+            self.changed.emit()
+            self.projectChanged.emit()
+        else:
+            try:
+                data = json.loads((target / "project.json").read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data["name"] = name
+                    write_atomic(target / "project.json", json.dumps(data).encode("utf-8"))
+            except UNREADABLE:
+                pass                                         # (the folder has its new name; the film inside keeps its old one)
+        return ""
+
+    @Slot(str, result=str)
+    def deleteProject(self, path: str) -> str:
+        """Move a project to the Trash (never deleted for good; its footage isn't touched). The open one: the newest
+        other project opens, or a new film. "" when done, else why not."""
+        if self._demo:
+            return ""
+        folder = self._project_folder(path)
+        if folder is None:
+            return self._refuse("That project isn't in Videos/Clips/Projects.")
+        was_open = folder == self._file.parent
+        if was_open:
+            why = self._busy()
+            if why:
+                return why
+        self._flush()
+        moved = QFile.moveToTrash(str(folder))
+        if not (moved[0] if isinstance(moved, tuple) else moved) or folder.exists():
+            return self._refuse("Couldn't move it to the Trash, so it's kept.")
+        if was_open:
+            for d in self._folders():
+                try:
+                    p = read_project(d)
+                except UNREADABLE:
+                    continue
+                self._switch(d / "project.json", p)
+                break
+            else:
+                self._switch(free_folder(projects_root(), "My Movie") / "project.json", new_project())
+        self.said.emit(f"Moved “{folder.name[:-len('.clips')]}” to the Trash. Your footage files aren't touched.", False)
+        return ""
+
     # ---------------------------------------------------------------- looking closely
     @Slot(str, result=str)
     def scope(self, kind: str) -> str:
@@ -3781,7 +4164,7 @@ class Clips(QObject):
             if made is not True:
                 self.said.emit("Couldn't draw that scope.", True)
             self.scopeChanged.emit()
-        self._bg(work, done)
+        self._bg(work, done, always=True)                    # (it has its own check, and tidies its pictures)
         return str(out)
 
     scopeChanged = Signal()
@@ -3823,6 +4206,7 @@ class Clips(QObject):
         paths = [media_of(self._p, c["media"])["path"] for c in clips]
 
         before = [(c["id"], c["media"], c["track"], c["at"], c["in"], c["out"]) for c in clips]
+        gen = self._project_gen
 
         def work():
             sure = []
@@ -3831,9 +4215,9 @@ class Clips(QObject):
                 offs = [0.0] + [audio_sync(base, sound_of(q), 8000, sure) for q in paths[1:]]
             except Exception as err:                       # noqa: BLE001  (said, not a stuck "Lining up…")
                 why = f"Couldn't line the cameras up: {err}"
-                self._back.emit(lambda: self.said.emit(why, True))
+                self._back.emit(self._same(gen, lambda: self.said.emit(why, True)))
                 return
-            self._back.emit(lambda: self._made_multicam(clips, offs, before, sure))
+            self._back.emit(self._same(gen, lambda: self._made_multicam(clips, offs, before, sure)))
         threading.Thread(target=work, daemon=True).start()
 
     def _made_multicam(self, clips: list, offsets: list, before: list = None, sure: list = None) -> None:
@@ -3969,6 +4353,7 @@ class Clips(QObject):
         self.said.emit("Following it for the next five minutes (track again from there for more)…" if capped else "Following it…", False)
         fps, W = 10, 320
         H = max(2, int(round(W * (m.get("height") or 9) / max(1, m.get("width") or 16) / 2)) * 2)
+        gen = self._project_gen
 
         def work():
             try:
@@ -3980,7 +4365,7 @@ class Clips(QObject):
                 boxes = [[round(start + k / fps, 3), round(bx / W, 4), round(by / H, 4), round(bw / W, 4), round(bh / H, 4)] for k, (bx, by, bw, bh) in enumerate(path)]
             except Exception as err:                         # noqa: BLE001
                 boxes = err
-            self._back.emit(lambda: self._tracked(cid, boxes))
+            self._back.emit(self._same(gen, lambda: self._tracked(cid, boxes)))
         threading.Thread(target=work, daemon=True).start()
 
     def _tracked(self, cid: str, boxes) -> None:
@@ -4154,7 +4539,7 @@ class Clips(QObject):
             def read():
                 text = bytes(proc.readAllStandardOutput()).decode(errors="replace")
                 got = re.findall(r"out_time_ms=(\d+)", text)
-                if got and cid in self._steadying:
+                if got and cid in self._steadying and gen == self._project_gen:
                     self._steadying[cid] = round(share0 + (share1 - share0) * min(1.0, int(got[-1]) / 1e6 / dur), 3)
                     self.changed.emit()
             proc.readyReadStandardOutput.connect(read)
@@ -4164,16 +4549,20 @@ class Clips(QObject):
             a[1:1] = ["-progress", "pipe:1", "-nostats"]
             proc.start(a[0], a[1:])
 
+        gen = self._project_gen                              # (another project opened meanwhile: nothing more is done here)
+
         def after_detect(code):
-            if code != 0 or not trf.is_file():
+            if code != 0 or not trf.is_file() or gen != self._project_gen:
                 return failed()
             run(apply, 0.5, 1.0, after_apply)
 
         def after_apply(code):
             if code != 0 or not part.is_file() or part.stat().st_size == 0:
                 return failed()
-            os.replace(part, out)
+            os.replace(part, out)                            # (filed by the footage: kept, whichever project is open)
             trf.unlink(missing_ok=True)
+            if gen != self._project_gen:
+                return
             self._steadying.pop(cid, None)
             self._dirty_xml = True
             self.said.emit(f"{m.get('name', 'The clip')} is steadied.", False)
@@ -4182,8 +4571,10 @@ class Clips(QObject):
             self._make_smooth(cid)
 
         def failed():
-            self._steadying.pop(cid, None)
             part.unlink(missing_ok=True)
+            if gen != self._project_gen:
+                return
+            self._steadying.pop(cid, None)
             self.said.emit("Couldn't steady it carefully (ffmpeg needs vid.stab); the quick version stays on.", True)
             self.changed.emit()
         run(detect, 0.0, 0.5, after_detect)
@@ -4320,8 +4711,11 @@ class Clips(QObject):
                  ("Writing down what's said…", whisper_command(tool, str(wav), str(base), language))]
         self._words.update(busy=True, step=steps[0][0])
         self.changed.emit()
+        gen = self._project_gen                              # (it's stopped when another project opens; this is in case)
 
         def next_step(k):
+            if gen != self._project_gen:
+                return
             if k >= len(steps):
                 return finish()
             self._words["step"] = steps[k][0]
@@ -4335,6 +4729,8 @@ class Clips(QObject):
             proc.start(steps[k][1][0], steps[k][1][1:])
 
         def fail(log):
+            if gen != self._project_gen:
+                return
             self._words.update(busy=False, step="", proc=None)
             last = [l for l in log.splitlines() if l.strip()][-1:] or ["it stopped"]
             self.said.emit("Couldn't write the captions: " + last[0][:140], True)
@@ -4466,7 +4862,7 @@ class Clips(QObject):
             else:
                 out.unlink(missing_ok=True)                 # (the name it had taken)
                 self.said.emit("Couldn't save that frame.", True)
-        self._bg(make, done)
+        self._bg(make, done, always=True)                    # (a saved picture is said, whichever project is open)
         return str(out)
 
     missingCount = Property(int, lambda self: sum(1 for m in self._root.get("media", []) if missing(m)), notify=changed)
@@ -4548,7 +4944,7 @@ class Clips(QObject):
         self._bg(look, done)
 
     def _target(self, ext: str, name: str = None) -> Path:
-        folder = Path(QStandardPaths.writableLocation(QStandardPaths.MoviesLocation) or Path.home() / "Videos") / "Clips"
+        folder = clips_folder()
         folder.mkdir(parents=True, exist_ok=True)
         base = re.sub(r"[\\/:*?\"<>|]+", " ", (name if name is not None else self._root.get("name")) or "My Movie").strip() or "My Movie"
         out, n = folder / f"{base}{ext}", 2
@@ -4946,10 +5342,11 @@ class Clips(QObject):
             return
         m = media_of(self._p, c["media"])
         at = src_of(c, max(0.0, min(clip_len(c), self._head - c["at"])))
+        gen = self._project_gen
 
         def work():
             colour = screen_colour(frame_of(m["path"], at if m.get("kind") == "video" else 0))
-            self._back.emit(lambda: self._set_key(cid, colour) if colour else self.said.emit("No green or blue screen found in this picture: pick its colour instead.", True))
+            self._back.emit(self._same(gen, lambda: self._set_key(cid, colour) if colour else self.said.emit("No green or blue screen found in this picture: pick its colour instead.", True)))
         threading.Thread(target=work, daemon=True).start()
 
     @Slot(str, float, float)
@@ -4978,6 +5375,7 @@ class Clips(QObject):
         m = media_of(self._p, c["media"])
         at = src_of(c, max(0.0, min(clip_len(c), self._head - c["at"])))
         px, py = self._clip_point(c, fx, fy)
+        gen = self._project_gen
 
         def work():
             f = frame_of(m["path"], at if m.get("kind") == "video" else 0)
@@ -4987,7 +5385,7 @@ class Clips(QObject):
                 x, y = int(px * (w - 1)), int(py * (h - 1))
                 patch = f[max(0, y - 3):y + 4, max(0, x - 3):x + 4].reshape(-1, 3)
                 colour = "#%02X%02X%02X" % tuple(int(v) for v in np.median(patch, axis=0))
-            self._back.emit(lambda: self._set_key(cid, colour) if colour else self.said.emit("Couldn't read the picture there.", True))
+            self._back.emit(self._same(gen, lambda: self._set_key(cid, colour) if colour else self.said.emit("Couldn't read the picture there.", True)))
         threading.Thread(target=work, daemon=True).start()
 
     @Slot(str, bool)
@@ -5266,6 +5664,7 @@ class Clips(QObject):
             self._shots_found(cid, [lo + (hi - lo) * k / 3 for k in (1, 2)])
             return
         self.said.emit("Looking for the shots…", False)
+        gen = self._project_gen
 
         def work():
             found, at = [], lo
@@ -5273,7 +5672,7 @@ class Clips(QObject):
                 frames, times = frames_between(m["path"], max(lo, at - 1.0), min(hi, at + 120.0), 48)
                 found += [t for t in shot_changes(frames, times) if not found or t - found[-1] > 0.3]
                 at += 120.0
-            self._back.emit(lambda: self._shots_found(cid, found))
+            self._back.emit(self._same(gen, lambda: self._shots_found(cid, found)))
         threading.Thread(target=work, daemon=True).start()
 
     def _shots_found(self, cid: str, cuts: list) -> None:
@@ -5447,28 +5846,36 @@ class Clips(QObject):
             _on_start_failure(proc, lambda: fail(f"{steps[k][0]} couldn't be started"))
             proc.start(steps[k][0], steps[k][1:])
 
+        gen = self._project_gen                              # (another project opened meanwhile: nothing said there)
+
         def fail(log):
+            if gen != self._project_gen:
+                return
             self._hearing.discard(mid)
             last = [line for line in log.splitlines() if line.strip()][-1:] or ["it stopped"]
             self.said.emit("Couldn't write down what's said: " + last[0][:140], True)
             self.pickChanged.emit()
 
         def finish():
-            self._hearing.discard(mid)
+            if gen == self._project_gen:
+                self._hearing.discard(mid)
             try:
                 words = word_list(parse_captions(base.with_suffix(".srt").read_text(encoding="utf-8", errors="replace")))
             except OSError:
                 words = []
             wav.unlink(missing_ok=True)
             if not words:
-                self.said.emit("No speech was heard.", True)
-                self.pickChanged.emit()
+                if gen == self._project_gen:
+                    self.said.emit("No speech was heard.", True)
+                    self.pickChanged.emit()
                 return
             HEARD.mkdir(parents=True, exist_ok=True)
-            out = heard_path(path)
+            out = heard_path(path)                           # (kept with the footage, whichever project is open)
             part = out.with_suffix(".part")
             part.write_text(json.dumps(words), encoding="utf-8")
             os.replace(part, out)
+            if gen != self._project_gen:
+                return
             fillers = sum(1 for w in words if is_filler(w[2]))
             self.said.emit(f"{len(words)} words written down" + (f", {fillers} of them filler words" if fillers else "") + ". Click words to cut them.", False)
             self.pickChanged.emit()
@@ -5614,14 +6021,21 @@ class Clips(QObject):
         dur = max(0.1, span[1] - span[0])
         proc = QProcess(self)
         proc.setProcessChannelMode(QProcess.MergedChannels)
+        gen = self._project_gen
 
         def read():
             got = re.findall(r"out_time_ms=(\d+)", bytes(proc.readAllStandardOutput()).decode(errors="replace"))
-            if got and cid in self._smoothing:
+            if got and cid in self._smoothing and gen == self._project_gen:
                 self._smoothing[cid] = round(min(0.99, int(got[-1]) / 1e6 / dur), 3)
                 self.changed.emit()
 
         def done(code, _s):
+            if gen != self._project_gen:                     # (another project opened: the pictures are kept, by footage)
+                if code == 0 and part.is_file() and part.stat().st_size > 0:
+                    os.replace(part, out)
+                else:
+                    part.unlink(missing_ok=True)
+                return
             self._smoothing.pop(cid, None)
             if code == 0 and part.is_file() and part.stat().st_size > 0:
                 os.replace(part, out)
@@ -5656,6 +6070,7 @@ class Clips(QObject):
             self._beats_found(cid, 120.0, [lo + 0.5 * k for k in range(int((hi - lo) * 2))])
             return
         self.said.emit("Listening for the beat…", False)
+        gen = self._project_gen
 
         def work():
             rate = 11025
@@ -5665,7 +6080,7 @@ class Clips(QObject):
                 bpm, beats = beat_times(np.frombuffer(raw[:len(raw) // 2 * 2], np.int16), rate)
             except Exception:                                # noqa: BLE001  (anything: said as no beat, never left "Listening…")
                 bpm, beats = 0.0, []
-            self._back.emit(lambda: self._beats_found(cid, bpm, [lo + b for b in beats]))
+            self._back.emit(self._same(gen, lambda: self._beats_found(cid, bpm, [lo + b for b in beats])))
         threading.Thread(target=work, daemon=True).start()
 
     def _beats_found(self, cid: str, bpm: float, beats: list) -> None:

@@ -11,6 +11,7 @@ from PySide6.QtGui import QGuiApplication
 
 
 def main(src: Path, folder: Path) -> None:
+    os.environ["HOME"] = str(folder)                       # (projects go in Videos/Clips/Projects: this one, not the real one)
     sys.path[:0] = [str(src / "apps"), str(src / "shell")]
     import huginn_clips as hc
 
