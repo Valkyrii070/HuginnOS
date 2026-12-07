@@ -207,9 +207,9 @@ Item {
                 id: input
                 anchors { fill: parent; leftMargin: 38; rightMargin: tabCap.visible ? tabCap.width + 18 : 14 } verticalAlignment: TextInput.AlignVCenter
                 color: Theme.t.text; font.family: Theme.t.font; font.pixelSize: 13; focus: true; selectByMouse: true; clip: true
-                selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent
+                selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent; Accessible.name: searchHint.text
                 onTextChanged: root.query = text
-                Label { visible: !input.text; text: "Search apps, files and settings"; color: Theme.t.text_tertiary; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                Label { id: searchHint; visible: !input.text; text: "Search apps, files and settings"; color: Theme.t.text_tertiary; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
                 Keys.onPressed: function (e) {
                     var editing = root.searching
                     if (e.key === Qt.Key_Tab) { root.searchEverything(input.text); e.accepted = true }
