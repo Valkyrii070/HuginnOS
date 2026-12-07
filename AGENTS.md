@@ -242,6 +242,8 @@ security-sensitive.
    `tokens/`, or CI. If you need one, stop and report: the file, the change, and why.
 4. **Push to `huginn-os` only when the task is complete.** Never push mid-task, never push checkpoint commits, never
    push a branch you are still editing. If the task is unfinished, commit to your branch and stop.
+   Before pushing, read your inbox and act on any pending messages. If the inbox contains an instruction to wait, or
+   to add something to the commit body first, do not push until that is done.
 5. **Before pushing, run `python3 scripts/ci-smoke.py <app>` and include the output in your final message.** If it
    fails, do not push — report the failure instead.
    ARCHITECT work outside a single app has its own gate, with the same rule (output in the final message; if it fails
