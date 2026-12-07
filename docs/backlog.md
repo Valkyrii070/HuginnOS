@@ -23,7 +23,8 @@ time.
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 6 | No one-click subject cut-out. Cutting out my character for a thumbnail means painting over it by hand. | I can select a subject with one click, and the cut-out is clean enough to use. | in progress |
+| 6 | No one-click subject cut-out. Cutting out my character for a thumbnail means painting over it by hand. | I can select a subject with one click or by dragging a box round it, and the cut-out is clean enough to use. | done (a8997da) |
+| 12 | Layer styles may have drifted. Easel's check that shadow, glow, outlines, colour overlay and inner shadow still come out exactly as before fails on the test computer. It passed when written, on a newer Ubuntu, so the cause may be the test computer's older libraries rather than Easel. | Easel's layer-style check passes, or we confirm the difference comes only from the older test computer. | open |
 
 ## Tempo
 

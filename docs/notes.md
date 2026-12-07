@@ -6088,3 +6088,21 @@ painted over the layer; now they stack as Photoshop's do, and there are more.
 ## Clips: 1440p (2026-12-06)
 
 Clips: 1440p (2560×1440) added as a project and export size. Tested offscreen in WSL (Ubuntu 24.04, ffmpeg 6.1.1): a 1440p project stays 1440p when opened, and a 3-second clip exports at 2560×1440, checked with ffprobe. Not tested: how the export window looks on screen with six size buttons, or a real 1440p export on hardware. clips_round6_test isn't in CI. Its two IAMF checks fail on ffmpeg older than 7.1, and did before this change too.
+
+## Easel: Select Subject (2026-12-07)
+
+Backlog item 6 (a8997da). Select › Select Subject, and a tool: drag a box round a character, or click it, and Easel
+selects it, edges included, ready for Copy or Cut to New Layer. Shift adds, Alt takes away, Quick Mask tidies.
+- **How:** U²-Net small (`apps/data/models/u2netp.onnx`, 4.6 MB, Apache-2.0) guesses the subject through OpenCV's DNN
+  module; GrabCut fits that guess to the picture; refine_edge softens the edge. A click in a busy scene tries boxes
+  growing outward from the click. Without OpenCV the tool is off; if the model can't load, it falls back to GrabCut
+  alone (rougher). No new packages: the image already has `python3-opencv` for the scanner.
+- **The model file** is rembg's release copy (github.com/danielgatis/rembg, release v0.0.0), sha256
+  `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`, checked byte for byte against the download.
+  `u2netp.LICENSE` holds U²-Net's Apache-2.0 and rembg's MIT licences, the source and the sha256.
+- **Tested** on the user's own game screenshots (5 pictures, 7 tries): a box gave a clean cut-out in 6 of 7 (a
+  spriggan came with a patch of ground), a click in 3 of 7; 0.2–2.4 s each. `easel_subject_test`: 23 of 23 with
+  OpenCV, 5 of 5 without (the rest skip). With Ubuntu 26.04's own `python3-opencv` 4.10.0+dfsg-7ubuntu5 and
+  `python3-pyside6` 6.10.2 (a scratch 26.04 root): the model loads and is used, and the test passes 23 of 23.
+- Not yet: characters the same colour as the background; dark scenes; groups (a click finds one person or none).
+  Not tried in a VM or on hardware.
