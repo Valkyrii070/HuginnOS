@@ -263,6 +263,8 @@ security-sensitive.
    tree. If the rebase conflicts in a file you don't own, stop and report it. If the push is rejected because
    someone pushed first, rebase and run the gate again. Never force-push `huginn-os`.
 10. If two tasks seem to need the same file, the second agent stops and reports. Don't coordinate edits yourselves.
+11. When a test is known to fail on the baseline, the baseline comparison result must be recorded in the commit body
+    before pushing. Do not push based on the failure count alone.
 
 ## 9. Known gaps: what agents cannot claim to have validated
 
