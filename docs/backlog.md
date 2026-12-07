@@ -18,7 +18,8 @@ time.
 | 3 | Frame rate trap. New projects always start at 30 fps, so 60 fps gameplay exports at 30 if I forget to change it. | A fresh project takes its frame rate from the first clip I import. | done (4b71a34) |
 | 4 | Long recordings need extra steps. For a recording over one hour, only the first hour goes in and I have to drag the end out. | Importing a 2-hour recording brings the whole thing onto the timeline. | open |
 | 5 | 1440p export. Project and export sizes now include 1440p (commit aa9e036). | 1440p is offered as a project size and an export size. | done |
-| 14 | Clips can crash when I edit while a video is playing (1 of 3 test runs on unchanged huginn-os 54016b8; not caused by item 2). A crash while closing was also seen once and couldn't be repeated. Unsaved edits could be lost. | Editing during playback never crashes Clips across repeated test runs. | open |
+| 14 | Clips can crash when I edit while a video is playing (1 of 3 test runs on unchanged huginn-os 54016b8; not caused by item 2). A crash while closing was also seen once and couldn't be repeated. Unsaved edits could be lost. | Editing during playback never crashes Clips across repeated test runs. | done (68728b6). Fix verified by automated stress tests (0 crashes in 20+ runs) and audio confirmed working via WSL. Real-hardware UI testing pending — test bench currently unavailable. The one-off crash while closing Clips is separate, unexplained, and not fixed by this change. |
+| 15 | Save Frame while a video is playing might crash Clips the same way item 14 did (suspected from the item 14 investigation; not tested). | Using Save Frame during playback never crashes Clips across repeated test runs. | open |
 
 ## Easel
 
