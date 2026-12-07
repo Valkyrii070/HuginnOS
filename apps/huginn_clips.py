@@ -2360,6 +2360,7 @@ class Engine:
                 return
             cons.set("terminate_on_pause", 0)
             cons.set("audio_buffer", 1024)
+            cons.set("video_off", 1)               # sound only: it drew every picture too, at once with the viewer's thread, and memory got corrupted
             cons.connect(prod)
             if cons.start() == 0:
                 with self._audio_lock:
