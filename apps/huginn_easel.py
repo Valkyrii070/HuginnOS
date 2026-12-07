@@ -17,6 +17,7 @@ Qt's QPainter does the compositing (blend modes, masks, antialiased shapes); num
 import json
 import math
 import os
+import threading
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
@@ -1186,6 +1187,136 @@ def refine_edge(alpha: np.ndarray, rgba: np.ndarray, radius: float) -> np.ndarra
     q = np.clip((q - 0.06) / 0.88, 0.0, 1.0)                        # (a little contrast: nearly-in is in, nearly-out is out)
     near = (box((p > 0.5).astype(np.float32)) > 0.002) & (box((p > 0.5).astype(np.float32)) < 0.998)     # the band along the edge
     return (np.where(near, q, p) * 255 + 0.5).astype(np.uint8)
+
+
+SUBJECT_MODEL = Path(__file__).resolve().parent / "data" / "models" / "u2netp.onnx"   # U²-Net small (Apache-2.0): see its .LICENSE
+_subject_net: list = []                                              # [the network] once loaded, [None] if it can't be
+_subject_lock = threading.Lock()                                     # (one picture through it at a time: it runs off the window's thread)
+
+
+def _subject_guess(rgb: np.ndarray):
+    """U²-Net small's guess at the main thing in `rgb` (h×w×3 bytes): 0..1 for each pixel, or None without the model."""
+    with _subject_lock:
+        if not _subject_net:
+            try:
+                _subject_net.append(cv2.dnn.readNetFromONNX(str(SUBJECT_MODEL)) if SUBJECT_MODEL.is_file() else None)
+            except cv2.error:
+                _subject_net.append(None)
+        net = _subject_net[0]
+        if net is None or min(rgb.shape[:2]) < 4:
+            return None
+        x = cv2.resize(np.ascontiguousarray(rgb), (320, 320), interpolation=cv2.INTER_AREA).astype(np.float32)
+        x = (x / max(1.0, float(x.max())) - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
+        try:
+            net.setInput(np.ascontiguousarray(x.transpose(2, 0, 1)[None]))
+            p = net.forward()[0, 0]
+        except cv2.error:
+            return None
+    p = (p - p.min()) / max(1e-6, float(p.max() - p.min()))
+    return cv2.resize(p, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
+def _subject_cut(rgba: np.ndarray, x: float, y: float, box, sure: bool, cropped: bool = False) -> np.ndarray:
+    """One try at the subject inside `box` (the whole picture if None): the model's guess, or without it "everything in
+    the box might be it", worked out by GrabCut against the colours round it. sure: (x, y) is on it, and it's the part
+    kept; otherwise the biggest part is. Worked out at 720 pixels at most, 512 for the whole picture (GrabCut is slow);
+    the edge comes back below."""
+    h, w = rgba.shape[:2]
+    none = np.zeros((h, w), np.uint8)
+    if box is not None and not cropped:                              # only the box and half as much again round it: faster, and
+        bw, bh = box[2] - box[0], box[3] - box[1]                    # what it's told apart from is what's near it
+        X0, Y0, X1, Y1 = max(0, int(box[0] - bw / 2)), max(0, int(box[1] - bh / 2)), min(w, int(box[2] + bw / 2) + 1), min(h, int(box[3] + bh / 2) + 1)
+        if X1 - X0 < 4 or Y1 - Y0 < 4:
+            return none
+        none[Y0:Y1, X0:X1] = _subject_cut(rgba[Y0:Y1, X0:X1], x - X0, y - Y0, (box[0] - X0, box[1] - Y0, box[2] - X0, box[3] - Y0), sure, True)
+        return none
+    k = min(1.0, (720.0 if box is not None else 512.0) / max(w, h))
+    sw, sh = max(8, int(round(w * k))), max(8, int(round(h * k)))
+    small = cv2.resize(np.ascontiguousarray(rgba), (sw, sh), interpolation=cv2.INTER_AREA) if (sw, sh) != (w, h) else rgba
+    x0, y0, x1, y1 = (0, 0, sw, sh) if box is None else (max(0, int(box[0] * sw / w)), max(0, int(box[1] * sh / h)),
+                                                         min(sw, int(np.ceil(box[2] * sw / w))), min(sh, int(np.ceil(box[3] * sh / h))))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return none
+    guess = _subject_guess(small[y0:y1, x0:x1, :3])
+    m = np.full((sh, sw), cv2.GC_PR_BGD if box is None else cv2.GC_BGD, np.uint8)
+    inside = m[y0:y1, x0:x1]
+    if guess is None:
+        inside[:] = cv2.GC_PR_FGD
+    else:
+        inside[:] = cv2.GC_PR_BGD
+        inside[guess > 0.3] = cv2.GC_PR_FGD
+        inside[guess > 0.9] = cv2.GC_FGD
+    m[small[..., 3] < 8] = cv2.GC_BGD                                # see-through: never the subject
+    cx, cy = min(sw - 1, max(0, int(x * k))), min(sh - 1, max(0, int(y * k)))
+    if sure:
+        cv2.circle(m, (cx, cy), max(2, int(min(sw, sh) * 0.02)), int(cv2.GC_FGD), -1)
+    fgish = (m == cv2.GC_FGD) | (m == cv2.GC_PR_FGD)
+    if fgish.all() or not fgish.any():                               # (GrabCut needs some of each)
+        return none
+    try:
+        cv2.grabCut(np.ascontiguousarray(small[..., 2::-1]), m, None, np.zeros((1, 65)), np.zeros((1, 65)), 3, cv2.GC_INIT_WITH_MASK)
+    except cv2.error:
+        return none
+    fg = cv2.morphologyEx(((m == cv2.GC_FGD) | (m == cv2.GC_PR_FGD)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    if n < 2:
+        return none
+    i = lab[cy, cx] if sure else 0
+    fg = (lab == (i or 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])))).astype(np.uint8)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(1 - fg, connectivity=4)
+    pinholes = [j for j in range(1, n) if stats[j, cv2.CC_STAT_AREA] < fg.sum() * 0.01]
+    if pinholes:
+        fg[np.isin(lab, pinholes)] = 1
+    a = fg * 255
+    if k < 1:
+        a = np.where(cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR) > 127, 255, 0).astype(np.uint8)
+    r = max(2, round(1.5 / k))
+    near = cv2.dilate(a, np.ones((2 * r + 1, 2 * r + 1), np.uint8))   # (the refined edge may not leave specks further out)
+    return np.minimum(refine_edge(a, rgba, r), near)
+
+
+def _runs_into(a: np.ndarray, box) -> int:
+    """How many of the box's sides (the picture's own edges don't count) what's found runs into."""
+    h, w = a.shape
+    ys, xs = np.nonzero(a > 127)
+    if not len(xs):
+        return 0
+    x0, y0, x1, y1 = box
+    m = max(2, int(min(w, h) * 0.01))
+    return sum((x0 > 0 and xs.min() <= x0 + m, y0 > 0 and ys.min() <= y0 + m, x1 < w and xs.max() >= x1 - 1 - m, y1 < h and ys.max() >= y1 - 1 - m))
+
+
+def select_subject(rgba: np.ndarray, x: float, y: float, box: tuple = None) -> np.ndarray:
+    """Select Subject: the thing at (x, y), or the main thing inside `box` (x0, y0, x1, y1), picked out whole: a
+    character in a screenshot. U²-Net small (a 4.6 MB network, run by OpenCV) guesses what the subject is and GrabCut
+    fits that guess to the picture's own colours; without the network, GrabCut alone. A box is the sure way: in a busy
+    scene the network can't tell which thing a click meant, so then a box round the click grows from it until what's
+    found fits inside. Returns 0..255 bytes (h×w), all 0 if nothing was found, or None without OpenCV."""
+    if cv2 is None:
+        return None
+    h, w = rgba.shape[:2]
+    if box is not None:
+        return _subject_cut(rgba, x, y, box, False)
+    if rgba[min(h - 1, max(0, int(y))), min(w - 1, max(0, int(x))), 3] < 8:
+        return np.zeros((h, w), np.uint8)
+    a = _subject_cut(rgba, x, y, None, True)
+    hard = a > 127
+    if hard.any() and hard.mean() < 0.6 and _runs_into(a, (1, 1, w - 1, h - 1)) < 3:
+        return a                                                     # (the picture's main thing, and the one clicked)
+    best, half = None, 0.15 * min(w, h)
+    for _ in range(4):                                               # a busy scene: look round the click instead
+        b = (max(0, int(x - half)), max(0, int(y - half * 1.3)), min(w, int(x + half)), min(h, int(y + half * 1.3)))
+        if best is not None and (b[2] - b[0]) * (b[3] - b[1]) > 0.5 * w * h:
+            break                                                    # (bigger than that, it finds the whole scene again)
+        a = _subject_cut(rgba, x, y, b, True)
+        if a.any():
+            best = a
+            if not _runs_into(a, b):
+                break
+        half *= 1.5
+    if best is None or (best > 127).mean() < 0.002:                  # (a speck isn't a subject: say so, and ask for a box)
+        return np.zeros((h, w), np.uint8)
+    return best
 
 
 # ------------------------------------------------------------------------------------------- filling and choosing by colour

@@ -46,10 +46,10 @@ def history_budget() -> int:
 
 VIEW_MARGIN = 0.3              # the canvas's picture reaches this far past the screen on each side (a fraction of what shows),
                                # so a short pan or scroll is drawn from what's there instead of putting the picture together again
-PIXEL_TOOLS = ["move", "transform", "select", "ellipsesel", "lasso", "wand", "quick", "brush", "eraser", "clone", "heal", "dodge", "smudge", "liquify", "fill", "gradient",
+PIXEL_TOOLS = ["move", "transform", "select", "ellipsesel", "lasso", "wand", "quick", "subject", "brush", "eraser", "clone", "heal", "dodge", "smudge", "liquify", "fill", "gradient",
                "picker", "text", "crop", "hand", "zoom"]
 VECTOR_TOOLS = ["pointer", "nodes", "pen", "rect", "ellipse", "line", "star", "text", "fill", "picker", "hand", "zoom"]
-TOOL_NAMES = {"move": "Move", "select": "Rectangle selection", "ellipsesel": "Ellipse selection", "lasso": "Lasso", "wand": "Magic wand", "quick": "Quick selection",
+TOOL_NAMES = {"move": "Move", "select": "Rectangle selection", "ellipsesel": "Ellipse selection", "lasso": "Lasso", "wand": "Magic wand", "quick": "Quick selection", "subject": "Select subject",
               "brush": "Brush", "eraser": "Eraser", "fill": "Fill", "gradient": "Gradient", "picker": "Colour picker", "text": "Text", "crop": "Crop",
               "hand": "Hand", "zoom": "Zoom", "pointer": "Select", "pen": "Pen", "rect": "Rectangle", "ellipse": "Ellipse", "line": "Line", "star": "Star",
               "transform": "Free transform", "clone": "Clone", "heal": "Heal", "nodes": "Edit points", "dodge": "Dodge and burn", "smudge": "Smudge",
@@ -117,6 +117,7 @@ class Easel(QObject):
         self._stylus = False                           # a drawing tablet's pen has been seen
         self.busy = ""
         self._filled.connect(self._took_fill)
+        self._subjected.connect(self._took_subject)
         self.opacity = 1.0                                       # the stroke's own opacity
         self.style = {"fill": "#5B8CFF", "stroke": "#14171C", "width": 0.0, "radius": 0.0, "points": 5, "inner": 0.5, "opacity": 1.0}
         self.text = {"font": "Inter", "size": 72, "weight": 700, "italic": False, "align": "left", "tracking": 0.0, "leading": 1.0}
@@ -1489,7 +1490,7 @@ class Easel(QObject):
             out["lasso"] = d["points"]
         if d.get("kind") == "gradient" and d.get("end"):
             out["line"] = (d["start"], d["end"])
-        if d.get("kind") == "rubber" and d.get("rect") is not None:
+        if d.get("kind") in ("rubber", "subject") and d.get("rect") is not None:
             out["rect"] = ("select", d["rect"])
         shapes = self._picked_shapes()
         for s in shapes:
@@ -2965,6 +2966,68 @@ class Easel(QObject):
         self._push("Magic wand")
         self._combine(region.astype(np.uint8) * 255, mods)
         self._refresh()
+
+    # --- Select Subject: drag a box round a character (the sure way), or click it; worked out off the window's thread
+    _subjected = Signal(object)
+
+    def _press_subject(self, pt: QPointF, mods: int) -> None:
+        self._drag = {"kind": "subject", "start": pt, "rect": None, "mods": mods}
+
+    def _move_subject(self, pt: QPointF, mods: int) -> None:
+        s = self._drag["start"]
+        if math.hypot(pt.x() - s.x(), pt.y() - s.y()) * max(0.05, self.zoom) >= 8:     # (8 pixels on the screen: a drag, not a click)
+            self._drag["rect"] = QRectF(s, pt).normalized()
+
+    def _release_subject(self, pt: QPointF, mods: int) -> None:
+        d = self._drag
+        r = d.get("rect")
+        box = (r.left(), r.top(), r.right(), r.bottom()) if r is not None and r.width() >= 4 and r.height() >= 4 else None
+        x, y = d["start"].x(), d["start"].y()
+        if box is None and not (0 <= x < self.doc.w and 0 <= y < self.doc.h):
+            return
+        if ez.cv2 is None:
+            self.said.emit("Select Subject needs OpenCV (python3-opencv).", True)
+            return
+        if self.busy:
+            self.said.emit("Still working on the last one.", True)
+            return
+        l = self.doc.layer()
+        rgba = ez.image_to_array(l["image"] if l["kind"] == "pixel" else self.doc.composite())
+        self.busy = "Finding the subject…"
+        self.changed.emit()
+        doc, sid, mods = self.doc, self._sid, d["mods"]
+
+        def work():
+            try:
+                out = ez.select_subject(rgba, x, y, box)
+            except Exception as err:                         # noqa: BLE001  (whatever goes wrong is said, not raised on a thread)
+                out = err
+            self._subjected.emit((out, doc, sid, mods, box is not None))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _took_subject(self, result) -> None:
+        out, doc, sid, mods, boxed = result
+        self.busy = ""
+        if isinstance(out, Exception):
+            self.said.emit(f"Couldn't find the subject: {out}", True)
+        elif doc is not self.doc or sid != self._sid:              # painted on, undone or another picture since
+            self.said.emit("The picture changed while the subject was being found, so it was left out. Try it again.", True)
+        elif out is None or not out.any():
+            self.said.emit("Couldn't find a subject in that box." if boxed else "Couldn't find a subject there. Drag a box round it instead.", True)
+        else:
+            self._push("Select subject")
+            self._combine(out, mods)
+            self._refresh()
+        self.changed.emit()
+        self.painted.emit()
+
+    @Slot()
+    def selectSubject(self) -> None:
+        """Select › Select Subject: the tool, and how to use it."""
+        if self.persona != "pixel":
+            self.setPersona("pixel")
+        self.setTool("subject")
+        self.said.emit("Drag a box round your character, or click it. Shift adds, Alt takes away.", False)
 
     # --- moving a layer (or what's selected on it)
     def _press_move(self, pt: QPointF, mods: int) -> None:

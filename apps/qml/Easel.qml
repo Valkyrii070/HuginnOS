@@ -34,7 +34,7 @@ GlassWindow {
     readonly property var p: Backend.picked
     readonly property bool shapeTool: ["pointer", "rect", "ellipse", "line", "star", "pen"].indexOf(Backend.toolName) >= 0
     readonly property string fill2: win.p.count ? (win.p.fill2 || "") : (Backend.shapeStyle.fill2 || "")
-    readonly property var glyphs: ({ move: "move", select: "select", ellipsesel: "oval", lasso: "lasso", wand: "wand", quick: "sparkle", brush: "brush", eraser: "eraser", fill: "bucket",
+    readonly property var glyphs: ({ move: "move", select: "select", ellipsesel: "oval", lasso: "lasso", wand: "wand", quick: "sparkle", subject: "user", brush: "brush", eraser: "eraser", fill: "bucket",
                                      gradient: "sliders", picker: "picker", text: "type", crop: "crop", hand: "hand", zoom: "zoom", pointer: "forward", pen: "pen",
                                      rect: "box", ellipse: "oval", line: "edit", star: "star", transform: "transform", clone: "stamp", heal: "bandage", nodes: "nodes",
                                      dodge: "sun", smudge: "drop", liquify: "wind" })
@@ -206,7 +206,7 @@ GlassWindow {
         },
         // the tool's own settings
         Island { id: ctx; visible: Backend.hasDoc; x: fileIsland.x + fileIsland.width + 10; y: win.topY
-            Label { text: ({ move: "Move", select: "Rectangle", ellipsesel: "Ellipse", lasso: "Lasso", wand: "Magic Wand", quick: "Quick Selection", brush: "Brush", eraser: "Eraser", fill: "Fill",
+            Label { text: ({ move: "Move", select: "Rectangle", ellipsesel: "Ellipse", lasso: "Lasso", wand: "Magic Wand", quick: "Quick Selection", subject: "Select Subject", brush: "Brush", eraser: "Eraser", fill: "Fill",
                              gradient: "Gradient", picker: "Picker", text: "Text", crop: "Crop", hand: "Hand", zoom: "Zoom", pointer: "Select", pen: "Pen",
                              rect: "Rectangle", ellipse: "Ellipse", line: "Line", star: "Star", transform: "Transform", clone: "Clone", heal: "Heal", nodes: "Points",
                              dodge: "Tone", smudge: "Smudge", liquify: "Liquify" })[Backend.toolName] || ""
@@ -294,8 +294,8 @@ GlassWindow {
                 Toggle { on: Backend.gradientReversed; anchors.verticalCenter: parent.verticalCenter; onToggled: function (v) { Backend.setOption("gradientReverse", v) } }
                 Slide { label: "Opacity"; value: Backend.strokeOpacity; w: 80; onMoved: function (v) { Backend.setBrush("opacity", v) } } }
             // choosing
-            Row { visible: ["select", "ellipsesel", "lasso", "wand", "quick"].indexOf(Backend.toolName) >= 0; spacing: 4; anchors.verticalCenter: parent.verticalCenter
-                Label { visible: Backend.toolName !== "wand"; text: "Shift adds · Alt takes away"; font.pixelSize: 11; secondary: true; rightPadding: 6; anchors.verticalCenter: parent.verticalCenter }
+            Row { visible: ["select", "ellipsesel", "lasso", "wand", "quick", "subject"].indexOf(Backend.toolName) >= 0; spacing: 4; anchors.verticalCenter: parent.verticalCenter
+                Label { visible: Backend.toolName !== "wand"; text: (Backend.toolName === "subject" ? "Drag a box round it, or click · " : "") + "Shift adds · Alt takes away"; font.pixelSize: 11; secondary: true; rightPadding: 6; anchors.verticalCenter: parent.verticalCenter }
                 Seg { text: "All"; onClicked: Backend.selectAll() }
                 Seg { text: "None"; enabled: Backend.hasSelection; onClicked: Backend.deselect() }
                 Seg { text: "Invert"; onClicked: Backend.invertSelection() }
@@ -998,7 +998,7 @@ GlassWindow {
             Repeater {
                 model: [
                     { title: "Image", items: [["Canvas Size…", "canvas"], ["Image Size…", "imagesize"], ["Crop to Selection", "cropsel"], ["Trim Edges", "trim"], ["Rotate Right", "cw"], ["Rotate Left", "ccw"], ["Rotate 180°", "180"], ["Flip Across", "fliph"], ["Flip Upside Down", "flipv"], ["Colour Profile…", "profile"]] },
-                    { title: "Select", items: [["Select All", "all"], ["Deselect", "none"], ["Invert", "invert"], ["Quick Mask", "quickmask"], ["Feather…", "feather"], ["Grow or Shrink…", "grow"], ["Smooth…", "smoothsel"], ["Colour Range…", "range"], ["Refine Edge…", "refinesel"], ["Border…", "bordersel"], ["Make a Brush from It", "makebrush"], ["Copy to New Layer", "copylayer"], ["Cut to New Layer", "cutlayer"], ["Fill with Colour", "fill"], ["Fill with Surroundings", "aware"], ["Outline…", "strokesel"], ["Delete Inside", "clear"]] },
+                    { title: "Select", items: [["Select Subject", "selsubject"], ["Select All", "all"], ["Deselect", "none"], ["Invert", "invert"], ["Quick Mask", "quickmask"], ["Feather…", "feather"], ["Grow or Shrink…", "grow"], ["Smooth…", "smoothsel"], ["Colour Range…", "range"], ["Refine Edge…", "refinesel"], ["Border…", "bordersel"], ["Make a Brush from It", "makebrush"], ["Copy to New Layer", "copylayer"], ["Cut to New Layer", "cutlayer"], ["Fill with Colour", "fill"], ["Fill with Surroundings", "aware"], ["Outline…", "strokesel"], ["Delete Inside", "clear"]] },
                     { title: "Layer", items: [["New Pixel Layer", "newpixel"], ["New Vector Layer", "newvector"], ["New Adjustment…", "adjust"], ["Place a Picture…", "place"], ["Layer Style…", "styles"],
                                               ["New Folder", "newfolder"], ["Put in a Folder", "group"], ["Take Out of the Folder", "ungroup"], [Backend.activeLayer.clip ? "Release from the Layer Below" : "Clip to the Layer Below", "clip"],
                                               [Backend.activeLayer.lockAlpha ? "Unlock Transparency" : "Lock Transparency", "lockalpha"], ["Convert to Smart Object", "smart"], ["Duplicate", "duplicate"], ["Merge Down", "merge"], ["Flatten", "flatten"], ["Rasterise", "rasterise"], ["Delete Layer", "delete"]] },
@@ -1082,7 +1082,7 @@ GlassWindow {
         if (what.indexOf("f:") === 0) { var id = what.slice(2); if (["invert", "desaturate", "autolevels"].indexOf(id) >= 0) Backend.applyFilter(id, 1); else { open("filter", { id: id, v: 0.4 }); Backend.previewFilter(id, 0.4) }; return }
         var direct = { cropsel: Backend.applyCrop, trim: Backend.trim, all: Backend.selectAll, none: Backend.deselect, invert: Backend.invertSelection, fill: Backend.fillSelection, aware: Backend.fillAware,
                        clear: Backend.clearSelection, duplicate: Backend.duplicateLayer, merge: Backend.mergeDown, flatten: Backend.flatten, rasterise: Backend.rasterize, delete: Backend.deleteLayer,
-                       group: Backend.groupLayer, ungroup: Backend.ungroup, newfolder: Backend.newFolder, clip: Backend.clipLayer, lockalpha: Backend.lockTransparency, quickmask: Backend.quickMask, makebrush: Backend.brushFromSelection, smart: Backend.convertToSmart, noguides: Backend.clearGuides, fit: view.fit, actual: view.actualSize,
+                       group: Backend.groupLayer, ungroup: Backend.ungroup, newfolder: Backend.newFolder, clip: Backend.clipLayer, lockalpha: Backend.lockTransparency, quickmask: Backend.quickMask, selsubject: Backend.selectSubject, makebrush: Backend.brushFromSelection, smart: Backend.convertToSmart, noguides: Backend.clearGuides, fit: view.fit, actual: view.actualSize,
                        rulers: function () { Backend.setRulers(!Backend.rulersOn) }, snap: function () { Backend.setSnap(!Backend.snapOn) } }
         if (direct[what]) { direct[what](); return }
         if (["cw", "ccw", "180", "fliph", "flipv"].indexOf(what) >= 0) { Backend.transformCanvas(what); view.fit(); return }
