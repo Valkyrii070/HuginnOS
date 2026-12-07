@@ -651,14 +651,13 @@ def wheel(xy) -> tuple:
 
 
 def duck_spans(p: dict) -> list:
-    """When someone is talking: spans of clips with sound that aren't on a music track."""
-    spans, heard = [], {t["id"] for t in sounding(p)}       # (a voice nobody hears, its track not soloed, ducks nothing)
+    """Spans of audible media clips on the Voice track."""
+    spans, voices = [], {t["id"] for t in sounding(p) if t.get("role") == "voice"}
     for c in p["clips"]:
-        t = track_of(p, c["track"])
-        if c["kind"] != "media" or c.get("mute") or t.get("id") not in heard or t.get("role") == "music":
+        if c["kind"] != "media" or c.get("mute") or c["track"] not in voices:
             continue
         m = media_of(p, c["media"])
-        if m.get("audio") and (t.get("kind") == "audio" or t.get("id") == "v1" or t.get("kind") == "video"):
+        if m.get("audio"):
             spans.append((c["at"], clip_end(c)))
     spans.sort()
     merged = []
