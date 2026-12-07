@@ -3242,7 +3242,7 @@ class Clips(QObject):
             return f"{t['name']} is locked."
         # (never shorter than the shortest clip: a file whose length came back 0 made a clip that ended before it began)
         full = float(m.get("duration") or 5.0) if m["kind"] != "image" else 5.0
-        length = max(SHORTEST, min(full, 3600.0))
+        length = max(SHORTEST, full)
         c = blank_clip(f"c{self._p['next']}", mid, tid, 0.0, 0.0, length)
         if not accepts(t, c, m):
             return "Pictures and videos go on video tracks; sound goes on audio tracks." if t["kind"] == "audio" else "Sound files go on audio tracks."
@@ -3259,8 +3259,6 @@ class Clips(QObject):
         self._p["next"] += 1
         self._picked = [c["id"]]
         self._keep()
-        if full > 3600.0:                                    # (it was cut to its first hour without a word)
-            self.said.emit("It's longer than an hour, so its first hour went in: drag its end for more.", False)
         return ""
 
     @Slot(str, str, float, result=bool)
@@ -4393,7 +4391,7 @@ class Clips(QObject):
             return "There's no track for that."
         if t.get("locked"):
             return f"{t['name']} is locked."
-        length = min(float(m.get("duration") or 5.0), 3600.0) if m["kind"] != "image" else 5.0
+        length = float(m.get("duration") or 5.0) if m["kind"] != "image" else 5.0
         at = max(0.0, round(self._head, 4))
         marked = self._p.get("range")
         if marked and marked[1] - marked[0] >= SHORTEST:

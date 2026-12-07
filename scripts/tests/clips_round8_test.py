@@ -145,7 +145,10 @@ check("L-6: footage whose length came back 0 still makes a clip that ends after 
 c._p["media"].append({"id": "m3", "path": "/long.mp4", "name": "long.mp4", "kind": "video", "duration": 7200.0, "width": 320, "height": 180, "fps": 25, "audio": False, "bin": "Footage"})
 said.clear()
 c.place("m3", "v1", 100.0)
-check("P-8: a two-hour file put in as its first hour, and that's said", any("first hour" in s for s in said), said)
+long_clip = c._p["clips"][-1]
+check("P-8: a two-hour file goes onto the timeline whole", long_clip["media"] == "m3" and hc.clip_len(long_clip) == 7200.0,
+      hc.clip_len(long_clip))
+check("P-8: no first-hour cutoff message", all("first hour" not in s for s in said), said)
 c = fresh(n=0)
 c._p["tracks"].insert(0, {"id": "v2x9", "kind": "video", "name": "V2", "hidden": False, "locked": False})
 next(t for t in c._p["tracks"] if t["id"] == "v1")["locked"] = True
