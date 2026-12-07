@@ -113,8 +113,8 @@ Item {
             Row { width: parent.width; spacing: 8
                 Rectangle { width: parent.width - keepBtn.width - 8; height: 34; radius: 10; color: Theme.t.hover
                     TextInput { id: field; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter; color: Theme.t.text
-                        font.family: Theme.t.font; font.pixelSize: 13; clip: true; activeFocusOnPress: false; readOnly: true; maximumLength: 40 }
-                    Label { visible: field.text === ""; x: 12; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12; text: "Type a name, like Gaming or Writing" } }
+                        font.family: Theme.t.font; font.pixelSize: 13; clip: true; activeFocusOnPress: false; readOnly: true; maximumLength: 40; Accessible.name: nameHint.text }
+                    Label { id: nameHint; visible: field.text === ""; x: 12; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12; text: "Type a name, like Gaming or Writing" } }
                 Pressable { id: keepBtn; width: keepLabel.width + 26; height: 34; radius: 10; color: field.text.trim() !== "" ? Theme.t.accent : Theme.t.group
                     onClicked: if (field.text.trim() !== "") lay.keep()
                     Label { id: keepLabel; anchors.centerIn: parent; text: "Keep These Windows"; font.pixelSize: 12; font.weight: Font.DemiBold
