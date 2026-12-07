@@ -13,7 +13,7 @@ time.
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 1 | Only one video project at a time. Starting a new video wipes the timeline, so I can't keep last week's edit or an intro template. | I can open a second project without losing the first. | in progress: phase 1 (saving, safe move, backups) done in 17bbfdb; phase 2 (the Projects list) not started. Real-world UI testing pending (test bench currently unavailable). |
+| 1 | Only one video project at a time. Starting a new video wipes the timeline, so I can't keep last week's edit or an intro template. | I can open a second project without losing the first. | done (17bbfdb, 5af353e). Real-world UI testing pending. |
 | 2 | Music ducks under game sound. With gameplay audio on, the music stays turned down for the whole video. | Music only ducks under voiceover, not under game sound. | done (88ac895) |
 | 3 | Frame rate trap. New projects always start at 30 fps, so 60 fps gameplay exports at 30 if I forget to change it. | A fresh project takes its frame rate from the first clip I import. | done (4b71a34) |
 | 4 | Long recordings need extra steps. For a recording over one hour, only the first hour goes in and I have to drag the end out. | Importing a 2-hour recording brings the whole thing onto the timeline. | done (448f679). Tested with a synthetic 2-hour file only; real large recordings (e.g. 30 GB) are untested. |
