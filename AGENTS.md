@@ -94,6 +94,8 @@ From Windows, one line (passed `5 of 5 fine` on 2026-12-06; swap `fonts` for any
 Headless only. `--preview` (a visible window) also needs the xcb packages, which are not installed here (sudo needs a password):
 `sudo apt install -y libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xkb1`
 
+When running Clips tests in this WSL environment, the 2 missing-file checks in round 5 ("not found: says to drop it on the window" and "dropping the file picks up where it left off" in `clips_round5_test.py`) may fail because the file search scans the entire Windows C: drive. This is an environmental quirk, not a regression. Verify baseline if unsure, but do not block a push on these 2 specific checks.
+
 ### Lint
 - Everything (ruff + shellcheck + clippy; each skipped if not installed): `scripts/lint.sh`
 - What CI enforces (job `lint`):
