@@ -23,8 +23,9 @@ time.
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 6 | No one-click subject cut-out. Cutting out my character for a thumbnail means painting over it by hand. | I can select a subject with one click or by dragging a box round it, and the cut-out is clean enough to use. | done (a8997da) |
+| 6 | No one-click subject cut-out. Cutting out my character for a thumbnail means painting over it by hand. | Select Subject works for clean single subjects on plain backgrounds (tested: Keanu, Skyrim logo, single figures). For groups, overlapping figures, and busy backgrounds it needs manual cleanup, and sometimes fails entirely. Quick Selection and Refine Edge remain the tools for those cases. | done (a8997da) |
 | 12 | Layer styles may have drifted. Easel's check that shadow, glow, outlines, colour overlay and inner shadow still come out exactly as before fails on the test computer. It passed when written, on a newer Ubuntu, so the cause may be the test computer's older libraries rather than Easel. | Easel's layer-style check passes, or we confirm the difference comes only from the older test computer. | open |
+| 13 | Select Subject model is the smallest, lightest version and struggles with groups, overlapping figures, and busy backgrounds. Reaching Photoshop quality means a larger model (different architecture, bigger download, slower). | A larger, better model can handle group shots and busy backgrounds at least as cleanly as Photoshop for thumbnails. | open (long-term — revisit when Clips is daily drivable) |
 
 ## Tempo
 

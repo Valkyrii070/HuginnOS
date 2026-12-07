@@ -6091,8 +6091,9 @@ Clips: 1440p (2560×1440) added as a project and export size. Tested offscreen i
 
 ## Easel: Select Subject (2026-12-07)
 
-Backlog item 6 (a8997da). Select › Select Subject, and a tool: drag a box round a character, or click it, and Easel
-selects it, edges included, ready for Copy or Cut to New Layer. Shift adds, Alt takes away, Quick Mask tidies.
+Backlog item 6 (a8997da; the drag-a-box hint dropped in 0f429e7). Select › Select Subject, and a tool: click a
+character or drag a box round it, and Easel selects it, edges included, ready for Copy or Cut to New Layer. Shift
+adds, Alt takes away, Quick Mask tidies. Good enough for simple thumbnails; not a Photoshop replacement (item 13).
 - **How:** U²-Net small (`apps/data/models/u2netp.onnx`, 4.6 MB, Apache-2.0) guesses the subject through OpenCV's DNN
   module; GrabCut fits that guess to the picture; refine_edge softens the edge. A click in a busy scene tries boxes
   growing outward from the click. Without OpenCV the tool is off; if the model can't load, it falls back to GrabCut
@@ -6100,9 +6101,13 @@ selects it, edges included, ready for Copy or Cut to New Layer. Shift adds, Alt 
 - **The model file** is rembg's release copy (github.com/danielgatis/rembg, release v0.0.0), sha256
   `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`, checked byte for byte against the download.
   `u2netp.LICENSE` holds U²-Net's Apache-2.0 and rembg's MIT licences, the source and the sha256.
-- **Tested** on the user's own game screenshots (5 pictures, 7 tries): a box gave a clean cut-out in 6 of 7 (a
-  spriggan came with a patch of ground), a click in 3 of 7; 0.2–2.4 s each. `easel_subject_test`: 23 of 23 with
+- **The user's verdict** on their own game screenshots (5 pictures, 7 tries, 0.2–2.4 s each): usable for Keanu, the
+  Skyrim logo and the single woman from the group; rough for the small Cyberpunk character (ground at the feet) and
+  the group of four (edges); failed for the fighting scene (one of two characters found) and the spriggan, where the
+  box failed and the click worked. The worker's own score (box clean 6 of 7, click 3 of 7) overstated the box; neither
+  gesture is clearly better, so the tool bar no longer favours one. `easel_subject_test`: 23 of 23 with
   OpenCV, 5 of 5 without (the rest skip). With Ubuntu 26.04's own `python3-opencv` 4.10.0+dfsg-7ubuntu5 and
   `python3-pyside6` 6.10.2 (a scratch 26.04 root): the model loads and is used, and the test passes 23 of 23.
-- Not yet: characters the same colour as the background; dark scenes; groups (a click finds one person or none).
-  Not tried in a VM or on hardware.
+- Not yet: groups, overlapping figures and busy backgrounds need manual cleanup or Quick Selection and Refine Edge;
+  characters the same colour as the background; dark scenes. A bigger model is backlog item 13, long-term. Not tried
+  in a VM or on hardware.
