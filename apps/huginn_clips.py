@@ -159,14 +159,43 @@ def clock(seconds: float) -> str:
 
 
 def font_file(family: str = "Inter", bold: bool = True) -> str:
-    for want in (f"{family}:{'bold' if bold else 'regular'}", "Inter:bold", "Noto Sans:bold", "DejaVu Sans:bold", "sans-serif"):
+    """The file of a font family, for the film's words. A family that isn't installed isn't stood in for by whatever
+    fontconfig likes best (it always answers): it falls back to Inter, then the usual sans fonts, as before."""
+    for i, want in enumerate((f"{family}:{'bold' if bold else 'regular'}", "Inter:bold", "Noto Sans:bold", "DejaVu Sans:bold", "sans-serif")):
         try:
-            out = subprocess.run(["fc-match", "-f", "%{file}", want], capture_output=True, text=True, timeout=10).stdout.strip()
+            out = subprocess.run(["fc-match", "-f", "%{family}|%{file}", want], capture_output=True, text=True, timeout=10).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             out = ""
+        fams, _, out = out.partition("|")
+        if i == 0 and family.strip().lower() not in [f.strip().lower() for f in fams.split(",")]:
+            continue                                         # (fc-match gave another family: the one asked for isn't here)
         if out and os.path.isfile(out):
             return out
     return ""
+
+
+# the families a title's inspector offers first (those installed; any other installed family can be looked up), and its colours
+TITLE_FONTS = ("Inter", "Noto Sans", "Noto Serif", "DejaVu Sans", "DejaVu Serif", "Liberation Serif", "Oswald", "Bebas Neue", "Anton",
+               "Archivo Black", "Noto Sans Display", "JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono")
+TITLE_COLOURS = ("#FFFFFF", "#D1D5DB", "#6B7280", "#111111", "#000000", "#F5C542", "#FF8A00", "#FF5A36",
+                 "#E11D48", "#EC4899", "#8B5CF6", "#7C9CFF", "#2563EB", "#43D9B8", "#22C55E", "#8B5E3C")
+
+
+def font_families() -> list:
+    """Every font family installed, by fontconfig's first name for it (what font_file looks it up by), A to Z."""
+    try:
+        out = subprocess.run(["fc-list", "--format", "%{family[0]}\\n"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return sorted({f.strip() for f in out.splitlines() if f.strip() and not f.startswith(".")}, key=str.lower)
+
+
+def hex_colour(value) -> str:
+    """"#ff8800", "FF8800" or "#f80" as "#FF8800"; anything else as ""."""
+    s = str(value or "").strip().lstrip("#")
+    if re.fullmatch(r"[0-9A-Fa-f]{3}", s):
+        s = "".join(ch * 2 for ch in s)
+    return "#" + s.upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", s) else ""
 
 
 def peaks(path: str, per_second: int = 20) -> list:
@@ -388,7 +417,7 @@ def blank_clip(cid: str, media: str, track: str, at: float, cin: float, cout: fl
 
 def blank_title(cid: str, track: str, at: float, length: float, text: str, style: str = "lower") -> dict:
     st = dict(TITLE_STYLES.get(style, TITLE_STYLES["lower"]))
-    st.update(font="Inter", colour="#FFFFFF", boxColour="#000000", boxOpacity=0.55, outline=0, shadow=True)
+    st.update(font="Inter", colour="#FFFFFF", boxColour="#000000", boxOpacity=0.55, outline=0, outlineColour="#000000", shadow=True)
     c = blank_clip(cid, "", track, at, 0.0, length)
     c.update(kind="title", text=text, style=st, fadeIn=0.3, fadeOut=0.3)
     return c
@@ -1812,7 +1841,7 @@ class Builder:
         if st.get("box"):
             props.update({"av.box": 1, "av.boxcolor": f"{st.get('boxColour', '#000000')}@{float(st.get('boxOpacity', 0.55)):.2f}", "av.boxborderw": int(size * 0.45)})
         if st.get("outline"):
-            props.update({"av.borderw": max(1, int(size * float(st["outline"]) / 20)), "av.bordercolor": "black"})
+            props.update({"av.borderw": max(1, int(size * float(st["outline"]) / 20)), "av.bordercolor": st.get("outlineColour") or "black"})
         if st.get("shadow"):
             props.update({"av.shadowx": max(1, size // 22), "av.shadowy": max(1, size // 22), "av.shadowcolor": "black@0.6"})
         return [self.filt("avfilter.drawtext", props), self.transform_filter(c, True)]
@@ -3210,6 +3239,15 @@ class Clips(QObject):
     canRedo = Property(bool, lambda self: bool(self._redo), notify=changed)
     transitions = Property("QVariantList", lambda self: [{"id": k, "name": v[0]} for k, v in TRANSITIONS.items()], constant=True)
     titleStyles = Property("QVariantList", lambda self: [{"id": k, "name": v["name"]} for k, v in TITLE_STYLES.items()], constant=True)
+    titleColours = Property("QVariantList", lambda self: list(TITLE_COLOURS), constant=True)
+
+    def _font_list(self) -> list:
+        if getattr(self, "_fonts", None) is None:          # (asked of fontconfig once, when the title inspector first opens)
+            self._fonts = font_families()
+        return self._fonts
+
+    allFonts = Property("QVariantList", lambda self: self._font_list(), constant=True)
+    titleFonts = Property("QVariantList", lambda self: [f for f in TITLE_FONTS if f in self._font_list()][:8], constant=True)
     presets = Property("QVariantList", lambda self: [{"id": k, "name": v["name"], "detail": v["detail"]} for k, v in PRESETS.items()], constant=True)
     exporting = Property(bool, lambda self: self._export["busy"], notify=changed)
     exportShare = Property(float, lambda self: self._export["share"], notify=changed)
@@ -3641,6 +3679,15 @@ class Clips(QObject):
                 return
         if path == "text" or path.endswith(".text"):
             value = str(value)[:4000]
+        if parts[0] == "style" and parts[-1] in ("colour", "boxColour", "outlineColour"):
+            value = hex_colour(value)                        # (drawn by ffmpeg: a word it can't read stops the whole film)
+            if not value:
+                self.said.emit("That isn't a colour: write it as six hex digits, like #FF8800.", True)
+                return
+        if path == "style.font":
+            value = str(value).strip()[:100]
+            if not value:
+                return
         if path in ("fadeIn", "fadeOut"):                    # the two fades together are never longer than the clip
             try:
                 value = max(0.0, min(float(value), clip_len(c) - float(c.get("fadeOut" if path == "fadeIn" else "fadeIn") or 0)))

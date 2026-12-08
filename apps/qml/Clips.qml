@@ -301,6 +301,24 @@ GlassWindow {
         Repeater { model: chips.items
             Seg { required property var modelData; anchors.verticalCenter: undefined; text: modelData[1]; on: chips.current === String(modelData[0]); onClicked: chips.chosen(String(modelData[0])) } }
     }
+    // one of a title's colours (its letters, band or outline): the swatches, or any other as #RRGGBB
+    component Swatches: Column {
+        id: sw
+        property string key: "colour"                 // style.colour, style.boxColour, style.outlineColour
+        property string what: "Letters"
+        property string fallback: "#FFFFFF"
+        readonly property string current: win.clip && win.clip.style ? (win.clip.style[key] || fallback) : fallback
+        onCurrentChanged: hexF.text = current
+        width: parent ? parent.width : 280; spacing: 6
+        Flow { width: parent.width; spacing: 6
+            Repeater { model: Backend.titleColours
+                Pressable { required property string modelData; width: 26; height: 26; radius: 13; color: modelData; border.width: sw.current === modelData ? 3 : 1; border.color: sw.current === modelData ? Theme.t.accent : Theme.t.islandLine
+                    Accessible.name: sw.what + " in " + modelData + (sw.current === modelData ? ", in use" : "")
+                    onClicked: Backend.set(win.clip.id, "style." + sw.key, modelData) } } }
+        Row { spacing: 8; height: 30
+            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 26; height: 26; radius: 13; color: sw.current; border.width: 1; border.color: Theme.t.islandLine }
+            Field { id: hexF; objectName: sw.key + "Hex"; anchors.verticalCenter: parent.verticalCenter; width: 160; icon: "palette"; placeholder: sw.what + ": #RRGGBB"; text: sw.current
+                onAccepted: Backend.set(win.clip.id, "style." + sw.key, text) } } }
 
     islands: [
         Island { objectName: "mainIsland"; anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY; color: win.topGlass; border.color: win.topGlassLine
@@ -1070,14 +1088,29 @@ GlassWindow {
                     Knob { label: "On screen for"; value: win.clip.length || 4; from: 0.5; to: 20; zero: 4; unit: " s"; decimals: 1; onMoved: function (v) { Backend.set(win.clip.id, "length", Math.round(v * 10) / 10) } }
                     Chips { items: [["left", "Left"], ["centre", "Centre"], ["right", "Right"]]; current: win.clip.style ? win.clip.style.align : ""; onChosen: function (id) { Backend.set(win.clip.id, "style.align", id) } }
                     Chips { items: [["top", "Top"], ["centre", "Middle"], ["lower", "Lower third"], ["bottom", "Bottom"]]; current: win.clip.style ? win.clip.style.place : ""; onChosen: function (id) { Backend.set(win.clip.id, "style.place", id) } }
-                    Row { spacing: 6
-                        Repeater { model: ["#FFFFFF", "#111111", "#F5C542", "#FF5A36", "#43D9B8", "#7C9CFF"]
-                            Pressable { required property string modelData; width: 26; height: 26; radius: 13; color: modelData; border.width: win.clip.style && win.clip.style.colour === modelData ? 3 : 1; border.color: win.clip.style && win.clip.style.colour === modelData ? Theme.t.accent : Theme.t.islandLine
-                                Accessible.name: "Letters in " + modelData + (win.clip.style && win.clip.style.colour === modelData ? ", in use" : "")
-                                onClicked: Backend.set(win.clip.id, "style.colour", modelData) } } }
+                    // the font: those installed of a short list, or any installed family looked up by name
+                    readonly property string titleFont: win.clip.style && win.clip.style.font ? win.clip.style.font : "Inter"
+                    readonly property var fonts: visible ? Backend.allFonts : []      // (fontconfig asked only once a title's inspector opens)
+                    Chips { objectName: "fontChips"; items: parent.visible ? Backend.titleFonts.map(function (f) { return [f, f] }) : []; current: parent.titleFont
+                        onChosen: function (id) { Backend.set(win.clip.id, "style.font", id) } }
+                    Field { id: fontFind; objectName: "fontFind"; width: parent.width; placeholder: "Any installed font" }
+                    Chips { visible: fontFind.text.length > 0; current: parent.titleFont
+                        items: parent.fonts.filter(function (f) { return f.toLowerCase().indexOf(fontFind.text.toLowerCase()) >= 0 }).slice(0, 8).map(function (f) { return [f, f] })
+                        onChosen: function (id) { Backend.set(win.clip.id, "style.font", id); fontFind.text = "" } }
+                    Label { objectName: "fontMissing"; visible: parent.fonts.length > 0 && parent.fonts.indexOf(parent.titleFont) < 0; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
+                        text: "“" + parent.titleFont + "” isn't installed here, so the words are drawn in Inter (or the nearest plain font) instead." }
+                    Swatches { key: "colour"; what: "Letters" }
                     Row { spacing: 10; height: 34
                         Toggle { anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.box : false; onToggled: function (v) { Backend.set(win.clip.id, "style.box", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Band behind the words"; font.pixelSize: 12 } }
+                    Swatches { visible: !!(win.clip.style && win.clip.style.box); key: "boxColour"; what: "Band"; fallback: "#000000" }
+                    Row { spacing: 10; height: 34
+                        Toggle { objectName: "outlineToggle"; anchors.verticalCenter: parent.verticalCenter; on: !!(win.clip.style && win.clip.style.outline > 0)
+                            onToggled: function (v) { Backend.set(win.clip.id, "style.outline", v ? 2 : 0) } }
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Outline"; font.pixelSize: 12 } }
+                    Knob { visible: !!(win.clip.style && win.clip.style.outline > 0); label: "Outline thickness"; value: win.clip.style ? win.clip.style.outline || 2 : 2; from: 1; to: 10; zero: 2; decimals: 0
+                        onMoved: function (v) { Backend.set(win.clip.id, "style.outline", Math.round(v)) } }
+                    Swatches { visible: !!(win.clip.style && win.clip.style.outline > 0); key: "outlineColour"; what: "Outline"; fallback: "#000000" }
                     Row { spacing: 10; height: 34
                         Toggle { anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.shadow : false; onToggled: function (v) { Backend.set(win.clip.id, "style.shadow", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Shadow"; font.pixelSize: 12 } } }
