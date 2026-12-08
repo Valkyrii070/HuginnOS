@@ -290,6 +290,11 @@ Say exactly where something was run. Never write "tested" for a case below unles
   generic CPU (docs/notes.md:2683-2686). A failure there is not necessarily your bug.
 - **Online services** (OpenStreetMap, Open-Meteo, Flathub, Open VSX, Google/Microsoft OAuth) are not reachable in CI.
 - clips_round6_test.py requires ffmpeg 7.1+ for two IAMF audio checks. On systems with ffmpeg 6.x (Ubuntu 24.04 stock), the two checks fail rather than skip. A failure there is not a regression in your change.
+- The WSL venv on this Windows machine has no OpenCV (`cv2`). Without it Easel draws blurs and outlines its fallback way, so the
+  check in `easel_round17_test.py` that the old layer styles (shadow, glow, outlines, colour overlay, inner shadow) come out
+  exactly as before fails there; it passes on the newer Ubuntu with OpenCV, and on this machine today's Easel draws the same as
+  the Easel that made the stored answers (backlog item 12). The check stays strict on purpose: don't loosen it, and don't treat
+  this failure as a regression. Select Subject also needs OpenCV, so it can't be tested with that venv either.
 
 ## 10. Open questions for the human
 
