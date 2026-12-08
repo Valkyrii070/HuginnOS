@@ -8,7 +8,7 @@
     labels          named spots and stretches that move with the sound around them (a cut before one moves it back)
     effects         each takes the selection (or everything) and gives the new sound; long stretches go a minute at a
                     time with some sound either side so filters settle, so an hour of sound is never all in memory.
-                    Clean up: voice in one go, noise (learned from a quiet part, or found by itself), clicks, hum,
+                    Clean up: voice in one go, noise (learned from a quiet part, or found by itself), a noise gate, clicks, hum,
                     clipping, rumble, esses, a waveform off its centre, long pauses, bleeps. Volume: louder or quieter,
                     peaks, loudness (LUFS), fades, a compressor, a limiter. Tone, a telephone voice. Time and pitch:
                     speed, tempo, pitch, reverse, repeat. Space: echo and reverb. Make: tone, noise, silence. A box
@@ -817,6 +817,28 @@ def _prep_hum(doc, a, b, p, ctx):
     return p
 
 
+def fx_gate(x, ctx, threshold=-40.0, amount=24.0, attack=10.0, hold=50.0, release=100.0):
+    """Noise Gate, as Audacity's: wherever the sound's level stays under `threshold` dB (either side) it's turned
+    down by `amount` dB. The gate opens fully `attack` ms before a sound starts (it looks ahead), stays open `hold`
+    ms after it ends, then closes over `release` ms; above the threshold nothing is changed."""
+    from scipy.ndimage import maximum_filter1d, uniform_filter1d
+    if not len(x):
+        return x
+    ms = uniform_filter1d(np.square(x, dtype=np.float64), size=max(1, int(0.01 * SR)), axis=0)   # the level over 10 ms, as
+    o = (ms.max(axis=1) >= undb(threshold) ** 2).astype(np.float64)            # Shorten Pauses measures it; 1: open
+    h = int(hold / 1000.0 * SR)
+    if h > 0 and o.any():
+        o = maximum_filter1d(o, size=h + 1, origin=h // 2)                      # each frame open if one up to `h` before it was
+    k = np.arange(len(o), dtype=np.float64)
+    r = 1.0 / max(1.0, release / 1000.0 * SR)                                   # closing: no faster than this a frame
+    t = 1.0 / max(1.0, attack / 1000.0 * SR)                                    # opening, ahead of the sound
+    after = np.maximum.accumulate(o + k * r) - k * r
+    before = (np.maximum.accumulate(o[::-1] + k * t) - k * t)[::-1]
+    opened = np.clip(np.maximum(after, before), 0.0, 1.0)
+    g = 10 ** (-float(amount) * (1.0 - opened) / 20.0)
+    return (x * g[:, None]).astype(np.float32)
+
+
 def fx_noise(x, ctx, amount=12.0, sensitivity=50.0, smoothing=50.0, profile="auto"):
     from scipy.ndimage import maximum_filter1d, uniform_filter1d
     prof = ctx.found.get("profile")
@@ -1132,6 +1154,11 @@ FX = {
               "params": [P("amount", "Lower it by", 12.0, 3, 36, 1, "dB"), P("sensitivity", "Sensitivity", 50.0, 0, 100, 1, "%"),
                          P("smoothing", "Smoothing", 50.0, 0, 100, 1, "%"),
                          P("profile", "Noise", "auto", choices=(("auto", "Find It"), ("learned", "As Learned")))]},
+    "gate": {"name": "Noise Gate", "group": "clean", "icon": "volumelow", "fn": fx_gate, "margin": 2.2, "blend": True,
+             "about": "Turns down everything quieter than a level: the room, breaths and lip noise between the words, a headphone's spill between lines. Sound above the level is left exactly as it was.",
+             "params": [P("threshold", "Quieter than", -40.0, -80, -10, 1, "dB"), P("amount", "Lower it by", 24.0, 3, 100, 1, "dB", about="100: silence"),
+                        P("attack", "Opens", 10.0, 0, 100, 1, "ms", about="this long before a sound"), P("hold", "Stays open", 50.0, 0, 1000, 5, "ms"),
+                        P("release", "Closes over", 100.0, 1, 1000, 5, "ms")]},
     "clicks": {"name": "Remove Clicks", "group": "clean", "icon": "bolt", "fn": fx_clicks, "margin": 0.05,
                "about": "Finds short clicks, pops and crackle (a vinyl record, a mouth click, a bad cable) and fills each in from the sound either side.",
                "params": [P("sensitivity", "Sensitivity", 5.0, 1, 10, 0.5), P("longest", "Longest click", 3.0, 0.5, 10, 0.5, "ms")]},
