@@ -34,6 +34,7 @@ time.
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
 | 7 | Tempo loses unsaved work. Closing the audio editor throws away edits without asking. | Closing Tempo with unsaved changes asks me first, and a backup exists. | done (77fa66b) |
+| 22 | Tempo's sound editor checked against Audacity (normalising, noise removal, cutting breaths, EQ). It had no noise gate, so breaths and room noise between words had to be cut by hand. | Clean Up has a Noise Gate that turns down everything quieter than a level, leaving speech untouched. | done (050e7c6). Tested with generated sound only (17 checks), not a real recording. Audit found no bugs; gaps left: a graphic EQ (largest), EQ presets, a choice of filter steepness, treble fixed at 6 kHz, loudness per side. |
 
 ## Office (Writer, Sheets, Slides)
 
