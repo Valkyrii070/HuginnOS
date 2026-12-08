@@ -339,6 +339,7 @@ class Writer(FileList):
         self._pages = 1
         self._fixing = False
         self._review, self._own, self._fix, self._mine, self._plain = rv.clean_review(None), False, [], set(), ""
+        self._fresh = False                    # the last text change added an undo command (so it isn't undo/redo replaying one)
         self._me = me()
         self._review_tick = QTimer(self)
         self._review_tick.setSingleShot(True)
@@ -378,6 +379,15 @@ class Writer(FileList):
         self._doc.contentsChange.connect(self._notes_touched)
         self._plain = self._doc.toRawText()
         self._doc.contentsChange.connect(self._typed)
+        self._doc.undoCommandAdded.connect(self._note_fresh)
+
+    def _note_fresh(self) -> None:
+        """A new undo command is being added: the text change with it is typing, not an undo or redo."""
+        self._fresh = True
+        QTimer.singleShot(0, self._drop_fresh)
+
+    def _drop_fresh(self) -> None:
+        self._fresh = False
 
     def _apply_page(self) -> None:
         """The page size and margins on the live document (the gap between sheets goes into the bottom margin)."""
@@ -955,7 +965,11 @@ class Writer(FileList):
             return
         text, before = self._doc.toRawText(), self._plain
         self._plain = text
+        fresh, self._fresh = self._fresh, False
         if self._own or self._loading or self._fixing:
+            return
+        if not fresh:                                  # undo or redo putting text back: its marks come back with it, and no new step may clear the redo
+            self._review_tick.start()
             return
         if added > 0 and not (removed == added and before[position:position + removed] == text[position:position + added]):  # (not just its look)
             self._fix.append((position, position + added))
@@ -1233,12 +1247,56 @@ class Writer(FileList):
     def wordsIn(self, start: int, end: int) -> int:
         return len(self.textOf(start, end).split()) if self._doc is not None and start != end else 0
 
+    def _tracked_replace(self, start: int, end: int, text: str) -> int:
+        """One replace while changes are tracked, as a delete and an insert would do it: the stretch stays, struck
+        through (what was itself inserted goes, as in trackDelete), and the new text goes after it, marked as
+        inserted. Rejecting both brings the original back; accepting both keeps only the new text. The caller
+        holds an edit block with _own set. Returns where the new text ends."""
+        last = self._doc.characterCount() - 1
+        start, end = max(0, min(start, last)), max(0, min(end, last))
+        if end < start:
+            start, end = end, start
+        insert_at = end
+        if end > start:
+            pieces = [(max(p, start), min(p + n, end), cf) for p, n, cf in rv.fragments(self._doc) if p < end and p + n > start]
+            gone = [(a, b) for a, b, cf in pieces if "ins" in rv.parse(cf.toolTip())]
+            if any("del" not in rv.parse(cf.toolTip()) for _, _, cf in pieces if "ins" not in rv.parse(cf.toolTip())):
+                ident = self._new_id()
+                self._mine.add(ident)
+                self._review["changes"][str(ident)] = {"by": self._me, "when": rv.now()}
+                rv.restyle(self._doc, start, end, lambda cf, ident=ident: cf if "ins" in rv.parse(cf.toolTip()) or "del" in rv.parse(cf.toolTip()) else rv.with_mark(cf, "del", ident))
+            self._remove(gone)
+            insert_at = end - sum(b - a for a, b in gone)
+        if not text:
+            return insert_at
+        ident = self._new_id()
+        self._mine.add(ident)
+        self._review["changes"][str(ident)] = {"by": self._me, "when": rv.now()}
+        cur = QTextCursor(self._doc)
+        cur.setPosition(insert_at)
+        cur.insertText(text)
+        end_at = cur.position()
+        rv.restyle(self._doc, insert_at, end_at, lambda cf, ident=ident: rv.with_mark(rv.without_mark(rv.without_mark(cf, "note"), "del"), "ins", ident))
+        return end_at
+
     @Slot(int, int, str, result=int)
     def putText(self, start: int, end: int, text: str) -> int:
         """Replace a stretch (start == end: insert there) with text, keeping the formatting where it goes; one undo.
         Returns where the new text ends."""
         if self._doc is None:
             return start
+        if self._review.get("track"):
+            cursor = self._cursor(start, end)
+            cur = QTextCursor(self._doc)
+            self._own = True
+            cur.beginEditBlock()
+            try:
+                end_at = self._tracked_replace(cursor.selectionStart(), cursor.selectionEnd(), text)
+            finally:
+                cur.endEditBlock()
+                self._own = False
+            self._review_tick.start()
+            return end_at
         cursor = self._cursor(start, end)
         cursor.beginEditBlock()
         cursor.insertText(text)
@@ -1945,6 +2003,23 @@ class Writer(FileList):
             flags |= QTextDocument.FindWholeWords
         n, at = 0, 0
         edit = QTextCursor(self._doc)
+        if self._review.get("track"):
+            self._own = True
+            edit.beginEditBlock()
+            try:
+                while True:
+                    c = self._doc.find(text, at, flags)
+                    if c.isNull():
+                        break
+                    at = self._tracked_replace(c.selectionStart(), c.selectionEnd(), by)
+                    n += 1
+                    if n > 100000:
+                        break
+            finally:
+                edit.endEditBlock()
+                self._own = False
+            self._review_tick.start()
+            return n
         edit.beginEditBlock()
         while True:
             c = self._doc.find(text, at, flags)
