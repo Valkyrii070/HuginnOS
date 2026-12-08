@@ -17,7 +17,7 @@ Cut and paste cells within a workbook to move them. Formulas that refer to the m
 ## Filling
 Drag the small square at the corner of the chosen cells to carry them on: numbers and dates continue their series (1, 2, 3… or Jan, Feb, Mar…), formulas follow along. Double-click the square to fill down as far as the column beside it goes. Ctrl+D fills down, Ctrl+R fills right.
 
-With day-first dates, drag from 05/01/2024 and 06/01/2024 to fill 07/01/2024, 08/01/2024 and so on.
+With day-first dates, drag from 05/01/2024 and 06/01/2024 to fill 7/1/2024, 8/1/2024 and so on, a day at a time.
 
 ## Formatting
 The island at the bottom: bold, italic, underline, colours, alignment, wrapping, number formats (number, currency, percent, dates, times, scientific) and decimal places. Drag the line between two column letters to resize, double-click it to fit.
