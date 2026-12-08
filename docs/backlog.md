@@ -41,9 +41,9 @@ My partner's track. Lower priority for now.
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 8 | Writer loses rich edits on .md and .txt files. A comment or footnote added to a markdown file is silently thrown away at the next autosave. | Rich edits to .md and .txt files either survive, or I'm told before they're lost. | open |
+| 8 | Writer loses rich edits on .md and .txt files. A comment or footnote added to a markdown file is silently thrown away at the next autosave. | Rich edits to .md and .txt files either survive, or I'm told before they're lost. | done (419268a) |
 | 9 | Track Changes misses deletions when using Replace. Rejecting the change leaves a gap, because the original text is gone. | With Track Changes on, using Replace and then rejecting the change brings back the original text. | open |
-| 10 | Opening a .docx, .xlsx or .pptx file makes a copy and never updates the original. Saving makes "Report 2.docx", "Report 3.docx" and so on, and edits to the original look lost. | Opening, editing and saving a real Office file updates it in place, or tells me clearly where my edits went. | open |
+| 10 | Opening a .docx, .xlsx or .pptx file makes a copy and never updates the original. Saving makes "Report 2.docx", "Report 3.docx" and so on, and edits to the original look lost. | Opening, editing and saving a real Office file updates it in place, or tells me clearly where my edits went. | blocked (2026-12-08): the Muse worker stops for a permission click before every command, and no one was here to answer. No changes made yet. |
 
 ## Shared (all apps)
 
