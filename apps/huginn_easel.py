@@ -1219,7 +1219,7 @@ def _subject_guess(rgb: np.ndarray):
 def _subject_cut(rgba: np.ndarray, x: float, y: float, box, sure: bool, cropped: bool = False) -> np.ndarray:
     """One try at the subject inside `box` (the whole picture if None): the model's guess, or without it "everything in
     the box might be it", worked out by GrabCut against the colours round it. sure: (x, y) is on it, and it's the part
-    kept; otherwise the biggest part is. Worked out at 720 pixels at most, 512 for the whole picture (GrabCut is slow);
+    kept; otherwise all substantial parts are kept. Worked out at 720 pixels at most, 512 for the whole picture (GrabCut is slow);
     the edge comes back below."""
     h, w = rgba.shape[:2]
     none = np.zeros((h, w), np.uint8)
@@ -1261,12 +1261,25 @@ def _subject_cut(rgba: np.ndarray, x: float, y: float, box, sure: bool, cropped:
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
     if n < 2:
         return none
-    i = lab[cy, cx] if sure else 0
-    fg = (lab == (i or 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])))).astype(np.uint8)
-    n, lab, stats, _ = cv2.connectedComponentsWithStats(1 - fg, connectivity=4)
-    pinholes = [j for j in range(1, n) if stats[j, cv2.CC_STAT_AREA] < fg.sum() * 0.01]
-    if pinholes:
-        fg[np.isin(lab, pinholes)] = 1
+    areas = stats[:, cv2.CC_STAT_AREA]
+    largest = 1 + int(np.argmax(areas[1:]))
+    if sure:
+        kept = [lab[cy, cx] or largest]
+    else:
+        # A piece must be 2% of the largest and 0.025% of the search area to count.
+        # Always keep the largest, even when a single distant subject is tiny.
+        cutoff = min(areas[largest], max(areas[largest] * 0.02, (x1 - x0) * (y1 - y0) * 0.00025))
+        kept = np.flatnonzero(areas[1:] >= cutoff) + 1
+    fg.fill(0)
+    for i in kept:
+        left, top, width, height, area = stats[i]
+        bounds = np.s_[top:top + height, left:left + width]
+        piece = lab[bounds] == i
+        # Pad so outside gaps always connect to each other and cannot be filled as pinholes.
+        _, holes, hole_stats, _ = cv2.connectedComponentsWithStats(np.pad(~piece, 1, constant_values=True).astype(np.uint8), connectivity=4)
+        fill = hole_stats[:, cv2.CC_STAT_AREA] < area * 0.01
+        fill[[0, holes[0, 0]]] = False
+        fg[bounds] |= piece | fill[holes[1:-1, 1:-1]]
     a = fg * 255
     if k < 1:
         a = np.where(cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR) > 127, 255, 0).astype(np.uint8)
@@ -1287,8 +1300,8 @@ def _runs_into(a: np.ndarray, box) -> int:
 
 
 def select_subject(rgba: np.ndarray, x: float, y: float, box: tuple = None) -> np.ndarray:
-    """Select Subject: the thing at (x, y), or the main thing inside `box` (x0, y0, x1, y1), picked out whole: a
-    character in a screenshot. U²-Net small (a 4.6 MB network, run by OpenCV) guesses what the subject is and GrabCut
+    """Select Subject: the thing at (x, y), or the subjects inside `box` (x0, y0, x1, y1).
+    U²-Net small (a 4.6 MB network, run by OpenCV) guesses what the subject is and GrabCut
     fits that guess to the picture's own colours; without the network, GrabCut alone. A box is the sure way: in a busy
     scene the network can't tell which thing a click meant, so then a box round the click grows from it until what's
     found fits inside. Returns 0..255 bytes (h×w), all 0 if nothing was found, or None without OpenCV."""
