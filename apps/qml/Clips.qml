@@ -38,19 +38,22 @@ GlassWindow {
     readonly property color laneB: clearGlass ? (Theme.t.dark ? Qt.rgba(1, 1, 1, 0.045) : Qt.rgba(0, 0, 0, 0.05)) : Theme.t.dark ? "#15181E" : "#ECEEF2"
     readonly property int toolsY: 64 + topH + 12      // the timeline's tools, as islands; the timeline under them
     function rowH(t) { return t.role === "captions" ? 40 : t.kind === "video" ? 66 : 52 }
-    function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
+    function ask(kind, extra) { keepTyping(); var s = extra || {}; s.kind = kind; sheet = s }
+    // words typed a moment ago (a title, the film's name) and the Steady knob just let go are kept a beat later; a card
+    // opening or the project changing keeps them now, so they land in the project they were typed in
+    function keepTyping() { [titleSave, nameSave, steadyCommit].forEach(function (t) { if (t.running) { t.stop(); t.triggered() } }) }
     // projects, each in its own folder in Videos/Clips/Projects. The card's buttons call these (as the window test
     // does); a refusal is said by Backend in the toast, and the card stays as it was
     function showProjects() { if (!Backend.exporting) ask("projects", { list: Backend.projects() }); else toast.say("Wait for the video to finish, or stop it.", true) }
     function relist() { if (sheet && sheet.kind === "projects") sheet = { kind: "projects", list: Backend.projects() } }
     function newProject() { if (!Backend.exporting) ask("newProject", { from: "", list: Backend.projects() }); else toast.say("Wait for the video to finish, or stop it.", true) }
-    function makeProject(name, from) { if (!Backend.newProject(name, from || "")) sheet = null }
-    function openProject(path) { if (!Backend.openProject(path)) sheet = null }
+    function makeProject(name, from) { keepTyping(); if (!Backend.newProject(name, from || "")) sheet = null }
+    function openProject(path) { keepTyping(); if (!Backend.openProject(path)) sheet = null }
     function duplicateProject(path) { if (Backend.duplicateProject(path)) relist() }
     function renameProject(path, name) { if (Backend.renameProject(path, name)) return false; relist(); return true }
     function deleteProject(path) { var why = Backend.deleteProject(path); if (!why) relist(); else sheet = Object.assign({}, sheet, { confirm: "" }) }
     function showBackups(path, name) { sheet = { kind: "projects", backupsOf: path, name: name, list: Backend.backups(path) } }
-    function restoreBackup(path, file) { if (!Backend.restoreBackup(path, file)) sheet = null }
+    function restoreBackup(path, file) { keepTyping(); if (!Backend.restoreBackup(path, file)) sheet = null }
     function renameOpen(text) { var why = Backend.renameOpen(text); if (why) filmName.text = Backend.name }
     property string libPick: ""          // the library item picked for Insert ( , ) and Overwrite ( . )
     property string blendFor: ""         // the track whose blend list is open
@@ -348,6 +351,8 @@ GlassWindow {
             color: Theme.t.accent; Label { anchors.centerIn: parent; width: 108; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; text: win.dragMedia ? win.dragMedia.name : ""; color: Theme.t.onAccent; font.pixelSize: 11 } },
 
         Item { anchors.fill: parent; z: 30; visible: win.sheet !== null
+            // (a card closed with the keys still in its name box: the hidden box kept them, and every shortcut waited)
+            onVisibleChanged: if (!visible && win.activeFocusItem && !win.activeFocusItem.visible) win.activeFocusItem.focus = false
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 560; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
