@@ -346,6 +346,9 @@ class Writer(FileList):
         self._review_tick.setInterval(250)
         self._review_tick.timeout.connect(self.reviewChanged)
         self._foot, self._room, self._mark_text = {"notes": {}, "next": 1}, 0.0, {}
+        # a comment or footnote deleted by its own button: its words wait here (by kind, then id) for an undo to bring
+        # its mark back; _raised are the ones an undo brought back, which a redo can delete again
+        self._buried, self._raised = {"note": {}, "foot": {}}, set()
         self._notes_tick = QTimer(self)
         self._notes_tick.setSingleShot(True)
         self._notes_tick.setInterval(300)
@@ -384,6 +387,8 @@ class Writer(FileList):
     def _note_fresh(self) -> None:
         """A new undo command is being added: the text change with it is typing, not an undo or redo."""
         self._fresh = True
+        if not self._own:                      # (that ends the redo: what an undo brought back stays)
+            self._raised = set()
         QTimer.singleShot(0, self._drop_fresh)
 
     def _drop_fresh(self) -> None:
@@ -553,6 +558,7 @@ class Writer(FileList):
         self._room = 0.0
         marks, mark_sum = (review.pop("marks", None), review.pop("sum", None)) if isinstance(review, dict) else (None, None)
         self._review, self._mine = rv.clean_review(review), set()
+        self._buried, self._raised = {"note": {}, "foot": {}}, set()
         if kind == "md":
             self._doc.setMarkdown(text)
         elif kind == "txt":
@@ -914,11 +920,16 @@ class Writer(FileList):
 
     @Slot(str)
     def removeFootnote(self, ident: str) -> None:
-        """The footnote and its mark go."""
-        for pos, length, ref in reversed(footnote_refs(self._doc)):
-            if ref == ident:
-                self._cursor(pos, pos + length).removeSelectedText()
-        self._foot["notes"].pop(ident, None)
+        """The footnote and its mark go (one undo brings both back)."""
+        cur = QTextCursor(self._doc)
+        cur.beginEditBlock()
+        try:
+            for pos, length, ref in reversed(footnote_refs(self._doc)):
+                if ref == ident:
+                    self._cursor(pos, pos + length).removeSelectedText()
+            self._bury("foot", ident)
+        finally:
+            cur.endEditBlock()
         self._notes_settle()
         self.touch()
 
@@ -969,12 +980,43 @@ class Writer(FileList):
         if self._own or self._loading or self._fixing:
             return
         if not fresh:                                  # undo or redo putting text back: its marks come back with it, and no new step may clear the redo
+            if self._buried["note"] or self._buried["foot"] or self._raised:
+                QTimer.singleShot(0, self._unbury)
             self._review_tick.start()
             return
         if added > 0 and not (removed == added and before[position:position + removed] == text[position:position + added]):  # (not just its look)
             self._fix.append((position, position + added))
             QTimer.singleShot(0, self._fix_typed)
         self._review_tick.start()
+
+    def _bury(self, kind: str, ident: str) -> None:
+        """A comment or footnote deleted by its own button: keep its words, for an undo."""
+        live = self._review["notes"] if kind == "note" else self._foot["notes"]
+        if ident in live:
+            self._buried[kind][ident] = live.pop(ident)
+        self._raised.discard((kind, ident))
+
+    def _unbury(self) -> None:
+        """After an undo or redo: a deleted comment or footnote whose mark is back gets its words back; one an undo
+        brought back whose mark a redo took away again is deleted again."""
+        if self._doc is None:
+            return
+        here = {"note": {str(i) for i in rv.spans(self._doc, "note")}, "foot": {ident for _, _, ident in footnote_refs(self._doc)}}
+        lives = {"note": self._review["notes"], "foot": self._foot["notes"]}
+        moved = set()
+        for kind, ident in list(self._raised):
+            if ident not in here[kind]:
+                self._bury(kind, ident)
+                moved.add(kind)
+        for kind, buried in self._buried.items():
+            for ident in [i for i in buried if i in here[kind]]:
+                lives[kind][ident] = buried.pop(ident)
+                self._raised.add((kind, ident))
+                moved.add(kind)
+        if "note" in moved:
+            self.reviewChanged.emit()
+        if "foot" in moved:
+            self._notes_settle()
 
     def _fix_typed(self) -> None:
         todo, self._fix = self._fix, []
@@ -1215,9 +1257,10 @@ class Writer(FileList):
 
     @Slot(int)
     def deleteNote(self, ident: int) -> None:
-        if self._review["notes"].pop(str(ident), None) is None or self._doc is None:
-            return
         mine = str(ident)
+        if mine not in self._review["notes"] or self._doc is None:
+            return
+        self._bury("note", mine)
         self._restyle(0, self._doc.characterCount() - 1, lambda cf: rv.without_mark(cf, "note") if (rv.parse(cf.toolTip()).get("note") or [""])[0] == mine else cf)
         self.touch()
         self.reviewChanged.emit()
