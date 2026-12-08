@@ -49,7 +49,9 @@ Captions sit on their own track at the top, as words in a box at the bottom of t
 Write Them from Speech listens to the film and writes the captions for you, on this computer (nothing is sent anywhere). It needs whisper.cpp with a speech model, or the faster-whisper package. Read them through afterwards: names and quiet words get misheard.
 
 ## Titles
-T (or Title) adds words on a layer at the playhead: lower third, big title, heading or subtitle, with size, colour, placement, a band behind and a shadow.
+T (or Title) adds words on a layer at the playhead: lower third, big title, heading or subtitle. Pick the title and open its Title tab to set the size, placement and shadow. Pick a font from the list, or type in *Any installed font* and pick a match. If the project's font is missing, Clips shows a warning and uses Inter or another plain font.
+
+Click a swatch to colour the letters, or type a colour code such as #FF8800 and press Enter. With *Band behind the words* on, set the band's colour the same way. Turn on *Outline* to give the letters a border, then set its thickness and colour. Clips uses these styles in both the preview and the exported video.
 
 ## Transitions
 Pick a clip and choose how it goes into the next: cross dissolve, wipes, circle, clock, barn door or diagonal, and how long. A transition uses a little footage from beyond the cut; if there isn't any, the clips overlap and the film gets that much shorter.

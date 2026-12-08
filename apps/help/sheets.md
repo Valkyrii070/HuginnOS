@@ -7,11 +7,17 @@ Click a cell and type; Enter goes down, Tab goes right, and Enter after a row of
 ## Formulas
 Start a cell with = to calculate, for example =SUM(B2:B9). As you type, the functions that match are listed (Tab takes the first). After an operator or a bracket, click or drag over cells, or use the arrows, to put their names in; each reference is outlined in its own colour. Sheets knows over a hundred of Excel's functions: sums and counts with conditions, lookups (XLOOKUP, VLOOKUP, INDEX and MATCH), text, dates, rounding and money (PMT, NPV, IRR).
 
+ROUND and MROUND round exact halves away from zero. For example, =MROUND(5,2) gives 6 and =MROUND(-5,-2) gives −6.
+
 ## Choosing cells
 Drag, or Shift with a click or the arrows. Ctrl+arrows jump to the edge of the data, Ctrl+A chooses the table (twice: everything), Ctrl+Space a column, Shift+Space a row. Click a letter or number for a whole column or row. With several cells chosen, their sum, average and count show beside the formula.
 
+Cut and paste cells within a workbook to move them. Formulas that refer to the moved cells follow them, even on other sheets. A formula that uses a range stays with that range if you move only part of it.
+
 ## Filling
 Drag the small square at the corner of the chosen cells to carry them on: numbers and dates continue their series (1, 2, 3… or Jan, Feb, Mar…), formulas follow along. Double-click the square to fill down as far as the column beside it goes. Ctrl+D fills down, Ctrl+R fills right.
+
+With day-first dates, drag from 05/01/2024 and 06/01/2024 to fill 07/01/2024, 08/01/2024 and so on.
 
 ## Formatting
 The island at the bottom: bold, italic, underline, colours, alignment, wrapping, number formats (number, currency, percent, dates, times, scientific) and decimal places. Drag the line between two column letters to resize, double-click it to fit.
