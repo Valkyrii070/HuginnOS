@@ -292,6 +292,34 @@ def link_ok(url: str) -> bool:
     return bool(m) and m.group(1).lower() in LINK_SCHEMES or url.startswith("#fn-")
 
 
+def _widths_after(widths: list, cols: int, at: int, insert: bool) -> list:
+    """A table's column widths after a column goes in at `at` (insert) or comes out from `at`, the others keeping their
+    proportions. All percentages: they still total 100, a new column getting an even share (100 / columns) and the rest
+    shrinking to fit. All fixed lengths: the others keep theirs, a new one gets their average. No widths: still none.
+    Mixed or variable widths, or not one per column: the others are kept and a new column is variable (it takes what's left)."""
+    if not widths:
+        return []
+    kinds = {w.type() for w in widths} if len(widths) == cols else None
+    out = (list(widths) + [QTextLength()] * cols)[:cols]
+    if insert:
+        if kinds == {QTextLength.PercentageLength}:
+            share = 100 / (cols + 1)
+            total = sum(w.rawValue() for w in out) or 1
+            out = [QTextLength(QTextLength.PercentageLength, w.rawValue() * (100 - share) / total) for w in out]
+            new = QTextLength(QTextLength.PercentageLength, share)
+        elif kinds == {QTextLength.FixedLength}:
+            new = QTextLength(QTextLength.FixedLength, sum(w.rawValue() for w in out) / cols)
+        else:
+            new = QTextLength()
+        out.insert(max(0, min(at, cols)), new)
+        return out
+    del out[max(0, min(at, cols - 1))]
+    if kinds == {QTextLength.PercentageLength}:
+        total = sum(w.rawValue() for w in out) or 1
+        out = [QTextLength(QTextLength.PercentageLength, w.rawValue() * 100 / total) for w in out]
+    return out
+
+
 class Writer(FileList):
     """Word processor. The live text is the QML editor's document; formatting is applied to it from here."""
     NATIVE, OWN, VIA_BRIDGE, MODERN, STEM = (".html", ".htm", ".md", ".txt"), (".docx",), (".odt", ".rtf", ".doc"), "docx", "Untitled"
@@ -1620,6 +1648,7 @@ class Writer(FileList):
             return start
         cell = t.cellAt(min(start, end) if start != end else start)
         r, k = cell.row(), cell.column()
+        widths, cols = list(t.format().columnWidthConstraints()), t.columns()   # as they were: Qt's own column edits copy a neighbour's
         c.beginEditBlock()
         try:
             if action == "rowAbove":
@@ -1661,11 +1690,11 @@ class Writer(FileList):
                 at = max(0, t.firstPosition() - 1)
                 t.removeRows(0, t.rows())                      # (no rows left: the table goes)
                 return at
-            if t.columns():
-                n = t.columns()
+            if action in ("colLeft", "colRight", "delCol") and t.columns() != cols:
+                at = k + cell.columnSpan() if action == "colRight" else k
                 tf = t.format()
-                tf.setColumnWidthConstraints([QTextLength(QTextLength.PercentageLength, 100 / n)] * n)
-                t.setFormat(tf)
+                tf.setColumnWidthConstraints(_widths_after(widths, cols, at, action != "delCol"))
+                t.setFormat(tf)                        # (rows, merge, split and header leave the widths as they are)
         finally:
             c.endEditBlock()
         return start
