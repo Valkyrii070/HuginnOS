@@ -384,6 +384,17 @@ def shift_formula(src: str, dr: int, dc: int) -> str:
 
 
 def _rewrite_refs(src: str, fn) -> str:
+    def rewrite(val):
+        sheet, cells = split_ref(val)
+        new = fn(sheet, cells)
+        if "#REF!" in new:
+            return "#REF!"
+        return val[:len(val) - len(cells)] + new
+
+    return _map_refs(src, rewrite)
+
+
+def _map_refs(src: str, rewrite) -> str:
     try:
         toks = tokens(src[1:])
     except Err:
@@ -392,16 +403,49 @@ def _rewrite_refs(src: str, fn) -> str:
     body = src[1:]
     for kind, val, a, b in toks:
         if kind == "ref":
-            sheet, cells = split_ref(val)
-            new = fn(sheet, cells)
-            if "#REF!" in new:
-                new = "#REF!"
-            elif sheet is not None:
-                new = val[:len(val) - len(cells)] + new
-            out.append(body[last:a] + new)
+            out.append(body[last:a] + rewrite(val))
             last = b
     out.append(body[last:])
     return "=" + "".join(out)
+
+
+def cut_refs(src: str, old_sheet: str, new_sheet: str, source: str, target: str,
+             block: tuple, dr: int, dc: int) -> str:
+    """Retarget a formula from its original sheet to its current sheet after a block moves."""
+    if not src.startswith("="):
+        return src
+    r0, c0, r1, c1 = block
+
+    def shift(part):
+        match = re.fullmatch(r"(\$?)([A-Za-z]{1,3})?(\$?)(\d{1,6})?", part)
+        col_lock, col, row_lock, row = match.groups()
+        col = col_name(col_index(col) + dc) if col else ""
+        row = str(int(row) + dr) if row else ""
+        return f"{col_lock}{col}{row_lock}{row}"
+
+    def rewrite(val):
+        explicit, cells = split_ref(val)
+        prefix = val[:len(val) - len(cells)]
+        sheet = explicit or old_sheet
+        _, _, top, left, bottom, right = ref_node(cells)
+        # A partially moved range keeps its original rectangle. For overlapping moves,
+        # source cells take precedence over the old contents at the destination.
+        touches_source = (sheet.lower() == source.lower()
+                          and top <= r1 and bottom >= r0 and left <= c1 and right >= c0)
+        if touches_source and r0 <= top <= bottom <= r1 and c0 <= left <= right <= c1:
+            sheet = target
+            cells = ":".join(shift(part) for part in cells.split(":"))
+        elif (not touches_source and sheet.lower() == target.lower()
+              and r0 + dr <= top <= bottom <= r1 + dr and c0 + dc <= left <= right <= c1 + dc):
+            return "#REF!"
+        if explicit is not None:
+            if sheet.lower() == explicit.lower():
+                return prefix + cells
+        elif sheet == new_sheet:
+            return cells
+        return quote_sheet(sheet) + "!" + cells
+
+    return _map_refs(src, rewrite)
 
 
 def move_refs(src: str, this_sheet: str, target_sheet: str, axis: str, at: int, count: int) -> str:

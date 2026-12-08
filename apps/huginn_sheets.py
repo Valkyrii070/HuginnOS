@@ -641,30 +641,24 @@ class Sheets(FileList):
         clip = self._clip if self._clip and (not text or text.replace("\r", "") == self._clip["text"]) else None
         if clip is not None and clip["cut"] and not any(x is clip["sheet"] for x in self.book.sheets):
             clip = self._clip = None                             # (the sheet it was cut from has gone)
-        # a cut from another sheet changes that one too: the whole workbook is kept for undo
-        self._keep("paste", whole=clip is not None and clip["cut"] and clip["sheet"] is not self.sh)
+        if clip is not None and clip["cut"]:
+            return self._paste_cut(r, c, clip)
+        self._keep("paste")
         if clip is not None:
             h, w = clip["h"], clip["w"]
             reps_r = max(1, (r1 - r + 1) // h) if (r1 - r + 1) % h == 0 else 1
             reps_c = max(1, (c1 - c + 1) // w) if (c1 - c + 1) % w == 0 else 1
-            fs, fr, fc = clip["from"]
-            if clip["cut"]:
-                src = clip["sheet"]
-                for (dr, dc) in clip["cells"]:
-                    src["raw"].pop((fr + dr, fc + dc), None)
-                    src["fmt"].pop((fr + dr, fc + dc), None)
+            _, fr, fc = clip["from"]
             for i in range(reps_r):
                 for j in range(reps_c):
                     for (dr, dc), (raw, fmt) in clip["cells"].items():
                         tr, tc = r + i * h + dr, c + j * w + dc
-                        moved = raw if clip["cut"] else se.shift_formula(raw, tr - (fr + dr), tc - (fc + dc))
+                        moved = se.shift_formula(raw, tr - (fr + dr), tc - (fc + dc))
                         self._set(tr, tc, moved, guess_format=False)
                         if fmt:
                             self.sh["fmt"][(tr, tc)] = copy.deepcopy(fmt)
                         else:
                             self.sh["fmt"].pop((tr, tc), None)
-            if clip["cut"]:
-                self._clip = None
             self._done()
             return [r, c, r + h * reps_r - 1, c + w * reps_c - 1]
         rows = _table_text(text)
@@ -673,6 +667,36 @@ class Sheets(FileList):
                 self._set(r + dr, c + dc, value if value.strip() else "")    # (spaces meant are kept)
         self._done()
         return [r, c, r + max(0, len(rows) - 1), c + max(0, max((len(x) for x in rows), default=1) - 1)]
+
+    def _paste_cut(self, r: int, c: int, clip: dict) -> list:
+        _, fr, fc = clip["from"]
+        h, w = clip["h"], clip["w"]
+        if r + h > se.MAX_ROWS or c + w > se.MAX_COLS:
+            return []
+        src = clip["sheet"]
+        dst = self.sh
+        self._clip = None
+        if src is dst and (fr, fc) == (r, c):
+            return [r, c, r + h - 1, c + w - 1]
+        self._keep("paste", whole=True)
+        block = (fr, fc, fr + h - 1, fc + w - 1)
+        source, target = src["name"], dst["name"]
+        for dr, dc in clip["cells"]:
+            src["raw"].pop((fr + dr, fc + dc), None)
+            src["fmt"].pop((fr + dr, fc + dc), None)
+            dst["raw"].pop((r + dr, c + dc), None)
+            dst["fmt"].pop((r + dr, c + dc), None)
+        for sheet in self.book.sheets:
+            name = sheet["name"]
+            for key, raw in sheet["raw"].items():
+                sheet["raw"][key] = se.cut_refs(raw, name, name, source, target, block, r - fr, c - fc)
+        for (dr, dc), (raw, fmt) in clip["cells"].items():
+            moved = se.cut_refs(raw, source, target, source, target, block, r - fr, c - fc)
+            self._set(r + dr, c + dc, moved, guess_format=False)
+            if fmt:
+                dst["fmt"][(r + dr, c + dc)] = copy.deepcopy(fmt)
+        self._done()
+        return [r, c, r + h - 1, c + w - 1]
 
     @Slot(int, int, int, int, int, int)
     @on_grid
