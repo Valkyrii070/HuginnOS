@@ -57,3 +57,13 @@ My partner's track. Lower priority for now.
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
 | 11 | Some text boxes have no name for screen readers. The shared text-box pieces every app uses leave 35 controls unnamed, so the accessibility check fails for every app, not because of any one app's change. | The accessibility check passes with no unnamed controls. | done (a579d3f) |
+
+## Desktop (compositor) and daily apps
+
+Found by the read-only audits of 2026-12-08 (compositor: wave 16; Files, Calendar, Mail, Notes, Music: wave 17). These are ARCHITECT work: the compositor, and backends inside `apps/huginn_app.py`.
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 27 | Security holes in the compositor: any app, sandboxed ones too, can silently capture the screen, read the clipboard or type keystrokes; a window already being shared keeps streaming while the screen is locked; three-finger swipes still work on the lock screen and can give an app keyboard focus behind it. | Only trusted parts of Huginn (the shell, the screen-sharing portal, the on-screen keyboard) can capture, read the clipboard or type; nothing streams and no gesture works while locked. | open (found by the compositor audit; clipboard, typing and lock-screen gestures re-checked in the code). Small to medium; needs a compositor change and a prebuilt rebuild. |
+| 28 | Notes: search only looks at each note's title and first few words, so a word further down a note isn't found. | Searching finds a word anywhere in a note. | open (found by the daily apps audit; re-checked in the code). Small. |
+| 29 | Music: albums with the same name by different artists (two "Greatest Hits") show as one album. | Each artist's album shows on its own. | open (found by the daily apps audit; confirmed by a test run there). Small. |
