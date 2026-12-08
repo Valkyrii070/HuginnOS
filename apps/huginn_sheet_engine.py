@@ -11,6 +11,7 @@ or rows and columns are put in or taken out, as in Excel. Dates are numbers of d
 """
 import calendar
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 import math
 import random
 import re
@@ -1147,6 +1148,29 @@ def _round(v, d, how):
     return math.copysign(math.floor(abs(x) * f + 1e-9) / f, x)
 
 
+def _mround(v, m):
+    x, multiple = num(v), num(m)
+    if not x or not multiple:
+        return 0.0
+    if not math.isfinite(x) or not math.isfinite(multiple) or (x < 0) != (multiple < 0):
+        raise Err("#NUM!")
+    # Divide the decimal representations so decimal ties survive binary floating point.
+    value, step = Decimal(str(x)), Decimal(str(multiple))
+    return float((value / step).to_integral_value(rounding=ROUND_HALF_UP) * step)
+
+
+def _dollar(v, d=2.0):
+    x, places = num(v), int(num(d))
+    if places < 0:
+        x = _round(x, places, "half")
+    return format_value(x, "$#,##0" + ("." + "0" * places if places > 0 else ""))
+
+
+def _second(v):
+    d = to_date(num(v))
+    return float((d.second + (d.microsecond >= 500_000)) % 60)
+
+
 def _date(y, m, d):
     y, m, d = int(num(y)), int(num(m)), int(num(d))
     if y < 1900:
@@ -1540,7 +1564,7 @@ FUNCS = {
     "EXP": lambda v: math.exp(num(v)), "LN": _ln, "LOG": _log, "LOG10": lambda v: _log(v, 10.0), "PI": lambda: math.pi,
     "RAND": lambda: random.random(), "RANDBETWEEN": lambda a, b: float(random.randint(math.ceil(num(a)), math.floor(num(b)))),
     "CEILING": _ceiling, "CEILING.MATH": _ceiling, "FLOOR": _floor, "FLOOR.MATH": _floor, "SIGN": lambda v: float((num(v) > 0) - (num(v) < 0)),
-    "MROUND": lambda v, m: round(num(v) / _nonzero(num(m), "#NUM!")) * num(m), "EVEN": lambda v: math.copysign(math.ceil(abs(num(v)) / 2) * 2, num(v)),
+    "MROUND": _mround, "EVEN": lambda v: math.copysign(math.ceil(abs(num(v)) / 2) * 2, num(v)),
     "ODD": lambda v: math.copysign(math.ceil((abs(num(v)) - 1) / 2) * 2 + 1, num(v)), "QUOTIENT": lambda a, b: float(int(num(a) / _nonzero(num(b), "#DIV/0!"))),
     "MEDIAN": lambda *a: statistics.median(numbers(a)) if numbers(a) else (_ for _ in ()).throw(Err("#NUM!")),
     "MODE": _mode, "MODE.SNGL": _mode,
@@ -1585,13 +1609,14 @@ FUNCS = {
     "EXACT": lambda a, b: text(a) == text(b), "CHAR": _char, "CODE": lambda t: float(ord(text(t)[0])) if text(t) else (_ for _ in ()).throw(Err("#VALUE!")),
     "UNICHAR": lambda n: chr(int(num(n))), "UNICODE": lambda t: float(ord(text(t)[0])) if text(t) else (_ for _ in ()).throw(Err("#VALUE!")),
     "T": lambda v: scalar(v) if isinstance(scalar(v), str) else "", "N": lambda v: num(v) if not isinstance(scalar(v), str) else 0.0,
-    "DOLLAR": lambda v, d=2.0: format_value(num(v), "$#,##0." + "0" * int(num(d)) if int(num(d)) > 0 else "$#,##0"),
+    "DOLLAR": _dollar,
     "FIXED": lambda v, d=2.0, nc=False: format_value(_round(v, d, "half"), ("0" if truth(nc) else "#,##0") + ("." + "0" * int(num(d)) if int(num(d)) > 0 else "")),
     # dates
     "TODAY": lambda: float(from_date(dt.date.today())), "NOW": lambda: from_date(dt.datetime.now()),
     "DATE": _date, "TIME": lambda h, m, s: (num(h) * 3600 + num(m) * 60 + num(s)) % 86400 / 86400,
     "YEAR": lambda d: float(to_date(num(d)).year), "MONTH": lambda d: float(to_date(num(d)).month), "DAY": lambda d: float(to_date(num(d)).day),
-    "HOUR": lambda d: float(to_date(num(d)).hour), "MINUTE": lambda d: float(to_date(num(d)).minute), "SECOND": lambda d: float(round(to_date(num(d)).second + to_date(num(d)).microsecond / 1e6) % 60),
+    "HOUR": lambda d: float(to_date(num(d)).hour), "MINUTE": lambda d: float(to_date(num(d)).minute),
+    "SECOND": _second,
     "WEEKDAY": lambda d, k=1.0: float({1: (to_date(num(d)).weekday() + 1) % 7 + 1, 2: to_date(num(d)).weekday() + 1, 3: to_date(num(d)).weekday()}[int(num(k)) if k is not BLANK else 1]),
     "WEEKNUM": _weeknum, "ISOWEEKNUM": lambda d: float(to_date(num(d)).isocalendar()[1]),
     "EDATE": lambda s, m: _edate(s, m), "EOMONTH": lambda s, m: _edate(s, m, True), "DATEDIF": _datedif,
@@ -1759,7 +1784,7 @@ def format_value(v, fmt: str = "") -> str:
                 "dd/mm/yyyy": d.strftime("%d/%m/%Y"), "mm/dd/yyyy": d.strftime("%m/%d/%Y"), "dddd": d.strftime("%A"),
                 "short-date": f"{d.month}/{d.day}/{d.year}"}[f]
     if f in ("hh:mm", "hh:mm:ss", "h:mm AM/PM"):
-        secs = round((x % 1) * 86400)
+        secs = int(_round((x % 1) * 86400, 0, "half"))
         h, m, sec = secs // 3600 % 24, secs // 60 % 60, secs % 60
         if f == "h:mm AM/PM":
             return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
@@ -1768,14 +1793,21 @@ def format_value(v, fmt: str = "") -> str:
     if m:
         cur, comma, dec, pct, sci, cur2 = m.groups()
         places = len(dec) - 1 if dec else 0
-        y = x * 100 if pct else x
-        if sci:
-            return f"{y:.{places}E}"
-        s = f"{abs(y):.{places}f}"
+        y = Decimal(str(x))
+        with localcontext(rounding=ROUND_HALF_UP):
+            if pct:
+                y = y.scaleb(2)
+            if sci:
+                if not y or not y.is_finite():
+                    return f"{float(y):.{places}E}"
+                mantissa, exponent = f"{y:.{places}E}".split("E")
+                return f"{mantissa}E{int(exponent):+03d}"
+            s = f"{y.copy_abs():.{places}f}"
+        negative = y.is_signed() and float(s) != 0
         if comma:
             s = _thousands(s)
         s = (cur or "") + s + (cur2 or "") + ("%" if pct else "")
-        return ("-" + s) if y < 0 and float(f"{abs(y):.{places}f}") != 0 else s
+        return "-" + s if negative else s
     if ";" in f:                                       # positive;negative: use the first part's shape
         return format_value(x, f.split(";")[0])
     return general(x)
@@ -1802,6 +1834,7 @@ def more_places(fmt: str, delta: int) -> str:
 # ------------------------------------------------------------------------------------------------ filling
 SERIES = [[calendar.day_name[i] for i in range(7)], [calendar.day_abbr[i] for i in range(7)],
           [calendar.month_name[i] for i in range(1, 13)], [calendar.month_abbr[i] for i in range(1, 13)], ["Q1", "Q2", "Q3", "Q4"]]
+FILL_DATE_FORMATS = ("short-date", "yyyy-mm-dd", "d mmm yyyy")
 
 
 def fill_values(seed: list, count: int, day_first: bool = False) -> list:
@@ -1813,13 +1846,25 @@ def fill_values(seed: list, count: int, day_first: bool = False) -> list:
     vals = [literal(t, day_first) for t in seed]
     nums = [v for v, _ in vals]
     if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in nums) and not any(t.startswith("=") for t in seed):
+        fmt = vals[-1][1]
+        if fmt == "short-date" and day_first:
+            fmt = "d/m/yyyy"                  # the generated text will be parsed in the same order as the seeds
         if len(nums) == 1:
-            step = 1.0 if vals[0][1] in ("short-date", "yyyy-mm-dd", "d mmm yyyy") else 0.0
-            if step == 0.0:
+            if vals[0][1] not in FILL_DATE_FORMATS:
                 return [seed[0]] * count
+            step = 1
         else:
             step = (nums[-1] - nums[0]) / (len(nums) - 1)
-        fmt = vals[-1][1]
+            if all(f in FILL_DATE_FORMATS for _, f in vals):
+                dates = [to_date(n) for n in nums]
+                months = [d.year * 12 + d.month for d in dates]
+                month_step = months[1] - months[0]
+                if month_step and all(d.day == dates[0].day and m == months[0] + i * month_step
+                                      for i, (d, m) in enumerate(zip(dates, months))):
+                    try:
+                        return [format_value(_edate(nums[-1], month_step * k), fmt) for k in range(1, count + 1)]
+                    except (ValueError, OverflowError):
+                        pass                         # use the day step if a target is outside the date range
         return [format_value(nums[-1] + step * k, fmt) if fmt else general(nums[-1] + step * k) for k in range(1, count + 1)]
     for names in SERIES:
         low = [n.lower() for n in names]
