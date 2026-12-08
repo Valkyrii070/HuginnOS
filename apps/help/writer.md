@@ -1,11 +1,11 @@
 # Writer
-Letters, essays, reports and anything with formatting, and plain text files (.txt).
+Letters, essays, reports and anything with formatting, and Markdown (.md) and plain text (.txt) files.
 
 ## Write and format
 Type, then use the formatting island at the top for styles, bold, italic, alignment, lists and tables. Hover over a button to see what it does and its shortcut.
 
-## Plain text files
-A .txt file opens in Writer and is saved back as plain text: formatting you add isn't kept in it. To keep formatting, export it as a Word or OpenDocument file (the export button at the top right).
+## Markdown and text files
+Writer opens and edits .md and .txt files directly, and saves them back as they are. These kinds of file only hold words and simple marks: Markdown keeps headings, bold, italic, lists, links, tables, pictures and code, and a text file keeps only the words. If you add something they can't hold, such as a comment, a footnote, a tracked change, coloured text or a centred line, Writer carries on with your work as a Writer document of the same name beside it (in Documents, if that folder can't be written), and tells you at the top of the page. The .md or .txt file keeps your words as they were just before. To get a Markdown or text copy again, use Export › Markdown or Export › Plain text: Writer tells you what that copy leaves out.
 
 ## Comments
 Select some words and press Ctrl+Alt+M (or right-click › Comment). Comments show in the Review tab on the left: click one to go to its words, Reply, Resolve when it's dealt with, or delete it.
@@ -17,7 +17,9 @@ Turn on Track changes in the Review tab (or Ctrl+Shift+R) before handing a docum
 Ctrl+Alt+F (or Insert › Footnote, or right-click › Footnote…) puts a numbered mark where you're typing and asks for the note; it goes at the bottom of that page, above the footer. Footnotes number themselves in order as you add, move or delete them. Click a note at the bottom of a page, or right-click its mark, to change or delete it. They go to Word as Word's own footnotes, and Word's footnotes and endnotes come in as footnotes.
 
 ## Word and other suites' files
-Writer opens and saves Word (.docx) and OpenDocument (.odt) files, so you can work with people who use other office apps.
+Writer opens Word (.docx) files as themselves: edit and save, and the file is updated where it is, with its comments, tracked changes and footnotes. The first time you save, a copy of the file as it was is kept beside it once, for example “Report (original).docx”, so you can always go back. Anything that can't come across (an equation, for instance) is named when the file opens, before anything is saved over it. If another program changed the file while you worked, your version is saved beside it as “Report (my changes).docx” and theirs is left alone. In a folder that can't be written, the file opens as a copy in Documents, and Writer says so.
+
+OpenDocument (.odt), Rich Text (.rtf) and old Word (.doc) files open as copies; the original is left unchanged.
 
 ## Export
 Export makes a PDF or another format to send.

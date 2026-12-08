@@ -1,6 +1,19 @@
 # Clips
 Edit video the way the professionals' editors do: footage in a library, tracks on a timeline, colour, titles, sound and transitions, and what you see is exactly what you get.
 
+## Projects
+You can have as many projects as you like. Each is kept in its own folder in Videos › Clips › Projects, where you can see it in Files, and is saved as you go. Your footage stays where it is: a project only remembers where its files are, and nothing is copied or moved.
+
+Projects (Ctrl+O), under the library before Import, lists them newest first, with when each was last edited and how long it is. Click one to open it; the project you were in is already saved. Beside each one: Duplicate makes a copy beside it, Rename gives it a new name (a name another project has is turned away), Backups… opens an earlier version of it, and Delete moves it to the Trash after asking. Your footage files aren't touched. Typing a new name in the film's name box (click empty timeline) renames the project too.
+
+New Project (Ctrl+N, or in the project's panel) starts another, empty or as a copy of one you already have, such as an intro you made once. Give it a name, or it's called My Movie. The project you were in stays saved, and Projects opens it again.
+
+Clips keeps backups of each project by itself: one when it opens, then one every ten minutes at most while you edit, keeping the newest 20. Choosing a backup opens it as a new project, so nothing is written over.
+
+If you open a project whose footage has been moved, Clips says so at once, and Find Missing looks for it (see When footage goes missing).
+
+If you used Clips before projects came in, the first time it starts it moves your one project into Videos › Clips › Projects and tells you. It checks the moved copy matches exactly before it puts the old file aside, renamed (it's never deleted). If the move can't be done, Clips keeps working from the old place, says so, and tries again next time.
+
 ## Bring in footage
 Press Import, or drop files or folders on the window. They go into the library on the left, sorted into bins (Footage, Music). 4K clips can get light stand-in copies: press Make Proxies and editing stays smooth; the finished video always uses the originals.
 

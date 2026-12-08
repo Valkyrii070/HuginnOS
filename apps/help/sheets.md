@@ -38,4 +38,6 @@ Right-click › Choices for These Cells… (or Data › Choices for cells) sets 
 Right-click › Add a Note… (or Insert › Note…) puts a few words on a cell; a red corner shows it has one, and resting the pointer on the cell shows the note. Notes move with their rows and columns, and when sorting.
 
 ## Other suites' files
-Sheets opens and saves Excel (.xlsx) with formulas, formats, frozen panes, filters, charts, choices (data validation) and notes, and tells you what didn't come across. OpenDocument (.ods) and old Excel (.xls) files open too. Export makes CSV and PDF.
+Sheets opens and saves Excel (.xlsx) with formulas, formats, frozen panes, filters, charts, choices (data validation) and notes. An Excel file opens as itself: edit and save, and the file is updated where it is. The first time you save, a copy of the file as it was is kept beside it once, for example “Budget (original).xlsx”, so you can always go back. Anything that can't come across (a formula Sheets doesn't know, for instance) is named when the file opens, before anything is saved over it. If another program changed the file while you worked, your version is saved beside it as “Budget (my changes).xlsx” and theirs is left alone. In a folder that can't be written, the file opens as a copy in Documents, and Sheets says so.
+
+OpenDocument (.ods) and old Excel (.xls) files open too, as copies; the original is left unchanged. Export makes CSV and PDF.
