@@ -16,7 +16,7 @@ Column {
             Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: docs.icon; size: 16; ink: modelData.foreign ? Theme.t.text_secondary : Theme.t.accent }
             Label { x: 36; y: 7; width: parent.width - 46; text: modelData.name; elide: Text.ElideRight; font.weight: Backend.current === modelData.path ? Font.DemiBold : Font.Normal }
             // (two of one name, Report.html and Report.md, say their kind: they read the same otherwise, to the eye and to a screen reader)
-            readonly property string about: modelData.foreign ? modelData.kind + " file · opens as a copy" : (modelData.same ? modelData.kind + " · " : "") + modelData.when
+            readonly property string about: modelData.copy ? modelData.kind + " file · opens as a copy" : modelData.foreign ? modelData.kind + " file · " + modelData.when : (modelData.same ? modelData.kind + " · " : "") + modelData.when
             Accessible.name: modelData.name + ", " + about
             Label { x: 36; y: 25; text: parent.about; secondary: true; font.pixelSize: 11 } } }
     Label { visible: Backend.files.length === 0; leftPadding: 10; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: docs.empty }

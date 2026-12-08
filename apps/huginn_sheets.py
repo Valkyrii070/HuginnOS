@@ -1554,7 +1554,10 @@ class Sheets(FileList):
         dropped = []
         try:
             kind, target = source.suffix.lower(), source
-            if kind in self.FOREIGN:
+            if kind in self.OWN:
+                sheets, dropped = self._read_modern(source, xlsx.read)
+                target = self._office_place(source, ".hsheet")
+            elif kind in self.VIA_BRIDGE:
                 sheets, dropped = self._read_modern(source, xlsx.read)
                 target = self._copy_place(source, ".hsheet")
             elif kind == ".csv":
@@ -1606,7 +1609,11 @@ class Sheets(FileList):
         if not self._dirty or self._path is None:
             return True
         try:
-            if self._path.suffix.lower() == ".csv" and len(self.book.sheets) > 1:
+            if self._path.suffix.lower() == ".xlsx":
+                target = self._target()
+                self._ensure_office_safety(target)
+                xlsx.write(self.book, target, self.shown_in)
+            elif self._path.suffix.lower() == ".csv" and len(self.book.sheets) > 1:
                 # a CSV holds one sheet: with more, the workbook becomes a Sheets file beside it (only the sheet in
                 # front was written before, and the rest went when it closed); the CSV stays as it last was
                 hs = fresh_path(self._path.parent, self._path.stem, ".hsheet")
@@ -1618,7 +1625,7 @@ class Sheets(FileList):
                 write_atomic(self._target(), self._csv(values=False))
             else:
                 write_atomic(self._target(), write_hsheet(self.book.sheets, self._at))
-        except OSError as err:
+        except (OSError, xlsx.ConvertError) as err:
             return self._not_saved(err)
         return self._saved()
 
@@ -1645,6 +1652,8 @@ class Sheets(FileList):
         frozen panes, charts) | pdf (the sheet in front, on pages)."""
         if self._path is None or kind not in ("csv", "xlsx", "pdf"):
             return ""
+        if kind == "xlsx" and self._path.suffix.lower() == ".xlsx":
+            return str(self._path) if self.save() else ""
         self.save()
         try:
             out = fresh_path(self._path.parent, self._path.stem, "." + kind)

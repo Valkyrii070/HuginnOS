@@ -556,7 +556,11 @@ class Writer(FileList):
         try:
             kind = source.suffix.lower()
             dropped = None
-            if kind in self.FOREIGN:
+            if kind in self.OWN:
+                text, setup, dropped = self._read_modern(source, docx.docx_to_html)
+                self._incoming_setup = setup
+                kind, target = "html", self._office_place(source, ".html")
+            elif kind in self.VIA_BRIDGE:
                 text, setup, dropped = self._read_modern(source, docx.docx_to_html)
                 self._incoming_setup = setup
                 kind, target = "html", self._copy_place(source, ".html")    # edits go to a copy; the original is untouched
@@ -712,6 +716,15 @@ class Writer(FileList):
             return True
         try:
             kind = self._path.suffix.lower()
+            if kind == ".docx":
+                target = self._target()
+                self._ensure_office_safety(target)
+                self._tidy_review()
+                lost_pics = docx.document_to_docx(self._doc, self._setup, target, self.title, self._review, footnotes=self._foot["notes"])
+                if lost_pics:
+                    self.failed.emit(f"Saved, but {lost_pics} picture{'' if lost_pics == 1 else 's'} couldn't be read, so "
+                                     f"{'it is' if lost_pics == 1 else 'they are'} not in the Word file.")
+                return self._saved()
             lost = self._cant_keep(kind)
             if lost:
                 # a Markdown or text file can't hold these: rather than drop them, the document goes on as a Writer
@@ -727,7 +740,7 @@ class Writer(FileList):
                 return self._saved()
             text = self._doc.toMarkdown() if kind == ".md" else self._doc.toPlainText() if kind == ".txt" else self.html_text()
             write_atomic(self._target(), text)
-        except OSError as err:
+        except (OSError, docx.ConvertError) as err:
             return self._not_saved(err)
         return self._saved()
 
@@ -2124,6 +2137,8 @@ class Writer(FileList):
         """kind: pdf | docx | odt | md | html | txt. Writes beside the document and returns the new file's path ('' on failure)."""
         if self._doc is None or self._path is None:
             return ""
+        if kind == "docx" and self._path.suffix.lower() == ".docx":
+            return str(self._path) if self.save() else ""
         self.save()
         try:
             out = fresh_path(self._path.parent, self._path.stem, "." + kind)

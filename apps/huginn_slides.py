@@ -312,7 +312,11 @@ class Slides(FileList):
             return
         source, target, dropped = Path(path), Path(path), None
         try:
-            if source.suffix.lower() in self.FOREIGN:
+            if source.suffix.lower() in self.OWN:
+                import huginn_pptx
+                deck, dropped = self._read_modern(source, huginn_pptx.read)
+                target = self._office_place(source, ".hslides")
+            elif source.suffix.lower() in self.VIA_BRIDGE:
                 import huginn_pptx
                 deck, dropped = self._read_modern(source, huginn_pptx.read)
                 target = self._copy_place(source, ".hslides")
@@ -407,8 +411,16 @@ class Slides(FileList):
         if not self._dirty or self._path is None:
             return True
         try:
-            write_atomic(self._target(), json.dumps(self._deck, ensure_ascii=False))
+            if self._path.suffix.lower() == ".pptx":
+                target = self._target()
+                self._ensure_office_safety(target)
+                import huginn_pptx
+                huginn_pptx.write(self._deck, target, target.stem)
+            else:
+                write_atomic(self._target(), json.dumps(self._deck, ensure_ascii=False))
         except OSError as err:
+            return self._not_saved(err)
+        except Exception as err:                              # noqa: BLE001  (a deck the PowerPoint writer can't write: said, not a crash)
             return self._not_saved(err)
         return self._saved()
 
@@ -425,6 +437,8 @@ class Slides(FileList):
     def export(self, kind: str) -> str:
         if self._path is None:
             return ""
+        if kind == "pptx" and self._path.suffix.lower() == ".pptx":
+            return str(self._path) if self.save() else ""
         self.save()
         try:
             if kind == "pptx":

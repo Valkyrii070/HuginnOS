@@ -199,7 +199,8 @@ class FileList(QObject):
         self._seen = None                          # the file as it was when last read or written (stamp())
         self._problem = ""                         # why the last save didn't happen ("" when it did)
         self._watch()
-        self._note_file, self._note_dropped = "", []
+        self._note_file, self._note_dropped, self._note_copy = "", [], True
+        self._office_original, self._office_dropped, self._office_safety_done = None, [], False
         self.imported.connect(self._remember)
 
     def _remember(self, name: str, dropped: list) -> None:
@@ -208,6 +209,7 @@ class FileList(QObject):
 
     importedFile = Property(str, lambda self: self._note_file, notify=noteChanged)
     importedDropped = Property("QVariantList", lambda self: self._note_dropped, notify=noteChanged)
+    importedCopy = Property(bool, lambda self: getattr(self, "_note_copy", True), notify=noteChanged)
 
     @Slot()
     def dismissNote(self) -> None:
@@ -245,10 +247,44 @@ class FileList(QObject):
         folder = source.parent if os.access(source.parent, os.W_OK) else self._folder
         return fresh_path(folder, source.stem, suffix)
 
+    def _office_place(self, source: Path, copy_suffix: str) -> Path:
+        """Where a modern Office file is worked on: itself when its folder can be written, else a copy as before."""
+        if source.suffix.lower() in self.OWN and os.access(source.parent, os.W_OK):
+            return source
+        return self._copy_place(source, copy_suffix)
+
+    def _safety_path(self, path: Path) -> Path:
+        return path.parent / f"{path.stem} (original){path.suffix}"
+
+    def _ensure_office_safety(self, target: Path) -> None:
+        """Before the first write over a real Office file, keep its exact bytes beside it, once. Raises OSError
+        when that copy can't be made, so the caller leaves the original untouched."""
+        original = getattr(self, "_office_original", None)
+        if original is None or target != original or getattr(self, "_office_safety_done", False):
+            return
+        safety = self._safety_path(target)
+        if safety.is_file():
+            self._office_safety_done = True
+            return
+        try:
+            shutil.copyfile(target, safety)
+        except OSError as err:
+            raise OSError(f"a safety copy of the original couldn't be made ({getattr(err, 'strerror', None) or err}), "
+                          f"so “{target.name}” hasn't been changed") from err
+        self._office_safety_done = True
+
     def _opened(self, source: Path, target: Path, dropped) -> None:
         """After a file opened: a copy is written now (it was only in memory until the autosave, so a crash in that
-        moment lost it), and the recent list gets the file that will be worked on, once it's known to open."""
-        if target != source:
+        moment lost it), and the recent list gets the file that will be worked on, once it's known to open. A modern
+        Office file opened in place is not saved yet: its note is shown now, before the first save writes over it."""
+        inplace = target == source and source.suffix.lower() in self.OWN
+        self._office_original = source if inplace else None
+        self._office_dropped = list(dropped or []) if inplace else []
+        self._office_safety_done = False
+        self._note_copy = not inplace
+        if inplace:
+            self.imported.emit(source.name, list(dropped or []))
+        elif target != source:
             self.touch()
             self.save()
             self.imported.emit(source.name, list(dropped or []))
@@ -336,6 +372,7 @@ class FileList(QObject):
             stems[p.stem] = stems.get(p.stem, 0) + 1
         # two of one name (Report.html and Report.md) say their kind, so they can be told apart
         return [{"path": str(p), "name": p.stem, "when": when(p), "foreign": p.suffix.lower() in self.FOREIGN,
+                 "copy": p.suffix.lower() in self.VIA_BRIDGE,
                  "kind": p.suffix.lstrip(".").upper(), "same": stems[p.stem] > 1} for _, p in rows[:200]]
 
     more = Property(int, lambda self: getattr(self, "_more", 0), notify=changed)
