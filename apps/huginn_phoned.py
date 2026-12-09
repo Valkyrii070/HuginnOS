@@ -153,7 +153,7 @@ def verification_key(mine: bytes, theirs: bytes, stamp: int) -> str:
 
 
 def local_ipv4() -> list:
-    """This computer's IPv4 addresses, but not 127.x: the greeting goes out from each, to reach every network."""
+    """IPv4 source and broadcast addresses for active broadcast interfaces."""
     out = []
     try:
         names = [n for _i, n in socket.if_nameindex()]
@@ -162,13 +162,16 @@ def local_ipv4() -> list:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for name in names:
             try:
-                raw = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))       # SIOCGIFADDR
+                req = struct.pack("256s", name.encode()[:15])
+                flags = struct.unpack_from("H", fcntl.ioctl(s.fileno(), 0x8913, req), 16)[0]       # SIOCGIFFLAGS
+                if flags & 0x13 != 0x03:                      # up, broadcast, and not loopback
+                    continue
+                raw = fcntl.ioctl(s.fileno(), 0x8915, req)      # SIOCGIFADDR
+                broadcast = fcntl.ioctl(s.fileno(), 0x8919, req)  # SIOCGIFBRDADDR
             except OSError:
                 continue
-            addr = socket.inet_ntoa(raw[20:24])
-            if not addr.startswith("127.") and addr not in out:
-                out.append(addr)
-    return out
+            out.append((socket.inet_ntoa(raw[20:24]), socket.inet_ntoa(broadcast[20:24])))
+    return sorted(set(out))
 
 
 def this_kind() -> str:
@@ -402,8 +405,9 @@ class Link(asyncio.Protocol):
             self.buf = bytearray(rest)
             got = unpack(line)
             body = got["body"] if got else {}
-            if (not got or got["type"] != "kdeconnect.identity" or body.get("deviceId") != self.id or number(body.get("protocolVersion")) < 8
+            if (not got or got["type"] != "kdeconnect.identity" or body.get("deviceId") != self.id or number(body.get("protocolVersion")) != self.protocol
                     or not clean_name(body.get("deviceName"))):
+                log("invalid encrypted identity from", self.address)
                 self.close()
                 return
             self._cancel_timer()
@@ -436,7 +440,8 @@ class Link(asyncio.Protocol):
         ctx = self.core.me.server(trusted) if server_side else self.core.me.client
         try:
             tls = await asyncio.wait_for(self.core.loop.start_tls(self.transport, self, ctx, server_side=server_side, ssl_handshake_timeout=10), 12)
-        except (OSError, ssl.SSLError, asyncio.TimeoutError, ConnectionError, RuntimeError):
+        except (OSError, asyncio.TimeoutError, RuntimeError) as err:
+            log("TLS handshake failed with", self.address, err)
             self.close()
             return
         if tls is None:
@@ -446,12 +451,13 @@ class Link(asyncio.Protocol):
         sslobj = tls.get_extra_info("ssl_object")
         der = sslobj.getpeercert(binary_form=True) if sslobj else None
         if not der or common_name(der) != self.id or (trusted and der != pem_to_der(trusted)):
+            log("peer certificate did not match the identity from", self.address)
             self.close()                                       # not the certificate this device is known by
             return
         self.cert, self.phase = der, "identity"
         self._cancel_timer()
         self.timer = self.core.loop.call_later(5, self.close)
-        tls.write(packet("kdeconnect.identity", self.core.me.identity(self.core.tcp_port)))
+        tls.write(packet("kdeconnect.identity", self.core.me.identity()))
         if self.buf:
             self.data_received(b"")                            # their identity may have come before this got its turn
 
@@ -502,6 +508,9 @@ class Greeter(asyncio.DatagramProtocol):
     def datagram_received(self, data: bytes, addr) -> None:
         self.core.greeted(data, addr)
 
+    def error_received(self, exc) -> None:
+        log("UDP discovery error:", exc)
+
 
 # ====================================================================================================== Core
 class Core:
@@ -512,6 +521,8 @@ class Core:
         self.udp_port, self.tcp_ports, self.payload_ports, self.greet_to = udp_port, tcp_ports, payload_ports, greet_to
         self.loop = None
         self.devices, self.tcp_port, self.server, self.udp = {}, 0, None, None
+        self.udp6 = None
+        self.udp_errors = set()
         self.seen, self.addresses, self.notes, self.gone = {}, [], {}, set()
         self.snapshot = "[]"
         self.texts, self.texts_snap = {}, "{}"                 # device → thread id → {"addresses", "messages": {id: message}}
@@ -536,19 +547,37 @@ class Core:
                 continue
         if not self.server:
             raise OSError("no free port between %d and %d" % (self.tcp_ports[0], self.tcp_ports[-1]))
-        if self.udp_port is not None:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            s.bind(("0.0.0.0", self.udp_port))
-            self.udp, _ = await self.loop.create_datagram_endpoint(lambda: Greeter(self), sock=s)
+        await self.listen_udp()
         self.broadcast()
         self.loop.create_task(self._watch_networks())
+
+    async def listen_udp(self) -> None:
+        if self.udp_port is None:
+            return
+        for family, address, attr in ((socket.AF_INET, "0.0.0.0", "udp"), (socket.AF_INET6, "::", "udp6")):
+            if getattr(self, attr) is not None:
+                continue
+            try:
+                with socket.socket(family, socket.SOCK_DGRAM) as s:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6:
+                        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    else:
+                        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    s.bind((address, self.udp_port))
+                    transport, _ = await self.loop.create_datagram_endpoint(lambda: Greeter(self), sock=s.dup())
+                setattr(self, attr, transport)
+                self.udp_errors.discard(family)
+            except OSError as err:
+                if family not in self.udp_errors:
+                    log(f"can't listen for UDP discovery on {address} port {self.udp_port}:", err)
+                    self.udp_errors.add(family)
 
     async def _watch_networks(self) -> None:
         known = local_ipv4()
         while True:
             await asyncio.sleep(20)
+            await self.listen_udp()
             now = local_ipv4()
             if now != known:
                 known = now
@@ -560,15 +589,22 @@ class Core:
         if self.udp_port is None:
             return
         line = packet("kdeconnect.identity", self.me.identity(self.tcp_port))
-        for source in local_ipv4():
-            with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-                s.bind((source, 0))
-                s.sendto(line, ("255.255.255.255", self.greet_to))
+        for source, destination in local_ipv4():
+            self.send_greeting(line, destination, source)
         direct = {d.address for d in self.devices.values() if d.paired and d.address} | set(self.addresses)
         for addr in direct:
-            with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.sendto(line, (addr, self.greet_to))
+            self.send_greeting(line, addr)
+
+    def send_greeting(self, line: bytes, address: str, source: str = "") -> None:
+        try:
+            family = socket.AF_INET6 if ":" in address else socket.AF_INET
+            with socket.socket(family, socket.SOCK_DGRAM) as s:
+                if source:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    s.bind((source, 0))
+                s.sendto(line, (address, self.greet_to))
+        except OSError as err:
+            log("can't send discovery to", address, err)
 
     # ---- finding each other
     def greeted(self, data: bytes, addr) -> None:
@@ -579,6 +615,12 @@ class Core:
             return
         body = got["body"]
         ident, port, version = str(body.get("deviceId", "")), number(body.get("tcpPort")), number(body.get("protocolVersion"))
+        host = addr[0]
+        if len(addr) == 4 and addr[3]:
+            host += f"%{addr[3]}"
+        self.discovered(host, port, ident, version)
+
+    def discovered(self, host: str, port: int, ident: str, version: int) -> None:
         if not ID_OK.match(ident) or ident == self.me.id or version < 8 or port not in TCP_PORTS:
             return
         now = time.monotonic()
@@ -591,14 +633,19 @@ class Core:
         if dev and dev.link:
             return
         if dev and dev.paired:
-            self.loop.create_task(self.connect(addr[0], port, ident, version))
-        elif self.udp:
-            self.udp.sendto(packet("kdeconnect.identity", self.me.identity(self.tcp_port)), (addr[0], self.greet_to))
+            self.loop.create_task(self.connect(host, port, ident, version))
+        else:
+            line = packet("kdeconnect.identity", self.me.identity(self.tcp_port))
+            if self.udp and ":" not in host:
+                self.udp.sendto(line, (host, self.greet_to))
+            else:
+                self.send_greeting(line, host)
 
     async def connect(self, host: str, port: int, ident: str, version: int) -> None:
         try:
             transport, link = await asyncio.wait_for(self.loop.create_connection(lambda: Link(self, (ident, version)), host, port), 5)
-        except (OSError, asyncio.TimeoutError):
+        except (OSError, asyncio.TimeoutError) as err:
+            log("can't connect to", host, port, err)
             return
         link.phase = "securing"
         transport.write(packet("kdeconnect.identity", self.me.identity(self.tcp_port, (ident, version))))
@@ -1246,6 +1293,66 @@ NAME, PATH, IFACE = "org.huginn.Phone", "/org/huginn/Phone", "org.huginn.Phone"
 GLYPHS = {"phone": "phone", "battery-low": "battery-caution", "download": "folder-download"}
 
 
+AVAHI = "org.freedesktop.Avahi"
+MDNS_SERVICE = "_kdeconnect._udp"
+
+
+class Discovery:
+    """Publish and browse KDE Connect services on Avahi's system bus."""
+
+    def __init__(self, core, Gio, GLib):
+        self.core, self.Gio, self.GLib = core, Gio, GLib
+        self.browser = None
+        self.subscription = None
+        self.watch = Gio.bus_watch_name(Gio.BusType.SYSTEM, AVAHI, Gio.BusNameWatcherFlags.NONE, self.appeared, self.vanished)
+
+    def call(self, bus, path, interface, method, signature="", args=()):
+        return bus.call_sync(AVAHI, path, f"{AVAHI}.{interface}", method, self.GLib.Variant(signature, args) if signature else None,
+                             None, self.Gio.DBusCallFlags.NONE, 2000, None).unpack()
+
+    def appeared(self, bus, _name, _owner):
+        me = self.core.me
+        txt = [f"{key}={value}".encode() for key, value in (("id", me.id), ("name", me.name), ("type", me.kind), ("protocol", PROTOCOL))]
+        try:
+            group, = self.call(bus, "/", "Server", "EntryGroupNew")
+            self.call(bus, group, "EntryGroup", "AddService", "(iiussssqaay)",
+                      (-1, -1, 0, me.id, MDNS_SERVICE, "", "", self.core.tcp_port, txt))
+            self.call(bus, group, "EntryGroup", "Commit")
+        except self.GLib.Error as err:
+            log("can't publish mDNS discovery:", err)
+        self.subscription = bus.signal_subscribe(AVAHI, f"{AVAHI}.ServiceBrowser", "ItemNew", None, None,
+                                                  self.Gio.DBusSignalFlags.NONE, self.item)
+        try:
+            self.browser, = self.call(bus, "/", "Server", "ServiceBrowserNew", "(iissu)", (-1, -1, MDNS_SERVICE, "", 0))
+        except self.GLib.Error as err:
+            log("can't browse mDNS discovery:", err)
+
+    def vanished(self, bus, _name):
+        if bus is not None and self.subscription is not None:
+            bus.signal_unsubscribe(self.subscription)
+        self.subscription = self.browser = None
+
+    def item(self, bus, _sender, path, _interface, _signal, params):
+        index, proto, ident, kind, domain, _flags = params.unpack()
+        if path != self.browser or ident == self.core.me.id or not ID_OK.fullmatch(ident):
+            return
+        try:
+            bus.call(AVAHI, "/", f"{AVAHI}.Server", "ResolveService", self.GLib.Variant("(iisssiu)", (index, proto, ident, kind, domain, proto, 0)),
+                     None, self.Gio.DBusCallFlags.NONE, 3000, None, self.resolved, ident)
+        except self.GLib.Error as err:
+            log("can't resolve mDNS service:", err)
+
+    def resolved(self, bus, result, ident):
+        try:
+            index, _, _, _, _, _, family, host, port, txt, _ = bus.call_finish(result).unpack()
+            if family == 1 and host.lower().startswith("fe80:"):
+                host += "%" + socket.if_indextoname(index)
+            version = next((number(bytes(record)[9:]) for record in txt if bytes(record).startswith(b"protocol=")), 0)
+            self.core.loop.call_soon_threadsafe(self.core.discovered, host, port, ident, version)
+        except (self.GLib.Error, OSError) as err:
+            log("can't resolve mDNS service:", err)
+
+
 class Desk:
     """GLib's side: the D-Bus service, Huginn's notifications, the clipboard, opening things. Called from the core's
     thread; everything is passed over with GLib.idle_add."""
@@ -1588,10 +1695,11 @@ def main() -> int:
         loop.run_forever()
     threading.Thread(target=network, daemon=True, name="phone-link").start()
     started.wait(15)
-    if failed:
-        log("can't listen:", failed[0])
+    if failed or not started.is_set():
+        log("can't listen:", failed[0] if failed else "network startup timed out")
         return 1
     desk.attach(core, bus, any_caller="--any-caller" in sys.argv[1:])
+    Discovery(core, Gio, GLib)
     main_loop = GLib.MainLoop()
     log(f"{me.name} ({me.id}) listening on {core.tcp_port}")
     with contextlib.suppress(KeyboardInterrupt):
