@@ -26,6 +26,7 @@ Every function takes the root folder it works in, so the tests run it on a made-
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import json
@@ -139,9 +140,7 @@ def source(root) -> dict:
 
 
 def write_source(root, repo: str, branch: str, commit: str, date: str) -> None:
-    path = Path(root) / SOURCE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"repo: https://github.com/{repo}.git\nbranch: {branch}\ncommit: {commit}\ndate: {date}\n", encoding="utf-8")
+    _put(f"repo: https://github.com/{repo}.git\nbranch: {branch}\ncommit: {commit}\ndate: {date}\n".encode(), Path(root) / SOURCE, 0o644)
 
 
 def state_dir(root) -> Path:
@@ -679,7 +678,7 @@ def apply_plan(p: dict, root, keep: Path) -> dict:
             touched.append(extra)
         elif extra not in touched:
             made.append(extra)
-    (keep / "undo.json").write_text(json.dumps({"made": made, "touched": touched}), encoding="utf-8")
+    _put(json.dumps({"made": made, "touched": touched}).encode(), keep / "undo.json", 0o644)
     for rel, (src, mode) in work.items():
         _put(src, root / rel, mode)
     for rel in p["remove"]:
@@ -778,6 +777,12 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
     if is_live(root):
         raise Problem("This is Huginn OS running from the installation drive: it is as new as the drive. Install it, and the installed system keeps itself up to date.")
     have = source(root)
+    st = load_state(root)
+    staged = st.get("staged")
+    if isinstance(staged, dict) and staged.get("sha") == have["commit"]:
+        finish_apply(root, st)
+    elif st.get("applying"):
+        raise Problem("Finish the interrupted Huginn OS update in Software Update before fetching another.")
     found = look(root, get)
     new = found["latest"]
     if sha and sha != new["sha"]:
@@ -818,18 +823,43 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
     return staged
 
 
+def finish_apply(root, st: dict) -> dict:
+    """Finish recording an installed commit, without changing the installed files or taking another backup."""
+    folder = state_dir(root)
+    result = st.get("completed")
+    changes = {}
+    if result:
+        pending, previous = folder / "applying", folder / "previous"
+        if pending.is_dir():
+            if previous.exists():
+                shutil.rmtree(previous)
+            pending.rename(previous)
+        changes = {"applied": result, "previous": st["before_apply"], "skip": ""}
+    save_state(root, staged=None, applying=None, completed=None, before_apply=None, problem="", **changes)
+    mark_ready(root, False)
+    shutil.rmtree(folder / "staged", ignore_errors=True)
+    return result or {}
+
+
 def apply(root, runner=run, log=print) -> dict:
     """Put the staged version in place. Returns {sha, date, written, removed, kept, compositor, failed}."""
     root = Path(root)
     st = load_state(root)
     staged = st.get("staged") if isinstance(st.get("staged"), dict) else None
+    have = source(root)
+    if staged and staged["sha"] == have["commit"]:
+        return finish_apply(root, st)
     if not staged or not Path(staged.get("kit", "/nonexistent")).is_dir():
         raise Problem("No update is waiting to be put in place.")
     kit = Path(staged["kit"])
     bad = check_kit(kit)
     if bad:
         raise Problem("The waiting update isn't sound any more (" + bad[0] + "). Look for updates again.")
-    have = source(root)
+    pending = state_dir(root) / "applying"
+    if (pending / "undo.json").is_file():
+        undo(root, pending)
+    save_state(root, applying=staged["sha"], completed=None, before_apply={"commit": have["commit"], "date": have["date"]},
+               problem="Huginn OS didn't finish updating. Try Again in Software Update.")
     with tempfile.TemporaryDirectory(prefix="huginn-theme-") as tmp:
         theme = Path(tmp) / "theme"
         if not make_theme(kit, root, theme, runner):
@@ -838,25 +868,25 @@ def apply(root, runner=run, log=print) -> dict:
         elif not make_pointers(kit, theme / "pointers", runner):
             log("Huginn's pointers couldn't be drawn from this version: the pointers stay as they are.")
         p = plan(kit, root, theme)
-        done = apply_plan(p, root, state_dir(root) / "previous")
+        done = apply_plan(p, root, pending)
     nxt = channel(kit)
-    write_source(root, nxt["repo"] or have["repo"], nxt["branch"] or have["branch"], staged["sha"], staged["date"])
-    stamp_release(root, staged["date"])
     failed = after(root, done["written"], done["removed"], kit, runner)
     result = {"sha": staged["sha"], "date": staged["date"], "written": len(done["written"]), "removed": len(done["removed"]), "kept": p["kept"],
               "compositor": "replaced" if p["compositor"] is not None else (p["note"] or "already this version's"),
               "qt": "replaced" if p.get("qt") else (p.get("qt_note") or "already this version's"),
               "gtk": "replaced" if p.get("gtk") else (p.get("gtk_note") or "already this version's"), "failed": failed, "from": have["commit"], "when": int(time.time())}
-    shutil.rmtree(state_dir(root) / "staged", ignore_errors=True)
-    save_state(root, staged=None, applied=result, previous={"commit": have["commit"], "date": have["date"]}, skip="", problem="")
-    (state_dir(root) / "ready").unlink(missing_ok=True)
-    return result
+    save_state(root, completed=result)
+    stamp_release(root, staged["date"])
+    write_source(root, nxt["repo"] or have["repo"], nxt["branch"] or have["branch"], staged["sha"], staged["date"])
+    return finish_apply(root, load_state(root))
 
 
 def back(root, runner=run) -> dict:
     """Go back to the version before the last update (once: the one before that isn't kept)."""
     root = Path(root)
     st = load_state(root)
+    if st.get("applying"):
+        raise Problem("Finish the interrupted update before going back to an earlier version.")
     was = source(root)
     n = undo(root, state_dir(root) / "previous")
     shutil.rmtree(state_dir(root) / "previous", ignore_errors=True)
@@ -969,6 +999,23 @@ def make_prebuilt_gtk(kit, built) -> dict:
 def main(argv: list) -> int:
     what = argv[0] if argv else "look"
     root = Path(os.environ.get("HUGINN_OSUPDATE_ROOT") or "/")
+    if (what not in ("stage", "auto", "apply", "apply-at-start", "back")
+            or (os.geteuid() != 0 and root == Path("/")) or os.environ.get("HUGINN_OSUPDATE_HANDED") == "1"):
+        return run_command(argv, what, root)
+    try:
+        folder = state_dir(root)
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "operation.lock").open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return run_command(argv, what, root, lock.fileno())
+    except BlockingIOError:
+        print("Huginn OS Software Update is already running.", file=sys.stderr)
+    except OSError as why:
+        print(f"Couldn't lock Huginn OS Software Update: {why}", file=sys.stderr)
+    return 1
+
+
+def run_command(argv: list, what: str, root: Path, lock_fd: int = None) -> int:
     say = lambda obj: print(json.dumps(obj))                       # noqa: E731
     try:
         # the build's own verbs write into a folder the caller names: run by the build (as root) or by hand on a kit, never
@@ -1016,8 +1063,9 @@ def main(argv: list) -> int:
                 return 0
             staged = stage(root, log=lambda t: print(t, flush=True), force=what == "stage")
             if staged:
-                mark_ready(root)
-                print(f"Ready: Huginn OS {staged['date']} ({staged['sha'][:7]}) goes in at the next start-up.")
+                if what == "stage" or not load_state(root).get("problem"):
+                    mark_ready(root)
+                    print(f"Ready: Huginn OS {staged['date']} ({staged['sha'][:7]}) goes in at the next start-up.")
             else:
                 print("Huginn OS is up to date.")
             if what == "auto":                                     # and a new Ubuntu, fetched but never put in by itself
@@ -1031,15 +1079,25 @@ def main(argv: list) -> int:
                     print(f"The next Ubuntu: {why}", file=sys.stderr)
             return 0
         if what in ("apply", "apply-at-start"):
-            if what == "apply-at-start" and not (state_dir(root) / "ready").is_file():
-                return 0
             st = load_state(root)
-            kit = Path((st.get("staged") or {}).get("kit", "")) if isinstance(st.get("staged"), dict) else None
+            staged = st.get("staged")
+            if isinstance(staged, dict) and staged.get("sha") == source(root)["commit"]:
+                finish_apply(root, st)
+                print("Huginn OS is up to date.")
+                return 0
+            if what == "apply-at-start":
+                if st.get("applying") or not isinstance(staged, dict):
+                    mark_ready(root, False)
+                    return 0
+                if not (state_dir(root) / "ready").is_file():
+                    return 0
+            kit = Path(staged.get("kit", "")) if isinstance(staged, dict) else None
             mine = Path(__file__).resolve()
             newer = kit / "apps/huginn_osupdate.py" if kit else None
             if newer is not None and newer.is_file() and newer.resolve() != mine and os.environ.get("HUGINN_OSUPDATE_HANDED") != "1":
                 # the version being installed knows best how it is installed: hand over to its own copy of this
-                return subprocess.call([sys.executable, str(newer), what], env={**os.environ, "HUGINN_OSUPDATE_HANDED": "1"})
+                return subprocess.call([sys.executable, str(newer), what], env={**os.environ, "HUGINN_OSUPDATE_HANDED": "1"},
+                                       pass_fds=(lock_fd,) if lock_fd is not None else ())
             done = apply(root, log=lambda t: print(t, flush=True))
             print(f"Huginn OS is now {done['date']} ({done['sha'][:7]}): {done['written']} file{'' if done['written'] == 1 else 's'} put in place, {done['removed']} taken away."
                   + (f" Left alone because you changed them: {', '.join(done['kept'][:6])}." if done["kept"] else "")
