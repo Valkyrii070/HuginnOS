@@ -757,7 +757,7 @@ class Updates(QObject):
         view = os_view(self._demo)
         if self._phase != "idle" or not view["staged"]:
             return
-        message = "Huginn OS goes in the next time you restart."
+        message = "The Huginn OS update will install the next time you restart, before you sign in."
         if view["ready"]:
             self.said.emit(message, False)
         elif not view["problem"]:

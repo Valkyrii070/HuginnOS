@@ -13,7 +13,7 @@ SRC = sys.argv[1] if len(sys.argv) > 1 else "/src"
 SHOTS = os.environ.get("UBUNTU_UI_SHOTS", "")
 sys.path.insert(0, SRC + "/apps"); sys.path.insert(0, SRC + "/shell")
 from PySide6.QtCore import QTimer, QEventLoop, qInstallMessageHandler
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QAccessible, QGuiApplication
 import huginn_app as ha
 import huginn_osupdate as osu
 import huginn_updates as hu
@@ -155,6 +155,13 @@ def checks(engine):
     words = " · ".join(texts(oscard))
     check("Huginn OS ready, with Restart Later and Restart Now", "Ready: 2026-11-28 · 4b1e9c2" in words and "Restart Later" in words
           and "Restart Now" in words and shown(find(oscard, "osRestart")), words[:300])
+    restart, later = find(oscard, "osRestart"), find(oscard, "osFinish")
+    check("Restart Now is primary and Restart Later is secondary", shown(restart) and shown(later)
+          and restart.property("primary") and not later.property("primary"))
+    check("the restart buttons have accessible names in Tab order",
+          QAccessible.queryAccessibleInterface(restart).text(QAccessible.Text.Name) == "Restart Now"
+          and QAccessible.queryAccessibleInterface(later).text(QAccessible.Text.Name) == "Restart Later"
+          and restart.nextItemInFocusChain() == later)
     real_os = hu.os_view
     hu.os_view = lambda demo=False: dict(real_os(True), ready=False, problem="Something went wrong putting it in place (OSError: boom).")
     UPD.changed.emit()
@@ -199,7 +206,7 @@ def check_os_deferral():
                 patch.object(osu, "stage", side_effect=lambda root, **kw: stage(root, get, **kw)), patch.object(updates, "_os_do", side_effect=helper) as command:
             updates.osRestartLater()
             check("Restart Later leaves a queued update ready without invoking a helper",
-                  ready.is_file() and osu.source(root)["commit"] == old and not command.called and messages == [("Huginn OS goes in the next time you restart.", False)])
+                  ready.is_file() and osu.source(root)["commit"] == old and not command.called and messages == [("The Huginn OS update will install the next time you restart, before you sign in.", False)])
             ready.unlink()
             updates.osRestartLater()
             check("Restart Later re-arms a missing marker through staging, without applying",
