@@ -53,7 +53,10 @@ version = "0.14.0"
 [features]
 default = ["egl", "winit", "udev", "xwayland", "rdp"]
 rdp = ["ironrdp-server", "ironrdp-core", "ironrdp-cliprdr", "ironrdp-rdpsnd", "tokio", "async-trait", "anyhow", "bytes"]
-egl = ["smithay/use_system_lib", "smithay/backend_egl"]
+# Not with Smithay's `use_system_lib` (C libwayland, for EGL_WL_bind_wayland_display's old wl_drm buffers): through
+# libwayland a panic while an app's request is handled can't be caught and ends the session; with wayland-rs's own
+# server it ends only that app (guard.rs, backlog 39). Apps hand GPU buffers over through linux-dmabuf.
+egl = ["smithay/backend_egl"]
 udev = [
   "smithay-drm-extras",
   "smithay/backend_libinput",

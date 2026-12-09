@@ -3,8 +3,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(feature = "egl")]
-use smithay::backend::renderer::ImportEgl;
 #[cfg(feature = "debug")]
 use smithay::{
     backend::{allocator::Fourcc, renderer::ImportMem},
@@ -170,7 +168,7 @@ pub fn run_winit() {
     };
 
     // if we failed to build dmabuf feedback we fall back to dmabuf v3
-    // Note: egl on Mesa requires either v4 or wl_drm (initialized with bind_wl_display)
+    // Note: egl on Mesa requires either v4 or wl_drm, and there's no wl_drm here (Cargo.toml)
     let dmabuf_state = if let Some(default_feedback) = dmabuf_default_feedback {
         let mut dmabuf_state = DmabufState::new();
         let dmabuf_global = dmabuf_state.create_global_with_default_feedback::<HuginnState<WinitData>>(
@@ -184,11 +182,6 @@ pub fn run_winit() {
         let dmabuf_global =
             dmabuf_state.create_global::<HuginnState<WinitData>>(&display.handle(), dmabuf_formats);
         (dmabuf_state, dmabuf_global, None)
-    };
-
-    #[cfg(feature = "egl")]
-    if backend.renderer().bind_wl_display(&display.handle()).is_ok() {
-        info!("EGL hardware-acceleration enabled");
     };
 
     let data = {
@@ -556,6 +549,9 @@ pub fn run_winit() {
         // (as on the screens: a panic is skipped, too many end it; guard.rs)
         let round = crate::guard::catch(&mut strikes, || event_loop.dispatch(Some(Duration::from_millis(1)), &mut state));
         let result = round.unwrap_or(Ok(()));
+        if std::mem::take(&mut state.app_panicked) {
+            state.backend_data.full_redraw = 4; // (an app whose request panicked is gone: guard.rs)
+        }
         if result.is_err() {
             state.running.store(false, Ordering::SeqCst);
         } else {

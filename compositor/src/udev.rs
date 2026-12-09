@@ -21,8 +21,6 @@ use crate::{
 };
 #[cfg(feature = "renderer_sync")]
 use smithay::backend::drm::compositor::PrimaryPlaneElement;
-#[cfg(feature = "egl")]
-use smithay::backend::renderer::ImportEgl;
 #[cfg(feature = "debug")]
 use smithay::backend::renderer::{ImportMem, multigpu::MultiTexture};
 use smithay::{
@@ -960,7 +958,7 @@ pub fn run_udev() {
     let shm_formats = or_quit!(state.backend_data.gpus.single_renderer(&primary_gpu), "The main graphics card can't draw").shm_formats();
     state.shm_state.update_formats(shm_formats);
 
-    #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
+    #[cfg_attr(not(feature = "debug"), allow(unused_mut))]
     let mut renderer = or_quit!(state.backend_data.gpus.single_renderer(&primary_gpu), "The main graphics card can't draw");
 
     #[cfg(feature = "debug")]
@@ -987,15 +985,7 @@ pub fn run_udev() {
         state.backend_data.fps_texture = Some(fps_texture);
     }
 
-    #[cfg(feature = "egl")]
-    {
-        info!(?primary_gpu, "Trying to initialize EGL Hardware Acceleration",);
-        match renderer.bind_wl_display(&display_handle) {
-            Ok(_) => info!("EGL hardware-acceleration enabled"),
-            Err(err) => info!(?err, "Failed to initialize EGL hardware-acceleration"),
-        }
-    }
-
+    // (no wl_drm, EGL_WL_bind_wayland_display: apps' GPU buffers come through linux-dmabuf, below; Cargo.toml)
     // init dmabuf support with format list from our primary gpu
     let dmabuf_formats = renderer.dmabuf_formats();
     let default_feedback = or_quit!(DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats).build(), "The graphics buffers' formats couldn't be described");
@@ -1089,16 +1079,14 @@ pub fn run_udev() {
             Ok(result) => result,
             Err(said) => {
                 error!("A panic in the compositor ({said}): skipped, and the screens drawn again");
-                let nodes: Vec<DrmNode> = state.backend_data.backends.keys().copied().collect();
-                state.handle.insert_idle(move |data| {
-                    data.wake_resting();
-                    for node in nodes {
-                        data.render(node, None, data.clock.now());
-                    }
-                });
+                state.draw_all_again();
                 Ok(())
             }
         };
+        // (an app whose request panicked was disconnected: its windows are gone from the screens)
+        if std::mem::take(&mut state.app_panicked) {
+            state.draw_all_again();
+        }
         if result.is_err() {
             state.running.store(false, Ordering::SeqCst);
         } else {
@@ -1129,6 +1117,17 @@ const RESTING_AFTER: u32 = 72;
 const RESTING_POLL: Duration = Duration::from_millis(100);
 
 impl HuginnState<UdevData> {
+    /// After a panic: every screen woken and drawn again, once this round is over (guard.rs).
+    fn draw_all_again(&mut self) {
+        let nodes: Vec<DrmNode> = self.backend_data.backends.keys().copied().collect();
+        self.handle.insert_idle(move |data| {
+            data.wake_resting();
+            for node in nodes {
+                data.render(node, None, data.clock.now());
+            }
+        });
+    }
+
     /// Something happened: screens that were resting draw at once, and every screen counts its quiet frames afresh.
     fn wake_resting(&mut self) {
         let mut woken = Vec::new();

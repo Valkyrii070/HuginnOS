@@ -1,4 +1,6 @@
-# Smithay at fd8e3f50, vendored by Huginn OS with a patch (src/backend/drm/surface/atomic.rs: tearing page flips).
+# Smithay at fd8e3f50, vendored by Huginn OS with a patch (src/backend/drm/surface/atomic.rs: tearing page flips),
+# and a second: a surface's locks (src/wayland/compositor/tree.rs, cache.rs) are used even when poisoned, so an app
+# whose request panicked can still be taken down (Huginn's compositor/src/guard.rs, backlog 39).
 [package]
 name = "smithay"
 version = "0.7.0"

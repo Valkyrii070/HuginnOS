@@ -199,6 +199,8 @@ pub struct HuginnState<BackendData: Backend + 'static> {
     /// XWayland's own Wayland client: its scale (displays.rs, sharp X11 apps)
     #[cfg(feature = "xwayland")]
     pub xwayland_client: Option<Client>,
+    /// An app's request panicked and it was disconnected (guard.rs): the screens are drawn again.
+    pub app_panicked: bool,
 
     #[cfg(feature = "debug")]
     pub renderdoc: Option<renderdoc::RenderDoc<renderdoc::V141>>,
@@ -783,12 +785,11 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                 |_, display, data| {
                     profiling::scope!("dispatch_clients");
                     // Safety: we don't drop the display
-                    unsafe {
-                        // (a client's own trouble is handled inside by disconnecting it; anything else is logged
-                        // rather than taking the session down)
-                        if let Err(err) = display.get_mut().dispatch_clients(data) {
-                            warn!(?err, "Dispatching to clients failed");
-                        }
+                    let display = unsafe { display.get_mut() };
+                    // Each app's requests in turn: a panic while one is handled disconnects that app only, and
+                    // the screens are drawn again (guard.rs)
+                    if crate::guard::dispatch_each(display, data, |data, id| data.who(id)) > 0 {
+                        data.app_panicked = true;
                     }
                     Ok(PostAction::Continue)
                 },
@@ -936,6 +937,7 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
             xdisplay: None,
             #[cfg(feature = "xwayland")]
             xwayland_client: None,
+            app_panicked: false,
             #[cfg(feature = "debug")]
             renderdoc: renderdoc::RenderDoc::new().ok(),
             show_window_preview: false,
@@ -1016,6 +1018,21 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
 }
 
 impl<BackendData: Backend + 'static> HuginnState<BackendData> {
+    /// An app as the log names it when its request panicked (guard.rs): its windows' app ids, program and pid.
+    pub fn who(&mut self, id: &ClientId) -> String {
+        let pid = self.display_handle.backend_handle().get_client_credentials(id.clone()).map(|c| c.pid).unwrap_or(0);
+        let program = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        let dh = &self.display_handle;
+        // (a window's own lock may be what the panic poisoned: then it isn't named)
+        let apps = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ours = |w: &&WindowElement| w.wl_surface().and_then(|s| dh.get_client(s.id()).ok()).is_some_and(|c| c.id() == *id);
+            let names = self.space.elements().filter(ours).map(|w| crate::shell::window_names(w).1);
+            names.filter(|a| !a.is_empty()).collect::<Vec<_>>().join(", ")
+        }))
+        .unwrap_or_default();
+        format!("{} (program {}, pid {pid})", if apps.is_empty() { "an app" } else { &apps }, program.trim())
+    }
+
     pub fn pre_repaint(&mut self, output: &Output, frame_target: impl Into<Time<Monotonic>>) {
         let frame_target = frame_target.into();
 
