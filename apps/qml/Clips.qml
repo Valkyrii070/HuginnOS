@@ -151,6 +151,7 @@ GlassWindow {
         property string unit: ""
         property int decimals: 2
         property string keyProp: ""
+        property real keyboardStep: 0
         signal moved(real v)
         width: parent ? parent.width : 280; height: 40
         Label { y: 0; text: knob.label; font.pixelSize: 11; secondary: true }
@@ -162,6 +163,10 @@ GlassWindow {
             Text { anchors.centerIn: parent; text: "◆"; font.pixelSize: 10; color: parent.color === Theme.t.accent ? Theme.t.onAccent : Theme.t.text_secondary } }
         Meter { y: 22; width: parent.width; interactive: true; value: (knob.value - knob.from) / (knob.to - knob.from)
             name: knob.label; valueText: knob.value.toFixed(knob.decimals) + knob.unit
+            function step(by) {
+                var delta = knob.keyboardStep > 0 ? 100 * by * knob.keyboardStep / (knob.to - knob.from) : by
+                moved(Math.max(0, Math.min(1, frac + delta)))
+            }
             onMoved: function (v) { knob.moved(knob.from + v * (knob.to - knob.from)) } }
     }
     component Wheel: Item {
@@ -301,6 +306,24 @@ GlassWindow {
         Repeater { model: chips.items
             Seg { required property var modelData; anchors.verticalCenter: undefined; text: modelData[1]; on: chips.current === String(modelData[0]); onClicked: chips.chosen(String(modelData[0])) } }
     }
+    component FocusFlick: Flickable {
+        id: view
+        Connections {
+            target: win
+            enabled: view.visible
+            function onActiveFocusItemChanged() {
+                var item = win.activeFocusItem
+                for (var node = item; node; node = node.parent) {
+                    if (node !== view.contentItem) continue
+                    var top = item.mapToItem(view.contentItem, 0, 0).y - 4
+                    var bottom = top + item.height + 8
+                    var y = Math.max(bottom - view.height, Math.min(view.contentY, top))
+                    view.contentY = Math.max(0, Math.min(y, view.contentHeight - view.height))
+                    break
+                }
+            }
+        }
+    }
     // one of a title's colours (its letters, band or outline): the swatches, or any other as #RRGGBB
     component Swatches: Column {
         id: sw
@@ -309,16 +332,30 @@ GlassWindow {
         property string fallback: "#FFFFFF"
         readonly property string current: win.clip && win.clip.style ? (win.clip.style[key] || fallback) : fallback
         onCurrentChanged: hexF.text = current
-        width: parent ? parent.width : 280; spacing: 6
-        Flow { width: parent.width; spacing: 6
+        width: parent ? parent.width : 280; spacing: 8
+        Row { width: parent.width; spacing: 8
+            Label { width: 54; anchors.verticalCenter: parent.verticalCenter; text: sw.what; font.pixelSize: 12 }
+            ChipColour { anchors.verticalCenter: parent.verticalCenter; sample: sw.current }
+            TextBox { id: hexF; objectName: sw.key + "Hex"; width: Math.min(126, parent.width - 96); height: 30
+                name: sw.what + " colour in hexadecimal"; placeholder: "#RRGGBB"; mono: true; text: sw.current
+                onAccepted: {
+                    Backend.set(win.clip.id, "style." + sw.key, text)
+                    text = sw.current
+                } } }
+        Flow { width: parent.width; spacing: 8; leftPadding: 4; bottomPadding: 4
             Repeater { model: Backend.titleColours
-                Pressable { required property string modelData; width: 26; height: 26; radius: 13; color: modelData; border.width: sw.current === modelData ? 3 : 1; border.color: sw.current === modelData ? Theme.t.accent : Theme.t.islandLine
-                    Accessible.name: sw.what + " in " + modelData + (sw.current === modelData ? ", in use" : "")
-                    onClicked: Backend.set(win.clip.id, "style." + sw.key, modelData) } } }
-        Row { spacing: 8; height: 30
-            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 26; height: 26; radius: 13; color: sw.current; border.width: 1; border.color: Theme.t.islandLine }
-            Field { id: hexF; objectName: sw.key + "Hex"; anchors.verticalCenter: parent.verticalCenter; width: 160; icon: "palette"; placeholder: sw.what + ": #RRGGBB"; text: sw.current
-                onAccepted: Backend.set(win.clip.id, "style." + sw.key, text) } } }
+                Pressable { required property string modelData; width: 26; height: 26; radius: width / 2
+                    color: sw.current === modelData ? Theme.t.accent : Theme.t.group
+                    Accessible.name: sw.what + " colour " + modelData
+                    Accessible.checkable: true; Accessible.checked: sw.current === modelData
+                    ChipColour { anchors.centerIn: parent; width: 22; height: 22; sample: parent.modelData }
+                    onClicked: Backend.set(win.clip.id, "style." + sw.key, modelData) } } } }
+    component ChipColour: Rectangle {
+        property color sample
+        width: 26; height: 26; radius: width / 2; color: Theme.t.text
+        Rectangle { anchors { fill: parent; margins: 1 } radius: width / 2; color: Theme.t.group
+            Rectangle { anchors { fill: parent; margins: 1 } radius: width / 2; color: parent.parent.sample } }
+    }
 
     islands: [
         Island { objectName: "mainIsland"; anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY; color: win.topGlass; border.color: win.topGlassLine
@@ -372,26 +409,35 @@ GlassWindow {
             // (a card closed with the keys still in its name box: the hidden box kept them, and every shortcut waited)
             onVisibleChanged: if (!visible && win.activeFocusItem && !win.activeFocusItem.visible) win.activeFocusItem.focus = false
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
-            Rectangle { id: card; anchors.centerIn: parent; width: 560; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+            Rectangle { id: card; anchors.centerIn: parent; width: Math.min(560, parent.width - 48); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) + (!!win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
-                        : kind === "newProject" ? 290 : kind === "projects" ? Math.min(win.height - 100, 136 + Math.max(1, projRows.count + backRows.count) * 48 + (win.sheet && win.sheet.confirm ? 64 : 0))
+                        : kind === "newProject" ? Math.min(win.height - 100, projectForm.y + projectForm.contentHeight + 70)
+                        : kind === "projects" ? Math.min(win.height - 100, projList.y + 74 + Math.max(1, projRows.count + backRows.count) * 48 + trashSpace)
                         : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
+                property Item firstProjectControl
+                function updateProjectFocus() {
+                    if (kind === "projects")
+                        firstProjectControl = projRows.itemAt(0) || backRows.itemAt(0) || (win.sheet.backupsOf ? backBtn : addProject)
+                }
+                readonly property real trashSpace: trashPrompt.visible ? trashPrompt.implicitHeight + 16 : 0
                 MouseArea { anchors.fill: parent }
-                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
+                Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : card.kind === "newProject" ? "New project"
                         : card.kind === "projects" ? (win.sheet.backupsOf ? "Backups of " + win.sheet.name : "Your projects") : "Bring in footage, music and pictures" }
                 // ---- your projects: newest first; a click opens one (the one open now is already saved)
-                Label { visible: card.kind === "projects"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                Label { id: projectsAbout; visible: card.kind === "projects"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                     text: win.sheet && win.sheet.backupsOf ? "Saved as you edit, every ten minutes at most. Choosing one opens it as a new project; nothing is written over."
                         : "Kept in Videos › Clips › Projects. Your footage stays where it is." }
-                Flickable { id: projList; objectName: "projList"; visible: card.kind === "projects"; x: 16; y: 72; width: card.width - 32; height: card.height - 72 - 66 - (win.sheet && win.sheet.confirm ? 64 : 0); clip: true
-                    contentHeight: (projRows.count + backRows.count) * 48; boundsBehavior: Flickable.StopAtBounds
-                    Repeater { id: projRows; model: card.kind === "projects" && !win.sheet.backupsOf ? win.sheet.list : []
-                        Pressable { id: prow; required property var modelData; required property int index; x: 0; y: index * 48; width: projList.width; height: 46; radius: 9
+                FocusFlick { id: projList; objectName: "projList"; visible: card.kind === "projects"; x: 20
+                    y: projectsAbout.y + projectsAbout.height + 10; width: card.width - 40; height: Math.max(0, card.height - y - 66 - card.trashSpace); clip: true
+                    contentHeight: (projRows.count + backRows.count) * 48 + 8; boundsBehavior: Flickable.StopAtBounds
+                    Repeater { id: projRows; onCountChanged: Qt.callLater(card.updateProjectFocus); model: card.kind === "projects" && !win.sheet.backupsOf ? win.sheet.list : []
+                        Pressable { id: prow; required property var modelData; required property int index; x: 4; y: 4 + index * 48; width: projList.width - 20; height: 46; radius: 9
                             readonly property bool naming: !!win.sheet && win.sheet.renaming === modelData.path
                             name: modelData.name + (modelData.open ? ", open now" : "") + ", edited " + modelData.when + ", " + Backend.clockOf(modelData.length)
                             color: modelData.open ? Qt.alpha(Theme.t.accent, 0.14) : hovered ? Theme.t.hover : "transparent"
+                            activeFocusOnTab: !naming
                             onClicked: if (!naming) win.openProject(modelData.path)
                             Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "video"; size: 15 }
                             Label { visible: !prow.naming; x: 36; y: 6; width: parent.width - 200; elide: Text.ElideRight; text: prow.modelData.name; font.weight: Font.DemiBold }
@@ -403,32 +449,58 @@ GlassWindow {
                             Row { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } spacing: 2
                                 Seg { visible: prow.naming; text: "Rename"; onClicked: win.renameProject(prow.modelData.path, newName.text) }
                                 Seg { visible: prow.naming; icon: "x"; tip: "Don't rename"; onClicked: win.relist() }
-                                Seg { objectName: "projDup"; visible: !prow.naming; icon: "copy"; tip: "Duplicate"; onClicked: win.duplicateProject(prow.modelData.path) }
-                                Seg { objectName: "projRename"; visible: !prow.naming; icon: "edit"; tip: "Rename"; onClicked: win.sheet = Object.assign({}, win.sheet, { renaming: prow.modelData.path, confirm: "" }) }
-                                Seg { objectName: "projBackups"; visible: !prow.naming; icon: "history"; tip: "Backups…"; onClicked: win.showBackups(prow.modelData.path, prow.modelData.name) }
-                                Seg { objectName: "projDelete"; visible: !prow.naming; icon: "trash"; danger: true; tip: "Delete"
+                                Seg { objectName: "projDup"; name: "Duplicate " + prow.modelData.name; visible: !prow.naming; icon: "copy"; tip: "Duplicate"; onClicked: win.duplicateProject(prow.modelData.path) }
+                                Seg { objectName: "projRename"; name: "Rename " + prow.modelData.name; visible: !prow.naming; icon: "edit"; tip: "Rename"; onClicked: win.sheet = Object.assign({}, win.sheet, { renaming: prow.modelData.path, confirm: "" }) }
+                                Seg { objectName: "projBackups"; name: "Show backups of " + prow.modelData.name; visible: !prow.naming; icon: "history"; tip: "Backups…"; onClicked: win.showBackups(prow.modelData.path, prow.modelData.name) }
+                                Seg { objectName: "projDelete"; name: "Delete " + prow.modelData.name; visible: !prow.naming; icon: "trash"; danger: true; tip: "Delete"
                                     onClicked: win.sheet = Object.assign({}, win.sheet, { confirm: prow.modelData.path, confirmName: prow.modelData.name, renaming: "" }) } } } }
-                    Repeater { id: backRows; model: card.kind === "projects" && win.sheet.backupsOf ? win.sheet.list : []
-                        Pressable { required property var modelData; required property int index; x: 0; y: index * 48; width: projList.width; height: 46; radius: 9
+                    Repeater { id: backRows; onCountChanged: Qt.callLater(card.updateProjectFocus); model: card.kind === "projects" && win.sheet.backupsOf ? win.sheet.list : []
+                        Pressable { required property var modelData; required property int index; x: 4; y: 4 + index * 48; width: projList.width - 20; height: 46; radius: 9
                             name: "Open the backup from " + modelData.when + " as a new project"; color: hovered ? Theme.t.hover : "transparent"
                             onClicked: win.restoreBackup(win.sheet.backupsOf, modelData.file)
                             Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "history"; size: 15 }
                             Label { x: 36; anchors.verticalCenter: parent.verticalCenter; text: modelData.when }
                             Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: "Open as a new project"; secondary: true; font.pixelSize: 11 } } } }
-                Label { visible: card.kind === "projects" && projRows.count + backRows.count === 0; x: 24; y: 84; secondary: true; font.pixelSize: 12
+                ScrollRail { flick: projList; visible: projList.visible && needed }
+                Label { visible: card.kind === "projects" && projRows.count + backRows.count === 0; x: 24; y: projList.y + 8
+                    width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                     text: win.sheet && win.sheet.backupsOf ? "No backups yet: the first is made when the project opens." : "No projects yet: the one you edit is saved as you go." }
-                Label { visible: card.kind === "projects" && !!(win.sheet && win.sheet.confirm); x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 13
+                Label { id: trashPrompt; visible: card.kind === "projects" && !!(win.sheet && win.sheet.confirm); x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 13
                     text: win.sheet && win.sheet.confirm ? "Move “" + win.sheet.confirmName + "” to the Trash? Your footage files aren't touched." : "" }
                 // ---- a new project: empty, or a copy of another (an intro made once)
-                Column { visible: card.kind === "newProject"; x: 24; y: 56; width: parent.width - 48; spacing: 10
-                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "The project you're in stays saved: Projects (Ctrl+O) opens it again." }
-                    TextBox { id: projName; width: parent.width; placeholder: "My Movie"; name: "The new project's name"; onAccepted: win.makeProject(text, win.sheet.from) }
-                    Label { text: "START FROM"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
-                    Flow { width: parent.width; spacing: 4
-                        Seg { text: "Empty"; on: !!win.sheet && !win.sheet.from; onClicked: win.sheet = Object.assign({}, win.sheet, { from: "" }) }
-                        Repeater { model: card.kind === "newProject" ? win.sheet.list.slice(0, 6) : []
-                            Seg { required property var modelData; text: "A copy of " + modelData.name; on: win.sheet.from === modelData.path; onClicked: win.sheet = Object.assign({}, win.sheet, { from: modelData.path }) } } } }
-                onKindChanged: if (kind === "newProject") { projName.text = ""; projName.focusIn() }
+                FocusFlick { id: projectForm; visible: card.kind === "newProject"; x: 20; y: 56; width: parent.width - 40
+                    property var sources: []
+                    height: Math.max(0, card.height - y - 70); contentHeight: projectFields.height + 8
+                    clip: true; boundsBehavior: Flickable.StopAtBounds
+                    Column { id: projectFields; x: 4; y: 4; width: projectForm.width - 20; spacing: 8
+                        Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "The project you're in stays saved: Projects (Ctrl+O) opens it again." }
+                        TextBox { id: projName; width: parent.width; placeholder: "My Movie"; name: "The new project's name"; onAccepted: win.makeProject(text, win.sheet.from) }
+                        Label { text: "START FROM"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+                        Repeater { model: projectForm.sources
+                            Pressable { id: source; required property var modelData; width: projectFields.width; height: 30
+                                readonly property bool chosen: !!win.sheet && win.sheet.from === modelData.path
+                                name: modelData.path ? "A copy of " + modelData.name : "Empty"
+                                color: chosen ? Theme.t.accent : hovered ? Theme.t.hover : Theme.t.group
+                                Accessible.checkable: true; Accessible.checked: chosen
+                                onClicked: win.sheet = Object.assign({}, win.sheet, { from: modelData.path })
+                                Label { x: 12; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 24; elide: Text.ElideRight
+                                    text: source.name; color: source.chosen ? Theme.t.onAccent : Theme.t.text } } } } }
+                ScrollRail { flick: projectForm; visible: projectForm.visible && needed }
+                onKindChanged: {
+                    if (kind === "newProject") {
+                        projectForm.sources = [{ name: "", path: "" }].concat(win.sheet.list.slice(0, 6))
+                        projectForm.contentY = 0
+                        projName.text = ""
+                        projName.focusIn()
+                    }
+                    else if (kind === "projects") {
+                        projList.contentY = 0
+                        Qt.callLater(function () {
+                            card.updateProjectFocus()
+                            if (card.kind === "projects" && card.firstProjectControl) card.firstProjectControl.forceActiveFocus()
+                        })
+                    }
+                }
                 Label { visible: card.kind === "import"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                     text: picks.count ? "From Videos, Music, Pictures and Downloads. You can also drop files or folders on the window." : "No videos, music or pictures in Videos, Music, Pictures or Downloads. Drop files on the window instead." }
                 Flickable { id: pickList; visible: card.kind === "import"; x: 16; y: 76; width: card.width - 32; height: card.height - 76 - 66; clip: true
@@ -502,12 +574,14 @@ GlassWindow {
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: card.kind === "export" && !!Backend.exported && !Backend.exporting; text: "Show in Files"; onClicked: Backend.showExported() }
                     Btn { visible: card.kind === "export" && Backend.exporting; danger: true; text: "Stop"; onClicked: Backend.stopExport() }
-                    Btn { visible: card.kind === "projects" && !!win.sheet.backupsOf; text: "Back"; onClicked: win.relist() }
+                    Btn { id: backBtn; visible: card.kind === "projects" && !!win.sheet.backupsOf; text: "Back"; onClicked: win.relist() }
                     Btn { visible: card.kind === "projects" && !!win.sheet.confirm; text: "Cancel"; onClicked: win.sheet = Object.assign({}, win.sheet, { confirm: "" }) }
-                    Btn { objectName: "projTrashBtn"; visible: card.kind === "projects" && !!win.sheet.confirm; danger: true; text: "Move to Trash"; onClicked: win.deleteProject(win.sheet.confirm) }
-                    Btn { visible: card.kind === "projects" && !win.sheet.backupsOf && !win.sheet.confirm; text: "New Project"; onClicked: win.newProject() }
-                    Btn { visible: !(card.kind === "projects" && !!win.sheet.confirm); text: card.kind === "export" && Backend.exporting ? "Hide" : card.kind === "newProject" ? "Cancel" : "Done"; onClicked: win.sheet = null }
-                    Btn { visible: card.kind === "newProject"; primary: true; text: "Make It"; onClicked: win.makeProject(projName.text, win.sheet.from) }
+                    Btn { objectName: "projTrashBtn"; visible: card.kind === "projects" && !!win.sheet.confirm; danger: true; text: "Move to Trash"; KeyNavigation.tab: card.firstProjectControl; onClicked: win.deleteProject(win.sheet.confirm) }
+                    Btn { id: addProject; visible: card.kind === "projects" && !win.sheet.backupsOf && !win.sheet.confirm; text: "New Project"; onClicked: win.newProject() }
+                    Btn { visible: !(card.kind === "projects" && !!win.sheet.confirm);
+                        KeyNavigation.tab: card.kind === "projects" ? card.firstProjectControl : null; text: card.kind === "export" && Backend.exporting ? "Hide" : card.kind === "newProject" ? "Cancel" : "Done"; onClicked: win.sheet = null }
+                    Btn { visible: card.kind === "newProject"; primary: true; text: "Make It";
+                        KeyNavigation.tab: card.kind === "newProject" ? projName.input : null; onClicked: win.makeProject(projName.text, win.sheet.from) }
                     Btn { visible: card.kind === "export" && !Backend.exporting; primary: true; text: "Make Video"
                         onClicked: { if (win.sheet.part !== false && Backend.markedRange.length === 2) Backend.exportPart(win.sheet.preset, win.sheet.quality, win.sheet.size)
                                      else Backend.export(win.sheet.preset, win.sheet.quality, win.sheet.size) } } } } }
@@ -690,7 +764,7 @@ GlassWindow {
         Flow { id: inspTabs; x: 12; y: 58; width: parent.width - 24; spacing: 2; visible: win.hasClip
             Repeater { model: insp.tabs; Seg { required property var modelData; anchors.verticalCenter: undefined; text: modelData[1]; on: win.tab === modelData[0]; onClicked: win.tab = modelData[0] } } }
         ScrollRail { flick: inspScroll }                   // (scrollbars: nothing said that these scroll at all)
-        Flickable { id: inspScroll; x: 16; y: win.hasClip ? inspTabs.y + inspTabs.height + 10 : 50; width: parent.width - 32; height: parent.height - y - 10; clip: true; contentHeight: inspCol.height + 20
+        FocusFlick { id: inspScroll; x: 16; y: win.hasClip ? inspTabs.y + inspTabs.height + 10 : 50; width: parent.width - 32; height: parent.height - y - 10; clip: true; contentHeight: inspCol.height + 20
             boundsBehavior: Flickable.StopAtBounds
             Column { id: inspCol; width: parent.width; spacing: 10
                 // ---- nothing picked: the project
@@ -1077,7 +1151,7 @@ GlassWindow {
 
                 // ---- title
                 Column { visible: win.hasClip && win.tab === "title"; width: parent.width; spacing: 8
-                    TextBox { id: titleText; width: parent.width; lines: 3; many: win.clip.text || ""; onEdited: { titleSave.forClip = win.clip.id; titleSave.words = many; titleSave.restart() } }
+                    TextBox { id: titleText; name: "Title text"; width: parent.width; lines: 3; many: win.clip.text || ""; onEdited: { titleSave.forClip = win.clip.id; titleSave.words = many; titleSave.restart() } }
                     // (the title and words as typed, kept with it: picking another clip within the moment wrote them there)
                     Timer { id: titleSave; interval: 400; property string forClip: ""; property string words: ""; onTriggered: Backend.set(forClip, "text", words) }
                     // (the style in use is marked, from where the title sits; choosing it again leaves your size and the rest alone)
@@ -1091,28 +1165,30 @@ GlassWindow {
                     // the font: those installed of a short list, or any installed family looked up by name
                     readonly property string titleFont: win.clip.style && win.clip.style.font ? win.clip.style.font : "Inter"
                     readonly property var fonts: visible ? Backend.allFonts : []      // (fontconfig asked only once a title's inspector opens)
+                    Label { width: parent.width; elide: Text.ElideRight; text: "Font · " + parent.titleFont; font.pixelSize: 12 }
                     Chips { objectName: "fontChips"; items: parent.visible ? Backend.titleFonts.map(function (f) { return [f, f] }) : []; current: parent.titleFont
                         onChosen: function (id) { Backend.set(win.clip.id, "style.font", id) } }
-                    Field { id: fontFind; objectName: "fontFind"; width: parent.width; placeholder: "Any installed font" }
-                    Chips { visible: fontFind.text.length > 0; current: parent.titleFont
-                        items: parent.fonts.filter(function (f) { return f.toLowerCase().indexOf(fontFind.text.toLowerCase()) >= 0 }).slice(0, 8).map(function (f) { return [f, f] })
-                        onChosen: function (id) { Backend.set(win.clip.id, "style.font", id); fontFind.text = "" } }
+                    TextBox { id: fontFind; objectName: "fontFind"; width: parent.width; height: 30; placeholder: "Find an installed font"
+                        onAccepted: if (fontMatches.items.length) fontMatches.chosen(fontMatches.items[0][0]) }
+                    Chips { id: fontMatches; visible: fontFind.text.trim().length > 0; current: parent.titleFont
+                        items: visible ? parent.fonts.filter(function (f) { return f.toLowerCase().indexOf(fontFind.text.trim().toLowerCase()) >= 0 }).slice(0, 8).map(function (f) { return [f, f] }) : []
+                        onChosen: function (id) { Backend.set(win.clip.id, "style.font", id); fontFind.text = ""; fontFind.focusIn() } }
                     Label { objectName: "fontMissing"; visible: parent.fonts.length > 0 && parent.fonts.indexOf(parent.titleFont) < 0; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                         text: "“" + parent.titleFont + "” isn't installed here, so the words are drawn in Inter (or the nearest plain font) instead." }
                     Swatches { key: "colour"; what: "Letters" }
                     Row { spacing: 10; height: 34
-                        Toggle { anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.box : false; onToggled: function (v) { Backend.set(win.clip.id, "style.box", v) } }
+                        Toggle { name: "Band behind the words"; anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.box : false; onToggled: function (v) { Backend.set(win.clip.id, "style.box", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Band behind the words"; font.pixelSize: 12 } }
                     Swatches { visible: !!(win.clip.style && win.clip.style.box); key: "boxColour"; what: "Band"; fallback: "#000000" }
                     Row { spacing: 10; height: 34
-                        Toggle { objectName: "outlineToggle"; anchors.verticalCenter: parent.verticalCenter; on: !!(win.clip.style && win.clip.style.outline > 0)
+                        Toggle { objectName: "outlineToggle"; name: "Outline"; anchors.verticalCenter: parent.verticalCenter; on: !!(win.clip.style && win.clip.style.outline > 0)
                             onToggled: function (v) { Backend.set(win.clip.id, "style.outline", v ? 2 : 0) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Outline"; font.pixelSize: 12 } }
-                    Knob { visible: !!(win.clip.style && win.clip.style.outline > 0); label: "Outline thickness"; value: win.clip.style ? win.clip.style.outline || 2 : 2; from: 1; to: 10; zero: 2; decimals: 0
+                    Knob { visible: !!(win.clip.style && win.clip.style.outline > 0); label: "Outline thickness"; value: win.clip.style ? win.clip.style.outline || 2 : 2; from: 1; to: 10; zero: 2; decimals: 0; keyboardStep: 1
                         onMoved: function (v) { Backend.set(win.clip.id, "style.outline", Math.round(v)) } }
                     Swatches { visible: !!(win.clip.style && win.clip.style.outline > 0); key: "outlineColour"; what: "Outline"; fallback: "#000000" }
                     Row { spacing: 10; height: 34
-                        Toggle { anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.shadow : false; onToggled: function (v) { Backend.set(win.clip.id, "style.shadow", v) } }
+                        Toggle { name: "Shadow"; anchors.verticalCenter: parent.verticalCenter; on: win.clip.style ? !!win.clip.style.shadow : false; onToggled: function (v) { Backend.set(win.clip.id, "style.shadow", v) } }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: "Shadow"; font.pixelSize: 12 } } }
 
                 // ---- into the next clip
