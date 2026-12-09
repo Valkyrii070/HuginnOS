@@ -64,6 +64,26 @@ Found by the read-only audits of 2026-12-08 (compositor: wave 16; Files, Calenda
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 27 | Security holes in the compositor: any app, sandboxed ones too, can silently capture the screen, read the clipboard or type keystrokes; a window already being shared keeps streaming while the screen is locked; three-finger swipes still work on the lock screen and can give an app keyboard focus behind it. | Only trusted parts of Huginn (the shell, the screen-sharing portal, the on-screen keyboard) can capture, read the clipboard or type; nothing streams and no gesture works while locked. | open (found by the compositor audit; clipboard, typing and lock-screen gestures re-checked in the code). Small to medium; needs a compositor change and a prebuilt rebuild. |
+| 27 | Security holes in the compositor: any app, sandboxed ones too, can silently capture the screen, read the clipboard or type keystrokes; a window already being shared keeps streaming while the screen is locked; three-finger swipes still work on the lock screen and can give an app keyboard focus behind it. | Only trusted parts of Huginn (the shell, the screen-sharing portal, the on-screen keyboard) can capture, read the clipboard or type; nothing streams and no gesture works while locked. | in progress (2026-12-09, Claude; found by the compositor audit; clipboard, typing and lock-screen gestures re-checked in the code). Small to medium; needs a compositor change and a prebuilt rebuild. |
 | 28 | Notes: search only looks at each note's title and first few words, so a word further down a note isn't found. | Searching finds a word anywhere in a note. | open (found by the daily apps audit; re-checked in the code). Small. |
 | 29 | Music: albums with the same name by different artists (two "Greatest Hits") show as one album. | Each artist's album shows on its own. | open (found by the daily apps audit; confirmed by a test run there). Small. |
+| 34 | A compositor crash logs me out and every open app is lost (found by the compositor audit: no crash recovery). | One misbehaving app can't take the whole desktop down. | open |
+| 36 | Calendar never warns me before a meeting. | A notification appears 5–10 minutes before an event. | open |
+| 37 | Mail search only covers the newest messages kept on this computer, so an older receipt can't be found. | Searching finds older mail too, from a full local index or from the server. | open |
+
+## Found on the test machine (2026-12-09)
+
+Bugs the human found running Huginn OS on the physical test bench.
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 30 | Bifrost never connects to the phone; it never shows any results. | The phone is found, connects, and its results show. | open |
+| 31 | Pressing "Finish Now" after an update breaks the updater and the computer goes round an update loop. | Finish Now completes the update once, and the next check says it's up to date. | in progress (2026-12-09, Codex) |
+| 32 | After a restart, the desktop reopens every app from the last session. | A restart starts a clean desktop with no apps reopened. | open |
+| 33 | The change from the login screen to the desktop flickers. | Logging in fades smoothly into the desktop with no flash. | open |
+
+## Tempo, more
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 35 | Tempo has no graphic EQ (the largest gap left by the Audacity audit, item 22). | Tempo's editor has a graphic EQ with sliders per band. | open |
