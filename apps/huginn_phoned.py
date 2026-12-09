@@ -590,7 +590,8 @@ class Core:
             return
         line = packet("kdeconnect.identity", self.me.identity(self.tcp_port))
         for source, destination in local_ipv4():
-            self.send_greeting(line, destination, source)
+            for address in dict.fromkeys((destination, "255.255.255.255")):
+                self.send_greeting(line, address, source)
         direct = {d.address for d in self.devices.values() if d.paired and d.address} | set(self.addresses)
         for addr in direct:
             self.send_greeting(line, addr)
