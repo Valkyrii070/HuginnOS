@@ -10,6 +10,9 @@ Press the write button, or Reply, Reply All or Forward on a message. Drop files 
 ## Offline
 A message written without a connection waits in the Outbox and goes out when the server answers.
 
+## Find a message
+Search from any folder or press Ctrl+F. Mail first searches messages saved from every folder in the selected account, including message text it has already downloaded. When online, it also searches the mail server and shows up to the 200 newest matches from there. Each result shows its folder. Select a result to open the message and download its contents if needed.
+
 ## Invitations
 An invitation in a message shows Accept, Maybe and Decline. Accept and Maybe put it in Calendar too.
 

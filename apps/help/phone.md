@@ -14,4 +14,4 @@ Its notifications appear here, with their buttons and a reply where the app allo
 In the KDE Connect app, Remote input turns the phone into a touchpad and keyboard for this computer: tap to click, two fingers to scroll, and type with the phone's keyboard, accents and emoji included. Presentation remote's Next and Back work too. Multimedia control plays, pauses and skips whatever is playing here, shows the cover, and sets the volume.
 
 ## If it doesn't show up
-Both need to be on the same network. Open the KDE Connect app on the phone and pull down to refresh, or press Look again in Bifrost.
+Connect both devices to the same Wi-Fi. Open KDE Connect on your phone and allow local network access if asked. Pull down to refresh, or press **Look again** in Bifrost. Some Wi-Fi networks keep devices apart, such as guest networks or networks with client isolation. Try a Wi-Fi network that lets devices see each other.
