@@ -53,6 +53,8 @@ Do Not Disturb holds every banner and sound; quiet hours turn it on by itself at
 ## Where apps open
 In Desktop & Dock, Where apps open: choose an app, then the screen its windows open on, the space, and whether they fill the screen or stay on top of other windows.
 
+Desktop & Dock › Reopen apps after signing out or a desktop restart brings back the apps you had open when you sign out and in again, or when the desktop restarts by itself after a problem. Restarting or switching on the computer always starts clean, with no apps open (apps you chose in Default Apps › Open when you sign in still start).
+
 ## Appearance and wallpaper
 Light or dark, and the realm. Each realm has its own living scene for a wallpaper: Aurora's northern lights,
 Bifröst's bridge of light, Muspelheim's fire and Niflheim's ice. It moves on the sign-in screen and comes to rest

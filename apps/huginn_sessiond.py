@@ -895,6 +895,13 @@ class Session(QObject):
 
     LAST_APPS = STATE / "last-apps.json"
     NOT_REOPENED = ("huginn-installer", "huginn-welcome", "huginn-authenticate")
+    BOOT_ID = Path("/proc/sys/kernel/random/boot_id")    # new every time the computer starts
+
+    def _boot_id(self) -> str:
+        try:
+            return self.BOOT_ID.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
 
     def _shell_setting(self, key: str, default: str) -> str:
         try:
@@ -923,26 +930,39 @@ class Session(QObject):
         apps = self._open_apps()
         try:
             self.LAST_APPS.parent.mkdir(parents=True, exist_ok=True)
-            self.LAST_APPS.write_text(json.dumps({"apps": apps}), encoding="utf-8")
+            self.LAST_APPS.write_text(json.dumps({"apps": apps, "boot": self._boot_id()}), encoding="utf-8")
         except OSError:
+            pass
+
+    def _last_apps(self) -> list:
+        """The apps noted last, if they were noted since the computer last started: signing out and back in, or the
+        session coming back after the desktop restarted, reopens them; a restart of the computer starts clean. A list
+        without the boot it was noted in (written before this check) counts as another boot."""
+        try:
+            data = json.loads(self.LAST_APPS.read_text(encoding="utf-8"))
+            apps, boot = data.get("apps", []), data.get("boot")
+        except (OSError, ValueError, AttributeError):
+            return []
+        now = self._boot_id()
+        if not now or boot != now or not isinstance(apps, list):
+            return []
+        return [a for a in apps if isinstance(a, str) and a]
+
+    def _launch_app(self, app: str) -> None:
+        from gi.repository import Gio as _Gio
+        try:
+            info = _Gio.DesktopAppInfo.new(f"{app}.desktop") or _Gio.DesktopAppInfo.new(f"{app.lower()}.desktop")
+            if info:
+                info.launch([], None)
+        except GLib.Error:
             pass
 
     def reopen_apps(self) -> None:
         """Signed in on Huginn's own compositor: the apps that were open last time, opened again (they open where
-        they were, the compositor remembers that), unless Settings says not to."""
+        they were, the compositor remembers that), unless Settings says not to or the computer has restarted since."""
         if getattr(self, "_compositor", False) and not LIVE and self._shell_setting("reopenApps", "true") == "true":
-            try:
-                apps = json.loads(self.LAST_APPS.read_text(encoding="utf-8")).get("apps", [])
-            except (OSError, ValueError, AttributeError):
-                apps = []
-            from gi.repository import Gio as _Gio
-            for app in apps[:12]:
-                try:
-                    info = _Gio.DesktopAppInfo.new(f"{app}.desktop") or _Gio.DesktopAppInfo.new(f"{app.lower()}.desktop")
-                    if info:
-                        info.launch([], None)
-                except GLib.Error:
-                    pass
+            for app in self._last_apps()[:12]:
+                self._launch_app(app)
         self._apps_timer.start()
 
     def keyboard_on_screen(self) -> None:

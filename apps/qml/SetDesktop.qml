@@ -202,7 +202,7 @@ Column {
         SetRow { title: "Gaps between snapped windows"; Toggle { on: Settings.snapGaps; onToggled: function (v) { pg.sw("snapGaps")(v) } } }
         SetRow { title: "Keep snapped windows together"; sub: "Bring them forward together, and see them as a pair in the Overview."; Toggle { on: Settings.keepSnapped; onToggled: function (v) { pg.sw("keepSnapped")(v) } } }
         SetRow { title: "Windows open where they were"; sub: "Each app's window comes back at the size and place you left it."; Toggle { on: Settings.rememberPlaces; onToggled: function (v) { pg.sw("rememberPlaces")(v) } } }
-        SetRow { title: "Reopen apps when you sign in"; sub: "The apps you had open come back after signing out or restarting."; Toggle { on: Settings.reopenApps; onToggled: function (v) { pg.sw("reopenApps")(v) } } }
+        SetRow { title: "Reopen apps after signing out or a desktop restart"; sub: "A restart of the computer always starts clean."; Toggle { on: Settings.reopenApps; onToggled: function (v) { pg.sw("reopenApps")(v) } } }
         SetRow { title: "Adaptive sync for games and videos"; sub: "Smoother motion on screens that support FreeSync or G-Sync, while something fills the screen."
             SetChoice { each: 90; options: [["auto", "On"], ["off", "Off"]]; value: Settings.adaptiveSync; onPicked: function (v) { Settings.set("adaptiveSync", v) } } }
         SetRow { title: "Game mode for games"; sub: "While a game fills the screen, the processor runs at full speed and the screen stays awake. No launch options needed."
