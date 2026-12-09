@@ -289,76 +289,7 @@ impl Backend for UdevData {
     }
 
     fn set_hdr(&mut self, output: &Output, on: bool) -> Result<(), String> {
-        use smithay::reexports::drm::control::{Device as _, property};
-        let (conn, props) = self.connector_props(output).ok_or("That screen isn't connected.")?;
-        let id = output.user_data().get::<UdevOutputId>().ok_or("That isn't a screen.")?;
-        let device = self.backends.get(&id.device_id).ok_or("The screen went away.")?;
-        let drm = device.drm_output_manager.device();
-        let find = |name: &str| props.iter().find(|(n, _)| n == name).map(|(_, h)| *h);
-        // the colour space: BT.2020 for HDR, the driver's default otherwise
-        let colorspace = find("Colorspace").ok_or("This connection has no colour space to set.")?;
-        let info = drm.get_property(colorspace).map_err(|e| e.to_string())?;
-        let want = if on { "BT2020_RGB" } else { "Default" };
-        let value = match info.value_type() {
-            property::ValueType::Enum(e) => e.values().1.iter().find(|v| v.name().to_str() == Ok(want)).map(|v| v.value()),
-            _ => None,
-        }
-        .ok_or("This connection can't carry BT.2020 colours.")?;
-        // HDR metadata (hdr_output_metadata): PQ, BT.2020 primaries, D65, 1000 nits peak (what most HDR screens take)
-        let blob = if on {
-            let mut m = [0u8; 32];
-            let put = |m: &mut [u8; 32], at: usize, v: u16| m[at..at + 2].copy_from_slice(&v.to_le_bytes());
-            // u32 metadata_type = 0 (static, type 1); then the infoframe: eotf 2 (SMPTE ST 2084), type 0
-            m[4] = 2;
-            m[5] = 0;
-            for (i, (x, y)) in [(35400u16, 14600u16), (8500, 39850), (6550, 2300)].iter().enumerate() {
-                put(&mut m, 6 + i * 4, *x);
-                put(&mut m, 8 + i * 4, *y);
-            }
-            put(&mut m, 18, 15635); // white point x, y (0.00002 units)
-            put(&mut m, 20, 16450);
-            put(&mut m, 22, 1000); // max mastering luminance, nits
-            put(&mut m, 24, 50); // min, 0.0001 nits
-            put(&mut m, 26, 1000); // max content light level
-            put(&mut m, 28, 400); // max frame-average light level
-            match drm.create_property_blob(&m).map_err(|e| e.to_string())? {
-                property::Value::Blob(b) => b,
-                _ => 0,
-            }
-        } else {
-            0
-        };
-        // (the metadata before the colour space: a screen that won't take it is left as it was, not in BT.2020
-        // without HDR while Settings says HDR is off)
-        if let Some(meta) = find("HDR_OUTPUT_METADATA")
-            && let Err(e) = drm.set_property(conn, meta, blob)
-        {
-            if blob != 0 {
-                let _ = drm.destroy_property_blob(blob);
-            }
-            return Err(format!("The screen didn't take HDR ({e})."));
-        }
-        if let Err(e) = drm.set_property(conn, colorspace, value) {
-            if let Some(meta) = find("HDR_OUTPUT_METADATA") {
-                let _ = drm.set_property(conn, meta, 0);
-            }
-            if blob != 0 {
-                let _ = drm.destroy_property_blob(blob);
-            }
-            return Err(format!("The screen didn't take the colour space ({e})."));
-        }
-        if let Some(bpc) = find("max bpc") {
-            let _ = drm.set_property(conn, bpc, if on { 10 } else { 8 });
-        }
-        // (each change made a kernel blob that was never freed: the one it replaces is freed now)
-        let key: u32 = conn.into();
-        if let Some(old) = BLOBS.with(|b| b.borrow_mut().insert(("hdr", key), blob))
-            && old != 0
-            && old != blob
-        {
-            let _ = drm.destroy_property_blob(old);
-        }
-        Ok(())
+        self.settle_link(output, on).map(|_| ())
     }
 
     fn set_filter(&mut self, filter: &crate::access::Filter) {
@@ -429,12 +360,122 @@ impl UdevData {
         Some((conn, named))
     }
 
+    /// Makes a screen's link carry what the desktop draws for it: HDR (BT.2020, PQ metadata, 10 bits) or not, and 10
+    /// bits with a colour profile (link_plan). Only what differs is written, all in one atomic commit: each of these
+    /// can be a modeset (the screen goes black while it takes it), so turning HDR on blanks it once rather than three
+    /// times, and a link that is already right isn't touched at all. True if anything was written.
+    fn settle_link(&self, output: &Output, hdr: bool) -> Result<bool, String> {
+        use smithay::reexports::drm::control::{AtomicCommitFlags, Device as _, atomic::AtomicModeReq, property};
+        let id = output.user_data().get::<UdevOutputId>().ok_or("That isn't a screen.")?;
+        let device = self.backends.get(&id.device_id).ok_or("The screen went away.")?;
+        let surface = device.surfaces.get(&id.crtc).ok_or("That screen isn't connected.")?;
+        let conn = surface
+            .drm_output
+            .with_compositor(|c| c.surface().current_connectors().into_iter().next())
+            .ok_or("That screen isn't connected.")?;
+        let drm = device.drm_output_manager.device();
+        // the link as the kernel has it now (left by the sign-in screen, another session, or this one)
+        let props = drm.get_properties(conn).map_err(|e| e.to_string())?;
+        let (handles, values) = props.as_props_and_values();
+        let (mut link, mut meta_h, mut space_h, mut bpc_h) = (Link::default(), None, None, None);
+        for (h, v) in handles.iter().zip(values.iter()) {
+            let Ok(info) = drm.get_property(*h) else { continue };
+            match info.name().to_str() {
+                Ok("Colorspace") => {
+                    let named = |want: &str| match info.value_type() {
+                        property::ValueType::Enum(e) => e.values().1.iter().find(|x| x.name().to_str() == Ok(want)).map(|x| x.value()),
+                        _ => None,
+                    };
+                    if let Some(default) = named("Default") {
+                        link.colorspace = Some((*v, default, named("BT2020_RGB")));
+                        space_h = Some(*h);
+                    }
+                }
+                Ok("HDR_OUTPUT_METADATA") => {
+                    link.meta = Some((*v != 0).then(|| drm.get_property_blob(*v).unwrap_or_default()));
+                    meta_h = Some(*h);
+                }
+                Ok("max bpc") => {
+                    let max = match info.value_type() {
+                        property::ValueType::UnsignedRange(_, max) => max,
+                        _ => *v,
+                    };
+                    link.bpc = Some((*v, max));
+                    bpc_h = Some(*h);
+                }
+                _ => {}
+            }
+        }
+        let plan = link_plan(&link, hdr, crate::displays::profile(output).is_some())?;
+        if plan.is_empty() {
+            return Ok(false);
+        }
+        let mut blob = None;
+        let mut writes = Vec::new();
+        for set in &plan {
+            match *set {
+                LinkSet::Meta(on) => {
+                    let value = if on {
+                        match drm.create_property_blob(&hdr_metadata()).map_err(|e| format!("The screen didn't take HDR ({e})."))? {
+                            property::Value::Blob(b) => b,
+                            _ => 0,
+                        }
+                    } else {
+                        0
+                    };
+                    blob = Some(value);
+                    writes.extend(meta_h.map(|h| (h, value)));
+                }
+                LinkSet::Colorspace(v) => writes.extend(space_h.map(|h| (h, v))),
+                LinkSet::Bpc(v) => writes.extend(bpc_h.map(|h| (h, v))),
+            }
+        }
+        let done = if drm.is_atomic() {
+            let mut req = AtomicModeReq::new();
+            for (h, v) in &writes {
+                req.add_property(conn, *h, property::Value::UnsignedRange(*v));
+            }
+            drm.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, req)
+        } else {
+            // (no atomic modesetting: one at a time, the metadata first, so a screen that won't take it is left as it
+            // was rather than in BT.2020 without HDR)
+            writes.iter().try_for_each(|(h, v)| drm.set_property(conn, *h, *v))
+        };
+        if let Err(e) = done {
+            if let Some(b) = blob.filter(|b| *b != 0) {
+                if !drm.is_atomic()
+                    && let Some(h) = meta_h
+                {
+                    let _ = drm.set_property(conn, h, 0);
+                }
+                let _ = drm.destroy_property_blob(b);
+            }
+            return Err(if hdr { format!("The screen didn't take HDR ({e}).") } else { format!("The screen's connection didn't take it ({e}).") });
+        }
+        // (each change made a kernel blob that was never freed: the one it replaces is freed now)
+        if let Some(blob) = blob {
+            let key: u32 = conn.into();
+            if let Some(old) = BLOBS.with(|b| b.borrow_mut().insert(("hdr", key), blob))
+                && old != 0
+                && old != blob
+            {
+                let _ = drm.destroy_property_blob(old);
+            }
+        }
+        Ok(true)
+    }
+
     /// Every screen's gamma (night light's warmth, turned over for inverted colours; with a colour profile, the
     /// screen's own response and its calibration: displays.rs, icc.rs) and colour matrix (colour filters), where the
     /// hardware has them; and its link's bits a colour (10 while it has a profile, so the converted colours don't
     /// band).
     fn colour(&mut self) {
         use smithay::reexports::drm::control::Device as _;
+        // (while another session has the card nothing here would take, and a hardware profile that failed would be
+        // given up on for good: it is all done again when this session is back in front, settle_screens)
+        if !self.session.is_active() {
+            return;
+        }
         // night light steps aside while someone judges colour, if Settings says so
         let warmth = if crate::displays::night_paused() { [1.0; 3] } else { self.warmth };
         for device in self.backends.values() {
@@ -443,13 +484,10 @@ impl UdevData {
                 // an HDR screen's signal is PQ: night light and inverted colours would bend it out of shape
                 let hdr = crate::displays::hdr_sdr(&surf.output).is_some();
                 let profile = crate::displays::profile(&surf.output);
-                // (the driver's own choice is left alone otherwise: it may be higher already)
+                // (the driver's own choice is left alone otherwise: it may be higher already. Written only if it
+                // isn't 10 already: a change of bits is a modeset, and this runs with every step of night light)
                 if !hdr && profile.is_some() {
-                    if let Some((conn, props)) = self.connector_props(&surf.output) {
-                        if let Some((_, bpc)) = props.iter().find(|(n, _)| n == "max bpc") {
-                            let _ = drm.set_property(conn, *bpc, 10);
-                        }
-                    }
+                    let _ = self.settle_link(&surf.output, false);
                 }
                 let key: u32 = (*crtc).into();
                 // the profile in the display hardware (degamma → matrix → gamma) while the screen needs nothing else of
@@ -903,6 +941,9 @@ pub fn run_udev() {
                 for (node, w) in waiting {
                     data.build_output(node, &w.connector, w.crtc, w.mode, w.output, w.global);
                 }
+                // the card was someone else's until now (the sign-in screen, another session, a text console): each
+                // screen's HDR, colour profile, bits, night light and filters put back as this desktop has them
+                data.settle_screens();
                 // coming to the front is someone at the computer: the idle time (the screen lock, the screen going
                 // off) counts from now, not from a session started behind the sign-in screen minutes ago
                 data.touched();
@@ -1239,6 +1280,91 @@ pub type GbmDrmCompositor = DrmCompositor<
     Option<OutputPresentationFeedback>,
     DrmDeviceFd,
 >;
+
+/// HDR metadata (struct hdr_output_metadata): PQ, BT.2020 primaries, D65, 1000 nits peak (what most HDR screens take).
+fn hdr_metadata() -> [u8; 32] {
+    let mut m = [0u8; 32];
+    let put = |m: &mut [u8; 32], at: usize, v: u16| m[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    // u32 metadata_type = 0 (static, type 1); then the infoframe: eotf 2 (SMPTE ST 2084), type 0
+    m[4] = 2;
+    m[5] = 0;
+    for (i, (x, y)) in [(35400u16, 14600u16), (8500, 39850), (6550, 2300)].iter().enumerate() {
+        put(&mut m, 6 + i * 4, *x);
+        put(&mut m, 8 + i * 4, *y);
+    }
+    put(&mut m, 18, 15635); // white point x, y (0.00002 units)
+    put(&mut m, 20, 16450);
+    put(&mut m, 22, 1000); // max mastering luminance, nits
+    put(&mut m, 24, 50); // min, 0.0001 nits
+    put(&mut m, 26, 1000); // max content light level
+    put(&mut m, 28, 400); // max frame-average light level
+    m
+}
+
+/// A screen's link as the kernel has it (None: the connector hasn't that property).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Link {
+    /// "Colorspace": its value now, and the values of Default and BT2020_RGB
+    colorspace: Option<(u64, u64, Option<u64>)>,
+    /// "HDR_OUTPUT_METADATA": the bytes of the blob set now (None inside: none set)
+    meta: Option<Option<Vec<u8>>>,
+    /// "max bpc": now, and the most the driver takes
+    bpc: Option<(u64, u64)>,
+}
+
+/// One connector property to write.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LinkSet {
+    /// the HDR metadata (true), or none
+    Meta(bool),
+    Colorspace(u64),
+    Bpc(u64),
+}
+
+/// What to write so a link carries what the desktop draws: HDR (BT.2020, the PQ metadata, 10 bits a colour) or SDR
+/// (the driver's default colour space, no metadata), and at least 10 bits a colour with a colour profile (so the
+/// converted colours don't band). Only what differs: nothing at all when the link is already right, as when the
+/// sign-in screen handed over an SDR screen to an SDR desktop. Leaving HDR puts its bits back to 8, as Settings
+/// always did; otherwise the driver's bits are left alone.
+fn link_plan(now: &Link, hdr: bool, profile: bool) -> Result<Vec<LinkSet>, String> {
+    let mut plan = Vec::new();
+    let in_hdr = matches!(&now.meta, Some(Some(_)));
+    let Some((space, default, bt2020)) = now.colorspace else {
+        return if hdr { Err("This connection has no colour space to set.".into()) } else { Ok(plan) };
+    };
+    if hdr {
+        let bt2020 = bt2020.ok_or("This connection can't carry BT.2020 colours.")?;
+        let meta = now.meta.as_ref().ok_or("This connection can't carry HDR metadata.")?;
+        if meta.as_deref() != Some(&hdr_metadata()[..]) {
+            plan.push(LinkSet::Meta(true));
+        }
+        if space != bt2020 {
+            plan.push(LinkSet::Colorspace(bt2020));
+        }
+    } else {
+        if in_hdr {
+            plan.push(LinkSet::Meta(false));
+        }
+        if space != default {
+            plan.push(LinkSet::Colorspace(default));
+        }
+    }
+    if let Some((bits, max)) = now.bpc {
+        let want = if hdr {
+            Some(10)
+        } else if profile {
+            (bits < 10).then_some(10)
+        } else {
+            in_hdr.then_some(8)
+        };
+        if let Some(want) = want.map(|w: u64| w.min(max))
+            && want != bits
+        {
+            plan.push(LinkSet::Bpc(want));
+        }
+    }
+    Ok(plan)
+}
 
 thread_local! {
     /// The property blobs in use now (HDR metadata by connector, colour matrices by CRTC), freed when replaced.
@@ -1675,6 +1801,37 @@ impl HuginnState<UdevData> {
         }
     }
 
+    /// This session in front again (or for the first time, after signing in): whoever had the card meanwhile may have
+    /// left each screen's link (HDR, colour space, bits a colour) and curves as they wanted them, and while this
+    /// session was behind nothing could be set. The link is put back where it differs (a change there can blank the
+    /// screen for a moment, so nothing is written when it's right, as when the sign-in screen hands over an SDR
+    /// screen); then the curves and colour matrix (never a modeset). A screen whose HDR can't be had again shows SDR,
+    /// and Settings › Displays says so.
+    fn settle_screens(&mut self) {
+        let outputs: Vec<Output> = self
+            .backend_data
+            .backends
+            .values()
+            .flat_map(|d| d.surfaces.values().map(|s| s.output.clone()))
+            .collect();
+        for output in outputs {
+            let hdr = crate::displays::hdr_sdr(&output).is_some();
+            match self.backend_data.settle_link(&output, hdr) {
+                Ok(true) => info!(name = output.name(), hdr, "the screen's connection set as this desktop has it"),
+                Ok(false) => {}
+                Err(why) if hdr => {
+                    warn!(name = output.name(), why, "HDR couldn't be had again: the screen shows SDR");
+                    crate::displays::hdr_of(&output).sdr.set(None);
+                    let _ = self.backend_data.settle_link(&output, false);
+                    self.backend_data.reset_buffers(&output);
+                    crate::color::screen_changed(&output);
+                }
+                Err(why) => warn!(name = output.name(), why, "The screen's connection couldn't be set"),
+            }
+        }
+        self.backend_data.colour();
+    }
+
     /// Frame callbacks for every window and panel on every screen, as if each had just been drawn (see above).
     fn frames_while_hidden(&mut self) {
         let time: Duration = self.clock.now().into();
@@ -1806,6 +1963,13 @@ impl HuginnState<UdevData> {
             device.surfaces.insert(crtc, surface);
             // its saved rotation, size of things and place (displays.rs)
             self.restore_display(&restore);
+            // (HDR off: a link left in HDR by whoever had the screen before is put back to SDR; nothing is written if
+            // it's SDR already)
+            if crate::displays::hdr_sdr(&restore).is_none()
+                && let Err(why) = self.backend_data.settle_link(&restore, false)
+            {
+                warn!(name = restore.name(), why, "The screen's connection couldn't be set to SDR");
+            }
 
             // kick-off rendering
             self.handle.insert_idle(move |state| {
@@ -2755,5 +2919,57 @@ mod tests {
         for odd in [0, -1, 1, i32::MIN, i32::MAX] {
             assert_eq!(frame_time(odd), frame_time(60_000), "{odd} mHz");
         }
+    }
+
+    // Colorspace values as amdgpu and i915 number them (Default 0, BT2020_RGB 9)
+    fn sdr_link(bits: u64) -> Link {
+        Link { colorspace: Some((0, 0, Some(9))), meta: Some(None), bpc: Some((bits, 16)) }
+    }
+
+    fn hdr_link() -> Link {
+        Link { colorspace: Some((9, 0, Some(9))), meta: Some(Some(hdr_metadata().to_vec())), bpc: Some((10, 16)) }
+    }
+
+    #[test]
+    fn taking_over_from_the_sign_in_screen_puts_on_hdr_in_one_go() {
+        // the sign-in screen leaves an SDR link at 8 bits; the person had HDR on: metadata, colour space and bits,
+        // all three in the one commit (one blank, not three)
+        assert_eq!(link_plan(&sdr_link(8), true, false).unwrap(), vec![LinkSet::Meta(true), LinkSet::Colorspace(9), LinkSet::Bpc(10)]);
+        // a colour profile (no HDR): only the bits
+        assert_eq!(link_plan(&sdr_link(8), false, true).unwrap(), vec![LinkSet::Bpc(10)]);
+        // back from a session that turned HDR off under us: on again
+        assert_eq!(link_plan(&sdr_link(10), true, false).unwrap(), vec![LinkSet::Meta(true), LinkSet::Colorspace(9)]);
+        // and one that left HDR on for a desktop that hasn't it: off, bits back to 8
+        assert_eq!(link_plan(&hdr_link(), false, false).unwrap(), vec![LinkSet::Meta(false), LinkSet::Colorspace(0), LinkSet::Bpc(8)]);
+        // other metadata than ours (another compositor's): ours
+        let mut theirs = hdr_link();
+        theirs.meta = Some(Some(vec![1; 32]));
+        assert_eq!(link_plan(&theirs, true, false).unwrap(), vec![LinkSet::Meta(true)]);
+    }
+
+    #[test]
+    fn a_link_that_is_already_right_is_left_alone() {
+        // SDR handed to SDR (the usual sign-in): nothing written, so no modeset on top of the unchanged mode
+        assert!(link_plan(&sdr_link(8), false, false).unwrap().is_empty());
+        assert!(link_plan(&sdr_link(12), false, false).unwrap().is_empty());
+        // HDR already on (back from a text console that didn't touch it, or Settings asked twice)
+        assert!(link_plan(&hdr_link(), true, false).unwrap().is_empty());
+        // a profile and enough bits already; the driver's higher choice isn't lowered
+        assert!(link_plan(&sdr_link(10), false, true).unwrap().is_empty());
+        assert!(link_plan(&sdr_link(12), false, true).unwrap().is_empty());
+        // a connector with none of these properties: nothing to do, nothing to fail
+        assert!(link_plan(&Link::default(), false, true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn hdr_on_a_link_that_cannot_carry_it_fails_and_writes_nothing() {
+        assert!(link_plan(&Link::default(), true, false).is_err());
+        let no_bt2020 = Link { colorspace: Some((0, 0, None)), ..sdr_link(8) };
+        assert!(link_plan(&no_bt2020, true, false).is_err());
+        let no_meta = Link { meta: None, ..sdr_link(8) };
+        assert!(link_plan(&no_meta, true, false).is_err());
+        // a driver that tops out at 8 bits: HDR without asking for more
+        let eight = Link { bpc: Some((8, 8)), ..sdr_link(8) };
+        assert_eq!(link_plan(&eight, true, false).unwrap(), vec![LinkSet::Meta(true), LinkSet::Colorspace(9)]);
     }
 }
