@@ -19,14 +19,18 @@ they're layer-shell surfaces; under Huginn's compositor they're ordinary windows
     python3 huginn_sessiond.py --demo     its windows with made-up content, for a look
 """
 import argparse
+import datetime as dt
+import html
 import json
 import os
+import sqlite3
 import tempfile
 import re
 import shutil
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +46,7 @@ from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "huginn"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
 POWER_FILE = CONFIG / "huginn" / "power.json"
 NOTIFY_FILE = CONFIG / "huginn-shell" / "notifications.json"
@@ -324,6 +329,7 @@ class Notifications(QObject):
         self._next = 1
         self._shown = []                      # banners on screen: dicts
         self._timers = {}
+        self._default_actions = {}
         self._cache = RUNTIME / "huginn-notifications"
         self._cache.mkdir(parents=True, exist_ok=True)
         self._prefs = {}
@@ -379,7 +385,7 @@ class Notifications(QObject):
             return GLib.Variant("(u)", (self.notify(*args, sender=sender),))
         return None
 
-    def notify(self, app, replaces, icon, summary, body, actions, hints, timeout, sender="") -> int:
+    def notify(self, app, replaces, icon, summary, body, actions, hints, timeout, sender="", on_default=None) -> int:
         nid = replaces if replaces and any(n["id"] == replaces for n in self._shown) else self._next
         if nid == self._next:
             self._next += 1
@@ -419,6 +425,8 @@ class Notifications(QObject):
         if self._private():                                   # Settings › Notifications › Show what it says: never (or locked)
             item = dict(item, summary=item["app"] or "Notification", body="Open the Control Centre to read it.", reply=False, private=True)
         self._shown = [n for n in self._shown if n["id"] != nid]
+        if on_default is not None:
+            self._default_actions[nid] = on_default
         self._shown.insert(0, item)
         apps = []                                             # three apps' piles at most on screen; the oldest steps aside
         for n in self._shown:
@@ -524,6 +532,7 @@ class Notifications(QObject):
         os.replace(tmp, HISTORY)
 
     def close(self, nid: int, reason: int) -> None:
+        self._default_actions.pop(nid, None)
         t = self._timers.pop(nid, None)
         if t:
             t.stop()
@@ -538,6 +547,10 @@ class Notifications(QObject):
     @Slot(int, str)
     def invoke(self, nid: int, key: str) -> None:
         item = next((n for n in self._shown if n["id"] == nid), None)
+        if item and key == "default":
+            callback = self._default_actions.pop(nid, None)
+            if callback is not None:
+                callback()
         if self.bus:
             self.bus.signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", GLib.Variant("(us)", (nid, key)))
         if item and not item.get("resident"):
@@ -687,6 +700,86 @@ class Light:
 
 
 # ================================================================================================ the session
+class CalendarAlerts:
+    """Check the cached events each session, even when Calendar is closed."""
+
+    def __init__(self, calendar, state, notify, clock=time.time):
+        self.calendar, self.state, self.notify, self.clock = calendar, state, notify, clock
+        self._stamp, self._events = None, []
+
+    def _read(self):
+        try:
+            st = self.calendar.stat()
+            stamp = st.st_ino, st.st_mtime_ns, st.st_size
+            if stamp != self._stamp:
+                rows = json.loads(self.calendar.read_text(encoding="utf-8"))
+                if not isinstance(rows, list):
+                    return []
+                self._events = [e for e in rows if isinstance(e, dict) and
+                                all(isinstance(e.get(k), str) and e[k] for k in ("id", "date", "title"))]
+                self._stamp = stamp
+            return self._events
+        except (OSError, ValueError):
+            self._stamp, self._events = None, []
+            return []
+
+    def _due(self, now):
+        from huginn_app import Calendar
+
+        rows = self._read()
+        if not rows:
+            return
+        emails = {}
+        if any(e.get("declined_by") for e in rows):
+            from huginn_accounts import read_list
+            emails = {a["id"]: str(a.get("email") or "").casefold() for a in read_list()}
+        replaced = {(e.get("account"), e["series"], e["instead_of"]) for e in rows if e.get("series") and e.get("instead_of")}
+        today = dt.datetime.fromtimestamp(now).date()
+        end = dt.datetime.fromtimestamp(now + max(Calendar.ALERT_MINUTES) * 60).date()
+        for e in rows:
+            alert = e.get("alert", 10)
+            response = e.get("responseStatus") or {}
+            status = str(e.get("status", "")).lower()
+            if (not e.get("time") or e.get("isAllDay") or not alert or alert not in Calendar.ALERT_MINUTES or
+                    status in ("cancelled", "canceled", "declined") or e.get("cancelled") or e.get("isCancelled") or
+                    e.get("declined") or (isinstance(response, dict) and response.get("response") == "declined")):
+                continue
+            account = e.get("account")
+            own = {emails.get(account)} if account else set(emails.values())
+            if own.intersection(e.get("declined_by") or ()):
+                continue
+            try:
+                start_time = dt.time.fromisoformat(e["time"])
+                for day in dict.fromkeys((today, end)):
+                    iso = day.isoformat()
+                    if (account, e["id"], iso) in replaced:
+                        continue
+                    remaining = dt.datetime.combine(day, start_time).timestamp() - now
+                    if 0 < remaining <= alert * 60 and Calendar._falls_on(e, day):
+                        yield e, iso
+            except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
+                continue
+
+    def tick(self):
+        try:
+            due = list(self._due(self.clock()))
+            if not due:
+                return
+            self.state.parent.mkdir(parents=True, exist_ok=True)
+            os.close(os.open(self.state, os.O_CREAT | os.O_WRONLY, 0o600))
+            with closing(sqlite3.connect(self.state, isolation_level=None)) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS alerted (event TEXT, day TEXT, PRIMARY KEY (event, day))")
+                for event, day in due:
+                    # An exception to a repeating event keeps its original occurrence identity if it moves.
+                    series = event.get("series") or event["id"]
+                    occurrence = event.get("instead_of") or (day if event.get("repeat") else "")
+                    # Commit before calling the notifier so a crash or another session can't replay it.
+                    if db.execute("INSERT OR IGNORE INTO alerted VALUES (?, ?)", (series, occurrence)).rowcount:
+                        self.notify(event, day)
+        except (OSError, sqlite3.Error) as err:
+            print(f"calendar alerts: {err}", file=sys.stderr)
+
+
 class Session(QObject):
     """Keys, power, the agents and the windows' state, in one object the QML reads."""
     osdChanged = Signal()
@@ -741,6 +834,10 @@ class Session(QObject):
             QTimer.singleShot(800, self.take_inhibitors)
         self._idle = QTimer(self, interval=2000, timeout=self.tick)
         self._idle.start()
+        calendar = CalendarAlerts(DATA / "huginn" / "calendar.json", STATE / "calendar-alerts.sqlite3", self.calendar_note)
+        self._calendar_timer = QTimer(self, interval=30000, timeout=calendar.tick)
+        self._calendar_timer.start()
+        QTimer.singleShot(0, calendar.tick)
         self._battery = QTimer(self, interval=60000, timeout=self.check_battery)
         self._battery.start()
         QTimer.singleShot(3000, self.check_battery)
@@ -764,6 +861,20 @@ class Session(QObject):
         # back from Game Mode because it couldn't start: say why
         QTimer.singleShot(7000, self.game_mode_note)
 
+    def calendar_note(self, event, day):
+        from PySide6.QtCore import QProcess
+
+        place = event.get("location")
+        if isinstance(place, dict):
+            place = place.get("displayName")
+        body = event["time"]
+        if place:
+            body += " · " + str(place)
+        page = f"event:{day}:{event['id']}"
+        self.notes.notify("Calendar", 0, "huginn-calendar", event["title"], html.escape(body),
+                          ["default", "Open Calendar"], {"desktop-entry": "huginn-calendar"}, 0,
+                          on_default=lambda: QProcess.startDetached(sys.executable, [str(HERE / "huginn_app.py"), "calendar", "--page", page]))
+
     GAME_NOTES = {
         "no-steam": ("Game Mode needs Steam", "Install Steam from Valhalla (Games) › Get Steam, sign in to it once, then try Game Mode again."),
         "no-gamescope": ("Game Mode isn't installed", "gamescope, which Game Mode runs on, is missing. Software Update can put it back."),
@@ -782,7 +893,7 @@ class Session(QObject):
             title, body = self.GAME_NOTES[why]
             self.notes.notify("Valhalla", 0, "huginn-games", title, body, [], {"desktop-entry": "huginn-games"}, 0)
 
-    LAST_APPS = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "huginn" / "last-apps.json"
+    LAST_APPS = STATE / "last-apps.json"
     NOT_REOPENED = ("huginn-installer", "huginn-welcome", "huginn-authenticate")
 
     def _shell_setting(self, key: str, default: str) -> str:

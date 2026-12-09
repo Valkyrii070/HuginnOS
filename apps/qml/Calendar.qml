@@ -15,6 +15,7 @@ GlassWindow {
     function importFile() { Picker.open("Import events", [["Calendar files", "*.ics *.ical *.ifb *.vcs"]], function (paths) { if (paths.length) Backend.importFile(paths[0]) }) }
     function setView(v) { view = v === "week" ? "week" : "month" }
     property string repeat: ""
+    property int alertMinutes: 10
     readonly property color wash: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.2)
     islands: [
         Island {   // which month
@@ -94,11 +95,13 @@ GlassWindow {
     Rectangle {   // the selected day
         x: parent.width - win.side; y: 3; width: win.side - 14; height: parent.height - 6; radius: 12; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
         MouseArea { anchors.fill: parent }
-        Column { x: 16; y: 16; width: parent.width - 32; spacing: 8
+        Flickable { id: agendaScroll; anchors.fill: parent; anchors.margins: 16; clip: true; contentWidth: width; contentHeight: agendaForm.height
+        Column { id: agendaForm; width: agendaScroll.width; spacing: 8
             Label { text: Backend.selectedLabel; font.pixelSize: 17; font.weight: Font.DemiBold }
             Label { visible: Backend.agenda.length === 0; text: "No events. Add one below."; secondary: true }
             Repeater { model: Backend.agenda
                 Rectangle { required property var modelData; width: parent.width; height: 48; radius: 10; color: win.wash
+                    border.width: modelData.alertTarget ? 1 : 0; border.color: Theme.t.accent
                     Rectangle { x: 10; y: 10; width: 3; height: 28; radius: 2; color: Theme.t.accent }
                     Label { x: 22; y: 8; width: parent.width - 110; text: modelData.title; elide: Text.ElideRight }
                     Label { x: 22; y: 26; width: parent.width - 110; elide: Text.ElideRight; text: (modelData.time || "All day") + (modelData.repeats ? "  ·  " + modelData.repeats : ""); secondary: true; font.pixelSize: 11 }
@@ -122,8 +125,15 @@ GlassWindow {
                 Repeater { model: [["", "Once"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]]
                     Pressable { required property var modelData; width: rl.width + 10; height: 24; radius: 8; color: win.repeat === modelData[0] ? win.wash : "transparent"; border.width: 1; border.color: win.repeat === modelData[0] ? Theme.t.accent : Theme.t.capsule_border
                         onClicked: win.repeat = modelData[0]; Label { id: rl; anchors.centerIn: parent; text: modelData[1]; font.pixelSize: 11 } } } }
-            Btn { id: add; text: "Add Event"; primary: true; onClicked: { Backend.addRepeating(what.text, when.text, win.repeat); what.text = ""; when.text = ""; win.repeat = "" } }
-        }
+            Label { visible: when.text.trim() !== ""; text: "Alert before event"; secondary: true; font.pixelSize: 11 }
+            Flow { visible: when.text.trim() !== ""; spacing: 4; width: parent.width
+                Repeater { model: [[0, "None"], [5, "5 min"], [10, "10 min"], [15, "15 min"], [30, "30 min"], [60, "1 hour"]]
+                    Pressable { required property var modelData; width: al.width + 10; height: 24; radius: 8; color: win.alertMinutes === modelData[0] ? win.wash : "transparent"
+                        border.width: 1; border.color: win.alertMinutes === modelData[0] ? Theme.t.accent : Theme.t.capsule_border; name: modelData[1]
+                        onClicked: win.alertMinutes = modelData[0]; Label { id: al; anchors.centerIn: parent; text: modelData[1]; font.pixelSize: 11 } } } }
+            Btn { id: add; text: "Add Event"; primary: true
+                onClicked: { Backend.addRepeating(what.text, when.text, win.repeat, win.alertMinutes); what.text = ""; when.text = ""; win.repeat = ""; win.alertMinutes = 10 } }
+        } }
     }
     // a save that failed, or a file that couldn't be read (kept aside): said where it can be seen
     Label { visible: Backend.problem !== ""; z: 40; width: Math.min(parent.width - 60, 640); wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter

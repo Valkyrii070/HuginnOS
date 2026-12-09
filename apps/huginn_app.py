@@ -2572,13 +2572,14 @@ class Calendar(QObject):
     changed = Signal()
     problem = Property(str, lambda self: getattr(self, "_problem", ""), notify=changed)   # a save that failed, a file kept aside
 
-    def __init__(self, demo: bool, target: Path = None):
+    def __init__(self, demo: bool, target: Path = None, page: str = ""):
         super().__init__()
         self._file = DATA_HOME / "calendar.json"
         self._demo = demo
         today = dt.date.today()
         self._year, self._month, self._selected = today.year, today.month, today
         self._events = self._sample(today) if demo else self._load()
+        self._alert_target = ("", "")
         self._gone, self._notice, self._seen = set(), "", self._stamp()
         if not demo:
             self._watch = QTimer(self)                             # another window, Mail handing over an invitation, Huginn sync
@@ -2587,6 +2588,10 @@ class Calendar(QObject):
             self._watch.start()
             if target is not None and target.suffix.lower() in (".ics", ".ical", ".ifb", ".vcs"):
                 self.importFile(str(target))
+        parts = page.split(":", 2)
+        if len(parts) == 3 and parts[0] == "event":
+            self._alert_target = (parts[1], parts[2])
+            self.select(parts[1])
 
     def _stamp(self):
         try:
@@ -2688,6 +2693,10 @@ class Calendar(QObject):
             elif name == "METHOD" and cur is None and value.strip().upper() == "CANCEL":
                 out.append({"cancel": True})
             elif name == "END" and value.upper() == "VEVENT" and cur is not None:
+                if cur.get("uid") and cur.get("instead_of") and cur.get("status") in ("cancelled", "canceled"):
+                    cur.setdefault("date", cur["instead_of"])
+                    cur.setdefault("time", "")
+                    cur.setdefault("title", "(cancelled)")
                 if cur.get("date") and cur.get("title"):
                     skipped = cur.pop("skipped", [])
                     if cur.get("repeat") and skipped:
@@ -2701,8 +2710,14 @@ class Calendar(QObject):
                 cur = None
             elif cur is None:
                 continue
-            elif name == "SUMMARY":
-                cur["title"] = re.sub(r"\\([\\;,])", r"\1", value.replace("\\n", " ").replace("\\N", " ")).strip()[:200]
+            elif name in ("SUMMARY", "LOCATION"):
+                field = "title" if name == "SUMMARY" else "location"
+                cur[field] = re.sub(r"\\([\\;,])", r"\1", value.replace("\\n", " ").replace("\\N", " ")).strip()[:200]
+            elif name == "STATUS":
+                cur["status"] = value.strip().lower()
+            elif name == "ATTENDEE" and any(p.upper() == "PARTSTAT=DECLINED" for p in params):
+                if value.lower().startswith("mailto:"):
+                    cur.setdefault("declined_by", []).append(unquote(value[7:]).strip().casefold())
             elif name == "UID":
                 cur["uid"] = value.strip()
             elif name == "RRULE":
@@ -2775,7 +2790,7 @@ class Calendar(QObject):
         by_id = {e["id"]: e for e in self._events}
         fresh, changed, removed = [], [], []
         for e in found:
-            series, day = e.pop("series", None), e.pop("instead_of", None)
+            series, day = e.get("series"), e.get("instead_of")
             if cancel:
                 if day and series in by_id and by_id[series].get("repeat"):          # one day of a series called off
                     rule = by_id[series]["repeat"]
@@ -2799,11 +2814,11 @@ class Calendar(QObject):
                 new = dict(e)
                 if kept and new.get("repeat"):
                     new["repeat"]["skip"] = sorted(set(kept) | set(new["repeat"].get("skip") or []))
-                if any(old.get(k) != new.get(k) for k in ("title", "date", "time", "repeat")):
-                    old.update(title=new["title"], date=new["date"], time=new["time"])
-                    old.pop("repeat", None)
-                    if new.get("repeat"):
-                        old["repeat"] = new["repeat"]
+                fields = ("title", "date", "time", "repeat", "location", "status", "declined_by", "series", "instead_of")
+                if any(old.get(k) != new.get(k) for k in fields):
+                    for field in fields:
+                        old.pop(field, None)
+                    old.update(new)
                     changed.append(old)
         if fresh or changed or removed:
             self._save()
@@ -2866,6 +2881,7 @@ class Calendar(QObject):
             self.changed.emit()
 
     REPEATS = {"daily": "every day", "weekly": "every week", "monthly": "every month", "yearly": "every year"}
+    ALERT_MINUTES = (0, 5, 10, 15, 30, 60)
 
     _counted = {}                                                  # for "N times" rules: the days they land on, worked out once
 
@@ -2962,7 +2978,13 @@ class Calendar(QObject):
 
     @Property("QVariantList", notify=changed)
     def agenda(self):
-        return self._on(self._selected)
+        rows = self._on(self._selected)
+        day, event_id = self._alert_target
+        if day == self.selected:
+            rows.sort(key=lambda e: e["id"] != event_id)
+            for row in rows:
+                row["alertTarget"] = row["id"] == event_id
+        return rows
 
     @Property("QVariantList", notify=changed)
     def upcoming(self):
@@ -3091,7 +3113,8 @@ class Calendar(QObject):
         self.changed.emit()
 
     @Slot(str, str, str)
-    def addRepeating(self, title: str, time_text: str, freq: str) -> None:
+    @Slot(str, str, str, int)
+    def addRepeating(self, title: str, time_text: str, freq: str, alert: int = 10) -> None:
         title, time_text = title.strip(), time_text.strip()
         if not title:
             return
@@ -3100,6 +3123,8 @@ class Calendar(QObject):
         except ValueError:
             time_text = ""
         event = {"id": uuid.uuid4().hex, "date": self._selected.isoformat(), "time": time_text, "title": title}
+        if time_text and alert in self.ALERT_MINUTES:
+            event["alert"] = alert
         if freq == "weekdays":
             event["repeat"] = {"freq": "daily", "interval": 1, "days": [0, 1, 2, 3, 4]}
         elif freq in self.REPEATS:
@@ -6792,7 +6817,7 @@ def main() -> int:
     if args.app == "files":
         backend = Files(target if target and target.exists() else Path.home(), persist=not (args.shot or args.demo))
     elif args.app == "calendar":
-        backend = Calendar(args.demo, target)
+        backend = Calendar(args.demo, target, args.page)
     elif args.app == "mail":
         import huginn_mail
         backend = huginn_mail.Mail(args.demo, None, args.target or "")
