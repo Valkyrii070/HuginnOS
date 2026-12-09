@@ -357,6 +357,13 @@ pub fn arrival_alpha(since_ms: Option<f64>) -> Option<f32> {
     Some((1.0 - eased) as f32)
 }
 
+/// Whether the sign-in screen's picture is this screen's: its size, give or take two pixels each way (drawn at a
+/// fractional size of things, the sign-in screen's window can come out a pixel short or over, and the picture was
+/// dropped: the handover cut from the sign-in screen to the bare wallpaper). It's stretched to fit, which can't be seen.
+pub fn arrival_fits(screen: (i32, i32), picture: (i32, i32)) -> bool {
+    (screen.0 - picture.0).abs() <= 2 && (screen.1 - picture.1).abs() <= 2
+}
+
 /// The file a screen's last picture is in: its name kept to letters, digits, - and _ (as the greeter writes it).
 pub fn arrival_file_name(screen: &str) -> String {
     let safe: String = screen.chars().take(64).map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
@@ -419,7 +426,7 @@ where
         let (buffer, (w, h)) = entry.as_ref()?;
         let mode = output.current_mode()?;
         let pixels = output.current_transform().transform_size(mode.size);
-        if (pixels.w, pixels.h) != (*w, *h) {
+        if !arrival_fits((pixels.w, pixels.h), (*w, *h)) {
             return None;                                            // (not this screen's size: the still does)
         }
         let scale = output.current_scale().fractional_scale();
@@ -657,4 +664,25 @@ where
         elements.insert(0, OutputRenderElements::Colour(crate::look::ColourPass::new(id, Rectangle::from_size(size), plan)));
     }
     damage_tracker.render_output(renderer, framebuffer, age, &elements, clear_color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{arrival_alpha, arrival_fits};
+
+    #[test]
+    fn the_sign_in_picture_fits_its_screen_give_or_take_a_pixel() {
+        assert!(arrival_fits((1920, 1080), (1920, 1080)));
+        assert!(arrival_fits((2560, 1600), (2561, 1599)));          // (a fractional size of things, rounded)
+        assert!(!arrival_fits((2560, 1440), (1920, 1080)));         // another screen's: the still instead
+        assert!(!arrival_fits((1080, 1920), (1920, 1080)));         // turned
+    }
+
+    #[test]
+    fn the_sign_in_picture_holds_then_fades() {
+        assert_eq!(arrival_alpha(None), Some(1.0));                 // until the first frame is on the screen
+        assert_eq!(arrival_alpha(Some(100.0)), Some(1.0));
+        assert!(arrival_alpha(Some(600.0)).is_some_and(|a| a > 0.0 && a < 1.0));
+        assert_eq!(arrival_alpha(Some(5000.0)), None);
+    }
 }

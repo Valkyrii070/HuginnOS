@@ -188,7 +188,9 @@ FocusScope {
                                  GradientStop { position: 1; color: view.light ? "#B9C4CD" : Qt.darker(view.own.tintA, 1.25) } } }
         Loader { id: wall; anchors.fill: parent; active: Host.liveDir !== ""; source: Host.liveDir + "LiveWallpaper.qml"
             visible: ownPic.opacity < 1
-            onLoaded: { item.realm = Qt.binding(function () { return view.realm }); item.day = Qt.binding(function () { return view.sceneDay ? 1 : 0 }) } }
+            onLoaded: { item.realm = Qt.binding(function () { return view.realm }); item.day = Qt.binding(function () { return view.sceneDay ? 1 : 0 })
+                // held still once the wake's last picture is taken, so the screen stays at the picture the desktop starts from
+                item.pace = Qt.binding(function () { return Host.frozen === true ? 0 : 1 }) } }
         // the picked person's own picture over the scene, as their desktop shows it (Wallpaper.qml); it crossfades as
         // someone else is picked
         Image { id: ownPic; objectName: "ownPicture"; anchors.fill: parent; source: view.picture

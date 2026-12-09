@@ -1848,6 +1848,9 @@ def main() -> int:
     overlay = os.environ.pop("HUGINN_ARRIVAL_OVERLAY", "") == "1"      # (Huginn's own compositor shows the picture; KWin doesn't)
     on_screen = OnScreen(os.environ.get("XDG_VTNR", "") if real else "", frames=frames if real and overlay else "")
     ctx.setContextProperty("onScreen", on_screen)
+    # the compositor covers this desktop's first moments with the sign-in screen's last picture and fades it: the
+    # desktop's pieces come in behind it before it's shown, not as it fades (Shell.qml)
+    ctx.setContextProperty("arrivalOverlay", bool(real and overlay and frames))
     shell_ready = ShellReady() if real else None
     ctx.setContextProperty("ShellReady", shell_ready)
     comp = None

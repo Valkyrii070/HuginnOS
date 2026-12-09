@@ -14,7 +14,14 @@ QtObject {
     // every screen's wallpaper has been drawn (a frame with something real in it): signing in, the desktop is shown
     // from behind the sign-in screen once it's drawn (huginn_shell.py, ShellReady)
     property int wallsDrawn: 0
-    readonly property bool drawnIn: wallsDrawn > 0 && wallsDrawn >= walls.count && (!arriving || arriveWin.drawn)
+    // Huginn's own compositor covers the desktop's first moments with the sign-in screen's last picture and fades it
+    // (render.rs, arrival_frame): the pieces come in behind it while the desktop is still hidden, and it's ready once
+    // they're in, so the picture fades to the whole desktop (they used to start only once it was on the screen, racing
+    // the fade: the dock went, then came back)
+    readonly property bool overlaid: arriving && typeof arrivalOverlay !== "undefined" && arrivalOverlay === true
+    property bool piecesIn: !overlaid
+    property Timer piecesInTimer: Timer { running: shell.overlaid && shell.settled; interval: 650; onTriggered: shell.piecesIn = true }
+    readonly property bool drawnIn: wallsDrawn > 0 && wallsDrawn >= walls.count && (overlaid ? piecesIn : (!arriving || arriveWin.drawn))
     onDrawnInChanged: if (drawnIn && typeof ShellReady !== "undefined" && ShellReady) ShellReady.drawn()
     property bool tabsOpen: false
     property string searchText: ""
@@ -444,8 +451,8 @@ QtObject {
         LayerShell.Window.layer: LayerShell.Window.LayerOverlay
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
-        Arrival { id: arrival; anchors.fill: parent; playing: arriving && onScreen.shown; opacity: arriving ? 1 : 0; onLeaving: shell.settled = true
-            kind: onScreen.frame ? "plain" : (typeof arrivalKind === "string" ? arrivalKind : "dock") }
+        Arrival { id: arrival; anchors.fill: parent; playing: arriving && (onScreen.shown || shell.overlaid); opacity: arriving ? 1 : 0; onLeaving: shell.settled = true
+            kind: onScreen.frame || shell.overlaid ? "plain" : (typeof arrivalKind === "string" ? arrivalKind : "dock") }
     },
     Window {   // top bar
         id: topBarWin

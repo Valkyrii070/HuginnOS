@@ -369,6 +369,91 @@ def read_as(pw, paths: list, timeout: float = 2.0, most: int = 256 * 1024) -> li
         return [""] * len(paths)
 
 
+ROTATIONS = ("normal", "left", "inverted", "right")
+
+
+def screens_for_greeter(text: str) -> dict:
+    """Someone's screens as Settings › Displays keeps them (~/.config/huginn/displays.json, compositor/src/displays.rs),
+    kept to how each screen is driven and laid out: its resolution and refresh rate, size of things, rotation and place,
+    and which is the main one. The sign-in screen's compositor drives the screens that way too, so handing the screen
+    to that person's desktop needs no change of mode (a screen changing its mode goes black for a moment, or longer).
+    Not HDR, mirroring or a colour profile: the desktop, started behind the sign-in screen, can't change those until
+    it's in front, and would find the screen in a state it didn't choose."""
+    try:
+        raw = json.loads(text) if text else {}
+    except ValueError:
+        return {}
+    out = {}
+    for key, v in list(raw.items())[:32] if isinstance(raw, dict) else []:
+        if key == "_main":
+            if isinstance(v, str) and 0 < len(v) <= 64:
+                out[key] = v
+            continue
+        if not isinstance(v, dict) or not 0 < len(key) <= 256:
+            continue
+        kept = {k: v[k] for k in ("w", "h", "mhz", "x", "y") if type(v.get(k)) is int and -65536 <= v[k] <= 1 << 20}
+        if type(v.get("scale")) in (int, float) and 0.5 <= v["scale"] <= 4.0:
+            kept["scale"] = v["scale"]
+        if v.get("rotation") in ROTATIONS:
+            kept["rotation"] = v["rotation"]
+        if kept:
+            out[key] = kept
+    return out
+
+
+def write_as(pw, path: Path, text, timeout: float = 4.0) -> bool:
+    """Writes `text` to `path` (or removes it, for None) in a process of its own that has become `pw` first, as read_as
+    reads: the service never writes in another account's home as root. True when done."""
+    pid = os.fork()
+    if pid == 0:
+        code = 1
+        try:
+            _become_only(pw)
+            if text is None:
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+            else:
+                os.makedirs(path.parent, mode=0o700, exist_ok=True)
+                part = path.with_name("." + path.name + ".part")
+                fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.replace(part, path)
+            code = 0
+        except BaseException:                                          # noqa: BLE001  (whatever it is: not written)
+            code = 1
+        finally:
+            os._exit(code)
+    code, until = 1, time.monotonic() + timeout
+    try:
+        while time.monotonic() < until:
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                code = os.waitstatus_to_exitcode(status)
+                break
+            time.sleep(0.02)
+        else:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+    except OSError:
+        pass
+    return code == 0
+
+
+def give_greeter_screens(person, greeter) -> bool:
+    """The sign-in screen drives the screens as the last person to sign in had them (screens_for_greeter): their
+    settings, read as them, written as the sign-in screen's account to its own ~/.config/huginn/displays.json (removed
+    when there are none, so nobody else's stay). True when the sign-in screen's file is as it should be."""
+    mine = Path(greeter.pw_dir) / ".config/huginn/displays.json"
+    if person is None:
+        return write_as(greeter, mine, None)
+    theirs = Path(person.pw_dir) / ".config/huginn/displays.json"
+    screens = screens_for_greeter(read_as(person, [str(theirs)], most=256 * 1024)[0])
+    return write_as(greeter, mine, json.dumps(screens, indent=1) if screens else None)
+
+
 def widgets_of(name: str, system: dict) -> dict:
     """One person's sign-in widgets, as the sign-in screen may see them (huginn_signin_widgets.merge), and their own
     ways for it (look_of): {widgets, look}."""
@@ -621,7 +706,14 @@ class Service:
 
     def start_greeter(self) -> None:
         self.clear_frames()
-        self.greeter = self._spawn({"class": "greeter", "service": "huginn-signin-greeter", "user": GREETER_USER, "password": None,
+        if os.geteuid() == 0 and self.root == Path("/"):               # (the real thing: not a test's folder)
+            try:
+                last = load_state(self.root).get("user")
+                person = pwd.getpwnam(last) if isinstance(last, str) and last else None
+                give_greeter_screens(person, pwd.getpwnam(GREETER_USER))
+            except Exception as err:                                    # noqa: BLE001  (the screens as they come, then)
+                say("couldn't give the sign-in screen the last person's screens:", err)
+        self.greeter =self._spawn({"class": "greeter", "service": "huginn-signin-greeter", "user": GREETER_USER, "password": None,
                                     "command": GREETER_COMMAND, "vt": VT, "go": True,
                                     "env": {"HUGINN_SIGNIN_SOCK": str(self.run_dir / "greeter.sock"),
                                             "HUGINN_SIGNIN_FRAMES": str(self.run_dir / "frame")}})

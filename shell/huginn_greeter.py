@@ -102,6 +102,7 @@ def battery() -> int:
 class Greeter(QObject):
     changed = Signal()
     screensChanged = Signal()
+    frozenChanged = Signal()
     answered = Signal(bool, str, int)        # a sign-in try: right?, what to say, seconds to wait
     renew = Signal(str)                      # right, but the password has expired: a new one is asked for
     _heard = Signal(object)
@@ -116,6 +117,7 @@ class Greeter(QObject):
         self._look = look()
         self._light = self._look["light"] and daytime()
         self._left = False
+        self._frozen = False
         app.screenAdded.connect(lambda _s: self.screensChanged.emit())
         app.screenRemoved.connect(lambda _s: self.screensChanged.emit())
         app.primaryScreenChanged.connect(lambda _s: self.screensChanged.emit())
@@ -266,6 +268,11 @@ class Greeter(QObject):
         if self._left:
             return
         self._left = True
+        # the scene stops where it is, on every screen, before its picture is taken: the screen then stays exactly at
+        # the picture the desktop starts from, however long the desktop takes (it moved on meanwhile, and the
+        # handover jumped back to the moment of the picture)
+        self._frozen = True
+        self.frozenChanged.emit()
         keep_last_pictures(os.environ.get("HUGINN_SIGNIN_FRAMES", ""))
         if not self._send({"op": "leaving"}) or os.environ.get("HUGINN_GREETER_LEAVE_NOW"):
             self._leave()
@@ -306,6 +313,8 @@ class Greeter(QObject):
     # the screen wears whoever is picked in the dock's own wallpaper: their desktop's realm, or their picture
     ownLook = Property(bool, lambda self: self._look["realm"] == "own", constant=True)
     liveDir = Property(str, lambda self: live_dir(), constant=True)
+    # the wake has played and its last picture is kept: the scene holds still from here on (GreeterView.qml)
+    frozen = Property(bool, lambda self: self._frozen, notify=frozenChanged)
 
 
 def screen_file_name(name: str) -> str:
