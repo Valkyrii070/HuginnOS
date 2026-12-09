@@ -94,12 +94,12 @@ Item {
         readonly property real travel: Math.max(1, height - 14)
         function yOf(v) { return 7 + (fd.maximumValue - v) / (fd.maximumValue - fd.minimumValue) * travel }
         function set(v) { fd.moved(Math.max(fd.minimumValue, Math.min(fd.maximumValue, Math.round(v / fd.stepSize) * fd.stepSize))) }
-        Rectangle { x: (fd.width - width) / 2; y: 7; width: 6; height: fd.travel; radius: 3; color: Theme.t.dark ? "#26FFFFFF" : "#26141E28" }
+        Rectangle { x: (fd.width - width) / 2; y: 7; width: 6; height: fd.travel; radius: 3; color: Theme.t.capsule; border.width: 1; border.color: Theme.t.capsule_border }
         Rectangle { x: 2; y: fd.yOf(0); width: fd.width - 4; height: 1; color: Theme.t.islandLine }
         Rectangle { x: (fd.width - width) / 2; width: 6; radius: 3; color: edv.hot
             y: Math.min(fd.yOf(0), fd.yOf(fd.value)); height: Math.abs(fd.yOf(fd.value) - fd.yOf(0)) }
-        Rectangle { x: (fd.width - width) / 2; y: fd.yOf(fd.value) - 7; width: 14; height: 14; radius: 7; color: "#FFFFFF"
-            border.width: fd.activeFocus ? 2 : 1; border.color: fd.activeFocus ? Theme.t.accent : Theme.t.capsule_border }
+        Rectangle { x: (fd.width - width) / 2; y: fd.yOf(fd.value) - 7; width: 14; height: 14; radius: 7; color: Theme.t.text
+            border.width: fd.activeFocus ? 2 : 1; border.color: fd.activeFocus ? Theme.t.accent : Theme.t.group }
         MouseArea { anchors.fill: parent; anchors.margins: -4
             function at(my) { fd.forceActiveFocus(); fd.set(fd.maximumValue - (my - 4 - 7) / fd.travel * (fd.maximumValue - fd.minimumValue)) }
             onPressed: function (e) { at(e.y) } onPositionChanged: function (e) { if (pressed) at(e.y) } onDoubleClicked: fd.set(0) }
@@ -425,41 +425,67 @@ Item {
                                     Seg { required property var modelData; text: modelData[1]; on: String(knob.val) === String(modelData[0])
                                         onClicked: edv.setParam(knob.modelData.key, modelData[0]) } } }
                             Label { visible: !!modelData.about; text: modelData.about || ""; font.pixelSize: 9; secondary: true } } } }
-                // the Graphic EQ: ten sliders side by side, each with its value over it and its frequency under it;
-                // beside them the presets, the volume after, and the switch that keeps it from clipping
-                Item { id: geq; objectName: "geqPanel"; visible: fxPanel.bands; y: knobs.y; width: parent.width; height: Math.max(90, parent.height - y - 44)
+                // Keep the EQ controls clear of the effect actions when the bench is narrow or short.
+                Flickable { id: geq; objectName: "geqPanel"; visible: fxPanel.bands; y: knobs.y; width: parent.width
+                    height: Math.max(0, effectActions.y - y - 8); contentHeight: eqLayout.height + 8
+                    clip: true; boundsBehavior: Flickable.StopAtBounds; flickableDirection: Flickable.VerticalFlick
                     readonly property var outSpec: (fxPanel.fx.params || []).filter(function (p) { return p.key === "gain" })[0]
                                                    || ({ key: "gain", name: "Then louder or quieter by", min: -12, max: 12, step: 0.5, unit: "dB", "default": 0 })
-                    Row { id: faders; spacing: 2; height: parent.height
-                        Repeater { model: fxPanel.bands ? fxPanel.fx.bands : []
-                            Item { id: band; required property var modelData; width: 40; height: faders.height
-                                readonly property real val: edv.params[modelData.key] !== undefined ? Number(edv.params[modelData.key]) : 0
-                                Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 10; font.family: "monospace"
-                                    text: (band.val > 0 ? "+" : "") + band.val.toFixed(1); color: Math.abs(band.val) > 0.01 ? edv.hot : Theme.t.text }
-                                Fader { objectName: "geq-" + band.modelData.key; anchors.horizontalCenter: parent.horizontalCenter
-                                    y: 16; height: parent.height - 34
-                                    name: band.modelData.name; value: band.val; onMoved: function (v) { edv.setParam(band.modelData.key, v) } }
-                                Label { width: parent.width; y: parent.height - 14; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 10; secondary: true
-                                    text: band.modelData.name.replace(" kHz", "k").replace(" Hz", "") } } } }
-                    Column { x: faders.width + 28; width: Math.max(200, parent.width - x); spacing: 6
-                        Label { text: "Preset"; font.pixelSize: 11; font.weight: Font.Medium }
-                        Flow { width: parent.width; spacing: 3
-                            Repeater { model: fxPanel.bands ? fxPanel.fx.presets : []
-                                Seg { required property var modelData; objectName: "geqPreset-" + modelData.id; text: modelData.name; on: edv.geqIs(modelData)
-                                    onClicked: edv.geqPreset(modelData) } } }
-                        Item { width: 1; height: 4 }
-                        Label { readonly property var val: edv.params.gain !== undefined ? edv.params.gain : 0
-                            text: geq.outSpec.name + "   " + edv.shown(geq.outSpec, val); font.pixelSize: 11; font.weight: Font.Medium }
-                        Meter { objectName: "geqGain"; width: 200; interactive: true; name: geq.outSpec.name || "Then louder or quieter by"
-                            value: edv.frac(geq.outSpec, edv.params.gain !== undefined ? edv.params.gain : 0)
-                            valueText: edv.shown(geq.outSpec, edv.params.gain !== undefined ? edv.params.gain : 0)
-                            onMoved: function (v) { edv.setParam("gain", edv.unfrac(geq.outSpec, v)) } }
-                        Row { spacing: 8
-                            Toggle { objectName: "geqFit"; name: "Lower the volume so it doesn't clip"
-                                on: edv.params.fit !== undefined ? !!edv.params.fit : true
-                                onToggled: function (v) { edv.setParam("fit", v) } }
-                            Label { anchors.verticalCenter: parent.verticalCenter; text: "Lower the volume so it doesn't clip"; font.pixelSize: 11 } } } }
-                Row { anchors.bottom: parent.bottom; spacing: 8
+                    Connections {
+                        target: edv.host
+                        enabled: geq.visible
+                        function onActiveFocusItemChanged() {
+                            var item = edv.host.activeFocusItem
+                            for (var node = item; node; node = node.parent) {
+                                if (node !== geq.contentItem) continue
+                                var top = item.mapToItem(geq.contentItem, 0, 0).y - 4
+                                var bottom = top + item.height + 8
+                                var y = Math.max(bottom - geq.height, Math.min(geq.contentY, top))
+                                geq.contentY = Math.max(0, Math.min(y, geq.contentHeight - geq.height))
+                                break
+                            }
+                        }
+                    }
+                    onVisibleChanged: if (visible) contentY = 0
+                    Flow { id: eqLayout; x: 4; y: 4; width: geq.width - 20; spacing: 12
+                        readonly property bool sideBySide: width >= 740
+                        Grid { id: faders; columns: width >= 480 ? 10 : 5; spacing: 4
+                            width: eqLayout.sideBySide ? Math.min(540, eqLayout.width - 260) : eqLayout.width
+                            Repeater { model: fxPanel.bands ? fxPanel.fx.bands : []
+                                Item { id: band; required property var modelData
+                                    width: (faders.width - (faders.columns - 1) * faders.spacing) / faders.columns; height: Math.max(74, Math.min(112, geq.height - 8))
+                                    readonly property real val: edv.params[modelData.key] !== undefined ? Number(edv.params[modelData.key]) : 0
+                                    Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 10; font.family: Theme.t.fontMono
+                                        text: (band.val > 0 ? "+" : "") + band.val.toFixed(1) + " dB"; font.weight: Math.abs(band.val) > 0.01 ? Font.DemiBold : Font.Normal }
+                                    Fader { objectName: "geq-" + band.modelData.key; anchors.horizontalCenter: parent.horizontalCenter
+                                        y: 18; height: parent.height - 38
+                                        name: band.modelData.name; value: band.val; onMoved: function (v) { edv.setParam(band.modelData.key, v) } }
+                                    Label { width: parent.width; y: parent.height - 16; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 10; secondary: true
+                                        text: band.modelData.name } } } }
+                        Column { width: eqLayout.sideBySide ? eqLayout.width - faders.width - eqLayout.spacing : eqLayout.width; spacing: 6
+                            Label { text: "Preset"; font.pixelSize: 11; font.weight: Font.Medium }
+                            Flow { width: parent.width; spacing: 6
+                                Repeater { model: fxPanel.bands ? fxPanel.fx.presets : []
+                                    Seg { required property var modelData; objectName: "geqPreset-" + modelData.id; text: modelData.name; on: edv.geqIs(modelData)
+                                        onClicked: edv.geqPreset(modelData) } } }
+                            Label { readonly property var val: edv.params.gain !== undefined ? edv.params.gain : 0
+                                text: "Output gain   " + edv.shown(geq.outSpec, val); font.pixelSize: 11; font.weight: Font.Medium }
+                            Meter { objectName: "geqGain"; width: Math.min(200, parent.width); interactive: true; name: "Output gain"
+                                value: edv.frac(geq.outSpec, edv.params.gain !== undefined ? edv.params.gain : 0)
+                                valueText: edv.shown(geq.outSpec, edv.params.gain !== undefined ? edv.params.gain : 0)
+                                function step(by) {
+                                    var delta = 100 * by * geq.outSpec.step / (geq.outSpec.max - geq.outSpec.min)
+                                    moved(Math.max(0, Math.min(1, frac + delta)))
+                                }
+                                onMoved: function (v) { edv.setParam("gain", edv.unfrac(geq.outSpec, v)) } }
+                            Row { width: parent.width; spacing: 8
+                                Toggle { id: geqFit; objectName: "geqFit"; name: "Lower the volume so it doesn't clip"
+                                    on: edv.params.fit !== undefined ? !!edv.params.fit : true
+                                    onToggled: function (v) { edv.setParam("fit", v) } }
+                                Label { width: parent.width - geqFit.width - parent.spacing; anchors.verticalCenter: parent.verticalCenter
+                                    text: geqFit.name; wrapMode: Text.WordWrap; font.pixelSize: 11 } } } } }
+                ScrollRail { flick: geq; visible: geq.visible && needed }
+                Row { id: effectActions; anchors.bottom: parent.bottom; spacing: 8
                     Btn { objectName: "fxApply"; primary: true; text: fxPanel.fx.make ? "Make It" : "Apply"; enabled: ed.busy === "" && (ed.length > 0 || fxPanel.fx.make); opacity: enabled ? 1 : 0.45; onClicked: ed.apply(edv.fxId, edv.params) }
                     Btn { objectName: "fxPreview"; text: "Preview"; enabled: ed.busy === "" && ed.length > 0; opacity: enabled ? 1 : 0.45; onClicked: ed.preview(edv.fxId, edv.params) }
                     Btn { visible: edv.fxId === "noise"; objectName: "learnNoise"; text: ed.noiseLearned ? "Learn It Again" : "Learn the Noise"; enabled: edv.hasSel; opacity: enabled ? 1 : 0.45; onClicked: { ed.learnNoise(); edv.setParam("profile", "learned") } }
