@@ -4,7 +4,6 @@ import QtQuick
 GlassWindow {
     id: win
     title: "Notes"; glow: "left"
-    property string filter: ""
     property string notice: ""
     property var asking: null
     property bool loading: false
@@ -59,7 +58,8 @@ GlassWindow {
         Toast { id: noteToast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Island {
             anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
-            IslandField { id: noteSearch; text: win.filter; onTextChanged: win.filter = text; placeholder: "Search notes" }
+            IslandField { id: noteSearch; text: Backend.searchQuery; placeholder: "Search notes"
+                onTextChanged: { if (Backend) Backend.searchQuery = text } }
             Seg { icon: "bell"; tip: "Remind me about this line"; visible: Backend.current !== ""; onClicked: noteToast.say(Backend.remind(win.here), false) }
             Seg { icon: "mail"; tip: "Send by Mail"; visible: Backend.current !== ""; onClicked: Backend.sendByMail() }
             Seg { icon: "trash"; tip: "Move note to Trash"; visible: Backend.current !== ""; onClicked: win.asking = Backend.current }
@@ -67,7 +67,7 @@ GlassWindow {
         },
         Rail {   // the notes: the main island
             id: notesRail; x: 12; y: 64; width: 250; maxHeight: win.height - 64 - 14
-            Repeater { model: Backend.notes.filter(function (n) { return (n.title + n.preview).toLowerCase().indexOf(win.filter.toLowerCase()) >= 0 })
+            Repeater { model: Backend.searchResults
                 Pressable { required property var modelData; readonly property bool open: Backend.current === modelData.path
                     width: parent.width; height: 54; radius: 11; color: open ? Theme.t.accent : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.open(modelData.path)
                     Label { x: 10; y: 8; width: parent.width - 70; text: modelData.title; font.weight: Font.DemiBold; elide: Text.ElideRight; color: parent.open ? Theme.t.onAccent : Theme.t.text }

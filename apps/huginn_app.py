@@ -3162,6 +3162,7 @@ class Notes(QObject):
     changed = Signal()
     textLoaded = Signal()
     failed = Signal(str)
+    searchChanged = Signal()
 
     def __init__(self, target: Path = None, demo: bool = False):
         super().__init__()
@@ -3173,6 +3174,8 @@ class Notes(QObject):
             (self._folder / "Packing for Tromsø.md").write_text("# Packing for Tromsø\n\n- Wool layers\n- Head torch\n- Spikes for the boots\n", encoding="utf-8")
             (self._folder / "Book ideas.md").write_text("# Book ideas\n\nA lighthouse keeper who answers letters from ships.\n", encoding="utf-8")
         self._path, self._text, self._dirty, self._extra = None, "", False, None
+        self._query, self._note_cache = "", {}
+        self.changed.connect(self.searchChanged)
         self._saver = QTimer(self)
         self._saver.setSingleShot(True)
         self._saver.setInterval(700)
@@ -3226,16 +3229,47 @@ class Notes(QObject):
 
     @Property("QVariantList", notify=changed)
     def notes(self):
+        return self._note_rows("")
+
+    @Property(str, notify=searchChanged)
+    def searchQuery(self):
+        return self._query
+
+    @searchQuery.setter
+    def searchQuery(self, query):
+        if query != self._query:
+            self._query = query
+            self.searchChanged.emit()
+
+    @Property("QVariantList", notify=searchChanged)
+    def searchResults(self):
+        return self._note_rows(self._query.casefold())
+
+    def _note_rows(self, query):
         out = []
+        cache = {}
         for p in self._files():
-            try:
-                text = self._text if p == self._path else p.read_text(encoding="utf-8", errors="replace")[:400]
-                stamp = dt.datetime.fromtimestamp(p.stat().st_mtime)
-            except OSError:
+            version = self._stamp(p)
+            if version is None:
                 continue
+            cached = self._note_cache.get(p)
+            if p == self._path or cached is None or cached[0] != version:
+                try:
+                    text = self._text if p == self._path else p.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                cached = version, text if p == self._path else text[:400], text.casefold()
+            if p != self._path:
+                cache[p] = cached
+            _, text, folded = cached
+            title = self._title(text, p.stem)
+            if query not in folded and query not in title.casefold():
+                continue
+            stamp = dt.datetime.fromtimestamp(version[0] / 1e9)
             lines = [NOTE_MARK.sub(lambda m: "✓ " if m.group(3) in ("x", "X") else ("○ " if m.group(3) == " " else ""), ln.strip()) for ln in text.splitlines() if ln.strip()]
             when = stamp.strftime("%H:%M") if stamp.date() == dt.date.today() else stamp.strftime("%b ") + str(stamp.day)
-            out.append({"path": str(p), "title": self._title(text, p.stem), "preview": lines[1][:90] if len(lines) > 1 else "No more text", "when": when})
+            out.append({"path": str(p), "title": title, "preview": lines[1][:90] if len(lines) > 1 else "No more text", "when": when})
+        self._note_cache = cache
         return out
 
     current = Property(str, lambda self: str(self._path) if self._path else "", notify=changed)
