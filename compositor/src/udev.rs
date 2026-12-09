@@ -157,6 +157,9 @@ pub struct UdevData {
     primary_gpu: DrmNode,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     backends: HashMap<DrmNode, BackendData>,
+    /// The leasing of a graphics card that has gone (an eGPU, a dock unplugged): kept for the clients that still
+    /// hold its objects, which come back to it when they let go of them (drm_lease_state).
+    gone_leases: HashMap<DrmNode, DrmLeaseState>,
     pointer_images: Vec<(xcursor::parser::Image, u32, MemoryRenderBuffer)>,
     pointer_element: PointerElement,
     #[cfg(feature = "debug")]
@@ -773,6 +776,7 @@ pub fn run_udev() {
         primary_gpu,
         gpus,
         backends: HashMap::new(),
+        gone_leases: HashMap::new(),
         pointer_image: crate::cursor::Cursor::load(),
         wake_wanted: false,
         pointer_images: Vec::new(),
@@ -1076,8 +1080,25 @@ pub fn run_udev() {
      * And run our loop
      */
 
+    // A panic anywhere in the loop (drawing, input, a timer) skips what it was doing and everything is drawn again;
+    // three in a minute and the session ends as before (guard.rs).
+    let mut strikes = crate::guard::Strikes::new(3, Duration::from_secs(60));
     while state.running.load(Ordering::SeqCst) {
-        let result = event_loop.dispatch(Some(Duration::from_millis(16)), &mut state);
+        let round = crate::guard::catch(&mut strikes, || event_loop.dispatch(Some(Duration::from_millis(16)), &mut state));
+        let result = match round {
+            Ok(result) => result,
+            Err(said) => {
+                error!("A panic in the compositor ({said}): skipped, and the screens drawn again");
+                let nodes: Vec<DrmNode> = state.backend_data.backends.keys().copied().collect();
+                state.handle.insert_idle(move |data| {
+                    data.wake_resting();
+                    for node in nodes {
+                        data.render(node, None, data.clock.now());
+                    }
+                });
+                Ok(())
+            }
+        };
         if result.is_err() {
             state.running.store(false, Ordering::SeqCst);
         } else {
@@ -1093,6 +1114,13 @@ pub fn run_udev() {
             }
         }
     }
+}
+
+/// How long one refresh of a mode takes (its rate in millihertz). A screen that says 0 Hz, or something absurd (a
+/// broken EDID, a virtual connector), is taken as 60 Hz: dividing by it ended the session on every quiet frame.
+pub fn frame_time(mhz: i32) -> Duration {
+    let mhz = if (1_000..=1_000_000).contains(&mhz) { mhz } else { 60_000 };
+    Duration::from_nanos(1_000_000_000_000 / mhz as u64)
 }
 
 /// A screen with nothing new to draw for this many refreshes in a row rests (about half a second at 144 Hz).
@@ -1122,13 +1150,16 @@ impl HuginnState<UdevData> {
 
 impl DrmLeaseHandler for HuginnState<UdevData> {
     fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
-        self.backend_data
-            .backends
-            .get_mut(&node)
-            .unwrap()
-            .leasing_global
-            .as_mut()
-            .unwrap()
+        // A card unplugged: a client that held its lease objects lets go of them later (Smithay asks then), and that
+        // ended the session. Its leasing is kept for them (device_removed).
+        let data = &mut self.backend_data;
+        match data.backends.get_mut(&node).and_then(|b| b.leasing_global.as_mut()) {
+            Some(state) => state,
+            None => data
+                .gone_leases
+                .get_mut(&node)
+                .unwrap_or_else(|| panic!("no leasing for graphics card {node}, now or before")),
+        }
     }
 
     fn lease_request(
@@ -1350,14 +1381,15 @@ fn get_surface_dmabuf_feedback(
                 3u32..=6,
             )
             .build()
-            .unwrap()
+            .ok()?
     } else {
-        builder.clone().build().unwrap()
+        builder.clone().build().ok()?
     };
 
+    // (a screen plugged in whose feedback can't be made gets none, as when there's no renderer: not the session's end)
     let scanout_feedback = builder
         .add_preference_tranche(
-            surface.device_fd().dev_id().unwrap(),
+            surface.device_fd().dev_id().ok()?,
             zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout,
             planes_formats,
             4u32..=6,
@@ -1369,7 +1401,7 @@ fn get_surface_dmabuf_feedback(
             4u32..=6,
         )
         .build()
-        .unwrap();
+        .ok()?;
 
     Some(SurfaceDmabufFeedback {
         render_feedback,
@@ -1955,6 +1987,7 @@ impl HuginnState<UdevData> {
         if let Some(mut backend_data) = self.backend_data.backends.remove(&node) {
             if let Some(mut leasing_global) = backend_data.leasing_global.take() {
                 leasing_global.disable_global::<HuginnState<UdevData>>();
+                self.backend_data.gone_leases.insert(node, leasing_global);
             }
 
             if let Some(render_node) = backend_data.render_node {
@@ -2007,10 +2040,7 @@ impl HuginnState<UdevData> {
             return;
         };
 
-        let Some(frame_duration) = output
-            .current_mode()
-            .map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
-        else {
+        let Some(frame_duration) = output.current_mode().map(|mode| frame_time(mode.refresh)) else {
             return;
         };
 
@@ -2415,7 +2445,7 @@ impl HuginnState<UdevData> {
             // If reschedule is true we either hit a temporary failure or more likely rendering
             // did not cause any damage on the output. In this case we just re-schedule a repaint
             // after approx. one frame to re-test for damage.
-            let next_frame_target = frame_target + Duration::from_millis(1_000_000 / output_refresh as u64);
+            let next_frame_target = frame_target + frame_time(output_refresh);
             let mut reschedule_timeout =
                 Duration::from(next_frame_target).saturating_sub(self.clock.now().into());
             // Nothing new for a while: rest, looking again only now and then (a commit or input wakes it at once).
@@ -2713,4 +2743,18 @@ fn render_surface<'a>(
     }
 
     Ok((rendered, states))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_at_0_hz_does_not_end_the_session() {
+        assert_eq!(frame_time(60_000), Duration::from_nanos(16_666_666));
+        assert_eq!(frame_time(144_000), Duration::from_nanos(6_944_444));
+        for odd in [0, -1, 1, i32::MIN, i32::MAX] {
+            assert_eq!(frame_time(odd), frame_time(60_000), "{odd} mHz");
+        }
+    }
 }

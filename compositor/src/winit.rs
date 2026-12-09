@@ -259,6 +259,7 @@ pub fn run_winit() {
         ));
     }
     let soft_pointer = std::env::var_os("HUGINN_SOFT_POINTER").is_some();
+    let mut strikes = crate::guard::Strikes::new(3, Duration::from_secs(60));
 
     while state.running.load(Ordering::SeqCst) {
         let status = winit.dispatch_new_events(|event| match event {
@@ -552,7 +553,9 @@ pub fn run_winit() {
             }
         }
 
-        let result = event_loop.dispatch(Some(Duration::from_millis(1)), &mut state);
+        // (as on the screens: a panic is skipped, too many end it; guard.rs)
+        let round = crate::guard::catch(&mut strikes, || event_loop.dispatch(Some(Duration::from_millis(1)), &mut state));
+        let result = round.unwrap_or(Ok(()));
         if result.is_err() {
             state.running.store(false, Ordering::SeqCst);
         } else {

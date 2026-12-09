@@ -948,7 +948,8 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
         use std::process::Stdio;
 
 
-        let (xwayland, client) = XWayland::spawn(
+        // (Xwayland missing or failing: the desktop starts without X11 apps, rather than not at all)
+        let spawned = XWayland::spawn(
             &self.display_handle,
             None,
             std::iter::empty::<(String, String)>(),
@@ -957,8 +958,15 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
             Stdio::null(),
             Stdio::null(),
             |_| (),
-        )
-        .expect("failed to start XWayland");
+        );
+        let (xwayland, client) = match spawned {
+            Ok(spawned) => spawned,
+            Err(err) => {
+                tracing::error!(?err, "XWayland couldn't be started: X11 apps won't open");
+                self.start_session();
+                return;
+            }
+        };
 
         let display_handle = self.display_handle.clone();
         let ret = self
@@ -973,17 +981,24 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
                     data.xdisplay = Some(display_number);
                     data.xwayland_rescale();
                     let mut wm =
-                        X11Wm::start_wm(data.handle.clone(), &display_handle, x11_socket, client.clone())
-                            .expect("Failed to attach X11 Window Manager");
+                        match X11Wm::start_wm(data.handle.clone(), &display_handle, x11_socket, client.clone()) {
+                            Ok(wm) => wm,
+                            Err(err) => {
+                                tracing::error!(?err, "XWayland's window manager couldn't start: X11 apps won't open");
+                                data.start_session();
+                                return;
+                            }
+                        };
 
                     let mut cursor = Cursor::load();
                     let image = cursor.get_image(smithay::input::pointer::CursorIcon::Default, 1, Duration::ZERO);
-                    wm.set_cursor(
+                    if let Err(err) = wm.set_cursor(
                         &image.pixels_rgba,
                         Size::from((image.width as u16, image.height as u16)),
                         Point::from((image.xhot as u16, image.yhot as u16)),
-                    )
-                    .expect("Failed to set xwayland default cursor");
+                    ) {
+                        warn!(?err, "XWayland's pointer couldn't be set");
+                    }
                     data.xwm = Some(wm);
                     data.huginn.x11_primary = None;         // a new Xwayland: told its main monitor afresh
                     data.xdisplay = Some(display_number);

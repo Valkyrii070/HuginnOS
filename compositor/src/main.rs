@@ -16,6 +16,7 @@ fn main() {
         .with_env_filter(filter)
         .init();
     profiling::register_thread!("Main Thread");
+    huginn_compositor::guard::install_hook();
 
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = args.iter().position(|a| a == "--") {
