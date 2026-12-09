@@ -10,7 +10,7 @@
                     time with some sound either side so filters settle, so an hour of sound is never all in memory.
                     Clean up: voice in one go, noise (learned from a quiet part, or found by itself), a noise gate, clicks, hum,
                     clipping, rumble, esses, a waveform off its centre, long pauses, bleeps. Volume: louder or quieter,
-                    peaks, loudness (LUFS), fades, a compressor, a limiter. Tone, a telephone voice. Time and pitch:
+                    peaks, loudness (LUFS), fades, a compressor, a limiter. Tone, a graphic EQ, a telephone voice. Time and pitch:
                     speed, tempo, pitch, reverse, repeat. Space: echo and reverb. Make: tone, noise, silence. A box
                     drawn on the spectrogram quietens just those frequencies there.
     checks          the whole recording listened to: loudness, peaks and clipping, background noise, hum, clicks,
@@ -771,6 +771,92 @@ def fx_tone(x, ctx, lowcut=0.0, bass=0.0, mid=0.0, midf=1000.0, treble=0.0, high
     return np.asarray(y, np.float32)
 
 
+GEQ_HZ = tuple(1000.0 * 2.0 ** k for k in range(-5, 5))     # ten octaves: 31.25 Hz … 16 kHz
+GEQ_KEYS = ("g31", "g63", "g125", "g250", "g500", "g1k", "g2k", "g4k", "g8k", "g16k")
+GEQ_NAMES = ("31 Hz", "63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz")
+GEQ_Q = math.sqrt(2)                                          # an octave wide, so neighbours meet about halfway
+GEQ_PRESETS = (                                               # (id, name, dB at each band, lowest first)
+    ("flat", "Flat", (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+    ("bass", "Bass Boost", (6, 6, 5, 3, 1, 0, 0, 0, 0, 0)),
+    ("treble", "Treble Boost", (0, 0, 0, 0, 0, 1, 2, 4, 6, 6)),
+    ("voice", "Voice", (-12, -9, -4, -1, 0, 1, 3, 4, 2, 0)),
+    ("phone", "Telephone", (-12, -12, -12, -6, 0, 3, 3, 0, -12, -12)),
+    ("loudness", "Loudness", (6, 5, 3, 0, -1, 0, 0, 2, 4, 3)),
+    ("lessbass", "Less Bass", (-8, -7, -5, -3, -1, 0, 0, 0, 0, 0)),
+    ("lesstreble", "Less Treble", (0, 0, 0, 0, 0, 0, -1, -3, -6, -8)),
+)
+
+
+def _peak_db(f: float, g: float, at: np.ndarray, sr: int) -> np.ndarray:
+    """What one RBJ peaking filter does (dB) at the frequencies `at`."""
+    bb, aa = se.biquad("peak", f, GEQ_Q, g, sr)
+    z = np.exp(-1j * 2 * np.pi * np.asarray(at, np.float64) / sr)
+    h = (bb[0] + bb[1] * z + bb[2] * z * z) / (aa[0] + aa[1] * z + aa[2] * z * z)
+    return 20 * np.log10(np.maximum(np.abs(h), 1e-12))
+
+
+def geq_design(gains, sr: int = SR) -> np.ndarray:
+    """The Graphic EQ's filters (second-order sections) for ten band settings in dB. Neighbouring bands overlap, so
+    each filter's own gain is worked out (a few rounds of correction) for the whole chain to land on the setting at
+    every band's centre. All flat: no filters at all."""
+    hz = [f for f in GEQ_HZ if f < sr * 0.45]                 # (at 32 kHz and below the top band has no room)
+    want = np.zeros(len(hz))
+    given = [float(g) for g in gains][:len(hz)]
+    want[:len(given)] = given
+    if not np.any(np.abs(want) >= 0.01):
+        return np.zeros((0, 6))
+    jac = np.stack([_peak_db(f, 1.0, hz, sr) for f in hz], axis=1)   # each band's reach into the others, per dB
+    g = want.copy()
+    for _ in range(20):
+        err = want - sum(_peak_db(f, gk, hz, sr) for f, gk in zip(hz, g))
+        if np.abs(err).max() < 0.005:
+            break
+        g = np.clip(g + np.linalg.solve(jac, err), -30.0, 30.0)
+    sos = []
+    for f, gk in zip(hz, g):
+        if abs(gk) >= 1e-4:
+            bb, aa = se.biquad("peak", f, GEQ_Q, float(gk), sr)
+            sos.append(list(bb) + list(aa))
+    return np.array(sos, np.float64).reshape(-1, 6)
+
+
+def geq_run(x: np.ndarray, gains, out_db: float = 0.0, sr: int = SR) -> np.ndarray:
+    """The ten bands one after another, worked in 64-bit float; all flat at 0 dB gives the sound back untouched."""
+    sos = geq_design(gains, sr)
+    if not len(sos) and abs(out_db) < 1e-9:
+        return x
+    y = _sos_run(sos, x.astype(np.float64)) if len(sos) else np.asarray(x, np.float32)
+    return y * np.float32(undb(out_db)) if abs(out_db) >= 1e-9 else y
+
+
+def fx_geq(x, ctx, gain=0.0, fit=True, **bands):
+    y = geq_run(x, [bands.get(k, 0.0) for k in GEQ_KEYS], gain)
+    lower = ctx.found.get("fit", 1.0) if fit else 1.0
+    return y * np.float32(lower) if lower < 1.0 else y
+
+
+def _prep_geq(doc, a, b, p, ctx):
+    """With "Lower the volume so it doesn't clip": the result measured first (a minute at a time, as it will be made),
+    and if any peak would go over 0 dB, all of it lowered so the highest sits at −1 dB."""
+    if not p.get("fit", True):
+        return p
+    gains = [p.get(k, 0.0) for k in GEQ_KEYS]
+    margin = int(FX["geq"]["margin"] * SR)
+    top = 0.0
+    for s in range(a, b, BLOCK_S * SR):
+        if ctx.cancelled():
+            raise InterruptedError
+        e = min(b, s + BLOCK_S * SR)
+        m0, m1 = max(0, s - margin), min(doc.length, e + margin)
+        y = geq_run(doc.clip.read(m0, m1), gains, p.get("gain", 0.0))[s - m0:s - m0 + (e - s)]
+        if len(y):
+            top = max(top, float(np.abs(y).max()))
+    if top > 1.0:
+        ctx.found["fit"] = undb(-1.0) / top
+        ctx.say(f"Lowered by {db(top / undb(-1.0)):.1f} dB so it doesn't clip.")
+    return p
+
+
 def fx_phone(x, ctx, amount=100.0):
     from scipy.signal import butter
     band = _sos_run(butter(4, [300, 3400], "bandpass", fs=SR, output="sos"), x.astype(np.float64))
@@ -1213,6 +1299,14 @@ FX = {
              "params": [P("lowcut", "Cut below", 0.0, 0, 400, 5, "Hz", about="0: nothing cut"), P("bass", "Bass", 0.0, -18, 18, 0.5, "dB"),
                         P("mid", "Middle", 0.0, -18, 18, 0.5, "dB"), P("midf", "Middle at", 1000.0, 200, 5000, 10, "Hz", log=True),
                         P("treble", "Treble", 0.0, -18, 18, 0.5, "dB"), P("highcut", "Cut above", 0.0, 0, 20, 0.5, "kHz", about="0: nothing cut")]},
+    "geq": {"name": "Graphic EQ", "group": "tone", "icon": "spectrum", "fn": fx_geq, "prep": _prep_geq, "margin": 1.0, "blend": True,
+            "about": "Ten sliders, one an octave from the deepest bass to the airiest treble, each up or down by as much as 12 dB. "
+                     "Start from a preset (Bass Boost, Voice, Telephone…) and adjust.",
+            "params": [P(k, n, 0.0, -12, 12, 0.5, "dB") for k, n in zip(GEQ_KEYS, GEQ_NAMES)]
+            + [P("gain", "Then louder or quieter by", 0.0, -12, 12, 0.5, "dB"),
+               P("fit", "Lower the volume so it doesn't clip", True, toggle=True)],
+            "bands": [{"key": k, "name": n, "hz": f} for k, n, f in zip(GEQ_KEYS, GEQ_NAMES, GEQ_HZ)],
+            "presets": [{"id": i, "name": n, "gains": dict(zip(GEQ_KEYS, [float(v) for v in g]))} for i, n, g in GEQ_PRESETS]},
     "phone": {"name": "Telephone", "group": "tone", "icon": "phone", "fn": fx_phone, "margin": 0.2, "blend": True,
               "about": "A voice heard down a phone line or an old radio: for a call in a story, a memory, a walkie-talkie.",
               "params": [P("amount", "Amount", 100.0, 0, 100, 1, "%")]},

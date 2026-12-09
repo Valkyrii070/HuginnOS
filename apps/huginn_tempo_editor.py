@@ -373,7 +373,7 @@ class Editor(QObject):
     def _fx_view(self, fid: str) -> dict:
         f = ed.FX[fid]
         return {"id": fid, "name": f["name"], "icon": f.get("icon", ""), "about": f.get("about", ""), "group": f["group"], "params": f["params"],
-                "make": bool(f.get("make")), "length": bool(f.get("length"))}
+                "make": bool(f.get("make")), "length": bool(f.get("length")), "bands": f.get("bands", []), "presets": f.get("presets", [])}
 
     @Slot(str, result="QVariantMap")
     def effect(self, fid: str) -> dict:

@@ -79,6 +79,57 @@ Item {
         if (g && g.fx.map(function (f) { return f.id }).indexOf(edv.fxId) < 0) edv.pick(g.fx[0].id) }
     Connections { target: ed; function onSaid(m, bad) { edToast.say(m, bad) } }
     component Heading: Label { font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
+    // one band of the Graphic EQ: a slider standing up, −12 to +12 dB in half-decibel steps, 0 across the middle.
+    // Tab reaches it; Up and Down move it half a decibel (Page Up and Down 3), Home and End to its ends, 0 or a
+    // double-click back to flat; a screen reader hears it as a slider called by its frequency, with its value.
+    component Fader: Item {
+        id: fd
+        property string name: ""
+        property real value: 0
+        readonly property real minimumValue: -12
+        readonly property real maximumValue: 12
+        readonly property real stepSize: 0.5
+        signal moved(real v)
+        width: 22
+        readonly property real travel: Math.max(1, height - 14)
+        function yOf(v) { return 7 + (fd.maximumValue - v) / (fd.maximumValue - fd.minimumValue) * travel }
+        function set(v) { fd.moved(Math.max(fd.minimumValue, Math.min(fd.maximumValue, Math.round(v / fd.stepSize) * fd.stepSize))) }
+        Rectangle { x: (fd.width - width) / 2; y: 7; width: 6; height: fd.travel; radius: 3; color: Theme.t.dark ? "#26FFFFFF" : "#26141E28" }
+        Rectangle { x: 2; y: fd.yOf(0); width: fd.width - 4; height: 1; color: Theme.t.islandLine }
+        Rectangle { x: (fd.width - width) / 2; width: 6; radius: 3; color: edv.hot
+            y: Math.min(fd.yOf(0), fd.yOf(fd.value)); height: Math.abs(fd.yOf(fd.value) - fd.yOf(0)) }
+        Rectangle { x: (fd.width - width) / 2; y: fd.yOf(fd.value) - 7; width: 14; height: 14; radius: 7; color: "#FFFFFF"
+            border.width: fd.activeFocus ? 2 : 1; border.color: fd.activeFocus ? Theme.t.accent : Theme.t.capsule_border }
+        MouseArea { anchors.fill: parent; anchors.margins: -4
+            function at(my) { fd.forceActiveFocus(); fd.set(fd.maximumValue - (my - 4 - 7) / fd.travel * (fd.maximumValue - fd.minimumValue)) }
+            onPressed: function (e) { at(e.y) } onPositionChanged: function (e) { if (pressed) at(e.y) } onDoubleClicked: fd.set(0) }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Slider
+        Accessible.name: name
+        Accessible.description: (value > 0 ? "+" : "") + value.toFixed(1) + " dB"
+        Accessible.focusable: true
+        Accessible.onIncreaseAction: fd.set(fd.value + fd.stepSize)
+        Accessible.onDecreaseAction: fd.set(fd.value - fd.stepSize)
+        Keys.onShortcutOverride: function (e) {
+            e.accepted = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End,
+                          Qt.Key_0].indexOf(e.key) >= 0 && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier))
+        }
+        Keys.onPressed: function (e) {
+            if (e.modifiers & (Qt.ControlModifier | Qt.AltModifier)) return
+            if (e.key === Qt.Key_Up || e.key === Qt.Key_Right) fd.set(fd.value + fd.stepSize)
+            else if (e.key === Qt.Key_Down || e.key === Qt.Key_Left) fd.set(fd.value - fd.stepSize)
+            else if (e.key === Qt.Key_PageUp) fd.set(fd.value + 3)
+            else if (e.key === Qt.Key_PageDown) fd.set(fd.value - 3)
+            else if (e.key === Qt.Key_Home) fd.set(fd.minimumValue)
+            else if (e.key === Qt.Key_End) fd.set(fd.maximumValue)
+            else if (e.key === Qt.Key_0) fd.set(0)
+            else return
+            e.accepted = true
+        }
+    }
+    // the Graphic EQ's presets: one picked sets all ten bands; it reads as chosen while the bands still match it
+    function geqPreset(pr) { var p = {}; for (var q in params) p[q] = params[q]; for (var k in pr.gains) p[k] = pr.gains[k]; params = p }
+    function geqIs(pr) { for (var k in pr.gains) if (Math.abs(Number(params[k] !== undefined ? params[k] : 0) - pr.gains[k]) > 0.01) return false; return true }
 
     // ================================================================ keys (the editor's own while it's showing)
     // (not while a label or recipe name is being typed: Space, R and Ctrl+A are the text's then)
@@ -360,7 +411,8 @@ Item {
                 readonly property var fx: fxPane.fx
                 Label { id: fxName; text: fxPanel.fx.name || ""; font.pixelSize: 16; font.weight: Font.DemiBold }
                 Label { id: fxAbout; y: 24; width: Math.min(parent.width, 760); wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: fxPanel.fx.about || "" }
-                Flow { id: knobs; y: fxAbout.y + fxAbout.height + 12; width: parent.width; spacing: 18
+                readonly property bool bands: (fx.bands || []).length > 0     // the Graphic EQ: its own layout below
+                Flow { id: knobs; visible: !fxPanel.bands; y: fxAbout.y + fxAbout.height + 12; width: parent.width; spacing: 18
                     Repeater { model: fxPanel.fx.params || []
                         Column { id: knob; required property var modelData; width: modelData.choices ? Math.max(220, modelData.choices.length * 74) : 210; spacing: 5
                             readonly property var val: edv.params[modelData.key] !== undefined ? edv.params[modelData.key] : modelData["default"]
@@ -373,11 +425,45 @@ Item {
                                     Seg { required property var modelData; text: modelData[1]; on: String(knob.val) === String(modelData[0])
                                         onClicked: edv.setParam(knob.modelData.key, modelData[0]) } } }
                             Label { visible: !!modelData.about; text: modelData.about || ""; font.pixelSize: 9; secondary: true } } } }
+                // the Graphic EQ: ten sliders side by side, each with its value over it and its frequency under it;
+                // beside them the presets, the volume after, and the switch that keeps it from clipping
+                Item { id: geq; objectName: "geqPanel"; visible: fxPanel.bands; y: knobs.y; width: parent.width; height: Math.max(90, parent.height - y - 44)
+                    readonly property var outSpec: (fxPanel.fx.params || []).filter(function (p) { return p.key === "gain" })[0]
+                                                   || ({ key: "gain", name: "Then louder or quieter by", min: -12, max: 12, step: 0.5, unit: "dB", "default": 0 })
+                    Row { id: faders; spacing: 2; height: parent.height
+                        Repeater { model: fxPanel.bands ? fxPanel.fx.bands : []
+                            Item { id: band; required property var modelData; width: 40; height: faders.height
+                                readonly property real val: edv.params[modelData.key] !== undefined ? Number(edv.params[modelData.key]) : 0
+                                Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 10; font.family: "monospace"
+                                    text: (band.val > 0 ? "+" : "") + band.val.toFixed(1); color: Math.abs(band.val) > 0.01 ? edv.hot : Theme.t.text }
+                                Fader { objectName: "geq-" + band.modelData.key; anchors.horizontalCenter: parent.horizontalCenter
+                                    y: 16; height: parent.height - 34
+                                    name: band.modelData.name; value: band.val; onMoved: function (v) { edv.setParam(band.modelData.key, v) } }
+                                Label { width: parent.width; y: parent.height - 14; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 10; secondary: true
+                                    text: band.modelData.name.replace(" kHz", "k").replace(" Hz", "") } } } }
+                    Column { x: faders.width + 28; width: Math.max(200, parent.width - x); spacing: 6
+                        Label { text: "Preset"; font.pixelSize: 11; font.weight: Font.Medium }
+                        Flow { width: parent.width; spacing: 3
+                            Repeater { model: fxPanel.bands ? fxPanel.fx.presets : []
+                                Seg { required property var modelData; objectName: "geqPreset-" + modelData.id; text: modelData.name; on: edv.geqIs(modelData)
+                                    onClicked: edv.geqPreset(modelData) } } }
+                        Item { width: 1; height: 4 }
+                        Label { readonly property var val: edv.params.gain !== undefined ? edv.params.gain : 0
+                            text: geq.outSpec.name + "   " + edv.shown(geq.outSpec, val); font.pixelSize: 11; font.weight: Font.Medium }
+                        Meter { objectName: "geqGain"; width: 200; interactive: true; name: geq.outSpec.name || "Then louder or quieter by"
+                            value: edv.frac(geq.outSpec, edv.params.gain !== undefined ? edv.params.gain : 0)
+                            valueText: edv.shown(geq.outSpec, edv.params.gain !== undefined ? edv.params.gain : 0)
+                            onMoved: function (v) { edv.setParam("gain", edv.unfrac(geq.outSpec, v)) } }
+                        Row { spacing: 8
+                            Toggle { objectName: "geqFit"; name: "Lower the volume so it doesn't clip"
+                                on: edv.params.fit !== undefined ? !!edv.params.fit : true
+                                onToggled: function (v) { edv.setParam("fit", v) } }
+                            Label { anchors.verticalCenter: parent.verticalCenter; text: "Lower the volume so it doesn't clip"; font.pixelSize: 11 } } } }
                 Row { anchors.bottom: parent.bottom; spacing: 8
                     Btn { objectName: "fxApply"; primary: true; text: fxPanel.fx.make ? "Make It" : "Apply"; enabled: ed.busy === "" && (ed.length > 0 || fxPanel.fx.make); opacity: enabled ? 1 : 0.45; onClicked: ed.apply(edv.fxId, edv.params) }
                     Btn { objectName: "fxPreview"; text: "Preview"; enabled: ed.busy === "" && ed.length > 0; opacity: enabled ? 1 : 0.45; onClicked: ed.preview(edv.fxId, edv.params) }
                     Btn { visible: edv.fxId === "noise"; objectName: "learnNoise"; text: ed.noiseLearned ? "Learn It Again" : "Learn the Noise"; enabled: edv.hasSel; opacity: enabled ? 1 : 0.45; onClicked: { ed.learnNoise(); edv.setParam("profile", "learned") } }
-                    Btn { text: "Reset"; onClicked: edv.pick(edv.fxId) }
+                    Btn { objectName: "fxReset"; text: "Reset"; onClicked: edv.pick(edv.fxId) }
                     Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 10; secondary: true; leftPadding: 6
                         text: edv.fxId === "noise" ? (ed.noiseLearned ? "Noise learned: pick As Learned to use it." : "Tip: select a moment of noise alone, then Learn the Noise.")
                               : ed.lastEffect !== "" ? "Ctrl+R runs " + ed.lastEffect + " again." : "" } } } }
