@@ -36,16 +36,18 @@ import threading
 import time
 import urllib.parse
 import uuid
+from contextlib import closing
 from email.message import EmailMessage
 from urllib.parse import unquote as urllib_unquote
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QStandardPaths, QThreadPool, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 MAIL_HOME = DATA_HOME / "mail"
 WINDOW = 400                                                      # how many of the newest messages each mailbox keeps listed
+SEARCH_LIMIT = 200
 PREFETCH = 25                                                     # how many of the newest are read ahead, for the preview line
 APP_PW = {"google": "Or use an app password: Google Account → Security → 2-Step Verification → App passwords.",
           "apple": "Apple needs an app-specific password: account.apple.com → Sign-In and Security.",
@@ -666,6 +668,7 @@ class Store:
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         self._lock = threading.RLock()
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
@@ -676,7 +679,10 @@ class Store:
                     stamp REAL, seen INTEGER, starred INTEGER, answered INTEGER, attach INTEGER, size INTEGER, snippet TEXT, body TEXT, was_html INTEGER,
                     files TEXT, PRIMARY KEY (folder, uid));
                 CREATE INDEX IF NOT EXISTS by_time ON messages (folder, stamp DESC);""")
-            self._db.commit()
+            with self._db:
+                self._db.execute("BEGIN IMMEDIATE")
+                if "search_only" not in {r["name"] for r in self._db.execute("PRAGMA table_info(messages)")}:
+                    self._db.execute("ALTER TABLE messages ADD COLUMN search_only INTEGER NOT NULL DEFAULT 0")
         try:
             os.chmod(path, 0o600)
         except OSError:
@@ -696,6 +702,23 @@ class Store:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+    def find(self, query: str, active) -> list:
+        """Read a snapshot on another connection so scanning bodies doesn't hold the UI's cache lock."""
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as reader:
+            reader.create_function("fold", 1, lambda value: (value or "").casefold())
+            reader.set_progress_handler(lambda: int(not active()), 1000)
+            return reader.execute(
+                "SELECT folder, uid FROM messages WHERE search_only = 0 AND"
+                " (instr(fold(subject), ?) OR instr(fold(from_name), ?) OR instr(fold(from_addr), ?) OR instr(fold(body), ?))"
+                " ORDER BY stamp DESC LIMIT ?", (query.casefold(),) * 4 + (WINDOW,)).fetchall()
+
+    def save_search_headers(self, rows: list, keep: list) -> None:
+        with self._lock, self._db:
+            self._db.executemany("INSERT OR IGNORE INTO messages (folder, uid, msgid, refs, from_name, from_addr, rcpt, cc, subject,"
+                                 " stamp, seen, starred, answered, attach, size, search_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", rows)
+            stale = set(map(tuple, self._db.execute("SELECT folder, uid FROM messages WHERE search_only = 1"))) - set(keep)
+            self._db.executemany("DELETE FROM messages WHERE folder = ? AND uid = ?", stale)
 
 
 # ---------------------------------------------------------------------------------------------- the engine
@@ -860,25 +883,19 @@ class Engine:
             out.append((int(uid.group(1)), (flags.group(1).decode("ascii", "replace") if flags else ""), int(size.group(1)) if size else 0, payload or b""))
         return out
 
-    def sync_folder(self, folder: str) -> int:
-        """Bring one mailbox's list up to date. Returns how many messages are new since last time."""
+    def _select_cached(self, folder: str) -> None:
         validity = self.select(folder)
         row = self.store.run("SELECT validity FROM folders WHERE name = ?", (folder,))
         if row and row[0]["validity"] and validity and row[0]["validity"] != validity:
             self.store.run("DELETE FROM messages WHERE folder = ?", (folder,))        # the server renumbered: start this mailbox again
-        conn = self.imap()
-        ok, data = conn.uid("SEARCH", None, "ALL")
-        uids = sorted(int(u) for u in (data[0] or b"").split()) if ok == "OK" and data else []
-        window = uids[-WINDOW:]
-        have = {r["uid"] for r in self.store.run("SELECT uid FROM messages WHERE folder = ?", (folder,))}
-        gone = [u for u in have if u not in set(window)]
-        if gone:
-            self.store.many("DELETE FROM messages WHERE folder = ? AND uid = ?", [(folder, u) for u in gone])
-        fresh = [u for u in window if u not in have]
-        for i in range(0, len(fresh), 80):
-            chunk = fresh[i:i + 80]
-            ok, data = conn.uid("FETCH", ",".join(map(str, chunk)), self.HEADERS)
-            rows = []
+        if validity and (not row or row[0]["validity"] != validity):
+            self.store.run("INSERT INTO folders (name, role, validity) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET validity = excluded.validity",
+                           (folder, "inbox" if folder.upper() == "INBOX" else "", validity))
+
+    def _headers(self, folder: str, uids: list) -> list:
+        rows = []
+        for i in range(0, len(uids), 80):
+            ok, data = self.imap().uid("FETCH", ",".join(map(str, uids[i:i + 80])), self.HEADERS)
             for uid, flags, size, raw in self._parse_fetch(data if ok == "OK" else []):
                 head = email.message_from_bytes(raw, policy=email.policy.compat32)
                 name, addr = email.utils.parseaddr(header_text(head.get("From")))
@@ -890,22 +907,88 @@ class Engine:
                 rows.append((folder, uid, (head.get("Message-ID") or "").strip(), " ".join((head.get("References") or "").split() + (head.get("In-Reply-To") or "").split()),
                              name or addr, addr, header_text(head.get("To")), header_text(head.get("Cc")), header_text(head.get("Subject")) or "(no subject)", stamp,
                              int("\\seen" in low), int("\\flagged" in low), int("\\answered" in low), int("multipart/mixed" in (head.get("Content-Type") or "").lower()), size))
-            self.store.many("INSERT OR REPLACE INTO messages (folder, uid, msgid, refs, from_name, from_addr, rcpt, cc, subject, stamp, seen, starred, answered, attach, size)"
-                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        return rows
+
+    def search(self, query: str, current: str, opened: tuple, active) -> tuple:
+        listed = self.store.run("SELECT name FROM folders ORDER BY role NOT IN ('inbox', 'sent', 'archive'), name")
+        inbox = next((r["name"] for r in listed if r["name"].upper() == "INBOX"), "INBOX")
+        folders = dict.fromkeys([inbox if current.upper() == "INBOX" else current, *(r["name"] for r in listed)])
+        if not any(name.upper() == "INBOX" for name in folders):
+            folders["INBOX"] = None
+        candidates, headers, count = [], [], 0
+        encoded = query.encode("utf-8")
+        for folder in folders:
+            if not active():
+                return [], False
+            if not folder or folder == "*starred":
+                continue
+            try:
+                self._select_cached(folder)
+                conn = self.imap()
+                for charset in (("CHARSET", "UTF-8"), ()):
+                    conn.literal = encoded
+                    try:
+                        ok, data = conn.uid("SEARCH", *charset, "TEXT")
+                    except imaplib.IMAP4.abort:
+                        raise
+                    except imaplib.IMAP4.error:
+                        continue
+                    if ok == "OK":
+                        break
+                else:
+                    continue
+                if not active():
+                    return [], False
+                uids = sorted({int(uid) for line in data or [] if line for uid in line.split() if uid.isdigit()})
+                count += len(uids)
+                recent = uids[-SEARCH_LIMIT:]
+                have = {r["uid"]: r["stamp"] for r in self.store.run("SELECT uid, stamp FROM messages WHERE folder = ?", (folder,))}
+                candidates.extend((have[uid], folder, uid) for uid in recent if uid in have)
+                found = self._headers(folder, [uid for uid in recent if uid not in have])
+                headers.extend(found)
+                candidates.extend((r[9], r[0], r[1]) for r in found)
+            except imaplib.IMAP4.abort:
+                raise
+            except imaplib.IMAP4.error:
+                continue
+        keys = [(folder, uid) for _, folder, uid in sorted(candidates, reverse=True)[:SEARCH_LIMIT]]
+        if active():
+            wanted = set(keys)
+            self.store.save_search_headers([r for r in headers if r[:2] in wanted], [*keys, opened])
+        return keys, count > SEARCH_LIMIT
+
+    def sync_folder(self, folder: str) -> int:
+        """Bring one mailbox's list up to date. Returns how many messages are new since last time."""
+        self._select_cached(folder)
+        conn = self.imap()
+        ok, data = conn.uid("SEARCH", None, "ALL")
+        uids = sorted(int(u) for u in (data[0] or b"").split()) if ok == "OK" and data else []
+        window = uids[-WINDOW:]
+        have = {r["uid"]: r["search_only"] for r in self.store.run("SELECT uid, search_only FROM messages WHERE folder = ?", (folder,))}
+        visible = set(window)
+        gone = [u for u, search_only in have.items() if u not in visible and not search_only]
+        if gone:
+            self.store.many("DELETE FROM messages WHERE folder = ? AND uid = ?", [(folder, u) for u in gone])
+        fresh = [u for u in window if u not in have]
+        self.store.many("INSERT OR REPLACE INTO messages (folder, uid, msgid, refs, from_name, from_addr, rcpt, cc, subject, stamp, seen, starred, answered, attach, size)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", self._headers(folder, fresh))
+        self.store.many("UPDATE messages SET search_only = 0 WHERE folder = ? AND uid = ?", [(folder, u) for u in window if have.get(u)])
         old = [u for u in window if u in have]
         if old:                                                    # what changed elsewhere: read on a phone, starred in a browser
             ok, data = conn.uid("FETCH", f"{old[0]}:{old[-1]}", "(UID FLAGS)")
             self.store.many("UPDATE messages SET seen = ?, starred = ?, answered = ? WHERE folder = ? AND uid = ?",
                             [(int("\\seen" in f.lower()), int("\\flagged" in f.lower()), int("\\answered" in f.lower()), folder, uid)
                              for uid, f, _s, _r in self._parse_fetch(data if ok == "OK" else []) if uid in have])
-        self.store.run("UPDATE folders SET validity = ?, synced = ? WHERE name = ?", (validity, time.time(), folder))
+        self.store.run("UPDATE folders SET synced = ? WHERE name = ?", (time.time(), folder))
         return len(fresh)
 
     # ---- one message
     BODY_MOST = 64 * 1024 * 1024        # a message larger than this isn't pulled whole into memory
 
     def fetch_body(self, folder: str, uid: int) -> bool:
-        self.select(folder)
+        self._select_cached(folder)
+        if not self.store.run("SELECT 1 FROM messages WHERE folder = ? AND uid = ?", (folder, uid)):
+            return False
         ok, sized = self.imap().uid("FETCH", str(uid), "(RFC822.SIZE)")
         flat = []
         for item in sized or []:
@@ -1167,6 +1250,11 @@ class Mail(QObject):
         self._start_to = self._start.get("to", "")
         self._lines, self._accounts = {}, []
         self._acct, self._folder, self._open, self._query = "", "", "", ""
+        self._search_generation, self._search_keys, self._search_status = 0, [], ""
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(300)
+        self._search_timer.timeout.connect(self._search_server)
         self._busy, self._offline, self._adding = 0, "", False
         self._call.connect(lambda fn: fn())
         if demo:
@@ -1245,6 +1333,7 @@ class Mail(QObject):
                 self._take_secrets()
             if not self._acct:
                 self._acct, self._folder = new[0]["id"], "INBOX"
+                self.search(self._query)
             self.changed.emit()
             self.refresh()
 
@@ -1377,7 +1466,8 @@ class Mail(QObject):
         if self._demo or not base:
             return
         try:
-            n = 0 if gone else sum(line.store.run("SELECT COUNT(*) AS n FROM messages WHERE folder = 'INBOX' AND seen = 0")[0]["n"] for line in self._lines.values())
+            n = 0 if gone else sum(line.store.run("SELECT COUNT(*) AS n FROM messages WHERE folder = 'INBOX' AND seen = 0 AND search_only = 0")[0]["n"]
+                                   for line in self._lines.values())
         except (sqlite3.Error, IndexError):
             return
         if n == self._badge_shown:
@@ -1544,6 +1634,7 @@ class Mail(QObject):
     syncing = Property(bool, lambda self: self._busy > 0, notify=changed)
     offline = Property(str, lambda self: self._offline, notify=changed)
     query = Property(str, lambda self: self._query, notify=changed)
+    searchStatus = Property(str, lambda self: self._search_status, notify=changed)
 
     @staticmethod
     def _label(name: str, role: str) -> str:
@@ -1559,7 +1650,8 @@ class Mail(QObject):
         line = self._line()
         if line is None:
             return []
-        rows = line.store.run("SELECT f.name, f.role, (SELECT COUNT(*) FROM messages m WHERE m.folder = f.name AND m.seen = 0) AS unread FROM folders f")
+        rows = line.store.run("SELECT f.name, f.role, (SELECT COUNT(*) FROM messages m WHERE m.folder = f.name AND m.seen = 0 AND m.search_only = 0)"
+                              " AS unread FROM folders f")
         out = [{"name": r["name"], "label": self._label(r["name"], r["role"] or ""), "icon": ROLE_ICONS.get(r["role"] or "", "folder"), "role": r["role"] or "",
                 "unread": r["unread"] if (r["role"] or "") not in ("sent", "trash", "drafts", "junk") else 0} for r in rows]
         if out:
@@ -1569,23 +1661,29 @@ class Mail(QObject):
     def _row(self, r) -> dict:
         return {"id": f"{r['uid']}:{r['folder']}", "from": r["from_name"] or r["from_addr"] or "", "addr": r["from_addr"] or "", "to": r["rcpt"] or "",
                 "subject": r["subject"] or "(no subject)", "time": when_text(r["stamp"]), "unread": not r["seen"], "starred": bool(r["starred"]),
-                "attach": bool(r["attach"]), "answered": bool(r["answered"]), "snippet": r["snippet"] or ""}
+                "attach": bool(r["attach"]), "answered": bool(r["answered"]), "snippet": r["snippet"] or "", "folder": r["folder"]}
 
     @Property("QVariantList", notify=changed)
     def messages(self):
-        q = self._query.strip().lower()
+        q = self._query.casefold()
         if self._demo:
-            rows = [m for m in self._demo_rows if (m["starred"] if self._folder == "*starred" else m["folder"] == self._folder)]
-            rows = [m for m in rows if not q or q in (m["subject"] + m["from_name"] + m["body"]).lower()]
+            rows = [m for m in self._demo_rows if
+                    (any(q in m[k].casefold() for k in ("subject", "from_name", "from_addr", "body")) if q
+                     else (m["starred"] if self._folder == "*starred" else m["folder"] == self._folder))]
             return [self._row(m) for m in sorted(rows, key=lambda m: -m["stamp"])]
         line = self._line()
         if line is None:
             return []
-        where, args = ("starred = 1", ()) if self._folder == "*starred" else ("folder = ?", (self._folder,))
         if q:
-            where += " AND (lower(subject) LIKE ? OR lower(from_name) LIKE ? OR lower(from_addr) LIKE ? OR lower(coalesce(body, '')) LIKE ?)"
-            args += (f"%{q}%",) * 4
-        rows = line.store.run(f"SELECT * FROM messages WHERE {where} ORDER BY stamp DESC LIMIT {WINDOW}", args)
+            if not self._search_keys:
+                return []
+            pairs = ",".join("(?, ?)" for _ in self._search_keys)
+            rows = line.store.run("SELECT folder, uid, from_name, from_addr, rcpt, subject, stamp, seen, starred, attach, answered, snippet"
+                                  f" FROM messages WHERE (folder, uid) IN (VALUES {pairs}) ORDER BY stamp DESC",
+                                  tuple(value for key in self._search_keys for value in key))
+            return [dict(self._row(r), count=1) for r in rows]
+        where, args = ("starred = 1", ()) if self._folder == "*starred" else ("folder = ?", (self._folder,))
+        rows = line.store.run(f"SELECT * FROM messages WHERE {where} AND search_only = 0 ORDER BY stamp DESC LIMIT {WINDOW}", args)
         if not self._grouped:
             return [dict(self._row(r), count=1) for r in rows]
         out, at = [], {}
@@ -1770,8 +1868,8 @@ class Mail(QObject):
     @Slot(str)
     def setAccount(self, ident: str) -> None:
         if ident in self._lines and ident != self._acct:
-            self._acct, self._folder, self._open, self._query, self._offline = ident, "INBOX", "", "", ""
-            self.changed.emit()
+            self._acct, self._folder, self._open, self._offline = ident, "INBOX", "", ""
+            self.search(self._query)
             self.refresh()
 
     @Slot(str)
@@ -1780,16 +1878,69 @@ class Mail(QObject):
         self.changed.emit()
         if not self._demo and name != "*starred":
             self._sync(name)
+        if self._query:
+            self.search(self._query)
 
     @Slot(str)
     def search(self, text: str) -> None:
-        self._query = text
+        self._search_timer.stop()
+        self._search_generation += 1
+        generation = self._search_generation
+        self._query = query = text.replace("\r", " ").replace("\n", " ").replace("\0", " ").strip()
+        self._search_keys, self._search_status = [], ""
         self.changed.emit()
+        line = self._line()
+        if not query or self._demo or line is None:
+            return
+
+        def active():
+            return generation == self._search_generation
+
+        def ready(keys):
+            if active():
+                self._search_keys = keys
+                self.changed.emit()
+                self._search_timer.start()
+
+        def find():
+            if active():
+                try:
+                    keys = line.store.find(query, active)
+                except sqlite3.Error:
+                    keys = []
+                self._call.emit(lambda: ready(keys))
+
+        QThreadPool.globalInstance().start(find)
+
+    def _search_server(self) -> None:
+        line = self._line()
+        if line is None or self._vault.locked():
+            return
+        generation, query, folder = self._search_generation, self._query, self._folder
+        opened = self._split(self._open) if self._open else ("", 0)
+
+        def active():
+            return generation == self._search_generation
+
+        def work(engine):
+            return engine.search(query, folder, opened, active)
+
+        def ready(result):
+            if active():
+                keys, more = result
+                self._search_keys = list(dict.fromkeys([*self._search_keys, *keys]))
+                self._search_status = "More matches on the server. Narrow your search to see them." if more else ""
+                self.changed.emit()
+
+        self._search_status = "Searching the server…"
+        self.changed.emit()
+        line.post(work, ready, lambda _why: ready(([], False)))
 
     def _sync(self, folder: str, line: "_Line" = None, quiet: bool = False) -> None:
         def work(engine):
             new = engine.sync_folder(folder)
-            rows = engine.store.run("SELECT uid FROM messages WHERE folder = ? AND body IS NULL AND size < 300000 ORDER BY stamp DESC LIMIT ?", (folder, PREFETCH))
+            rows = engine.store.run("SELECT uid FROM messages WHERE folder = ? AND search_only = 0 AND body IS NULL AND size < 300000"
+                                    " ORDER BY stamp DESC LIMIT ?", (folder, PREFETCH))
             for r in rows:                                         # read the newest ahead, so each has a preview line and opens at once
                 engine.fetch_body(folder, r["uid"])
             return new
@@ -1808,11 +1959,12 @@ class Mail(QObject):
 
     def _check_all(self) -> None:
         for line in self._lines.values():
-            before = line.store.run("SELECT COUNT(*) AS n FROM messages WHERE folder = 'INBOX' AND seen = 0")[0]["n"]
+            before = line.store.run("SELECT COUNT(*) AS n FROM messages WHERE folder = 'INBOX' AND seen = 0 AND search_only = 0")[0]["n"]
 
             def work(engine, line=line, before=before):
                 new = engine.sync_folder("INBOX")
-                for r in engine.store.run("SELECT uid FROM messages WHERE folder = 'INBOX' AND body IS NULL AND size < 300000 ORDER BY stamp DESC LIMIT ?", (PREFETCH,)):
+                for r in engine.store.run("SELECT uid FROM messages WHERE folder = 'INBOX' AND search_only = 0 AND body IS NULL AND size < 300000"
+                                          " ORDER BY stamp DESC LIMIT ?", (PREFETCH,)):
                     engine.fetch_body("INBOX", r["uid"])
                 return new, before
             self._job(work, lambda res, line=line: self._tell_new(line, res[0]), True, line)
@@ -1821,7 +1973,7 @@ class Mail(QObject):
     def _tell_new(self, line: "_Line", new: int) -> None:
         if new <= 0 or not shutil.which("notify-send"):
             return
-        rows = line.store.run("SELECT from_name, subject FROM messages WHERE folder = 'INBOX' AND seen = 0 ORDER BY stamp DESC LIMIT 1")
+        rows = line.store.run("SELECT from_name, subject FROM messages WHERE folder = 'INBOX' AND seen = 0 AND search_only = 0 ORDER BY stamp DESC LIMIT 1")
         if rows:
             # who it's from, not what it says: a subject (a code, an amount, a diagnosis) shows on the lock screen and
             # stays in the notification history
@@ -1855,7 +2007,12 @@ class Mail(QObject):
             self._job(lambda engine: engine.fetch_body(folder, uid))
         if not rows[0]["seen"]:
             line.store.run("UPDATE messages SET seen = 1 WHERE folder = ? AND uid = ?", (folder, uid))
-            self._job(lambda engine: engine.set_flag(folder, uid, "\\Seen", True), None, True)
+
+            def mark_seen(engine):
+                engine._select_cached(folder)
+                if engine.store.run("SELECT 1 FROM messages WHERE folder = ? AND uid = ?", (folder, uid)):
+                    engine.set_flag(folder, uid, "\\Seen", True)
+            self._job(mark_seen, None, True)
         self.changed.emit()
 
     def _flag(self, ident: str, column: str, flag: str, on: bool) -> None:
@@ -2117,7 +2274,7 @@ class Mail(QObject):
         self._save_accounts()
         self._take_secrets()
         self._offline = ""
-        self.changed.emit()
+        self.search(self._query)
         name = OAUTH.get(cfg.get("oauth"), {}).get("name", "The provider")
         self.signedIn.emit(True, f"Reading works, but {name} refused sending: {sending}" if sending else "")
         self.refresh()
@@ -2150,6 +2307,7 @@ class Mail(QObject):
         if self._acct == ident:
             self._acct = self._accounts[0]["id"] if self._accounts else ""
             self._folder, self._open = "INBOX" if self._acct else "", ""
+            self.search(self._query)
         self.changed.emit()
 
     # ------------------------------------------------------------------ writing

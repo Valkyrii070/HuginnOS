@@ -74,7 +74,7 @@ GlassWindow {
     islands: [
         Island { visible: Backend.hasAccount && !win.addingAnother
             anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
-            IslandField { id: search; placeholder: "Search this mailbox"; onTextChanged: Backend.search(text) }
+            IslandField { id: search; placeholder: "Search this account"; onTextChanged: Backend.search(text) }
             Seg { icon: "history"; tip: Backend.syncing ? "Checking…" : "Check for mail"; opacity: Backend.syncing ? 0.45 : 1; onClicked: Backend.refresh() }
             Seg { visible: Backend.outbox.length > 0; icon: "history"; text: "Outbox · " + Backend.outbox.length; tip: "Written offline, waiting to be sent"; onClicked: win.sheet = { kind: "outbox" } }
             Seg { visible: Backend.vaultLocked; icon: "key"; text: "Unlock"; tip: "Passwords is locked, so Mail can't check for mail"; onClicked: win.sheet = { kind: "unlock" } }
@@ -256,7 +256,10 @@ GlassWindow {
 
     // ---------------- reading
     Item { visible: Backend.hasAccount && !win.addingAnother; anchors { fill: parent; topMargin: 64; bottomMargin: 2 }
-        ListView { id: list; x: 14; width: 340; height: parent.height - 66; clip: true; spacing: 8; model: Backend.messages
+        Label { id: searchStatus; x: 14; width: 340; visible: text !== ""; secondary: true; font.pixelSize: 11
+            wrapMode: Text.WordWrap; text: Backend.searchStatus }
+        ListView { id: list; x: 14; y: searchStatus.visible ? searchStatus.height + 8 : 0
+            width: 340; height: parent.height - 66 - y; clip: true; spacing: 8; model: Backend.messages
             delegate: Pressable { required property var modelData; readonly property bool open: Backend.openId === modelData.id
                 width: list.width; height: 80; radius: 12; color: open ? win.pick : (hovered ? Theme.t.hover : Theme.t.group)
                 border.width: 1; border.color: open ? Theme.t.accent : Theme.t.islandLine; onClicked: Backend.read(modelData.id)
@@ -268,9 +271,10 @@ GlassWindow {
                     Label { visible: modelData.answered; text: "↩"; secondary: true; font.pixelSize: 11 }
                     Label { text: modelData.time; secondary: true; font.pixelSize: 11 } }
                 Label { x: 14; y: 32; width: parent.width - 28; text: modelData.subject; elide: Text.ElideRight; font.pixelSize: 12; font.weight: modelData.unread ? Font.DemiBold : Font.Normal }
-                Label { x: 14; y: 52; width: parent.width - 28; text: modelData.snippet; elide: Text.ElideRight; secondary: true; font.pixelSize: 12 } }
+                Label { x: 14; y: 52; width: parent.width - 28; elide: Text.ElideRight; secondary: true; font.pixelSize: 12
+                    text: Backend.query ? modelData.folder + (modelData.snippet ? "  ·  " + modelData.snippet : "") : modelData.snippet } }
             Label { visible: list.count === 0; anchors.centerIn: parent; width: parent.width - 40; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true
-                text: Backend.query ? "Nothing here matches" : Backend.syncing ? "Fetching your mail…" : Backend.offline ? Backend.offline : "Nothing here" } }
+                text: Backend.query ? (Backend.searchStatus ? "" : "No matching messages") : Backend.syncing ? "Fetching your mail…" : Backend.offline ? Backend.offline : "Nothing here" } }
         Rectangle { x: 366; width: parent.width - 366 - 14; height: parent.height - 66; radius: 12; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine; clip: true
             MouseArea { anchors.fill: parent }
             Label { visible: !win.cur.id; anchors.centerIn: parent; text: "No message selected"; secondary: true }
