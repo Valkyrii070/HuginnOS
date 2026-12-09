@@ -2702,7 +2702,7 @@ fn render_surface<'a>(
     crate::capture::serve(renderer, output, shown, cursor_n, clear_color, now.into());
     #[cfg(feature = "rdp")]
     crate::rdp::serve(renderer, output, shown, clear_color);
-    crate::capture::serve_windows(renderer, space, output);
+    crate::capture::serve_windows(renderer, space, output, lock.is_some());
 
     if rendered {
         let output_presentation_feedback = take_presentation_feedback(output, space, &states);

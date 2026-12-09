@@ -419,7 +419,7 @@ pub fn run_winit() {
             });
 
             // pictures of windows (the dock's cards, closing windows) and of the screen (capture.rs)
-            crate::capture::serve_windows(backend.renderer(), &state.space, &output);
+            crate::capture::serve_windows(backend.renderer(), &state.space, &output, lock_view.is_some());
             if crate::capture::wanted(&output) {
                 let renderer = backend.renderer();
                 let (els, clear) = crate::render::output_elements(

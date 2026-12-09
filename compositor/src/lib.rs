@@ -34,6 +34,7 @@ pub mod render;
 pub mod shell;
 pub mod shortcuts;
 pub mod state;
+pub mod trust;
 #[cfg(feature = "udev")]
 pub mod udev;
 #[cfg(feature = "winit")]

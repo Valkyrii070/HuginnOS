@@ -123,6 +123,8 @@ use smithay::{
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
     pub security_context: Option<SecurityContext>,
+    /// one of Huginn's own programs or a trusted helper (trust.rs): the clipboard, typing and screen pictures
+    pub privileged: bool,
 }
 impl ClientData for ClientState {
     /// Notification that a client was initialized
@@ -761,9 +763,10 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
             let socket_name = source.socket_name().to_string_lossy().into_owned();
             handle
                 .insert_source(source, |client_stream, _, data| {
+                    let privileged = crate::trust::privileged_peer(&client_stream);
                     if let Err(err) = data
                         .display_handle
-                        .insert_client(client_stream, Arc::new(ClientState::default()))
+                        .insert_client(client_stream, Arc::new(ClientState { privileged, ..ClientState::default() }))
                     {
                         warn!("Error adding wayland client: {}", err);
                     };
@@ -799,7 +802,7 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let data_control_state =
-            DataControlState::new::<Self, _>(&dh, Some(&primary_selection_state), |_| true);
+            DataControlState::new::<Self, _>(&dh, Some(&primary_selection_state), crate::trust::privileged);
         let mut seat_state = SeatState::new();
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
@@ -819,8 +822,9 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
         // apps ring the bell (a terminal's beep): the shell plays the alert sound, or flashes the screen (Settings)
         smithay::wayland::xdg_system_bell::XdgSystemBellState::new::<Self>(&dh);
         TextInputManagerState::new::<Self>(&dh);
-        InputMethodManagerState::new::<Self, _>(&dh, |_client| true);
-        VirtualKeyboardManagerState::new::<Self, _>(&dh, |_client| true);
+        // typing as the keyboard, the clipboard (above) and screen pictures (below): trusted programs only (trust.rs)
+        InputMethodManagerState::new::<Self, _>(&dh, crate::trust::privileged);
+        VirtualKeyboardManagerState::new::<Self, _>(&dh, crate::trust::privileged);
         // Expose global only if backend supports relative motion events
         if BackendData::HAS_RELATIVE_MOTION {
             RelativePointerManagerState::new::<Self>(&dh);
@@ -840,14 +844,15 @@ impl<BackendData: Backend + 'static> HuginnState<BackendData> {
 
         // Image capture protocols (screencopy)
         let image_capture_source_state = ImageCaptureSourceState::new();
-        let output_capture_source_state = OutputCaptureSourceState::new::<Self>(&dh);
-        let image_copy_capture_state = ImageCopyCaptureState::new::<Self>(&dh);
-        let foreign_toplevel_list = ForeignToplevelListState::new::<Self>(&dh);
+        let output_capture_source_state = OutputCaptureSourceState::new_with_filter::<Self, _>(&dh, crate::trust::privileged);
+        let image_copy_capture_state = ImageCopyCaptureState::new_with_filter::<Self, _>(&dh, crate::trust::privileged);
+        // the windows' titles and apps: not for sandboxed apps
+        let foreign_toplevel_list = ForeignToplevelListState::new_with_filter::<Self>(&dh, crate::trust::unsandboxed);
         crate::tearing::init::<BackendData>(&dh);
         crate::gtkshell::init::<BackendData>(&dh);
         crate::appmenu::init::<BackendData>(&dh);
         crate::color::init::<BackendData>(&dh);
-        let toplevel_capture_source_state = ToplevelCaptureSourceState::new::<Self>(&dh);
+        let toplevel_capture_source_state = ToplevelCaptureSourceState::new_with_filter::<Self, _>(&dh, crate::trust::privileged);
 
         // init input
         let seat_name = backend_data.seat_name();

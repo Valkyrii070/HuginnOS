@@ -54,6 +54,15 @@ fn locker_path(chosen: Option<String>, dev: bool) -> String {
     chosen.filter(|_| dev).unwrap_or_else(|| LOCKER.into())
 }
 
+/// What the bus may not do while locked: bring a window forward (and so give it the keyboard), act on windows,
+/// switch spaces, open the Overview, paste. (Locking, unlocking, the screens and reading stay as they were.)
+fn refused_while_locked(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ActivateApp(..) | Request::WindowAction(_) | Request::WindowDo(..) | Request::OverviewDo(_) | Request::SpaceDo(_) | Request::Paste
+    )
+}
+
 /// What the lock screen is given of the session's environment: who and where it is, its language, the bus and the
 /// pointer's look. Nothing else (no PYTHONPATH, QT_PLUGIN_PATH, LD_PRELOAD or PATH from the session: a program in the
 /// locked session could have set those to run its own code as the lock screen).
@@ -258,6 +267,13 @@ impl<B: Backend + 'static> HuginnState<B> {
     }
 
     fn bus_request(&mut self, request: Request) {
+        if self.is_locked() && refused_while_locked(&request) {
+            info!("Locked: a request to change the windows, spaces or the Overview refused");
+            if let Request::ActivateApp(_, reply) = request {
+                let _ = reply.send(false);
+            }
+            return;
+        }
         match request {
             Request::Lock => self.lock_now(),
             Request::LockForSleep(done) => self.lock_for_sleep(done),
@@ -437,6 +453,10 @@ impl<B: Backend + 'static> HuginnState<B> {
 
     /// Bring a window forward (out of hiding too) and give it the keyboard.
     pub fn activate_window(&mut self, window: &WindowElement) {
+        // locked: no window behind the lock screen comes forward or takes the keyboard
+        if self.is_locked() {
+            return;
+        }
         self.bring_space_of(window);
         if let Some(i) = self.huginn.minimised.iter().position(|(w, _)| w == window) {
             let (w, loc) = self.huginn.minimised.remove(i);
@@ -1373,6 +1393,22 @@ pub fn wants_fullscreen(window: &WindowElement) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_the_bus_moves_nothing() {
+        let (tx, _rx) = mpsc::channel();
+        assert!(refused_while_locked(&Request::ActivateApp(vec!["huginn-files".into()], tx)));
+        assert!(refused_while_locked(&Request::WindowAction("close".into())));
+        assert!(refused_while_locked(&Request::WindowDo(1, "focus".into())));
+        assert!(refused_while_locked(&Request::OverviewDo("open".into())));
+        assert!(refused_while_locked(&Request::SpaceDo("switch:1".into())));
+        assert!(refused_while_locked(&Request::Paste));
+        // the lock itself, waking and the screens still work
+        assert!(!refused_while_locked(&Request::Lock));
+        assert!(!refused_while_locked(&Request::Woke));
+        assert!(!refused_while_locked(&Request::Blank(true)));
+        assert!(!refused_while_locked(&Request::Unlock { console_since: None }));
+    }
 
     #[test]
     fn the_lock_screen_gets_only_who_and_where() {

@@ -368,7 +368,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
 
     fn on_gesture_swipe_begin<B: InputBackend>(&mut self, evt: B::GestureSwipeBeginEvent) {
         self.gesture_stale(true);
-        if evt.fingers() >= 3 {
+        if compositor_gesture(evt.fingers(), self.is_locked()) {
             self.huginn.swipe = Some((0.0, 0.0));
             return;
         }
@@ -405,7 +405,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
 
     fn on_gesture_swipe_end<B: InputBackend>(&mut self, evt: B::GestureSwipeEndEvent) {
         if let Some((x, y)) = self.huginn.swipe.take() {
-            if !evt.cancelled() {
+            if !evt.cancelled() && !self.is_locked() {
                 if y < -60.0 && y.abs() > x.abs() {
                     self.overview_open();
                 } else if y > 60.0 && y.abs() > x.abs() {
@@ -431,7 +431,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
     /// Three fingers or more pinched in: the start menu; spread out: the Overview. Fewer go to the app.
     fn on_gesture_pinch_begin<B: InputBackend>(&mut self, evt: B::GesturePinchBeginEvent) {
         self.gesture_stale(true);
-        if evt.fingers() >= 3 {
+        if compositor_gesture(evt.fingers(), self.is_locked()) {
             self.huginn.pinch = Some(1.0);
             return;
         }
@@ -469,7 +469,7 @@ impl<BackendData: Backend> HuginnState<BackendData> {
 
     fn on_gesture_pinch_end<B: InputBackend>(&mut self, evt: B::GesturePinchEndEvent) {
         if let Some(s) = self.huginn.pinch.take() {
-            if !evt.cancelled() {
+            if !evt.cancelled() && !self.is_locked() {
                 if s < 0.75 {
                     self.say(crate::dbus::Outgoing::Launcher);
                 } else if s > 1.3 {
@@ -1425,6 +1425,12 @@ pub(crate) enum KeyAction {
     None,
 }
 
+/// Three fingers or more are the compositor's (the Overview, spaces, the launcher), but never while locked: then the
+/// lock screen gets them, as any gesture.
+fn compositor_gesture(fingers: u32, locked: bool) -> bool {
+    fingers >= 3 && !locked
+}
+
 fn hardware_key(keysym: Keysym) -> Option<&'static str> {
     Some(match keysym {
         Keysym::XF86_AudioRaiseVolume => "volumeUp",
@@ -1594,5 +1600,17 @@ impl<BackendData: Backend> VirtualKeyboardHandler for HuginnState<BackendData> {
             }
             _ => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_compositor_gestures_while_locked() {
+        assert!(super::compositor_gesture(3, false));
+        assert!(super::compositor_gesture(4, false));
+        assert!(!super::compositor_gesture(2, false));
+        assert!(!super::compositor_gesture(3, true));
+        assert!(!super::compositor_gesture(4, true));
     }
 }

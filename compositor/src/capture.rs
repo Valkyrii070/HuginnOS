@@ -247,8 +247,14 @@ pub fn ask_window(id: u64, ask: WindowAsk) {
     WINDOWS.with(|w| w.borrow_mut().push((id, ask)));
 }
 
+/// Locked: no picture of a window behind the lock screen. A shared window's frame waits (the stream stands still on
+/// its last picture from before the lock) until it's unlocked; the dock's cards get none.
+fn held_while_locked(ask: &WindowAsk) -> bool {
+    !matches!(ask, WindowAsk::Ghost)
+}
+
 /// Pictures of windows on `output` that were asked for: drawn alone, at the output's scale (cards: smaller).
-pub fn serve_windows<R>(renderer: &mut R, space: &smithay::desktop::Space<crate::shell::WindowElement>, output: &Output)
+pub fn serve_windows<R>(renderer: &mut R, space: &smithay::desktop::Space<crate::shell::WindowElement>, output: &Output, locked: bool)
 where
     R: crate::look::Look + Offscreen<GlesRenderbuffer> + Bind<GlesRenderbuffer> + ExportMem,
     R::TextureId: Clone + Send + 'static,
@@ -260,6 +266,14 @@ where
     let asks = WINDOWS.with(|w| std::mem::take(&mut *w.borrow_mut()));
     let mut later = Vec::new();
     for (id, ask) in asks {
+        if locked && held_while_locked(&ask) {
+            if let WindowAsk::Card(tx) = &ask {
+                let _ = tx.send(String::new());
+            } else {
+                later.push((id, ask));
+            }
+            continue;
+        }
         let Some(window) = space.elements().find(|w| crate::huginn::window_id(w) == id) else {
             match ask {
                 WindowAsk::Card(tx) => {
@@ -418,4 +432,15 @@ fn save(shot: &Shot) -> Option<PathBuf> {
 
 fn presented_now() -> Duration {
     smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().into()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn locked_no_window_pictures() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        assert!(super::held_while_locked(&super::WindowAsk::Card(tx)));
+        // a closing window's fade is the compositor's own, never shown while locked
+        assert!(!super::held_while_locked(&super::WindowAsk::Ghost));
+    }
 }

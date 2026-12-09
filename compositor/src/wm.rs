@@ -338,6 +338,9 @@ impl<B: Backend + 'static> HuginnState<B> {
 
     /// Super+Ctrl+←/→ (and three fingers): the space beside; with `take`, the window in front comes along.
     pub fn space_step(&mut self, delta: i32, take: bool) {
+        if self.is_locked() {
+            return; // nothing behind the lock screen moves
+        }
         let n = self.huginn.wm.spaces.len() as i32;
         let next = self.huginn.wm.current as i32 + delta;
         if next < 0 || next >= n {
@@ -566,6 +569,9 @@ impl<B: Backend + 'static> HuginnState<B> {
     }
 
     pub fn overview_open(&mut self) {
+        if self.is_locked() {
+            return;
+        }
         let Some(output) = self.overview_output() else {
             return;
         };

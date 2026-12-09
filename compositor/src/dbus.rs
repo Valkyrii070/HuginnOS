@@ -179,12 +179,10 @@ impl Default for Shared {
 /// That is not a wall against a program already running as the person and set on getting in (none exists on a
 /// desktop without sandboxes), but it closes the open door, and every refusal is logged with the caller's process.
 /// HUGINN_DEV=1 (running from a checkout) lets anyone.
-fn huginn_program(pid: u32) -> bool {
+pub(crate) fn huginn_program(pid: u32) -> bool {
     let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { return false };
     let exe = exe.to_string_lossy().into_owned();
-    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    const SLIPPED: [&str; 7] = ["LD_PRELOAD=", "LD_AUDIT=", "PYTHONPATH=", "PYTHONHOME=", "PYTHONSTARTUP=", "PYTHONINSPECT=", "PYTHONEXECUTABLE="];
-    if env.split(|b| *b == 0).any(|v| SLIPPED.iter().any(|k| v.starts_with(k.as_bytes()) && v.len() > k.len())) {
+    if slipped_in(pid) {
         return false;
     }
     if ["/usr/bin/huginn", "/usr/libexec/huginn", "/usr/lib/huginn"].iter().any(|d| exe.starts_with(d)) {
@@ -210,6 +208,13 @@ fn huginn_program(pid: u32) -> bool {
         }
     }
     false
+}
+
+/// Code of its own slipped into a program by its environment (LD_PRELOAD, PYTHONPATH and the like).
+pub(crate) fn slipped_in(pid: u32) -> bool {
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    const SLIPPED: [&str; 7] = ["LD_PRELOAD=", "LD_AUDIT=", "PYTHONPATH=", "PYTHONHOME=", "PYTHONSTARTUP=", "PYTHONINSPECT=", "PYTHONEXECUTABLE="];
+    env.split(|b| *b == 0).any(|v| SLIPPED.iter().any(|k| v.starts_with(k.as_bytes()) && v.len() > k.len()))
 }
 
 /// Whether the caller of `what` is one of Huginn's own programs (huginn_program); refusals logged. A connection's
