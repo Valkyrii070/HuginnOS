@@ -3,7 +3,9 @@ for the restart, and one a start-up couldn't put in), and its Ubuntu card (the d
 long-term ones, or staying), a move that's ready with what it changes and its size, one set for the restart with a
 way out of it, the result of a move afterwards (and of one that went back by itself), and no QML complaints. Shots
 go to $UBUNTU_UI_SHOTS. Usage: ubuntu_move_ui.py <kit root>"""
-import os, sys, tempfile
+import json, os, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
 home = tempfile.mkdtemp(prefix="ubuntuui-")
 os.environ.update(HOME=home, XDG_CONFIG_HOME=home + "/config", XDG_CACHE_HOME=home + "/cache", XDG_DATA_HOME=home + "/data",
                   QT_QPA_PLATFORM="offscreen", HUGINN_SHOT_DELAY="600000")
@@ -13,6 +15,7 @@ sys.path.insert(0, SRC + "/apps"); sys.path.insert(0, SRC + "/shell")
 from PySide6.QtCore import QTimer, QEventLoop, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 import huginn_app as ha
+import huginn_osupdate as osu
 import huginn_updates as hu
 
 ok = bad = 0
@@ -150,8 +153,8 @@ def checks(engine):
     flick_to(oscard)
     settle(300)
     words = " · ".join(texts(oscard))
-    check("Huginn OS fetched and set for the start-up: Ready, with Finish Now and Restart", "Ready: 2026-11-28 · 4b1e9c2" in words and "Finish Now" in words
-          and shown(find(oscard, "osRestart")), words[:300])
+    check("Huginn OS ready, with Restart Later and Restart Now", "Ready: 2026-11-28 · 4b1e9c2" in words and "Restart Later" in words
+          and "Restart Now" in words and shown(find(oscard, "osRestart")), words[:300])
     real_os = hu.os_view
     hu.os_view = lambda demo=False: dict(real_os(True), ready=False, problem="Something went wrong putting it in place (OSError: boom).")
     UPD.changed.emit()
@@ -162,8 +165,57 @@ def checks(engine):
           and "The last try didn't work" not in words, words[:300])
     shot(root, "os-stuck.png")
     hu.os_view = real_os
+    check_os_deferral()
     check("no QML complaints", not said, said[:5])
     QGuiApplication.instance().quit()
+
+
+def check_os_deferral():
+    with tempfile.TemporaryDirectory(prefix="os-later-") as temp:
+        root = Path(temp)
+        kit = osu.state_dir(root) / "staged/test"
+        kit.mkdir(parents=True)
+        ready = osu.state_dir(root) / "ready"
+        old, new, date = "1" * 40, "2" * 40, "2026-11-28"
+        osu.write_source(root, "example/HuginnOS", "huginn-os", old, "2026-11-27")
+        osu.save_state(root, staged={"sha": new, "kit": str(kit), "date": date})
+        osu.mark_ready(root)
+        updates = _real_updates()
+        messages = []
+        updates.said.connect(lambda text, error: messages.append((text, error)))
+        stage = osu.stage
+
+        def get(url, *_args):
+            assert "/commits/" in url or "/compare/" in url, url
+            if "/compare/" in url:
+                return b'{"commits":[]}'
+            return json.dumps({"sha": new, "commit": {"committer": {"date": date}, "message": "Test update"}}).encode()
+
+        def helper(word, _good, _bad):
+            assert word == "stage", word
+            assert osu.main([word]) == 0
+
+        with patch.object(hu, "OS_ROOT", root), patch.dict(os.environ, {"HUGINN_OSUPDATE_ROOT": temp}), \
+                patch.object(osu, "stage", side_effect=lambda root, **kw: stage(root, get, **kw)), patch.object(updates, "_os_do", side_effect=helper) as command:
+            updates.osRestartLater()
+            check("Restart Later leaves a queued update ready without invoking a helper",
+                  ready.is_file() and osu.source(root)["commit"] == old and not command.called and messages == [("Huginn OS goes in the next time you restart.", False)])
+            ready.unlink()
+            updates.osRestartLater()
+            check("Restart Later re-arms a missing marker through staging, without applying",
+                  ready.is_file() and osu.source(root)["commit"] == old and [call.args[0] for call in command.call_args_list] == ["stage"])
+            osu.write_source(root, "example/HuginnOS", "huginn-os", new, date)
+            ready.unlink()
+            updates.osRestartLater()
+            check("Restart Later leaves an already installed commit alone",
+                  not ready.exists() and command.call_count == 1 and not hu.os_view()["staged"])
+            osu.write_source(root, "example/HuginnOS", "huginn-os", old, "2026-11-27")
+            osu.save_state(root, problem="previous apply failed")
+            updates.osRestartLater()
+            check("Restart Later never re-arms a failed update", not ready.exists() and command.call_count == 1)
+        with patch.object(hu, "OS_ROOT", root), patch.object(updates, "_os_do") as command:
+            updates.osTryAgain()
+            check("Try Again still applies a failed update on the running system", command.call_count == 1 and command.call_args.args[0] == "apply")
 
 
 UPD = None

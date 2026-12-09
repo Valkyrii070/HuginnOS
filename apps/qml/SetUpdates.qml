@@ -68,15 +68,20 @@ Column {
             Label { text: (osCard.os.date || "") + (osCard.os.commit ? " · " + osCard.os.commit : ""); secondary: true; font.family: Theme.t.fontMono } }
         // fetched and set for the next start-up; or fetched, tried at a start-up and not put in (why is said, and a
         // restart wouldn't change that: it is tried again here instead, where what goes wrong can be seen)
-        readonly property bool stuck: !!(os.staged && os.staged.commit) && os.ready === false
+        readonly property bool stuck: !!(os.staged && os.staged.commit && os.problem) && os.ready === false
         SetRow { objectName: "osStaged"; visible: !!(osCard.os.staged && osCard.os.staged.commit)
-            title: (osCard.stuck ? "Not put in yet: " : "Ready: ") + (osCard.os.staged ? osCard.os.staged.date + " · " + osCard.os.staged.commit : "")
+            title: (osCard.stuck ? "Not put in yet: " : osCard.os.ready ? "Ready: " : "Fetched: ") + (osCard.os.staged ? osCard.os.staged.date + " · " + osCard.os.staged.commit : "")
             sub: osCard.stuck ? (osCard.os.problem || "It wasn't put in place when the computer started.")
                  : osCard.os.staged && osCard.os.staged.news && osCard.os.staged.news.length ? osCard.os.staged.news.slice(0, 4).join("  ·  ") : (osCard.os.staged ? osCard.os.staged.title || "" : "")
             Row { spacing: 8
-                Btn { objectName: "osFinish"; primary: osCard.stuck; text: osCard.stuck ? "Try Again" : "Finish Now"; enabled: !pg.working
-                    onClicked: win.confirm("Put Huginn OS in place now?", "Open Huginn apps keep running the old version until you open them again, and the desktop until you sign out." + (osCard.stuck ? "" : " Restarting instead does it all at once."), osCard.stuck ? "Try Again" : "Finish Now", function () { Updates.osFinishNow() }) }
-                Btn { objectName: "osRestart"; visible: !osCard.stuck; primary: true; text: "Restart"; onClicked: win.confirm("Restart now?", "Save your work first: open apps close.", "Restart", function () { Updates.restartNow() }) } } }
+                Btn { objectName: "osFinish"; primary: osCard.stuck; text: osCard.stuck ? "Try Again" : "Restart Later"; enabled: !pg.working
+                    onClicked: {
+                        if (osCard.stuck)
+                            win.confirm("Put Huginn OS in place now?", "Open Huginn apps keep running the old version until you open them again, and the desktop until you sign out.", "Try Again", function () { Updates.osTryAgain() })
+                        else
+                            Updates.osRestartLater()
+                    } }
+                Btn { objectName: "osRestart"; visible: !!osCard.os.ready; primary: true; enabled: !pg.working; text: "Restart Now"; onClicked: win.confirm("Restart now?", "Save your work first: open apps close.", "Restart Now", function () { Updates.restartNow() }) } } }
         SetRow { visible: !!(osCard.os.applied && osCard.os.applied.kept && osCard.os.applied.kept.length); title: "Left as you changed them"; sub: osCard.os.applied && osCard.os.applied.kept ? osCard.os.applied.kept.join(", ") : "" }
         SetRow { visible: !!osCard.os.problem && !osCard.stuck; title: "The last try didn't work"; sub: osCard.os.problem || "" }
         SetRow { objectName: "osBack"; visible: !!osCard.os.canGoBack; title: "Go back to the version before"; sub: "If the newest one gives you trouble. It isn't taken again by itself."

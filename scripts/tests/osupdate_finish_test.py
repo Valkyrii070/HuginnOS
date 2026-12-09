@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Finish Now and the next boot against a staged update in a temporary system."""
+"""Exercise applying on the running system and the next boot in a temporary system."""
 import io
 import json
 import os
@@ -67,7 +67,7 @@ def check_flow(interrupt):
                 up.main(["apply"])
             except PowerLoss:
                 return
-            raise AssertionError("Finish Now did not reach the interruption point")
+            raise AssertionError("Apply did not reach the interruption point")
 
         with patch.dict(os.environ, {"HUGINN_OSUPDATE_ROOT": str(root)}):
             up.stage(root, get)
@@ -116,4 +116,4 @@ def check_flow(interrupt):
 
 for interruption in (None, "after version", "after files", "caught failure"):
     check_flow(interruption)
-print("4 Finish Now scenarios passed")
+print("4 apply and recovery scenarios passed")

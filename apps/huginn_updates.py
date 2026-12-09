@@ -274,6 +274,8 @@ def os_view(demo: bool = False) -> dict:
     import huginn_osupdate as osu
     have, st = osu.source(OS_ROOT), osu.load_state(OS_ROOT)
     staged = st.get("staged") if isinstance(st.get("staged"), dict) and Path(str(st["staged"].get("kit") or "/nonexistent")).is_dir() else None
+    if staged and staged.get("sha") == have["commit"]:
+        staged = None
     applied = st.get("applied") if isinstance(st.get("applied"), dict) else {}
     ready = (osu.state_dir(OS_ROOT) / "ready").is_file()
     return {"known": bool(have["repo"] and have["branch"]), "date": have["date"], "commit": have["commit"][:7],
@@ -625,7 +627,7 @@ class Updates(QObject):
                     code = run_stream(["pkexec", OS_HELPER, "stage"], line, stopped)
                     if code == 0:
                         done.add("os")                    # (the Huginn OS card says it waits for a restart, and stops once it's in)
-                        self._emit("said", ("Huginn OS is fetched and checked. It goes in when the computer restarts (or now: Finish Now).", False))
+                        self._emit("said", ("Huginn OS is fetched and checked. It goes in the next time you restart.", False))
                     else:
                         problems.append("Huginn OS wasn't updated" + (" (the password wasn't given)" if code in (126, 127) else why("")))
                 elif kind == "firmware":
@@ -750,9 +752,23 @@ class Updates(QObject):
         threading.Thread(target=lambda: RUN(["pkexec", OS_HELPER, "auto-on" if on else "auto-off"], None, 130), daemon=True).start()
 
     @Slot()
-    def osFinishNow(self) -> None:
-        """Put the fetched Huginn OS in place now instead of at the next start-up. Open apps keep the old version
-        until they are opened again; the desktop itself until you sign out."""
+    def osRestartLater(self) -> None:
+        """Keep the fetched update queued for start-up."""
+        view = os_view(self._demo)
+        if self._phase != "idle" or not view["staged"]:
+            return
+        message = "Huginn OS goes in the next time you restart."
+        if view["ready"]:
+            self.said.emit(message, False)
+        elif not view["problem"]:
+            self._os_do("stage", message, "Huginn OS couldn't be made ready")
+
+    @Slot()
+    def osTryAgain(self) -> None:
+        """Retry a fetched update after an apply failure."""
+        view = os_view(self._demo)
+        if not view["staged"] or view["ready"] or not view["problem"]:
+            return
         self._os_do("apply", "Huginn OS is up to date. Sign out and in (or restart) for the desktop to be the new one.", "Huginn OS wasn't put in place")
 
     @Slot()
