@@ -90,3 +90,10 @@ Bugs the human found running Huginn OS on the physical test bench.
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
 | 35 | Tempo has no graphic EQ (the largest gap left by the Audacity audit, item 22). | Tempo's editor has a graphic EQ with sliders per band. | done (6744fd5). Tone › Graphic EQ: ten sliders, one per octave from 31 Hz to 16 kHz, ±12 dB in half-decibel steps; presets Flat, Bass Boost, Treble Boost, Voice, Telephone, Loudness, Less Bass and Less Treble (this also covers the audit's EQ presets gap); a switch, on to begin with, that lowers the whole result if a boost would distort; an overall volume after it; one Undo. Tested with generated sound offscreen in WSL (44 checks; each band within 0.005 dB of its setting; 19 window checks); nothing was listened to. |
+
+## Polish
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 41 | Clips' Projects list and title panel, and Tempo's Graphic EQ, needed a tidy-up: long project names ran over the buttons, colour fields didn't line up, and in a small window the EQ hid its volume and clipping controls. | Everything lines up, stays readable in light and dark, has a name for screen readers, and fits a small window. | done (e6eae07, 5fd4f57). Checked offscreen with screenshots in light and dark at normal and narrow sizes; not in a real window or with a screen reader. |
+| 42 | Bifrost's empty screen didn't say what to do, and Software Update's Restart Now and Restart Later looked alike. | Bifrost shows three steps (install and open KDE Connect, same Wi-Fi, allow it to find devices) with Look again and Help; Restart Now is the main button and Restart Later the second, side by side. | done (31cf4c0, 89ed675). Checked offscreen with screenshots and tests; not in a real window. |
