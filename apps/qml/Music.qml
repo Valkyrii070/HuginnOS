@@ -8,7 +8,7 @@ GlassWindow {
     glow: view === "playing" ? "centre" : "bottom"; glowY: 0.4
     property string album: ""
     property string filter: ""
-    property var shown: Backend.items.filter(function (s) { return (!album || (s.album || "Unknown album") === album) && (s.title + s.artist + s.album).toLowerCase().indexOf(filter.toLowerCase()) >= 0 })
+    property var shown: Backend.items.filter(function (s) { return (!album || s.albumKey === album) && (s.title + s.artist + s.album).toLowerCase().indexOf(filter.toLowerCase()) >= 0 })
     // What's playing is a song (by its file), not a row: searching or choosing an album doesn't change it. The songs
     // that were listed when it started are the queue Next and Previous move through.
     property string playingPath: demo && Backend.items.length > 1 ? Backend.items[1].path : ""
@@ -110,7 +110,11 @@ GlassWindow {
         Flickable { id: chips; x: 14; width: parent.width - 28; height: 34; contentWidth: chipRow.width; clip: true
             Row { id: chipRow; height: 34; spacing: 6
                 Seg { text: "All Songs"; icon: "music"; on: win.album === ""; onClicked: { win.album = ""; win.selected = -1 } }
-                Repeater { model: Backend.albums; Seg { required property var modelData; icon: "disc"; text: modelData.name; on: win.album === modelData.name; onClicked: { win.album = modelData.name; win.selected = -1 } } } } }
+                Repeater { model: Backend.albums
+                    Seg { required property var modelData; icon: "disc"
+                        text: modelData.artist ? modelData.name + " · " + modelData.artist : modelData.name
+                        on: win.album === modelData.key
+                        onClicked: { win.album = modelData.key; win.selected = -1 } } } } }
         Rectangle { x: 14; y: 44; width: parent.width - 28; height: parent.height - 44 - 86; radius: 12; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine; clip: true
             MouseArea { anchors.fill: parent }
             Row { x: 6; height: 30

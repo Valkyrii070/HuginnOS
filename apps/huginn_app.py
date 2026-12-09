@@ -5457,7 +5457,9 @@ def media_tags(path: str) -> dict:
     except ValueError:
         seconds = 0.0
     track = tags.get("track", "").split("/")[0]
+    album_artist = tags.get("album_artist") or tags.get("albumartist") or tags.get("album artist", "")
     return {"title": tags.get("title", ""), "artist": tags.get("artist") or tags.get("album_artist", ""), "album": tags.get("album", ""),
+            "albumArtist": album_artist or ("Various Artists" if tags.get("compilation", "").casefold() in ("1", "true", "yes") else ""),
             "track": int(track) if track.isdigit() else 0, "seconds": round(seconds, 1)}
 
 
@@ -5524,7 +5526,8 @@ class Library(QObject):
                 ("Paper Boats", "Nine Lanterns", "Harbour Songs", "3:15"), ("Salt Road", "Nine Lanterns", "Harbour Songs", "4:40"),
                 ("Tin Roof Rain", "Mara Quill", "Small Hours", "2:58"), ("Small Hours", "Mara Quill", "Small Hours", "3:36"),
                 ("Lighthouse Keeper", "Mara Quill", "Small Hours", "4:09")]
-        return [{"title": t, "artist": a, "album": al, "length": d, "url": "", "path": f"/demo/{t}"} for t, a, al, d in rows]
+        return [self._with_tags({"title": t, "artist": a, "album": al, "length": d, "url": "", "path": f"/demo/{t}"})
+                for t, a, al, d in rows]
 
     def _row(self, p: Path) -> dict:
         artist, _, title = p.stem.partition(" - ")
@@ -5536,6 +5539,10 @@ class Library(QObject):
         t = self._tags.get(row["path"])
         if t and self._kinds is not VIDEO:                 # (a video is known by its file's name)
             row.update({k: t[k] for k in ("title", "artist", "album") if t.get(k)}, track=t.get("track", 0))
+        if self._kinds is not VIDEO:
+            artist = (t or {}).get("albumArtist") or row["artist"]
+            row["albumArtist"] = artist
+            row["albumKey"] = json.dumps([row["album"], artist.casefold()])
         if t and t.get("seconds"):
             row["length"] = clock_words(t["seconds"])
         return row
@@ -5564,9 +5571,13 @@ class Library(QObject):
                 stamp = os.stat(path).st_mtime_ns
             except OSError:
                 continue
-            if (self._tags.get(path) or {}).get("stamp") == stamp:
+            cached = self._tags.get(path) or {}
+            if cached.get("stamp") == stamp and (self._kinds is VIDEO or "albumArtist" in cached):
                 continue
-            self._tags[path] = dict(media_tags(path), stamp=stamp)
+            tags = media_tags(path)
+            if self._kinds is not VIDEO:
+                tags.setdefault("albumArtist", "")
+            self._tags[path] = dict(tags, stamp=stamp)
             fresh += 1
             if fresh % 25 == 0:
                 self._tagged.emit()
@@ -5594,8 +5605,10 @@ class Library(QObject):
     def albums(self):
         seen = {}
         for it in self._items:
-            seen.setdefault(it["album"] or "Unknown album", it["artist"])
-        return [{"name": k, "artist": v} for k, v in seen.items()]
+            name = it["album"] or "Unknown album"
+            key = it.get("albumKey", name)
+            seen.setdefault(key, {"key": key, "name": name, "artist": it.get("albumArtist", it["artist"])})
+        return list(seen.values())
 
     @Slot()
     def rescan(self) -> None:
