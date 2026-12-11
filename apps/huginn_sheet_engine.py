@@ -546,6 +546,41 @@ def rename_sheet_refs(src: str, old: str, new: str) -> str:
     return "=" + "".join(out)
 
 
+def valid_name(name: str) -> bool:
+    """Excel's rules for a defined name: a letter or _ first, then letters, digits, _ and dots, up to 255; never what
+    reads as a cell (A1, TAX2024), R1C1 or TRUE/FALSE."""
+    return (bool(re.fullmatch(r"[A-Za-z_][\w.]{0,254}", name, re.A)) and not re.fullmatch(r"[A-Za-z]{1,3}\d{1,6}", name)
+            and not re.fullmatch(r"[RrCc]|[Rr]\d*[Cc]\d*", name) and name.upper() not in ("TRUE", "FALSE"))
+
+
+def plain_name(ref: str) -> bool:
+    """Whether a name's definition is one Sheets works out: a reference (or a constant), not a formula."""
+    try:
+        tree = Parser(ref.lstrip("=")).parse()
+    except Err:
+        return False
+    if tree[0] == "neg":
+        tree = tree[1]
+    return tree[0] in ("ref", "num", "str", "bool", "err")
+
+
+def rename_name_refs(src: str, old: str, new: str) -> str:
+    """A formula using the name `old` (any case) uses `new` instead."""
+    if not src.startswith("="):
+        return src
+    try:
+        toks = tokens(src[1:])
+    except Err:
+        return src
+    body, out, last = src[1:], [], 0
+    for kind, val, a, b in toks:
+        if kind == "name" and val.lower() == old.lower():
+            out.append(body[last:a] + new)
+            last = b
+    out.append(body[last:])
+    return "=" + "".join(out)
+
+
 # ------------------------------------------------------------------------------------------------ working them out
 class Book:
     """The workbook: sheets of cells, and the values worked out from them."""
@@ -556,6 +591,14 @@ class Book:
         self._parsed = {}
         self._bounds = {}
         self.day_first = False
+        self.names = []                  # [{"name", "ref" (no "="), "scope": a sheet's name, or None for the workbook}]
+
+    def find_name(self, name: str, s: int):
+        """The name as a formula on sheet s sees it: the sheet's own first, then the workbook's (case doesn't matter)."""
+        low = name.lower()
+        here = self.sheets[s]["name"].lower() if 0 <= s < len(self.sheets) else None
+        hits = [n for n in getattr(self, "names", ()) if n["name"].lower() == low and (n.get("scope") or "").lower() in ("", here)]
+        return next((n for n in hits if n.get("scope")), hits[0] if hits else None)
 
     def sheet_index(self, name):
         if name is None:
@@ -756,7 +799,14 @@ class Book:
         if kind == "op":
             return binary(node[1], self.eval(node[2], s, stack), self.eval(node[3], s, stack))
         if kind == "name":
-            raise Err("#NAME?")
+            entry = self.find_name(node[1], s)
+            if entry is None or not plain_name(entry["ref"]):      # (a formula as a name: Excel's last result is shown)
+                raise Err("#NAME?")
+            text = "=" + entry["ref"].lstrip("=")
+            tree = self._parsed.get(text)
+            if tree is None:
+                tree = self._parsed[text] = Parser(text[1:]).parse()
+            return self.eval(tree, s, stack)
         if kind == "fn":
             name, args = node[1], node[2]
             if name in LAZY:

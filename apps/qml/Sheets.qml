@@ -34,6 +34,7 @@ GlassWindow {
     property string ruleStyle: "red"
     property var summing: null              // the Summarise panel: {block: [r0, c0, r1, c1], heads, rows, cols, values, fn}
     property bool checking: false           // the Choices panel (what may go in the cells: data validation)
+    property bool namesOpen: false          // the Names panel (named ranges)
     property string checkKind: "list"
     property string checkOp: "between"
     property var pickAt: null               // a cell's list of choices that's open: {r, c, x, y, items}
@@ -88,6 +89,14 @@ GlassWindow {
     function setSum(k, v) { var m = Object.assign({}, summing); m[k] = v; summing = m }
     function clearRules() { var n = Backend.clearRules(r0, c0, r1, c1); say(n ? n + (n === 1 ? " rule taken off." : " rules taken off.") : "No rules on these cells."); tick++ }
     function name(r, c) { return Backend.name(r, c) }
+    function nameCells() { if (Backend.current === "") return; namesOpen = !namesOpen; if (namesOpen) newName.focusIn() }
+    function addName() { var t = newName.text.trim(), why = Backend.addName(t, spanText(), ""); tick++
+        if (why) say(why); else { newName.text = ""; say("“" + t + "” now means " + spanText() + ".") } }
+    function nameBoxEnter(t) {      // a cell or range goes there; a name goes to its cells; a new name names the selection
+        var s = Backend.spanOf(t); if (s.length !== 4) { s = Backend.nameBox(t, r0, c0, r1, c1); tick++ }
+        if (s.length === 4) { ar = s[0]; ac = s[1]; select(s[2], s[3], true) }
+        else if (s.length === 1) say(s[0])
+        else if (t.trim() !== "") say("“" + t.trim() + "” now means " + spanText() + ".") }
     function spanText() { return r0 === r1 && c0 === c1 ? name(ar, ac) : name(r0, c0) + ":" + name(r1, c1) }
     property int tabStart: -1               // Tab across a row, then Enter: back to the column it began in, one row down
     function select(r, c, extend) {
@@ -279,7 +288,8 @@ GlassWindow {
                 TextInput { id: nameBox; anchors { fill: parent; leftMargin: 8; rightMargin: 8 } verticalAlignment: TextInput.AlignVCenter; horizontalAlignment: TextInput.AlignHCenter
                     color: Theme.t.onAccent; font.family: Theme.t.fontMono; font.pixelSize: 12; font.weight: Font.DemiBold; selectByMouse: true; clip: true
                     text: activeFocus ? text : win.spanText()
-                    onAccepted: { var s = Backend.spanOf(text); if (s.length === 4) { win.ar = s[0]; win.ac = s[1]; win.select(s[2], s[3], true) } gridKeys.forceActiveFocus() } } }
+                    Accessible.name: "Cell or name"; Accessible.description: "Type a cell or a name to go there, or a new name for the selected cells"
+                    onAccepted: { win.nameBoxEnter(text); gridKeys.forceActiveFocus() } } }
             Label { text: "ƒx"; font.italic: true; font.pixelSize: 14; secondary: true; leftPadding: 6; rightPadding: 2; anchors.verticalCenter: parent.verticalCenter }
             Rectangle { width: barIsland.width - 92 - 40 - 16 - (sumLine.visible ? sumLine.width + 4 : 0); height: 30; radius: 10; color: Theme.t.group; anchors.verticalCenter: parent.verticalCenter
                 border.width: 1; border.color: barEdit.activeFocus ? Theme.t.accent : Theme.t.islandLine
@@ -480,6 +490,30 @@ GlassWindow {
                                 Seg { icon: "up"; tip: "Earlier"; enabled: index > 0; opacity: enabled ? 1 : 0.35; onClicked: { Backend.moveRule(modelData.id, true); win.tick++ } }
                                 Seg { icon: "down"; tip: "Later"; enabled: index < Backend.rules.length - 1; opacity: enabled ? 1 : 0.35; onClicked: { Backend.moveRule(modelData.id, false); win.tick++ } }
                                 Seg { icon: "trash"; tip: "Take it off"; onClicked: { var w = win; Backend.removeRule(modelData.id); w.tick++ } } } } } } } },
+        // ---- the Names panel: named ranges, made, renamed and deleted
+        Rectangle { id: namesPanel; visible: win.namesOpen && Backend.current !== ""; z: 18; width: 420; height: Math.min(win.height - 160, namesCol.height + 28); radius: 18
+            anchors { right: parent.right; rightMargin: 12; bottom: bar.top; bottomMargin: 10 }
+            color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+            MouseArea { anchors.fill: parent }
+            Flickable { anchors { fill: parent; margins: 14 } contentHeight: namesCol.height; clip: true; interactive: namesCol.height > height
+                Column { id: namesCol; width: parent.width; spacing: 10
+                    Item { width: parent.width; height: 24
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Names"; font.pixelSize: 15; font.weight: Font.DemiBold }
+                        Seg { anchors { right: parent.right; verticalCenter: parent.verticalCenter } icon: "x"; tip: "Close"; onClicked: win.namesOpen = false } }
+                    Row { spacing: 8
+                        TextBox { id: newName; width: namesCol.width - nameBtn.width - 8; height: 32; placeholder: "A name for " + win.spanText() + ", such as Sales"
+                            name: "New name for " + win.spanText(); onAccepted: win.addName() }
+                        Btn { id: nameBtn; primary: true; text: "Name These Cells"; onClicked: win.addName() } }
+                    Label { visible: Backend.definedNames.length === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                        text: "No names yet. A name stands for cells in formulas: =SUM(Sales)." }
+                    Repeater { model: Backend.definedNames
+                        Item { required property var modelData; width: namesCol.width; height: 34
+                            TextBox { id: nameEdit; width: 150; height: 30; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; name: "Name " + modelData.name + ", type to rename"
+                                onAccepted: { var w = win, why = Backend.renameName(modelData.name, modelData.scope, text); w.tick++; if (why) { w.say(why); text = modelData.name } } }
+                            Label { x: 160; width: parent.width - 160 - 34; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; secondary: !modelData.plain
+                                text: modelData.ref + (modelData.scope ? "  ·  only on " + modelData.scope : "") + (modelData.plain ? "" : "  ·  kept, not worked out") }
+                            Seg { anchors { right: parent.right; verticalCenter: parent.verticalCenter } icon: "trash"; tip: "Delete the name " + modelData.name
+                                onClicked: { var w = win; Backend.removeName(modelData.name, modelData.scope); w.tick++ } } } } } } },
         // ---- the little menus over the formatting island
         Rectangle { id: popBox; visible: win.pop !== "" && win.popFrom !== null; z: 20; radius: 14; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             readonly property point at: win.popFrom ? win.popFrom.mapToItem(parent, 0, 0) : Qt.point(0, 0)
@@ -983,7 +1017,8 @@ GlassWindow {
             Rectangle { width: parent.width; height: 1; color: Theme.t.islandLine }
             MenuItem { label: (win.tick, Backend.noteAt(win.ar, win.ac).text) ? "Edit the Note…" : "Add a Note…"; onClicked: { win.menu = null; win.noteCell() } }
             MenuItem { visible: (win.tick, !!Backend.noteAt(win.ar, win.ac).text); label: "Delete the Note"; onClicked: { win.menu = null; win.deleteNote() } }
-            MenuItem { label: "Choices for These Cells…"; onClicked: { win.menu = null; win.choices() } } } }
+            MenuItem { label: "Choices for These Cells…"; onClicked: { win.menu = null; win.choices() } }
+            MenuItem { label: "Names…"; onClicked: { win.menu = null; win.nameCells() } } } }
     component MenuItem: Pressable { property string label: ""; property string keys: ""; width: parent ? parent.width : 200; height: 30; radius: 9; color: hovered ? Theme.t.hover : "transparent"
         Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: parent.label; font.pixelSize: 13 }
         Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: parent.keys; font.pixelSize: 11; secondary: true } }

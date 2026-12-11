@@ -378,8 +378,9 @@ book = se.Book()
 book.sheets = sheets_
 check("an unknown function shows Excel's last result (S-M10)", book.value(0, 0, 3) == 42.0, book.value(0, 0, 3))
 check("so does a named range (S-H5)", book.value(0, 0, 4) == 7.0, book.value(0, 0, 4))
-for words, what in (("array formula", "S-H4"), ("named range", "S-H5"), ("on a cell", "S-H5"), ("doesn't contain", "S-L7")):
+for words, what in (("array formula", "S-H4"), ("on a cell", "S-H5"), ("doesn't contain", "S-L7")):
     check(f"the notice names {words} ({what})", any(words in d for d in dropped), dropped)
+check("a plain named range is kept, not in the notice (item 46)", not any("TaxRate" in d for d in dropped), dropped)
 out = Path(docs) / "back.hsheet"
 out.write_text(hs.write_hsheet(sheets_, 0))
 again, _ = hs.read_hsheet(out.read_text())

@@ -492,7 +492,7 @@ class Sheets(FileList):
             return ("cell", at, (key, sh["raw"].get(key), copy.deepcopy(sh["fmt"].get(key))))
         if kind == "sheet":
             return ("sheet", at, snap_sheet(self.book.sheets[at]))
-        return ("book", at, [snap_sheet(x) for x in self.book.sheets])
+        return ("book", at, ([snap_sheet(x) for x in self.book.sheets], copy.deepcopy(self.book.names)))
 
     def _put_back(self, entry: tuple) -> tuple:
         """One step undone (or redone): the step that reverses it."""
@@ -509,7 +509,7 @@ class Sheets(FileList):
         elif kind == "sheet":
             self.book.sheets[at] = data
         else:
-            self.book.sheets = data
+            self.book.sheets, self.book.names = data
             self._clip = None                                   # (where a cut came from may be gone)
             self.sheetsChanged.emit()
         return back
@@ -706,6 +706,7 @@ class Sheets(FileList):
             name = sheet["name"]
             for key, raw in sheet["raw"].items():
                 sheet["raw"][key] = retarget(raw, name, name)
+        self._retarget_names(lambda formula, home: retarget(formula, home, home))     # (a name follows its cells too)
         self._cut_range_items("rules", "c", src, dst, block, destination, retarget)
         self._cut_range_items("checks", "v", src, dst, block, destination, retarget)
         for (row, col), (raw, fmt) in clip["cells"].items():
@@ -831,6 +832,7 @@ class Sheets(FileList):
             for k, t in list(s["raw"].items()):
                 if t.startswith("="):
                     s["raw"][k] = se.move_refs(t, s["name"], name, axis, at, count)
+        self._retarget_names(lambda formula, home: se.move_refs(formula, home, name, axis, at, count))
         idx = 0 if axis == "r" else 1
 
         def moved(key):
@@ -898,6 +900,104 @@ class Sheets(FileList):
                 merges.append(span_name(*span))
         self.sh["merges"] = merges
         self._done()
+
+    # ------------------------------------------------------------------ named ranges
+    def _retarget_names(self, fix) -> None:
+        """Each name's reference rewritten as a formula's would be: fix("=Sheet!$A$1", its sheet) -> the new one."""
+        for nm in self.book.names:
+            nm["ref"] = fix("=" + nm["ref"].lstrip("="), nm.get("scope") or self.sh["name"])[1:]
+
+    def _named(self, name: str, scope: str):
+        return next((n for n in self.book.names if n["name"].lower() == name.lower() and (n.get("scope") or "").lower() == scope.lower()), None)
+
+    def _qualified(self, ref: str):
+        """A1:B9 (on the sheet in front) or 'Sheet 2'!C3 as a name keeps it: its sheet and $-fixed cells; None if it isn't one."""
+        try:
+            node = se.Parser(ref.strip().lstrip("=")).parse()
+        except se.Err:
+            return None
+        if node[0] != "ref":
+            return None
+        _, sheet, r0, c0, r1, c1 = node
+        si = self._at if sheet is None else self.book.sheet_index(sheet)
+        if si < 0:
+            return None
+        cells = f"${se.col_name(c0)}${r0 + 1}" + ("" if (r0, c0) == (r1, c1) else f":${se.col_name(c1)}${r1 + 1}")
+        return se.quote_sheet(self.book.sheets[si]["name"]) + "!" + cells
+
+    def _name_problem(self, name: str, scope: str) -> str:
+        if not se.valid_name(name):
+            return f"“{name}” can't be a name: start with a letter or _, use letters, digits, _ and dots, and don't make it look like a cell such as A1."
+        if self._named(name, scope):
+            return f"There's already a name “{name}”."
+        if scope and self.book.sheet_index(scope) < 0:
+            return f"There's no sheet called “{scope}”."
+        return ""
+
+    @Property("QVariantList", notify=historyChanged)
+    def definedNames(self):
+        return [{"name": n["name"], "ref": n["ref"], "scope": n.get("scope") or "", "plain": se.plain_name(n["ref"])} for n in self.book.names]
+
+    @Slot(str, str, str, result=str)
+    def addName(self, name: str, ref: str, scope: str = "") -> str:
+        """A name for a cell or range (scope: "" for the whole workbook, or a sheet's name). Why it wasn't made, or ""."""
+        name, scope = name.strip(), scope.strip()
+        where = self._qualified(ref)
+        why = self._name_problem(name, scope) or ("" if where else f"“{ref}” isn't a cell or a range, such as A1:B9.")
+        if why:
+            return why
+        self._keep("name a range", whole=True)
+        self.book.names.append({"name": name, "ref": where, "scope": scope or None})
+        self._done()
+        return ""
+
+    @Slot(str, str, str, result=str)
+    def renameName(self, old: str, scope: str, new: str) -> str:
+        """A name renamed; the formulas that use it use the new one."""
+        nm, new = self._named(old, scope), new.strip()
+        if nm is None or new == nm["name"]:
+            return ""
+        why = self._name_problem(new, scope) if new.lower() != old.lower() else ""      # (only its case changed)
+        if why:
+            return why
+        self._keep("rename the name", whole=True)
+        for sh in self.book.sheets:
+            if (scope and sh["name"].lower() != scope.lower()) or (not scope and self._named(old, sh["name"])):
+                continue                                         # (where another name of that name is the one meant)
+            for k, t in list(sh["raw"].items()):
+                if t.startswith("="):
+                    sh["raw"][k] = se.rename_name_refs(t, old, new)
+        nm["name"] = new
+        self._done()
+        return ""
+
+    @Slot(str, str)
+    def removeName(self, name: str, scope: str) -> None:
+        nm = self._named(name, scope)
+        if nm is not None:
+            self._keep("delete the name", whole=True)
+            self.book.names.remove(nm)
+            self._done()
+
+    @Slot(str, int, int, int, int, result="QVariantList")
+    def nameBox(self, text: str, r0: int, c0: int, r1: int, c1: int) -> list:
+        """What's typed in the name box: a name to go to (its sheet brought to the front) -> [r0, c0, r1, c1]; a new name
+        for the selection -> []; or why neither -> [the reason]."""
+        text = text.strip()
+        nm = self.book.find_name(text, self._at) if text else None
+        if nm is not None:
+            try:
+                node = se.Parser(nm["ref"].lstrip("=")).parse()
+            except se.Err:
+                node = ("err",)
+            si = self._at if node[0] != "ref" or node[1] is None else self.book.sheet_index(node[1])
+            if node[0] != "ref" or si < 0:
+                return [f"“{nm['name']}” doesn't point at cells Sheets can go to."]
+            if si != self._at:
+                self.selectSheet(si)
+            return list(node[2:])
+        why = self.addName(text, span_name(r0, c0, r1, c1), "")
+        return [why] if why else []
 
     # ------------------------------------------------------------------ what may go in cells (data validation)
     def check_at(self, r: int, c: int):
@@ -1575,6 +1675,10 @@ class Sheets(FileList):
                         s["raw"][k] = se.rename_sheet_refs(t, old, new)
                 if s.get("pivot") and s["pivot"].get("source") == old:   # and a summary of it
                     s["pivot"]["source"] = new
+            self._retarget_names(lambda formula, home: se.rename_sheet_refs(formula, old, new))     # and names
+            for nm in self.book.names:
+                if (nm.get("scope") or "").lower() == old.lower():
+                    nm["scope"] = new
             self._refresh()
             self.touch()
 
@@ -1587,6 +1691,7 @@ class Sheets(FileList):
         name = self.book.sheets[index]["name"]
         full = bool(self.book.sheets[index]["raw"])
         del self.book.sheets[index]
+        self.book.names = [nm for nm in self.book.names if (nm.get("scope") or "").lower() != name.lower()]
         self.historyChanged.emit()
         self._front(min(self._at if index > self._at else max(0, self._at - 1), len(self.book.sheets) - 1))
         self.touch()
@@ -1627,14 +1732,14 @@ class Sheets(FileList):
         if not self._leave_ok():                                # (the one in front couldn't be saved: it stays)
             return
         source = Path(path)
-        dropped = []
+        dropped, names = [], []
         try:
             kind, target = source.suffix.lower(), source
             if kind in self.OWN:
-                sheets, dropped = self._read_modern(source, xlsx.read)
+                sheets, dropped = self._read_modern(source, lambda p: xlsx.read(p, names))
                 target = self._office_place(source, ".hsheet")
             elif kind in self.VIA_BRIDGE:
-                sheets, dropped = self._read_modern(source, xlsx.read)
+                sheets, dropped = self._read_modern(source, lambda p: xlsx.read(p, names))
                 target = self._copy_place(source, ".hsheet")
             elif kind == ".csv":
                 text, how = read_text_file(source)
@@ -1648,7 +1753,7 @@ class Sheets(FileList):
                             sh["raw"][(r, c)] = v.strip()
                 sheets = [sh]
             elif kind == ".hsheet":
-                sheets, self._front_hint = read_hsheet(source.read_text(encoding="utf-8"))
+                sheets, self._front_hint = read_hsheet(source.read_text(encoding="utf-8"), names)
             else:
                 raise ValueError("Sheets doesn't open this kind of file")
         except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error, xlsx.ConvertError) as err:
@@ -1658,6 +1763,7 @@ class Sheets(FileList):
             self.failed.emit(f"Couldn't open “{source.name}”: it's damaged or not what its name says ({type(err).__name__}).")
             return
         self.book.sheets = sheets or [blank_sheet("Sheet 1")]
+        self.book.names = names
         front, self._front_hint = getattr(self, "_front_hint", 0), 0
         self._undo, self._redo, self._clip = [], [], None
         self.historyChanged.emit()
@@ -1693,14 +1799,14 @@ class Sheets(FileList):
                 # a CSV holds one sheet: with more, the workbook becomes a Sheets file beside it (only the sheet in
                 # front was written before, and the rest went when it closed); the CSV stays as it last was
                 hs = fresh_path(self._path.parent, self._path.stem, ".hsheet")
-                huginn_store.write_text(hs, write_hsheet(self.book.sheets, self._at), mode=None, preserve_mode=True, follow_symlink=True)
+                huginn_store.write_text(hs, write_hsheet(self.book.sheets, self._at, self.book.names), mode=None, preserve_mode=True, follow_symlink=True)
                 self.failed.emit(f"A CSV file holds one sheet, so with {len(self.book.sheets)} this is saved as {hs.name} from now on "
                                  f"({self._path.name} is as it was). Export › CSV makes a CSV of the sheet in front.")
                 self._path = hs
             elif self._path.suffix.lower() == ".csv":
                 huginn_store.write_text(self._target(), self._csv(values=False), mode=None, preserve_mode=True, follow_symlink=True)
             else:
-                huginn_store.write_text(self._target(), write_hsheet(self.book.sheets, self._at), mode=None, preserve_mode=True, follow_symlink=True)
+                huginn_store.write_text(self._target(), write_hsheet(self.book.sheets, self._at, self.book.names), mode=None, preserve_mode=True, follow_symlink=True)
         except (OSError, xlsx.ConvertError) as err:
             return self._not_saved(err)
         return self._saved()
@@ -1857,7 +1963,7 @@ def _cached_in(v):
     return v if isinstance(v, (str, float, int, bool)) else ""
 
 
-def write_hsheet(sheets: list, front: int) -> str:
+def write_hsheet(sheets: list, front: int, names=()) -> str:
     out = []
     for sh in sheets:
         out.append({"name": sh["name"],
@@ -1872,11 +1978,17 @@ def write_hsheet(sheets: list, front: int) -> str:
                     # Excel's last results for formulas Sheets can't work out, while each is as it came
                     **({"cached": {a1(r, c): [f, _cached_out(v)] for (r, c), (f, v) in sorted(sh["cached"].items()) if sh["raw"].get((r, c)) == f}}
                        if sh.get("cached") else {})})
-    return json.dumps({"format": "huginn-sheet-3", "front": front, "sheets": out}, indent=1, ensure_ascii=False)
+    return json.dumps({"format": "huginn-sheet-3", "front": front, "sheets": out,
+                       **({"names": [{"name": n["name"], "ref": n["ref"], "scope": n.get("scope")} for n in names]} if names else {})},
+                      indent=1, ensure_ascii=False)
 
 
-def read_hsheet(text: str) -> list:
+def read_hsheet(text: str, names=None) -> list:
+    """(sheets, the one in front). `names`: a list the workbook's named ranges are put in (files from before them have none)."""
     data = json.loads(text)
+    for n in data.get("names") or [] if names is not None else []:
+        if isinstance(n, dict) and isinstance(n.get("name"), str) and se.valid_name(n["name"]) and isinstance(n.get("ref"), str):
+            names.append({"name": n["name"], "ref": n["ref"].lstrip("="), "scope": n["scope"] if isinstance(n.get("scope"), str) and n["scope"] else None})
     found = data.get("sheets") if isinstance(data.get("sheets"), list) else [{"name": "Sheet 1", "cells": data.get("cells", {})}]
     sheets = []
     for entry in found:

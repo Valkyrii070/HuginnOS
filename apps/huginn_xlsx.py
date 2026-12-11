@@ -597,10 +597,16 @@ def write(book, path, shown=None) -> None:
     n = len(book.sheets)
     defined = ""
     flt_names = [(i, sh["filter"]["range"]) for i, sh in enumerate(book.sheets) if sh.get("filter")]
-    if flt_names:
+    # the workbook's names, a formula one as it came (Sheets can't work it out, but Excel still can)
+    scopes = {sh["name"].lower(): i for i, sh in enumerate(book.sheets)}
+    own = "".join(f'<definedName name="{_attr(nm["name"])}"'
+                  + (f' localSheetId="{scopes[nm["scope"].lower()]}"' if (nm.get("scope") or "").lower() in scopes else "")
+                  + f'>{escape(_formula_out("=" + nm["ref"].lstrip("=")))}</definedName>'
+                  for nm in getattr(book, "names", ()) if not (nm.get("scope") and nm["scope"].lower() not in scopes))
+    if flt_names or own:
         defined = "<definedNames>" + "".join(
             f'<definedName name="_xlnm._FilterDatabase" localSheetId="{i}" hidden="1">{escape(se.quote_sheet(book.sheets[i]["name"]))}!${se.col_name(rg[1])}${rg[0] + 1}:${se.col_name(rg[3])}${rg[2] + 1}</definedName>'
-            for i, rg in flt_names) + "</definedNames>"
+            for i, rg in flt_names) + own + "</definedNames>"
     parts["xl/workbook.xml"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{S}" xmlns:r="{R}"><bookViews><workbookView/></bookViews>'
                                 f'<sheets>{"".join(sheets_xml)}</sheets>{defined}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>')
     wrels = [f'<Relationship Id="rId{i + 1}" Type="{REL}/worksheet" Target="worksheets/sheet{i + 1}.xml"/>' for i in range(n)]
@@ -717,10 +723,11 @@ def _day_first() -> bool:
         return False
 
 
-def read(path) -> tuple:
-    """(sheets as Sheets keeps them, dropped notes)."""
+def read(path, names=None) -> tuple:
+    """(sheets as Sheets keeps them, dropped notes). `names`: a list the workbook's defined names are put in
+    ({"name", "ref", "scope"}, as huginn_sheet_engine.Book.names keeps them)."""
     try:
-        return _read(path)
+        return _read(path, names)
     except ConvertError:
         raise
     except ooxml.Refused as err:
@@ -732,7 +739,7 @@ def read(path) -> tuple:
         raise ConvertError(f"This Excel file is damaged ({type(err).__name__}).")
 
 
-def _read(path) -> tuple:
+def _read(path, names_out=None) -> tuple:
     from huginn_sheets import blank_sheet
     dropped = []
     with ooxml.SafeZip(path, "Excel file", MAX_PART) as z:
@@ -758,6 +765,17 @@ def _read(path) -> tuple:
         defined = [d.get("name") or "" for d in wb.iter(_q("definedName"))]
         # (names Excel keeps for itself, a print area say, aren't the person's)
         named = [n for n in defined if not n.startswith("_xlnm.") and not n.startswith("_")]
+        listed = [el.get("name") or "" for el in wb.iter(_q("sheet"))]
+        kept = []
+        for d in wb.iter(_q("definedName")):
+            nm, local = d.get("name") or "", d.get("localSheetId")
+            if not se.valid_name(nm) or nm.startswith("_xl"):
+                continue
+            scope = listed[int(local)][:31] if local and local.isdigit() and int(local) < len(listed) else None
+            kept.append({"name": nm, "ref": _formula_in((d.text or "").strip())[1:], "scope": scope})
+        odd_names = sorted({n["name"] for n in kept if not se.plain_name(n["ref"])})
+        if names_out is not None:
+            names_out.extend(kept)
         outside = sum(1 for k in (k for t, k in wrels.values()) if k.endswith("/externalLink"))
         for el in wb.iter(_q("sheet")):
             rid = el.get(_q("id", R))
@@ -777,9 +795,9 @@ def _read(path) -> tuple:
     if unknown:
         dropped.append("formulas using " + ", ".join(sorted(unknown)[:6]) + (" and others" if len(unknown) > 6 else "")
                        + " (they show Excel's last result, and keep it in files Sheets makes)")
-    if named:
-        dropped.append(f"{len(named)} named range{'' if len(named) == 1 else 's'} (" + ", ".join(sorted(named)[:4]) + (", …" if len(named) > 4 else "")
-                       + "): formulas using them show Excel's last result")
+    if odd_names:        # (plain names are kept and worked out; a name that's a formula is kept and saved back as it came)
+        dropped.append(f"{len(odd_names)} named formula{'' if len(odd_names) == 1 else 's'} Sheets can't work out (" + ", ".join(odd_names[:4])
+                       + (", …" if len(odd_names) > 4 else "") + "): kept, and formulas using them show Excel's last result")
     if outside or lost["outside"]:
         dropped.append("links to other workbooks (formulas using them show Excel's last result)")
     for key, one, many, tail in (
