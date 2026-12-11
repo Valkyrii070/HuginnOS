@@ -197,20 +197,23 @@ if not WINDOW:
         dark = True
     look = Look()
     sh = ha.Shell(look, run=["sh -c 'seq 1 20000; echo done-$((6*7))'"])
-    resets = []
-    sh.rows.modelReset.connect(lambda: resets.append(1))
-    t0 = time.monotonic()
-    gone = []
-    sh.closed.connect(lambda: gone.append(1))
-    wait(lambda: gone, 60)
-    spin(300)
-    took = time.monotonic() - t0
-    shown = [sh.rows.data(sh.rows.index(n), ha.ShellRows.LINE) for n in range(sh.rows.rowCount())]
-    ok("20,000 lines printed in a terminal are taken in a few seconds", gone and took < 20, f"{took:.1f} s")
-    ok("…the list holds what's kept (3,000 lines of history and the screen), ending with the last",
-       sh.rows.rowCount() <= 3000 + 30 and any("done-42" in r for r in shown[-30:]), (sh.rows.rowCount(), shown[-3:]))
-    ok("…and it was told a few rows at a time, not started again for each", len(resets) <= 2, len(resets))
-    ok("the list and Terminal's own lines agree", shown == sh.property("lines"))
+    if sh.rows is None:                                  # the Terminal's screen is pyte's (python3-pyte, in the image)
+        print("skip a terminal taking in 20,000 lines: pyte isn't installed here")
+    else:
+        resets = []
+        sh.rows.modelReset.connect(lambda: resets.append(1))
+        t0 = time.monotonic()
+        gone = []
+        sh.closed.connect(lambda: gone.append(1))
+        wait(lambda: gone, 60)
+        spin(300)
+        took = time.monotonic() - t0
+        shown = [sh.rows.data(sh.rows.index(n), ha.ShellRows.LINE) for n in range(sh.rows.rowCount())]
+        ok("20,000 lines printed in a terminal are taken in a few seconds", gone and took < 20, f"{took:.1f} s")
+        ok("…the list holds what's kept (3,000 lines of history and the screen), ending with the last",
+           sh.rows.rowCount() <= 3000 + 30 and any("done-42" in r for r in shown[-30:]), (sh.rows.rowCount(), shown[-3:]))
+        ok("…and it was told a few rows at a time, not started again for each", len(resets) <= 2, len(resets))
+        ok("the list and Terminal's own lines agree", shown == sh.property("lines"))
     qml_t = (KIT / "apps" / "qml" / "Terminal.qml").read_text()
     ok("Terminal and Forge's terminal draw from the model", "model: Backend.rows" in qml_t and "termBox.sh.rows" in qml)
 

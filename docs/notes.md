@@ -6166,3 +6166,16 @@ code keeps its own names (`huginn_*`, `org.huginn.*`, `/usr/share/huginn-*`, the
   time). sun_follow_test checks it (49 of 49).
 - The repository's description on GitHub says Sunna OS. The social-preview card is in `docs/social-preview.jpg`; GitHub
   takes it only by upload in Settings › General › Social preview.
+
+## CI green again (2026-12-11)
+
+CI had failed on every push since 3 December (last green: 5f9daab, 30 November). Two causes, neither in Sunna's code:
+- **smoke**: Camera, Podcasts and Voice Recorder couldn't load Qt Multimedia's QML plugin: `libva-drm.so.2` missing.
+  GitHub's ubuntu-24.04 image stopped carrying libva-drm2 then (nothing in the repository changed that day). The
+  workflow installs libva2, libva-drm2 and libdrm2 now. Reproduced here by moving the library away: the same three
+  apps failed with the same message, and pass with it back.
+- **tests**: code_speed_test (in CI since Forge round 5) times a terminal taking in 20,000 lines, and CI had no
+  `pyte`, so the Terminal had no screen and the test stopped with a traceback. The tests job installs python3-pyte,
+  and the test says "skip" for that part where pyte is missing instead of stopping (42 checks without pyte, 46 with).
+- Checked here on Ubuntu 24.04 with python3-pyte: the 16 CI suites all pass (the compositor and update suites too,
+  since today's ready-built compositor) and smoke is 59 of 59. AGENTS.md's list of CI suites now has all 16.
