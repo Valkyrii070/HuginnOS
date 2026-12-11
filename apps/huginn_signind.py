@@ -51,7 +51,7 @@ from pathlib import Path
 
 GREETER_USER = "huginn-greeter"
 GREETER_COMMAND = ["/usr/libexec/huginn-greeter-session"]
-SESSIONS = {"huginn": ("Huginn OS", ["/usr/bin/huginn-session"]), "game": ("Game Mode", ["/usr/bin/huginn-session", "--game"])}
+SESSIONS = {"huginn": ("Sunna OS", ["/usr/bin/huginn-session"]), "game": ("Game Mode", ["/usr/bin/huginn-session", "--game"])}
 VT = 1
 SHELLS_THAT_READ_A_PROFILE = ("sh", "bash", "dash", "zsh", "ksh")
 NO_SIGN_IN_SHELLS = ("nologin", "false", "sync", "halt", "shutdown")

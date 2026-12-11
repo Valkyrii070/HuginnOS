@@ -291,7 +291,7 @@ def plain_pdf(images: list, target: str, paper: str, dpis: list) -> None:
     """A PDF of the pages as pictures, each fitted to the paper (or at its own size)."""
     writer = QPdfWriter(target)
     writer.setTitle(Path(target).stem)
-    writer.setCreator("Huginn Scan")
+    writer.setCreator("Sunna Scan")
     writer.setResolution(300)
     painter = None
     for k, path in enumerate(images):

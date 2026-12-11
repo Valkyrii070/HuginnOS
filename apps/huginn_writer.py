@@ -220,7 +220,7 @@ class Speller:
 
     lang = property(lambda self: self._lang)
 
-    OWN_WORDS = frozenset({"Huginn", "Muninn", "Ubuntu", "Linux", "Flathub", "Wayland", "PipeWire", "GNOME", "KDE", "OpenDocument"})
+    OWN_WORDS = frozenset({"Huginn", "Sunna", "Muninn", "Ubuntu", "Linux", "Flathub", "Wayland", "PipeWire", "GNOME", "KDE", "OpenDocument"})
 
     def ok(self, word: str) -> bool:
         if self._dict is None or len(word) < 2 or word.isupper() or word in self.OWN_WORDS:

@@ -22,7 +22,7 @@ STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "huginn
 FONT_EXT = (".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2", ".pfb")
 PICK_EXT = FONT_EXT + (".zip",)
 FORMATS = {"TrueType": "TrueType", "CFF": "OpenType (PostScript)", "Type 1": "Type 1", "PCF": "Bitmap", "BDF": "Bitmap"}
-SAMPLES = ["The quick brown fox jumps over the lazy dog", "Sphinx of black quartz, judge my vow", "Huginn flies out over the world each morning",
+SAMPLES = ["The quick brown fox jumps over the lazy dog", "Sphinx of black quartz, judge my vow", "Sunna flies out over the world each morning",
            "0123456789 £$€¥ &?!@#%"]
 WEIGHTS = {"thin": 100, "hairline": 100, "extralight": 200, "ultralight": 200, "light": 300, "book": 400, "regular": 400, "normal": 400,
            "medium": 500, "semibold": 600, "demibold": 600, "bold": 700, "extrabold": 800, "ultrabold": 800, "black": 900, "heavy": 900}

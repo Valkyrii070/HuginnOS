@@ -60,7 +60,7 @@ SLIDES = [("browser", "Huginn", "The browser at the heart of it all. Private by 
           ("clips", "Clips", "Cut films from several cameras at once, with titles that follow what moves."),
           ("tempo", "Tempo", "Make music: instruments, drums, takes and a full mixer."),
           ("code", "Forge", "Write, run and test your code, with Git built in."),
-          ("writer", "Huginn Office", "Writer, Sheets and Slides, for documents that open anywhere."),
+          ("writer", "Sunna Office", "Writer, Sheets and Slides, for documents that open anywhere."),
           ("photos", "Photos", "Every picture, sorted by when and where, edited without losing the original."),
           ("passwords", "Passwords", "One vault for the browser, Mail and Messages, under one master password.")]
 ICON_DIRS = [Path("/usr/share/icons/hicolor/256x256/apps"), HERE.parent / "config/overlay/usr/share/icons/hicolor/256x256/apps"]
@@ -699,9 +699,9 @@ class Installer(QObject):
         if s == "disk":
             d = self.chosenDisk
             if not d:
-                return "There's no disk to put Huginn OS on."
+                return "There's no disk to put Sunna OS on."
             if self._mode == "erase" and not d.get("big"):
-                return f"Huginn OS needs about {size_text(MIN_BYTES)}; this disk has {d.get('sizeText')}."
+                return f"Sunna OS needs about {size_text(MIN_BYTES)}; this disk has {d.get('sizeText')}."
             if self._mode == "shrink":
                 sh = self._shrink
                 if sh["state"] == "probing":
@@ -709,16 +709,16 @@ class Installer(QObject):
                 if sh["state"] != "ok":
                     return sh["why"] or "Windows' partition couldn't be looked at."
                 if sh["huginn"] < MIN_BYTES:
-                    return f"Give Huginn OS about {size_text(MIN_BYTES)} at least."
+                    return f"Give Sunna OS about {size_text(MIN_BYTES)} at least."
             if self._mode == "free" and d.get("freeBytes", 0) < MIN_BYTES:
-                return f"The free space on this disk is {d.get('freeText') or 'none'}; Huginn OS needs about {size_text(MIN_BYTES)}."
+                return f"The free space on this disk is {d.get('freeText') or 'none'}; Sunna OS needs about {size_text(MIN_BYTES)}."
             if self._mode == "manual":
                 if not self._root:
-                    return "Choose the partition for Huginn OS."
+                    return "Choose the partition for Sunna OS."
                 if self._firmware == "uefi" and not self._efi:
                     return "Choose the EFI system partition."
                 if self._root == self._efi:
-                    return "Huginn OS and the EFI partition can't be the same partition."
+                    return "Sunna OS and the EFI partition can't be the same partition."
         if s == "safety" and self._encrypt:
             if len(self._passphrase) < 8:
                 return "The disk password needs 8 characters at least."
@@ -953,21 +953,21 @@ class Installer(QObject):
             rows.append({"key": "power", "state": "ok" if pw["plugged"] else "warn", "title": "Plugged in" if pw["plugged"] else f"On its battery ({pw['level']} %)",
                          "line": "Installing is safe on mains power." if pw["plugged"] else "Plug it in before installing: if the battery runs out halfway, the disk is left half done."})
         big = [d for d in self._disks if d.get("big")]
-        rows.append({"key": "room", "state": "ok" if big else "warn", "title": "Room for Huginn" if big else "No disk big enough",
-                     "line": (f"{len(self._disks)} drive{'s' if len(self._disks) != 1 else ''}. Huginn needs at least {size_text(MIN_BYTES)}." if big
-                              else f"Huginn needs at least {size_text(MIN_BYTES)} on one drive.")})
+        rows.append({"key": "room", "state": "ok" if big else "warn", "title": "Room for Sunna" if big else "No disk big enough",
+                     "line": (f"{len(self._disks)} drive{'s' if len(self._disks) != 1 else ''}. Sunna needs at least {size_text(MIN_BYTES)}." if big
+                              else f"Sunna needs at least {size_text(MIN_BYTES)} on one drive.")})
         net = w.get("wired") or w.get("connected")
         rows.append({"key": "online", "state": "ok" if net else "info",
                      "title": ("Online by cable" if w.get("wired") else f"Online through {w['connected']}") if net else "Not online",
-                     "line": "For media formats, drivers and the latest fixes. Huginn installs without it too." if net
-                             else "Huginn installs without it; media formats, drivers and apps then come the first time it's online.",
+                     "line": "For media formats, drivers and the latest fixes. Sunna installs without it too." if net
+                             else "Sunna installs without it; media formats, drivers and apps then come the first time it's online.",
                      "action": "" if net else "network"})
         if self._firmware == "uefi":
             rows.append({"key": "secureboot", "state": "ok", "title": "Secure Boot is on, and that's fine" if self._secure == "on" else "Secure Boot is off",
-                         "line": "Huginn starts with it on. Nothing to change in the firmware." if self._secure == "on"
-                                 else "Huginn starts either way. You can turn it on in the firmware later."})
+                         "line": "Sunna starts with it on. Nothing to change in the firmware." if self._secure == "on"
+                                 else "Sunna starts either way. You can turn it on in the firmware later."})
         else:
-            rows.append({"key": "secureboot", "state": "info", "title": "An older way of starting (BIOS)", "line": "Huginn starts this way too."})
+            rows.append({"key": "secureboot", "state": "info", "title": "An older way of starting (BIOS)", "line": "Sunna starts this way too."})
         win = self._windows
         if win["state"] in ("ok", "no") and win.get("fastStartup"):
             rows.append({"key": "faststartup", "state": "warn", "title": "Windows' Fast Startup is on",
@@ -976,13 +976,13 @@ class Installer(QObject):
         elif any(d.get("shrinkPart") for d in self._disks):
             rows.append({"key": "faststartup", "state": "ok", "title": "Windows is fully shut down", "line": "Its drive can be shared and read."})
         if any(d.get("bitlocker") for d in self._disks):
-            rows.append({"key": "bitlocker", "state": "warn", "title": "BitLocker is on", "line": "Huginn can't make room in a locked Windows. Turn BitLocker off in Windows first, or install on another drive."})
+            rows.append({"key": "bitlocker", "state": "warn", "title": "BitLocker is on", "line": "Sunna can't make room in a locked Windows. Turn BitLocker off in Windows first, or install on another drive."})
         elif any(d.get("shrinkPart") for d in self._disks):
-            rows.append({"key": "bitlocker", "state": "ok", "title": "BitLocker is off", "line": "Windows' drive can make room for Huginn."})
+            rows.append({"key": "bitlocker", "state": "ok", "title": "BitLocker is off", "line": "Windows' drive can make room for Sunna."})
         if self._hw["memory"]:
             gb = self._hw["memory"] / GIB
             rows.append({"key": "memory", "state": "ok" if gb >= 3.5 else "warn", "title": f"{gb:.0f} GB of memory",
-                         "line": "Plenty for Huginn." if gb >= 7.5 else "Enough for Huginn." if gb >= 3.5 else "Huginn wants 4 GB; it will be slow with less."})
+                         "line": "Plenty for Sunna." if gb >= 7.5 else "Enough for Sunna." if gb >= 3.5 else "Sunna wants 4 GB; it will be slow with less."})
         return rows
 
     def _works(self) -> list:
@@ -1250,12 +1250,12 @@ class Installer(QObject):
 
     def _summary(self) -> list:
         d, u = self.chosenDisk, self._you
-        where = {"erase": f"Erase {d.get('model', '')} ({d.get('sizeText', '')}) and put Huginn OS on all of it",
-                 "free": f"Put Huginn OS in the {d.get('freeText', '')} of free space on {d.get('model', '')}" + (f", beside {' and '.join(d.get('systems'))}" if d.get("systems") else ""),
-                 "shrink": f"Shrink {d.get('shrinkLabel', 'Windows')} to {size_text(self._shrink['size'] - self._shrink['huginn'])} and put Huginn OS "
+        where = {"erase": f"Erase {d.get('model', '')} ({d.get('sizeText', '')}) and put Sunna OS on all of it",
+                 "free": f"Put Sunna OS in the {d.get('freeText', '')} of free space on {d.get('model', '')}" + (f", beside {' and '.join(d.get('systems'))}" if d.get("systems") else ""),
+                 "shrink": f"Shrink {d.get('shrinkLabel', 'Windows')} to {size_text(self._shrink['size'] - self._shrink['huginn'])} and put Sunna OS "
                            f"in the {size_text(self._shrink['huginn'])} that frees, on {d.get('model', '')}. You'll choose which to start each time, "
                            f"and Windows checks its disk once, the first time it starts again",
-                 "manual": f"Put Huginn OS on {self._root} (it will be formatted)" + (f", starting from {self._efi}" if self._efi else "")}[self._mode]
+                 "manual": f"Put Sunna OS on {self._root} (it will be formatted)" + (f", starting from {self._efi}" if self._efi else "")}[self._mode]
         rows = [{"label": "Disk", "value": where, "warn": self._mode in ("erase", "shrink")},
                 {"label": "Encryption", "value": "On: the disk asks for its password when the computer starts, and the recovery key opens it too" if self._encrypt else "Off"},
                 {"label": "Extras", "value": ", ".join(x for x in (
@@ -1264,8 +1264,8 @@ class Installer(QObject):
                     "printer drivers" if self._extras["printers"] else "", "NVIDIA's driver" if self._extras["nvidia"] else "",
                     "LHDC built on this computer" if self._extras["lhdc"] else "") if x) or "None"},
                 {"label": "Internet", "value": ("By cable" if self._wifi.get("wired") else f"Wi‑Fi: {self._wifi['connected']}, joined on the installed system too"
-                                                if self._wifi.get("connected") else "Not set up: Huginn installs without it, and you can join a network after")},
-                {"label": "Apps", "value": ("Huginn's own" if not self._apps["out"] else "Huginn's own, leaving out " + ", ".join(included.APPS[k][0] for k in self._apps["out"]))
+                                                if self._wifi.get("connected") else "Not set up: Sunna installs without it, and you can join a network after")},
+                {"label": "Apps", "value": ("Sunna's own" if not self._apps["out"] else "Sunna's own, leaving out " + ", ".join(included.APPS[k][0] for k in self._apps["out"]))
                     + (", game-development tools" if self._apps["gamedev"] else "")
                     + (", " + ", ".join(engine.WINDOWS_APPS[k][0] for k in self._apps["fromWindows"]) if self._apps["fromWindows"] else "")
                     + ("; Flathub on" if self._apps["flathub"] else "; Flathub off")},
@@ -1279,7 +1279,7 @@ class Installer(QObject):
             rows.insert(4, {"label": "From Windows", "value": (f"{plan_win['user']}'s " + ", ".join(engine.WINDOWS_FOLDERS[f] for f in plan_win["folders"])
                                                                + " copied after the first start" if plan_win["how"] == "copy" else f"{plan_win['user']}'s folders shown in Files, read-only")})
         if any(self._plan().get(k) for k in ("extras",)) and (self._extras["codecs"] != "none" or self._extras["msfonts"] or self._extras["scripts"] or self._extras["lhdc"] or self._apps["gamedev"] or self._apps["fromWindows"]):
-            rows.append({"label": "After the first start", "value": "What needs the internet comes in the background the first time Huginn is online."})
+            rows.append({"label": "After the first start", "value": "What needs the internet comes in the background the first time Sunna is online."})
         return rows
 
     # ---------------------------------------------------------------- beside Windows
@@ -1360,7 +1360,7 @@ class Installer(QObject):
         if not parts:
             return ""
         said = ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
-        return said[0].upper() + said[1:] + " come after the first start, in the background, the first time Huginn is online."
+        return said[0].upper() + said[1:] + " come after the first start, in the background, the first time Sunna is online."
     later = Property(str, _later, notify=summaryChanged)
     fraction = Property(float, lambda self: self._fraction, notify=progressed)
     label = Property(str, lambda self: self._label, notify=progressed)

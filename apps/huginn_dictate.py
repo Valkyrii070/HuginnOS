@@ -145,7 +145,7 @@ def download(name: str, progress=None, stop=None) -> str:
     part = dest.with_suffix(".part")
     sha = hashlib.sha1()
     try:
-        req = urllib.request.Request(MODEL_URL.format(name=name), headers={"User-Agent": "Huginn OS dictation"})
+        req = urllib.request.Request(MODEL_URL.format(name=name), headers={"User-Agent": "Sunna OS dictation"})
         with urllib.request.urlopen(req, timeout=30) as r, open(part, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             got = 0
@@ -359,7 +359,7 @@ def dictate() -> int:
             text = ""
             say("Dictation stopped", str(err))
     if text and p.get("tidy") and ai_ready():
-        show("Tidying it up…", "Huginn AI", actions=False)
+        show("Tidying it up…", "Sunna AI", actions=False)
         if app is not None:
             app.processEvents()
         text = tidy_with_ai(text)

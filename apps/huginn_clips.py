@@ -1588,7 +1588,7 @@ def range_cube(spec: dict, size: int = 33) -> str:
                     [np.stack([v2, t, p_], 1), np.stack([q, v2, p_], 1), np.stack([p_, v2, t], 1),
                      np.stack([p_, q, v2], 1), np.stack([t, p_, v2], 1), np.stack([v2, p_, q], 1)])
     RANGES.mkdir(parents=True, exist_ok=True)
-    lines = ["TITLE \"Huginn Clips colour range\"", f"LUT_3D_SIZE {size}"] + [f"{x:.5f} {y:.5f} {z:.5f}" for x, y, z in out]
+    lines = ["TITLE \"Sunna Clips colour range\"", f"LUT_3D_SIZE {size}"] + [f"{x:.5f} {y:.5f} {z:.5f}" for x, y, z in out]
     part = path.with_suffix(".part")
     part.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.replace(part, path)

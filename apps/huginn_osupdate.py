@@ -97,7 +97,7 @@ def fetch(url: str, timeout: float = 60, cap: int = 8 * 1024 * 1024) -> bytes:
     except (OSError, urllib.error.URLError) as err:
         raise Problem(f"The update server couldn't be reached ({getattr(err, 'reason', err)}).") from err
     if len(data) > cap:
-        raise Problem("The update is larger than anything Huginn OS should be: it wasn't fetched.")
+        raise Problem("The update is larger than anything Sunna OS should be: it wasn't fetched.")
     return data
 
 
@@ -181,7 +181,7 @@ def auto_wanted(root) -> bool:
 def latest(have: dict, get=fetch) -> dict:
     """The branch's newest commit: {sha, date, title}. A Problem when this system doesn't say where it came from."""
     if not have.get("repo") or not have.get("branch"):
-        raise Problem("This system doesn't say which version of Huginn OS it is (it was installed before updates could do this). Install the newest image once; after that it keeps itself up to date.")
+        raise Problem("This system doesn't say which version of Sunna OS it is (it was installed before updates could do this). Install the newest image once; after that it keeps itself up to date.")
     try:
         head = json.loads(get(f"https://api.github.com/repos/{have['repo']}/commits/{have['branch']}"))
         sha = head["sha"]
@@ -237,10 +237,10 @@ def unpack(data: bytes, dest: Path) -> None:
             if not name or name.startswith("/") or ".." in parts or not (m.isfile() or m.isdir()):
                 continue
             if m.isfile() and m.size > MAX_FILE:
-                raise Problem("The update holds a file larger than anything Huginn OS should: it wasn't used.")
+                raise Problem("The update holds a file larger than anything Sunna OS should: it wasn't used.")
             total += m.size
             if total > 4 * MAX_TREE:
-                raise Problem("The update is larger than anything Huginn OS should be: it wasn't used.")
+                raise Problem("The update is larger than anything Sunna OS should be: it wasn't used.")
             target = dest / name
             if m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -473,7 +473,7 @@ QT_PARTS = {"theme": ("libhuginntheme.so", f"{QT_PLUGINS}/platformthemes/libhugi
             "layershell": ("org/huginn/layershell/libhuginnlayershell.so", f"{QT_QML}/libhuginnlayershell.so"),
             "layershell-qmldir": ("org/huginn/layershell/qmldir", f"{QT_QML}/qmldir"),
             "layershell-types": ("org/huginn/layershell/huginnlayershell.qmltypes", f"{QT_QML}/huginnlayershell.qmltypes")}
-QT_DEFAULT = "; Huginn OS: Qt apps' look until the shell writes each person's own (~/.config/huginn/qt.conf)\n[Look]\nscheme=dark\nicons=Huginn\nfont=Inter Variable,10\nfixed=JetBrains Mono,10\n\n[Menus]\ntop_bar=true\n\n"
+QT_DEFAULT = "; Sunna OS: Qt apps' look until the shell writes each person's own (~/.config/huginn/qt.conf)\n[Look]\nscheme=dark\nicons=Huginn\nfont=Inter Variable,10\nfixed=JetBrains Mono,10\n\n[Menus]\ntop_bar=true\n\n"
 
 
 KSTYLE = "var/lib/flatpak/extension/org.kde.KStyle.Huginn/x86_64/{branch}/styles/libhuginnstyle.so"
@@ -775,14 +775,14 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
     it went back from, and this wasn't asked for by a person: `force`)."""
     root = Path(root)
     if is_live(root):
-        raise Problem("This is Huginn OS running from the installation drive: it is as new as the drive. Install it, and the installed system keeps itself up to date.")
+        raise Problem("This is Sunna OS running from the installation drive: it is as new as the drive. Install it, and the installed system keeps itself up to date.")
     have = source(root)
     st = load_state(root)
     staged = st.get("staged")
     if isinstance(staged, dict) and staged.get("sha") == have["commit"]:
         finish_apply(root, st)
     elif st.get("applying"):
-        raise Problem("Finish the interrupted Huginn OS update in Software Update before fetching another.")
+        raise Problem("Finish the interrupted Sunna OS update in Software Update before fetching another.")
     found = look(root, get)
     new = found["latest"]
     if sha and sha != new["sha"]:
@@ -793,7 +793,7 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
     st = load_state(root)
     if isinstance(st.get("staged"), dict) and st["staged"].get("sha") == new["sha"] and Path(st["staged"].get("kit", "/nonexistent")).is_dir():
         return st["staged"]
-    log(f"Fetching Huginn OS {new['date']} ({new['sha'][:7]})…")
+    log(f"Fetching Sunna OS {new['date']} ({new['sha'][:7]})…")
     data = get(f"https://codeload.github.com/{have['repo']}/tar.gz/{new['sha']}", 900, MAX_TREE)
     hold = state_dir(root) / "staged"
     if hold.exists():
@@ -803,7 +803,7 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
     bad = check_kit(kit)
     if bad:
         shutil.rmtree(hold, ignore_errors=True)
-        raise Problem("That version of Huginn OS isn't sound, so it wasn't taken: " + "; ".join(bad[:3]) + ".")
+        raise Problem("That version of Sunna OS isn't sound, so it wasn't taken: " + "; ".join(bad[:3]) + ".")
     need = missing_packages(kit, runner) if str(root) == "/" else []
     if need:
         try:
@@ -859,14 +859,14 @@ def apply(root, runner=run, log=print) -> dict:
     if (pending / "undo.json").is_file():
         undo(root, pending)
     save_state(root, applying=staged["sha"], completed=None, before_apply={"commit": have["commit"], "date": have["date"]},
-               problem="Huginn OS didn't finish updating. Try Again in Software Update.")
+               problem="Sunna OS didn't finish updating. Try Again in Software Update.")
     with tempfile.TemporaryDirectory(prefix="huginn-theme-") as tmp:
         theme = Path(tmp) / "theme"
         if not make_theme(kit, root, theme, runner):
             theme = None
             log("The look's files couldn't be made from this version's tokens: the look stays as it is.")
         elif not make_pointers(kit, theme / "pointers", runner):
-            log("Huginn's pointers couldn't be drawn from this version: the pointers stay as they are.")
+            log("Sunna's pointers couldn't be drawn from this version: the pointers stay as they are.")
         p = plan(kit, root, theme)
         done = apply_plan(p, root, pending)
     nxt = channel(kit)
@@ -965,7 +965,7 @@ def make_prebuilt_qt(kit, built, qt: str, extra: bool = False) -> dict:
     if read_pairs(out / "huginn-qt.for") != note or not all((out / f"huginn-qt-{k}.xz").is_file() for k in parts):
         for k, v in parts.items():
             (out / f"huginn-qt-{k}.xz").write_bytes(lzma.compress(v, preset=6))
-        (out / "huginn-qt.for").write_text("# Huginn's Qt parts (qt/), built for exactly these sources and this Qt.\n"
+        (out / "huginn-qt.for").write_text("# Sunna's Qt parts (qt/), built for exactly these sources and this Qt.\n"
                                            + "".join(f"{k}: {v}\n" for k, v in note.items()), encoding="utf-8")
         note["written"] = True
     return note
@@ -989,7 +989,7 @@ def make_prebuilt_gtk(kit, built) -> dict:
     if read_pairs(out / "huginn-gtk.for") != note or not same:
         out.mkdir(exist_ok=True)
         (out / "huginn-gtk-menus.xz").write_bytes(lzma.compress(data, preset=6))
-        (out / "huginn-gtk.for").write_text("# Huginn's GTK menu module (gtk/), built for exactly these sources.\n"
+        (out / "huginn-gtk.for").write_text("# Sunna's GTK menu module (gtk/), built for exactly these sources.\n"
                                             + "".join(f"{k}: {v}\n" for k, v in note.items()), encoding="utf-8")
         note["written"] = True
     return note
@@ -1009,9 +1009,9 @@ def main(argv: list) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return run_command(argv, what, root, lock.fileno())
     except BlockingIOError:
-        print("Huginn OS Software Update is already running.", file=sys.stderr)
+        print("Sunna OS Software Update is already running.", file=sys.stderr)
     except OSError as why:
-        print(f"Couldn't lock Huginn OS Software Update: {why}", file=sys.stderr)
+        print(f"Couldn't lock Sunna OS Software Update: {why}", file=sys.stderr)
     return 1
 
 
@@ -1065,9 +1065,9 @@ def run_command(argv: list, what: str, root: Path, lock_fd: int = None) -> int:
             if staged:
                 if what == "stage" or not load_state(root).get("problem"):
                     mark_ready(root)
-                    print(f"Ready: Huginn OS {staged['date']} ({staged['sha'][:7]}) goes in at the next start-up.")
+                    print(f"Ready: Sunna OS {staged['date']} ({staged['sha'][:7]}) goes in at the next start-up.")
             else:
-                print("Huginn OS is up to date.")
+                print("Sunna OS is up to date.")
             if what == "auto":                                     # and a new Ubuntu, fetched but never put in by itself
                 import huginn_release
                 try:
@@ -1083,7 +1083,7 @@ def run_command(argv: list, what: str, root: Path, lock_fd: int = None) -> int:
             staged = st.get("staged")
             if isinstance(staged, dict) and staged.get("sha") == source(root)["commit"]:
                 finish_apply(root, st)
-                print("Huginn OS is up to date.")
+                print("Sunna OS is up to date.")
                 return 0
             if what == "apply-at-start":
                 if st.get("applying") or not isinstance(staged, dict):
@@ -1099,7 +1099,7 @@ def run_command(argv: list, what: str, root: Path, lock_fd: int = None) -> int:
                 return subprocess.call([sys.executable, str(newer), what], env={**os.environ, "HUGINN_OSUPDATE_HANDED": "1"},
                                        pass_fds=(lock_fd,) if lock_fd is not None else ())
             done = apply(root, log=lambda t: print(t, flush=True))
-            print(f"Huginn OS is now {done['date']} ({done['sha'][:7]}): {done['written']} file{'' if done['written'] == 1 else 's'} put in place, {done['removed']} taken away."
+            print(f"Sunna OS is now {done['date']} ({done['sha'][:7]}): {done['written']} file{'' if done['written'] == 1 else 's'} put in place, {done['removed']} taken away."
                   + (f" Left alone because you changed them: {', '.join(done['kept'][:6])}." if done["kept"] else "")
                   + ("" if done["compositor"] == "replaced" else f" The compositor: {done['compositor']}.")
                   + ("" if done.get("qt", "replaced") in ("replaced", "already this version's") else f" Qt apps' look: {done['qt']}.")
@@ -1108,7 +1108,7 @@ def run_command(argv: list, what: str, root: Path, lock_fd: int = None) -> int:
             return 0
         if what == "back":
             done = back(root)
-            print(f"Huginn OS went back to {done['date'] or 'the version before'} ({done['commit'][:7] or 'as installed'}).")
+            print(f"Sunna OS went back to {done['date'] or 'the version before'} ({done['commit'][:7] or 'as installed'}).")
             return 0
         if what in ("auto-on", "auto-off"):
             import huginn_release

@@ -518,7 +518,7 @@ def gamescope_fsr(profile: dict, screen: tuple, gamescope: str) -> list:
 # game's Proton, are Steam's own files, which Steam rewrites from memory when it closes, so they're written only while
 # it's closed. Steam from Flathub only sees its own folder, so there the script lives in it.
 WRAPPER = """#!/bin/sh
-# Huginn OS: starts a Steam game with what Games set for it (a frame-rate cap, FSR, GameMode, the overlay, its
+# Sunna OS: starts a Steam game with what Games set for it (a frame-rate cap, FSR, GameMode, the overlay, its
 # variables and arguments). Steam runs this from the game's Launch Options; each game's settings are in <appid>.sh
 # beside it, written by Games. Delete this game's line in Steam's Launch Options to stop.
 here=$(dirname "$0")
@@ -550,7 +550,7 @@ def steam_game_script(profile: dict, have: dict, flatpak: bool, screen: tuple = 
     if not flatpak and profile.get("gamemode") and have.get("gamemoderun"):
         wrap.append(have["gamemoderun"])
     hud = mangohud_config(profile)
-    lines = ["# Made by Huginn's Valhalla for this game. Change it there: it's written again each time."]
+    lines = ["# Made by Sunna's Valhalla for this game. Change it there: it's written again each time."]
     env = dict(common, **parse_env(profile.get("env")))
     if env:
         lines.append("export " + " ".join(f"{k}={q(v)}" for k, v in env.items()))

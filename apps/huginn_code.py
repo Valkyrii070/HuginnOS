@@ -826,7 +826,7 @@ class LspClient(QObject):
         self.up, self.caps, self.alive = False, {}, True
         self.proc.start(argv[0], argv[1:])
         self._request("initialize", {
-            "processId": os.getpid(), "rootUri": root.as_uri(), "rootPath": str(root), "clientInfo": {"name": "Huginn Code"},
+            "processId": os.getpid(), "rootUri": root.as_uri(), "rootPath": str(root), "clientInfo": {"name": "Sunna Code"},
             "workspaceFolders": [{"uri": root.as_uri(), "name": root.name}],
             "capabilities": {"textDocument": {
                 "synchronization": {"didSave": True, "dynamicRegistration": False},

@@ -257,7 +257,7 @@ def only_checked(files: dict, checks: dict) -> dict:
 def download(url: str) -> bytes:
     host = url.split("/")[2]
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "huginn-lhdc (Huginn OS)"})
+        req = urllib.request.Request(url, headers={"User-Agent": "huginn-lhdc (Sunna OS)"})
         with urllib.request.urlopen(req, timeout=90) as r:
             data = r.read(MAX_TARBALL + 1)
     except urllib.error.HTTPError as err:
@@ -498,7 +498,7 @@ def start(action: str) -> int:
         return 0
     write_state(state="building" if action == "add" else "removing", step="Starting", error="", pid=0)
     code, text = RUN(["systemd-run", f"--unit={UNIT}", "--collect", "--no-block", "--quiet", "--property=Nice=10", "--",
-                      "/usr/bin/systemd-inhibit", "--what=sleep", "--mode=block", "--who=Huginn OS",
+                      "/usr/bin/systemd-inhibit", "--what=sleep", "--mode=block", "--who=Sunna OS",
                       f"--why={'Building' if action == 'add' else 'Taking out'} LHDC for Bluetooth headphones", HELPER, action])
     if code != 0:
         write_state(state="failed", step="", error=f"It couldn't start: {last_line(text)}")

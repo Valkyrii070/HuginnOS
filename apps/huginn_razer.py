@@ -110,7 +110,7 @@ def crc(rep) -> int:
 
 def report(cls: int, cid: int, size: int, args=b"", tid: int = 0xFF) -> bytes:
     if (cls, cid) not in ALLOWED:
-        raise ValueError(f"not a command Huginn sends: {cls:#04x} {cid:#04x}")
+        raise ValueError(f"not a command Sunna sends: {cls:#04x} {cid:#04x}")
     args = bytes(args)[:80]
     rep = bytearray(LEN)
     rep[1] = tid

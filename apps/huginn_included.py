@@ -118,7 +118,7 @@ def save(root, keys) -> None:
 
 def hidden_entry(key: str) -> str:
     name = APPS.get(key, (key,))[0]
-    return ("[Desktop Entry]\n# Left out when Huginn OS was installed (the App Store can add it back). The entry of the same\n"
+    return ("[Desktop Entry]\n# Left out when Sunna OS was installed (the App Store can add it back). The entry of the same\n"
             "# name in /usr/share/applications is hidden by this one.\n"
             f"Type=Application\nName={name}\nExec=true\nHidden=true\nNoDisplay=true\n{MARK}={key}\n")
 

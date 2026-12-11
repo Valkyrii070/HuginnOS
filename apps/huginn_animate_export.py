@@ -226,7 +226,7 @@ def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
     meta = {"frames": {f"{stem}_{i:04d}": {"frame": {"x": x, "y": y, "w": w, "h": h}, "rotated": False, "trimmed": False,
                                            "spriteSourceSize": {"x": 0, "y": 0, "w": w, "h": h}, "sourceSize": {"w": w, "h": h}, "duration": ms}
                        for i, (x, y) in enumerate(rects)},
-            "meta": {"app": "Huginn OS Flipbook", "image": out.name, "format": "RGBA8888", "size": {"w": cols * w, "h": rows * h}, "scale": "1",
+            "meta": {"app": "Sunna OS Flipbook", "image": out.name, "format": "RGBA8888", "size": {"w": cols * w, "h": rows * h}, "scale": "1",
                      "frameTags": [{"name": stem, "from": 0, "to": n - 1, "direction": "forward"}], "fps": doc["fps"]}}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     res = _godot_res(out).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")   # (a quote in a folder's name can't end the string)

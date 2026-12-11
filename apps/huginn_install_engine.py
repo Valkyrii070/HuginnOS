@@ -59,7 +59,7 @@ LIVE_ONLY = ["usr/share/applications/huginn-installer.desktop", "usr/share/polki
              # on the command line)
              "etc/systemd/system/huginn-live-session.service", "etc/systemd/system/display-manager.service.wants/huginn-live-session.service",
              "usr/libexec/huginn-live-session"]
-WEIGHTS = [("disk", "Preparing the disk", 0.03), ("format", "Making the disk ready", 0.04), ("copy", "Copying Huginn OS", 0.68),
+WEIGHTS = [("disk", "Preparing the disk", 0.03), ("format", "Making the disk ready", 0.04), ("copy", "Copying Sunna OS", 0.68),
            ("kernel", "Copying the kernel", 0.01), ("settings", "Setting it up for you", 0.06), ("boot", "Making it start", 0.15),
            ("finish", "Finishing", 0.03)]
 
@@ -254,7 +254,7 @@ def layout(firmware: str, encrypt: bool) -> list:
 
 def sfdisk_script(parts: list, start: int = 0) -> str:
     """An sfdisk script: GPT when starting fresh (start=0), otherwise partitions appended from sector `start`."""
-    names = {"efi": "EFI system", "bios": "BIOS boot", "boot": "Huginn OS boot", "root": "Huginn OS"}
+    names = {"efi": "EFI system", "bios": "BIOS boot", "boot": "Sunna OS boot", "root": "Sunna OS"}
     lines = ["label: gpt"] if not start else []
     for k, (role, mib, ptype) in enumerate(parts):
         bits = []
@@ -355,7 +355,7 @@ def stale_pointers(own_esp: str, fs_uuid: str, prefix: str, log=lambda text: Non
 
 
 def fstab(root_uuid: str, efi_uuid: str = "", boot_uuid: str = "", encrypted: bool = False, swap: bool = True) -> str:
-    rows = ["# /etc/fstab: the disks Huginn OS mounts at start-up (written by the installer).",
+    rows = ["# /etc/fstab: the disks Sunna OS mounts at start-up (written by the installer).",
             "# The system is btrfs subvolume @ (restore points are snapshots of it, in @snapshots: huginn-snapshot);",
             "# your files are @home, which going back to a restore point never touches.",
             "# <file system>  <mount point>  <type>  <options>  <dump>  <pass>"]
@@ -387,7 +387,7 @@ def tpm2_here(sysfs: Path = Path("/sys")) -> bool:
         return False
 
 
-DRACUT_CONF = ("# Huginn OS (the installer): the start-up opens the disk with the TPM and a PIN, asked on the boot screen.\n"
+DRACUT_CONF = ("# Sunna OS (the installer): the start-up opens the disk with the TPM and a PIN, asked on the boot screen.\n"
                "# For this computer only; crypttab's tpm2-device brings systemd-cryptsetup's TPM part (tpm2-tss) with it.\n"
                'hostonly="yes"\nhostonly_cmdline="no"\n')
 
@@ -423,12 +423,12 @@ def check_plan(p: dict) -> list:
     if p.get("mode") == "manual":
         root, efi = str(p.get("root", "")), str(p.get("efi", ""))
         if not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", root):
-            problems.append("No partition for Huginn OS was chosen.")
+            problems.append("No partition for Sunna OS was chosen.")
         if p.get("firmware") == "uefi" and not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", efi):
             problems.append("No EFI system partition was chosen.")
         # the engine checks the plan's most destructive parts itself too (it took the app's word for them)
         if root and root == efi:
-            problems.append("Huginn OS and the EFI system partition can't be the same partition.")
+            problems.append("Sunna OS and the EFI system partition can't be the same partition.")
         for part in (root, efi if p.get("firmware") == "uefi" else ""):
             if part and re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", part):
                 try:
@@ -452,7 +452,7 @@ def check_plan(p: dict) -> list:
         problems.append("No way to add the media formats was chosen.")
     out = (p.get("apps") or {}).get("leaveOut") or []
     if not isinstance(out, list) or any(k not in included.APPS for k in out):
-        problems.append("An app to leave out isn't one of Huginn's included apps.")
+        problems.append("An app to leave out isn't one of Sunna's included apps.")
     elif {"code", "godot"} & set(out) and (p.get("apps") or {}).get("gamedev"):
         problems.append("The game-development tools are Forge's and Godot Manager's: they can't come without them.")
     ssid = (p.get("network") or {}).get("wifi")
@@ -767,7 +767,7 @@ class Engine:
             self.run(["mkfs.ext4", "-F", "-q", "-L", "boot", self.dev["boot"]])
         root = self.dev["root"]
         if p.get("encrypt"):
-            self.run(["cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--label", "Huginn OS", "--key-file=-", root], stdin=p["passphrase"], timeout=600)
+            self.run(["cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--label", "Sunna OS", "--key-file=-", root], stdin=p["passphrase"], timeout=600)
             if p.get("recoveryKey"):                       # a second key, for when the password is forgotten
                 fd, keyfile = tempfile.mkstemp(prefix="huginn-key-", dir="/run" if Path("/run").is_dir() else None)
                 try:
@@ -781,7 +781,7 @@ class Engine:
             self.dev["rootfs"] = f"/dev/mapper/{MAPPER}"
         else:
             self.dev["rootfs"] = root
-        self.run(["mkfs.btrfs", "-f", "-q", "-L", "Huginn OS", self.dev["rootfs"]], timeout=1800)
+        self.run(["mkfs.btrfs", "-f", "-q", "-L", "Sunna OS", self.dev["rootfs"]], timeout=1800)
         # the subvolumes, made at the file system's top
         self.t.mkdir(parents=True, exist_ok=True)
         self.run(["mount", "-t", "btrfs", self.dev["rootfs"], str(self.t)])
@@ -1282,7 +1282,7 @@ class Engine:
         if grub.exists():
             g = grub.read_text()
             alone = p["mode"] == "erase" and not keeps_windows(p)     # nothing else to start: no menu (Windows on another disk is)
-            want = {"GRUB_DISTRIBUTOR": '"Huginn OS"', "GRUB_CMDLINE_LINUX_DEFAULT": f'"quiet splash{(" " + p["kernelArgs"]) if p.get("kernelArgs") else ""}"',
+            want = {"GRUB_DISTRIBUTOR": '"Sunna OS"', "GRUB_CMDLINE_LINUX_DEFAULT": f'"quiet splash{(" " + p["kernelArgs"]) if p.get("kernelArgs") else ""}"',
                     # alone: hidden but not gone (Esc or Shift in those 2 seconds shows it), and shown for 10 s after
                     # a start that didn't finish: restore points are in that menu, and a timeout of 0 left them
                     # unreachable when they're needed most

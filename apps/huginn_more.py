@@ -616,7 +616,7 @@ class Vault(QObject):
     def importChoices(self):
         return recent_files((".csv",))
 
-    exportPath = Property(str, lambda self: str(Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home()) / "Huginn passwords.csv"), constant=True)
+    exportPath = Property(str, lambda self: str(Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home()) / "Sunna passwords.csv"), constant=True)
 
 
 _PHRASE_WORDS = None
@@ -1854,7 +1854,7 @@ class Backup(QObject):
         """One line for the middle of the window: {state: none|ok|old|missing|error, title, detail}."""
         history, state = self._history(), ({} if self._demo else backup_state())
         if not self._cfg["dest"] and not self._demo:
-            return {"state": "none", "title": "No backups yet", "detail": "Choose a drive, and Huginn keeps a copy of your files on it."}
+            return {"state": "none", "title": "No backups yet", "detail": "Choose a drive, and Sunna keeps a copy of your files on it."}
         if not history:
             detail = "The backup drive isn't connected." if not self.connected else "Ready for the first backup. It copies everything, so it takes the longest."
             return {"state": "missing" if not self.connected else "none", "title": "No backups yet", "detail": detail}
@@ -1903,7 +1903,7 @@ class Backup(QObject):
             self._busy, self._what = False, ""
             c = result["checked"]
             if c["unlisted"]:
-                self.said.emit("This backup was made before Huginn kept a list to check against. The next backup will have one.")
+                self.said.emit("This backup was made before Sunna kept a list to check against. The next backup will have one.")
             elif c["changed"] or c["gone"]:
                 bad = c["changed"] + c["gone"]
                 self.failed.emit(f"{len(bad)} file{'s' if len(bad) != 1 else ''} in this backup aren't as they were written: "
@@ -2165,8 +2165,8 @@ def backup_run_once(notice=backup_notice, now=None) -> int:
 
 # ==================================================================================================== Disks
 SYSTEM_SPOTS = ("/", "/boot", "/boot/efi", "/home", "/usr", "/var", "[SWAP]", "/cdrom", "/rofs")
-FORMATS = [{"id": "exfat", "name": "For any computer", "detail": "Windows, Mac and Huginn can all use it. Best for sticks and cards.", "label": 15},
-           {"id": "ext4", "name": "For Huginn only", "detail": "Sturdier, and backups on it take far less room. Windows and Mac can't read it.", "label": 16},
+FORMATS = [{"id": "exfat", "name": "For any computer", "detail": "Windows, Mac and Sunna can all use it. Best for sticks and cards.", "label": 15},
+           {"id": "ext4", "name": "For Sunna only", "detail": "Sturdier, and backups on it take far less room. Windows and Mac can't read it.", "label": 16},
            {"id": "vfat", "name": "For older devices", "detail": "Cameras, car stereos, consoles. No file can be bigger than 4 GB.", "label": 11}]
 
 
@@ -2205,7 +2205,7 @@ class Disks(QObject):
             gb = 1024 ** 3
             return [{"dev": "/dev/nvme0n1", "name": "Internal Drive", "detail": "Samsung SSD 980 · 500 GB", "removable": False, "system": True, "size": 500 * gb, "parts": [
                         {"dev": "/dev/nvme0n1p1", "label": "System start-up", "fs": "vfat", "size": 1 * gb, "mount": "/boot/efi", "used": 0.2 * gb, "free": 0.8 * gb, "system": True, "locked": False},
-                        {"dev": "/dev/nvme0n1p2", "label": "Huginn OS", "fs": "ext4", "size": 499 * gb, "mount": "/", "used": 187 * gb, "free": 312 * gb, "system": True, "locked": False}]},
+                        {"dev": "/dev/nvme0n1p2", "label": "Sunna OS", "fs": "ext4", "size": 499 * gb, "mount": "/", "used": 187 * gb, "free": 312 * gb, "system": True, "locked": False}]},
                     {"dev": "/dev/sda", "name": "USB Drive", "detail": "SanDisk Ultra · 64 GB", "removable": True, "system": False, "size": 64 * gb, "parts": [
                         {"dev": "/dev/sda1", "label": "HOLIDAY", "fs": "exfat", "size": 64 * gb, "mount": "/media/astrid/HOLIDAY", "used": 21.5 * gb, "free": 42.5 * gb, "system": False, "locked": False}]},
                     {"dev": "/dev/sdb", "name": "USB Drive", "detail": "WD Elements · 2 TB", "removable": True, "system": False, "size": 2000 * gb, "parts": [
@@ -2316,7 +2316,7 @@ class Disks(QObject):
             self.failed.emit("That drive is no longer connected.")
             return None, None
         if d["system"] or p["system"]:
-            self.failed.emit("That is part of the drive Huginn runs from. It can't be changed from here.")
+            self.failed.emit("That is part of the drive Sunna runs from. It can't be changed from here.")
             return None, None
         return d, p
 
@@ -2395,7 +2395,7 @@ class Disks(QObject):
 
         def work():
             code, out = self._sh(["udisksctl", "mount", "-b", dev, "--no-user-interaction"], 60)
-            return ("Opened.", "") if code == 0 else ("", self._why(out, "Couldn't open it. It may be damaged or in a format Huginn can't read."))
+            return ("Opened.", "") if code == 0 else ("", self._why(out, "Couldn't open it. It may be damaged or in a format Sunna can't read."))
         self._start("Opening…", work)
 
     @Slot(str)
@@ -2481,7 +2481,7 @@ class Disks(QObject):
             self.failed.emit("Tick the box to say you understand everything on it will be erased.")
             return
         if fs not in [f["id"] for f in FORMATS]:
-            self.failed.emit("Huginn doesn't make that format.")
+            self.failed.emit("Sunna doesn't make that format.")
             return
         problem = self.labelProblem(fs, label)
         if problem:

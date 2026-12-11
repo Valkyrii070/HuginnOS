@@ -191,7 +191,7 @@ def this_name() -> str:
         out = subprocess.run(["hostnamectl", "--pretty"], capture_output=True, text=True, timeout=3).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         out = ""
-    return clean_name(out or socket.gethostname()) or "Huginn OS"
+    return clean_name(out or socket.gethostname()) or "Sunna OS"
 
 
 # ================================================================================================== who we are
@@ -211,7 +211,7 @@ class Me:
             self._make()
             self.cert_der = pem_to_der(self.cert_file.read_text())
             self.id = common_name(self.cert_der)
-        self.name, self.kind = clean_name(name) or "Huginn OS", kind or "desktop"
+        self.name, self.kind = clean_name(name) or "Sunna OS", kind or "desktop"
         self.client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)               # (when the other side opened the connection)
         self.client.check_hostname = False
         self.client.verify_mode = ssl.CERT_NONE                              # their certificate is compared with the pinned one ourselves
@@ -222,7 +222,7 @@ class Me:
     def _make(self) -> None:
         key = ec.generate_private_key(ec.SECP256R1())
         ident = uuid.uuid4().hex
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ident), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Huginn OS"),
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ident), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Sunna OS"),
                           x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, "Phone")])
         now = dt.datetime.now(dt.timezone.utc)
         cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
@@ -1489,8 +1489,8 @@ class Desk:
     def _method(self, _conn, sender, _path, _iface, method, params, invocation) -> None:
         GLib, core = self.GLib, self.core
         if self.gate is not None and not self.gate.allows(sender):
-            log(f"{method} asked by a program that isn't one of Huginn's ({sender}): refused")
-            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Only Huginn's own programs may use the phone link.")
+            log(f"{method} asked by a program that isn't one of Sunna's ({sender}): refused")
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Only Sunna's own programs may use the phone link.")
             return
         args = params.unpack()
         if method == "Devices":

@@ -69,7 +69,7 @@ CHECKS = [
      "Anti-cheat or video formats that don't work under Proton make it Unsupported.", "runs"),
     ("perf.default", "Performance", "30 frames a second at 800p, as it starts",
      "Its default settings on a Deck must give a playable frame rate. Only a Deck can say: this computer is faster than one, so "
-     "check it on one (Huginn's game bar records test runs on any PC, and MangoHud's logs from a Deck open in Valhalla).", "you"),
+     "check it on one (Sunna's game bar records test runs on any PC, and MangoHud's logs from a Deck open in Valhalla).", "you"),
 ]
 GROUP_ORDER = ["Input", "Display", "Seamlessness", "System support", "Performance"]
 
@@ -225,7 +225,7 @@ def verdict(rows: list) -> dict:
 
 def markdown(name: str, rows: list, when: float = None) -> str:
     v = verdict(rows)
-    lines = [f"# Steam Deck checklist: {name}", "", f"Checked on {time.strftime('%Y-%m-%d', time.localtime(when or time.time()))} with Huginn OS. {v['words']}", ""]
+    lines = [f"# Steam Deck checklist: {name}", "", f"Checked on {time.strftime('%Y-%m-%d', time.localtime(when or time.time()))} with Sunna OS. {v['words']}", ""]
     for group in GROUP_ORDER:
         lines.append(f"## {group}")
         for r in (r for r in rows if r["group"] == group):
@@ -316,7 +316,7 @@ def run(target: str = "", cmd: list = (), name: str = "", model: str = "lcd", fp
         return dict(entry, build=build)
     gamescope = gamescope or shutil.which("gamescope") or shutil.which("gamescope", path="/usr/games")
     if not gamescope:
-        return finish("gamescope isn't installed: it comes with Huginn OS for Game Mode. Software Update can put it back.")
+        return finish("gamescope isn't installed: it comes with Sunna OS for Game Mode. Software Update can put it back.")
     env, cwd, plan = {}, None, None
     if windows:
         if not Path(exe).is_file():
@@ -387,7 +387,7 @@ def run(target: str = "", cmd: list = (), name: str = "", model: str = "lcd", fp
                 entry["fit"] = fit_of(str(png))
                 say("Picture taken: " + entry["fit"].get("words", ""))
             else:
-                say("No picture of it: that needs Huginn's own desktop, with the game's window showing.")
+                say("No picture of it: that needs Sunna's own desktop, with the game's window showing.")
         if stop_flag is not None and stop_flag.is_set():
             stopped = True
             break

@@ -231,7 +231,7 @@ def find_homeserver(server: str) -> str:
     if re.match(r"https?://", server):
         return server.rstrip("/") if secure_url(server) else ""
     try:
-        req = urllib.request.Request(f"https://{server}/.well-known/matrix/client", headers={"Accept": "application/json", "User-Agent": "Huginn Messages"})
+        req = urllib.request.Request(f"https://{server}/.well-known/matrix/client", headers={"Accept": "application/json", "User-Agent": "Sunna Messages"})
         with urllib.request.urlopen(req, timeout=10) as r:
             base = json.loads(r.read(100_000)).get("m.homeserver", {}).get("base_url", "")
             if secure_url(base):                                # (an http:// one sent the password in the clear)
@@ -848,7 +848,7 @@ class Messages(QObject):
             loop = asyncio.new_event_loop()
             try:
                 client = nio.AsyncClient(base, user)
-                resp = loop.run_until_complete(client.login(password, device_name="Huginn OS"))
+                resp = loop.run_until_complete(client.login(password, device_name="Sunna OS"))
                 loop.run_until_complete(client.close())
             finally:
                 loop.close()

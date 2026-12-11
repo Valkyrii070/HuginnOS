@@ -36,7 +36,7 @@ OVMF_CODE = ["/usr/share/OVMF/OVMF_CODE_4M.ms.fd", "/usr/share/OVMF/OVMF_CODE_4M
 OVMF_VARS = ["/usr/share/OVMF/OVMF_VARS_4M.ms.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd"]
 
 # what Machines knows about systems people install: (match in the installer's name, name, kind, memory MB, processors, disk GB)
-SYSTEMS = [("ubuntu", "Ubuntu", "linux", 4096, 2, 40), ("kubuntu", "Kubuntu", "linux", 4096, 2, 40), ("huginn", "Huginn OS", "linux", 4096, 2, 40),
+SYSTEMS = [("ubuntu", "Ubuntu", "linux", 4096, 2, 40), ("kubuntu", "Kubuntu", "linux", 4096, 2, 40), ("huginn", "Sunna OS", "linux", 4096, 2, 40),
            ("fedora", "Fedora", "linux", 4096, 2, 40), ("debian", "Debian", "linux", 2048, 2, 30), ("linuxmint", "Linux Mint", "linux", 4096, 2, 40),
            ("mint", "Linux Mint", "linux", 4096, 2, 40), ("pop-os", "Pop!_OS", "linux", 4096, 2, 40), ("archlinux", "Arch Linux", "linux", 2048, 2, 30),
            ("manjaro", "Manjaro", "linux", 4096, 2, 40), ("opensuse", "openSUSE", "linux", 4096, 2, 40), ("elementary", "elementary OS", "linux", 4096, 2, 40),
@@ -704,7 +704,7 @@ class Machines(QObject):
                        "used": now - 86400 * 3, "created": now - 86400 * 40, "snapshots": []},
                       {"id": "d3", "name": "Fedora 43", "system": "Fedora 43", "kind": "linux", "memory": 4096, "cpus": 2, "disk": 40, "firmware": "uefi", "used": now - 86400 * 9,
                        "created": now - 86400 * 9, "snapshots": []},
-                      {"id": "d4", "name": "Huginn OS nightly", "system": "Huginn OS", "kind": "linux", "memory": 4096, "cpus": 2, "disk": 40, "firmware": "uefi", "used": now - 600,
+                      {"id": "d4", "name": "Sunna OS nightly", "system": "Sunna OS", "kind": "linux", "memory": 4096, "cpus": 2, "disk": 40, "firmware": "uefi", "used": now - 600,
                        "created": now - 86400, "snapshots": [{"name": "Before Phase 3", "when": now - 7200}]}]
         self._demo_state = {"d1": "running", "d4": "paused"}
         self._demo_dir = RUN_DIR / f"demo-{os.getpid()}"

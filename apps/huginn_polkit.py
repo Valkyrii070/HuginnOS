@@ -110,7 +110,7 @@ def asker(details: dict) -> str:
             if a.endswith("huginn_app.py") and k + 1 < len(argv):
                 return argv[k + 1].replace("-", " ").title()
             if a.endswith((".py", "huginn")) and "huginn" in a:
-                return Path(a).stem.replace("huginn_", "").replace("_", " ").title() or "Huginn"
+                return Path(a).stem.replace("huginn_", "").replace("_", " ").title() or "Sunna"
         return Path(argv[0]).name
     return ""
 

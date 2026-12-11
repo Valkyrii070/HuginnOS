@@ -35,11 +35,11 @@ SESSION = {"huginn-session", "huginn-compositor", "huginn-shell", "huginn-sessio
 SHELLS = {"bash", "sh", "zsh", "fish", "dash"}
 # the session's helpers: a name you can recognise and what each does
 KNOWN = {
-    "huginn-compositor": ("Huginn's compositor", "Draws every window on the screens"),
-    "huginn-shell": ("Huginn Shell", "The top bar, the dock, the start menu and the control centre"),
-    "huginn-sessiond": ("Huginn session", "Sign-in, the lock screen, idle and power"),
-    "huginn-session": ("Huginn session", "Starts and watches the desktop"),
-    "Xwayland": ("Xwayland", "Shows older apps (X11) on Huginn's compositor"),
+    "huginn-compositor": ("Sunna's compositor", "Draws every window on the screens"),
+    "huginn-shell": ("Sunna Shell", "The top bar, the dock, the start menu and the control centre"),
+    "huginn-sessiond": ("Sunna session", "Sign-in, the lock screen, idle and power"),
+    "huginn-session": ("Sunna session", "Starts and watches the desktop"),
+    "Xwayland": ("Xwayland", "Shows older apps (X11) on Sunna's compositor"),
     "pipewire": ("PipeWire", "Sound and screen sharing"),
     "pipewire-pulse": ("PipeWire for PulseAudio apps", "Sound for apps made for PulseAudio"),
     "wireplumber": ("WirePlumber", "Chooses the speakers and microphones"),
@@ -56,7 +56,7 @@ KNOWN = {
     "gnome-keyring-daemon": ("Keyring", "Keeps passwords for apps"),
     "kwalletd6": ("KWallet", "Keeps passwords for apps"),
     "huginn-phoned": ("Bifrost's link", "Your phone, linked to the computer (KDE Connect's protocol)"),
-    "llama-server": ("Huginn AI's model", "The model on this computer, answering questions"),
+    "llama-server": ("Sunna AI's model", "The model on this computer, answering questions"),
     "gamemoded": ("GameMode", "Gives games the processor while they run"),
     "steamwebhelper": ("Steam's web views", "Part of Steam"),
     "obex": ("Bluetooth file sharing", ""),

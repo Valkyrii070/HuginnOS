@@ -260,7 +260,7 @@ def check_os() -> list:
     if not found["waiting"] or found["staged"] == found["latest"]["sha"]:
         return []
     new = found["latest"]
-    return [{"id": "os", "name": "Huginn OS", "version": f"{new['date']} · {new['sha'][:7]}", "from": found["have"]["date"], "security": False, "kind": "os",
+    return [{"id": "os", "name": "Sunna OS", "version": f"{new['date']} · {new['sha'][:7]}", "from": found["have"]["date"], "security": False, "kind": "os",
              "sha": new["sha"], "date": new["date"], "note": new["title"], "news": found["news"][:12], "skipped": found["skipped"]}]
 
 
@@ -623,13 +623,13 @@ class Updates(QObject):
                     self._emit("said", (install_huginn(part[0]), False))
                     done.add("huginn")
                 elif kind == "os":
-                    line("Fetching Huginn OS…")
+                    line("Fetching Sunna OS…")
                     code = run_stream(["pkexec", OS_HELPER, "stage"], line, stopped)
                     if code == 0:
                         done.add("os")                    # (the Huginn OS card says it waits for a restart, and stops once it's in)
-                        self._emit("said", ("Huginn OS is fetched and checked. It goes in the next time you restart.", False))
+                        self._emit("said", ("Sunna OS is fetched and checked. It goes in the next time you restart.", False))
                     else:
-                        problems.append("Huginn OS wasn't updated" + (" (the password wasn't given)" if code in (126, 127) else why("")))
+                        problems.append("Sunna OS wasn't updated" + (" (the password wasn't given)" if code in (126, 127) else why("")))
                 elif kind == "firmware":
                     code = run_stream(["fwupdmgr", "update", "-y", "--no-reboot-check"], line, stopped)
                     if code == 0:
@@ -757,11 +757,11 @@ class Updates(QObject):
         view = os_view(self._demo)
         if self._phase != "idle" or not view["staged"]:
             return
-        message = "The Huginn OS update will install the next time you restart, before you sign in."
+        message = "The Sunna OS update will install the next time you restart, before you sign in."
         if view["ready"]:
             self.said.emit(message, False)
         elif not view["problem"]:
-            self._os_do("stage", message, "Huginn OS couldn't be made ready")
+            self._os_do("stage", message, "Sunna OS couldn't be made ready")
 
     @Slot()
     def osTryAgain(self) -> None:
@@ -769,11 +769,11 @@ class Updates(QObject):
         view = os_view(self._demo)
         if not view["staged"] or view["ready"] or not view["problem"]:
             return
-        self._os_do("apply", "Huginn OS is up to date. Sign out and in (or restart) for the desktop to be the new one.", "Huginn OS wasn't put in place")
+        self._os_do("apply", "Sunna OS is up to date. Sign out and in (or restart) for the desktop to be the new one.", "Sunna OS wasn't put in place")
 
     @Slot()
     def osGoBack(self) -> None:
-        self._os_do("back", "Huginn OS went back to the version before. Sign out and in (or restart) to be using it.", "Huginn OS couldn't go back")
+        self._os_do("back", "Sunna OS went back to the version before. Sign out and in (or restart) to be using it.", "Sunna OS couldn't go back")
 
     @Slot()
     def restartNow(self) -> None:

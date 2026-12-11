@@ -34,7 +34,7 @@ NOT_DATA = {                                             # partitions that hold 
 GENERIC_LABELS = {"basic data partition", "microsoft basic data", "linux filesystem", "primary", "data", "new volume"}
 READ_ONLY = ("Opened read-only: Windows didn't fully shut down (Fast Startup or hibernating leaves its drive in use). To change files "
              "here, turn off Fast Startup in Windows (Control Panel › Power Options › Choose what the power buttons do) and shut "
-             "Windows down before starting Huginn OS.")
+             "Windows down before starting Sunna OS.")
 SMALL = 2 * 1024 ** 3                                    # an NTFS or FAT partition under 2 GB inside the PC: a recovery one
 
 
@@ -144,7 +144,7 @@ def mount(dev: str, fs: str = "", internal: bool = False, run=sh) -> tuple:
     low = out.lower()
     if "not authorized" in low:
         return "", "Opening that drive needs an administrator's password."
-    return "", "Couldn't open that drive." + (" It may be damaged, or use a format Huginn OS can't read." if "wrong fs type" in low or "unknown filesystem" in low else "")
+    return "", "Couldn't open that drive." + (" It may be damaged, or use a format Sunna OS can't read." if "wrong fs type" in low or "unknown filesystem" in low else "")
 
 
 def _path(out: str) -> str:

@@ -101,7 +101,7 @@ DEFAULTS = {"enabled": False, "provider": "", "models": {}, "local": {"model": "
             "azure": {"endpoint": ""}, "custom": {"url": ""}, "where": {s: True for s in SURFACES}, "kept": {}, "inline": False}
 
 # ------------------------------------------------------------------------------------------- what it's asked to do
-SYSTEM = ("You are Huginn AI, the assistant built into Huginn OS. Be accurate, plain and brief. Use the language the "
+SYSTEM = ("You are Sunna AI, the assistant built into Sunna OS. Be accurate, plain and brief. Use the language the "
           "person writes in. When asked for a piece of text or code, give only that, with no preface and no closing remarks.")
 STYLES = {"clearer": "clearer and easier to read", "shorter": "shorter, keeping everything that matters", "friendlier": "warmer and friendlier",
           "formal": "more formal and professional", "simpler": "simpler, for anyone to understand", "longer": "fuller, with a little more detail"}
@@ -303,7 +303,7 @@ def _endpoint(provider: str, cfg: dict) -> tuple:
         else:
             headers = {"Authorization": f"Bearer {key}"}
     if provider == "openrouter":
-        headers.update({"X-Title": "Huginn OS"})
+        headers.update({"X-Title": "Sunna OS"})
     if provider == "github":
         headers.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
     return base, headers
@@ -350,7 +350,7 @@ def chat(provider: str, model: str, messages: list, on_text, stopped=lambda: Fal
     """Ask, handing each piece of the answer to on_text as it comes. Returns the whole answer."""
     cfg = cfg or load_config()
     if provider not in PROVIDERS:
-        raise Failed("Choose where Huginn AI runs in Settings › AI.")
+        raise Failed("Choose where Sunna AI runs in Settings › AI.")
     base, headers = _endpoint(provider, cfg)
     kind = PROVIDERS[provider]["kind"]
     out = []
@@ -426,7 +426,7 @@ def ask_once(task: str, text: str, extra: dict = None, surface: str = "", stoppe
     Raises Failed with words for the person."""
     cfg = load_config()
     if not ready(surface, cfg):
-        raise Failed("Huginn AI is off. Turn it on in Settings › AI.")
+        raise Failed("Sunna AI is off. Turn it on in Settings › AI.")
     prov, model = model_for(cfg)
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt(task, text, dict(extra or {}))}]
     return chat(prov, model, msgs, lambda piece: None, stopped, cfg, max_tokens=max_tokens).strip()
@@ -586,8 +586,8 @@ def download_local(ident: str, progress, stopped=lambda: False) -> str:
         raise Failed("Unknown model.")
     folder = MODELS_DIR / ident
     if in_memory(MODELS_DIR.parent if not MODELS_DIR.exists() else MODELS_DIR):
-        raise Failed("Huginn OS is running from the USB drive, where files are kept in memory, so a model can't be kept here. "
-                     "Install Huginn OS on the computer (the Install Huginn OS app), then add the model.")
+        raise Failed("Sunna OS is running from the USB drive, where files are kept in memory, so a model can't be kept here. "
+                     "Install Sunna OS on the computer (the Install Sunna OS app), then add the model.")
     folder.mkdir(parents=True, exist_ok=True)
     files = hf_files(m["repo"], m["quant"])
     total = sum(s for _, s, _h in files) or 1
@@ -1137,13 +1137,13 @@ def _qt():
             def work():
                 try:
                     if self._demo:
-                        for word in "This is what Huginn AI would answer here, a few words at a time.".split(" "):
+                        for word in "This is what Sunna AI would answer here, a few words at a time.".split(" "):
                             time.sleep(0.05)
                             self._back.emit("chunk", (ident, word + " "))
                         self._back.emit("done", (ident, ""))
                         return
                     if not cfg.get("enabled"):
-                        raise Failed("Huginn AI is off. Turn it on in Settings › AI.")
+                        raise Failed("Sunna AI is off. Turn it on in Settings › AI.")
                     model = cfg["local"].get("model") if prov == "local" else cfg["models"].get(prov, "")
                     if prov != "local" and not model:
                         rows = list_models(prov, cfg)

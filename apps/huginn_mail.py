@@ -124,7 +124,7 @@ def guess_servers(address: str) -> dict:
         client = oauth_client(window)
         out["oauthName"], out["oauthReady"] = client["name"], bool(client.get("client_id"))
         if not out["oauthReady"]:
-            lead = f"{client['name']} only lets mail apps in through its own sign-in page, and this copy of Huginn isn't registered with {client['name']} yet (see the README: it takes a free registration, once). "
+            lead = f"{client['name']} only lets mail apps in through its own sign-in page, and this copy of Sunna isn't registered with {client['name']} yet (see the README: it takes a free registration, once). "
             out["note"] = lead + (note if window == "google" else "Until then this account can't be added.")
         elif window == "microsoft":
             out["note"] = "Microsoft asks you to sign in on its own page, in the browser."
@@ -168,7 +168,7 @@ def oauth_sign_in(provider: str, address: str, open_url, stopped=lambda: False, 
     import secrets as rnd
     client = oauth_client(provider)
     if not client.get("client_id"):
-        raise SignInError(f"This copy of Huginn isn't registered with {client.get('name', provider)} yet.")
+        raise SignInError(f"This copy of Sunna isn't registered with {client.get('name', provider)} yet.")
     verifier, state = rnd.token_urlsafe(64), rnd.token_urlsafe(24)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
     listeners = []
@@ -216,7 +216,7 @@ def oauth_sign_in(provider: str, address: str, open_url, stopped=lambda: False, 
                     elif good:
                         code = answer["code"]
                     text = f"You're signed in. Close this tab and go back to {app_name}." if good else f"That didn't work. Go back to {app_name} and try again." if problem else "Nothing to see here."
-                    page = f"<!doctype html><meta charset=utf-8><title>Huginn {app_name}</title><body style='font:16px system-ui;margin:4em auto;max-width:28em;text-align:center'>{text}</body>".encode()
+                    page = f"<!doctype html><meta charset=utf-8><title>Sunna {app_name}</title><body style='font:16px system-ui;margin:4em auto;max-width:28em;text-align:center'>{text}</body>".encode()
                     try:
                         conn.sendall(b"HTTP/1.1 " + (b"200 OK" if good or problem else b"404 Not Found") + b"\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "
                                      + str(len(page)).encode() + b"\r\n\r\n" + page)

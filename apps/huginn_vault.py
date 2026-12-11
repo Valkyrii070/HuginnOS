@@ -94,13 +94,13 @@ def check_kdf(kdf) -> dict:
     """The key-derivation settings from the file's (unauthenticated) header, only within sane bounds: a file edited to
     ask for 2^30 rounds, or for something other than scrypt, is refused rather than obeyed."""
     if not isinstance(kdf, dict) or kdf.get("name", "scrypt") != "scrypt" or not isinstance(kdf.get("salt"), str):
-        raise VaultError("The password file is damaged, or isn't a Huginn vault.")
+        raise VaultError("The password file is damaged, or isn't a Sunna vault.")
     try:
         n, r, p = int(kdf.get("n", 0)), int(kdf.get("r", 0)), int(kdf.get("p", 0))
     except (TypeError, ValueError):
         raise VaultError("The password file is damaged.") from None
     if not (2 ** 14 <= n <= 2 ** 20 and n & (n - 1) == 0 and 1 <= r <= 16 and 1 <= p <= 4):
-        raise VaultError("The password file asks for key settings Huginn won't use; it may have been tampered with.")
+        raise VaultError("The password file asks for key settings Sunna won't use; it may have been tampered with.")
     return dict(kdf, n=n, r=r, p=p)
 
 
@@ -225,9 +225,9 @@ class VaultFile:
                 with open(self.path, encoding="utf-8") as f:
                     header = json.load(f)
             except (ValueError, UnicodeDecodeError):           # (empty, cut short, or not JSON at all)
-                raise VaultError("The password file is damaged, or isn't a Huginn vault.") from None
+                raise VaultError("The password file is damaged, or isn't a Sunna vault.") from None
             if not isinstance(header, dict) or header.get("format") != VAULT_FORMAT:
-                raise VaultError("The password file isn't a Huginn vault.")
+                raise VaultError("The password file isn't a Sunna vault.")
             self._header = header
         return self._header
 
@@ -283,7 +283,7 @@ class VaultFile:
         try:
             payload = json.loads(unseal(key, header["data"], b"data"))
         except InvalidTag:
-            raise VaultError("The password file is damaged, or was changed by something other than Huginn.") from None
+            raise VaultError("The password file is damaged, or was changed by something other than Sunna.") from None
         except (ValueError, TypeError, UnicodeDecodeError):
             raise VaultError("The password file is damaged.") from None
         if not isinstance(payload, dict):

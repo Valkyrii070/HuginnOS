@@ -2555,7 +2555,7 @@ class Files(QObject):
             if "not authorized" in low:
                 why = "Unlocking that drive needs an administrator's password."
             elif bitlocker and ("not supported" in low or "unknown" in low):
-                why = "This BitLocker drive uses a kind of lock Huginn OS can't open. Unlock it in Windows, or turn BitLocker off there."
+                why = "This BitLocker drive uses a kind of lock Sunna OS can't open. Unlock it in Windows, or turn BitLocker off there."
             elif any(word in low for word in ("passphrase", "no key available", "failed to activate", "bad")):
                 why = "That password or recovery key didn't open it." if bitlocker else "That password didn't open it."
             else:
@@ -4090,7 +4090,7 @@ class Documents(QObject):
                 import sys
                 from PySide6.QtCore import QProcess
                 QProcess.startDetached(sys.executable, [str(Path(__file__).resolve()), "code", str(source)])
-                self._kind, self._why = "other", f"“{source.name}” opened in Forge, Huginn's code editor."
+                self._kind, self._why = "other", f"“{source.name}” opened in Forge, Sunna's code editor."
             else:
                 data = source.read_bytes()
                 if b"\0" in data:                                # (past the first 8 KB too: saving would mangle it)
@@ -5393,10 +5393,10 @@ class Archives(QObject):
                 try:
                     members = bsdtar_list(path)
                 except (OSError, subprocess.SubprocessError):
-                    self.failed.emit("This file isn't an archive Huginn can open.")
+                    self.failed.emit("This file isn't an archive Sunna can open.")
                     return
             else:
-                self.failed.emit("This file isn't an archive Huginn can open (zip and tar are supported).")
+                self.failed.emit("This file isn't an archive Sunna can open (zip and tar are supported).")
                 return
         except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError, EOFError) as err:
             self.failed.emit(f"The archive is damaged or unreadable: {err}")
@@ -6515,7 +6515,7 @@ APPS = {"files": ("Files", "Files.qml"), "calendar": ("Calendar", "Calendar.qml"
         "reminders": ("Reminders", "Reminders.qml"), "phone": ("Bifrost", "Phone.qml"), "print": ("Print & Scan", "PrintScan.qml"), "maps": ("Maps", "Maps.qml"), "podcasts": ("Podcasts", "Podcasts.qml"), "books": ("Books", "Books.qml"), "translate": ("Translate", "Translate.qml"), "games": ("Valhalla", "Games.qml"),
         "authenticator": ("Authenticator", "Authenticator.qml"), "feeds": ("Feeds", "Feeds.qml"), "money": ("Money", "Money.qml"), "shortcuts": ("Shortcuts", "Shortcuts.qml"), "clips": ("Clips", "Clips.qml"), "privacy": ("Privacy Report", "Privacy.qml"), "messages": ("Messages", "Messages.qml"), "characters": ("Characters", "Characters.qml"), "godot": ("Godot Manager", "Godot.qml"), "gamemode": ("Game Mode", "GameMode.qml"), "animate": ("Flipbook", "Animate.qml"), "fonts": ("Fonts", "Fonts.qml"), "sharing": ("Screen Sharing", "Sharing.qml"), "help": ("Help", "Help.qml"), "code": ("Forge", "Code.qml"),
         "easel": ("Easel", "Easel.qml"), "scan": ("Scan", "Scan.qml"), "machines": ("Hangar", "Machines.qml"), "tempo": ("Tempo", "Tempo.qml"), "devices": ("Devices", "Devices.qml"),
-        "installer": ("Install Huginn OS", "Installer.qml")}
+        "installer": ("Install Sunna OS", "Installer.qml")}
 
 
 class FileThumb(QQuickImageProvider):

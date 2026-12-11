@@ -90,7 +90,7 @@ def adapter_for(lang: str, file: str, root: Path, program: str = "", python: str
         if not has_debugpy(python):
             raise ValueError("Debugging Python needs debugpy (the python3-debugpy package).")
         return ([python, "-m", "debugpy.adapter"],
-                {"type": "python", "request": "launch", "name": "Huginn Forge", "program": file, "cwd": str(root), "console": "internalConsole",
+                {"type": "python", "request": "launch", "name": "Sunna Forge", "program": file, "cwd": str(root), "console": "internalConsole",
                  "justMyCode": True, "redirectOutput": True, "showReturnValue": True}, "debugpy")
     if lang in COMPILED:
         if not gdb_has_dap() and not lldb_dap():
@@ -253,7 +253,7 @@ def godot_for(root: Path, scene: str = "main", port: int = GODOT_DAP_PORT, pytho
     if not reachable("127.0.0.1", port):
         raise ValueError("Open the project in Godot's editor first (Build › Open in the editor): the game is debugged through it. "
                          f"(It listens on port {port}: Editor Settings › Network › Debug Adapter.)")
-    args = {"type": "godot", "request": "launch", "name": "Huginn Forge", "project": str(root), "scene": godot_scene(root, scene),
+    args = {"type": "godot", "request": "launch", "name": "Sunna Forge", "project": str(root), "scene": godot_scene(root, scene),
             "platform": "host", "noDebug": False}
     return ([python, str(Path(__file__).resolve().with_name("huginn_lsp_tcp.py")), "127.0.0.1", str(int(port))], args, "Godot")
 
@@ -341,7 +341,7 @@ def attach_for(kind: str, pid: int = 0, host: str = "", port: int = 0, program: 
     if kind == "python":
         if not has_debugpy(python):
             raise ValueError("Debugging Python needs debugpy (the python3-debugpy package).")
-        args = {"type": "python", "request": "attach", "name": "Huginn Forge", "justMyCode": False, "redirectOutput": True}
+        args = {"type": "python", "request": "attach", "name": "Sunna Forge", "justMyCode": False, "redirectOutput": True}
         if port:
             # A program started with "python3 -m debugpy --listen PORT" has its own adapter waiting on that port:
             # Code talks to it there (huginn_lsp_tcp.py carries the conversation; this computer only).
@@ -812,7 +812,7 @@ class Debugger(QObject):
         self._client = DapClient(argv, cwd, self)
         self._client.event.connect(self._event)
         self._client.gone.connect(self._ended)
-        self._client.request("initialize", {"clientID": "huginn-code", "clientName": "Huginn Forge", "adapterID": name.lower(), "pathFormat": "path",
+        self._client.request("initialize", {"clientID": "huginn-code", "clientName": "Sunna Forge", "adapterID": name.lower(), "pathFormat": "path",
                                             "linesStartAt1": True, "columnsStartAt1": True, "supportsVariableType": True, "supportsRunInTerminalRequest": False,
                                             "locale": "en"}, self._initialized)
         self.changed.emit()

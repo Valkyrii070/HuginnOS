@@ -32,7 +32,7 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "huginn" / "look"
 SHARE = Path(os.environ.get("HUGINN_LOOK_SHARE") or "/usr/share")
-MARK = "/* Huginn OS: written by huginn_look.py. Delete this line to keep your own changes. */"
+MARK = "/* Sunna OS: written by huginn_look.py. Delete this line to keep your own changes. */"
 
 
 def name_for(realm: str, dark: bool) -> str:
@@ -103,7 +103,7 @@ KDE_FONTS = {"font": "Inter Variable,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1", "menuFo
              "smallestReadableFont": "Inter Variable,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1",
              "fixed": "JetBrains Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"}
 QT_FIXED = "JetBrains Mono,10"
-QT_MARK = "; Huginn OS: written by huginn_look.py (Qt apps' look: Huginn's own, qt/). It is written again when the look changes."
+QT_MARK = "; Sunna OS: written by huginn_look.py (Qt apps' look: Sunna's own, qt/). It is written again when the look changes."
 
 
 def icon_theme() -> str:

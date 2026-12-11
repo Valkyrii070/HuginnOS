@@ -377,7 +377,7 @@ class Notifications(QObject):
         if method == "GetCapabilities":
             return GLib.Variant("(as)", (["body", "actions", "icon-static", "persistence", "body-hyperlinks", "inline-reply", "x-kde-urls"],))
         if method == "GetServerInformation":
-            return GLib.Variant("(ssss)", ("Huginn", "Huginn OS", "0.1", "1.2"))
+            return GLib.Variant("(ssss)", ("Huginn", "Sunna OS", "0.1", "1.2"))
         if method == "CloseNotification":
             self.close(args[0], 3)
             return None
@@ -1136,7 +1136,7 @@ class Session(QObject):
         """Ask KWin's shortcut service for the hardware keys (as Plasma's own services did)."""
         if not self.sb:
             return
-        comp = ["huginn-session", "", "Huginn OS", ""]
+        comp = ["huginn-session", "", "Sunna OS", ""]
         for name, (qt_key, label) in KEY_NAMES.items():
             key = getattr(Qt.Key, qt_key, None)
             if key is None:
@@ -1407,7 +1407,7 @@ class Session(QObject):
         if fd is not None:
             return fd
         got, fdl = self.yb.call("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit",
-                                GLib.Variant("(ssss)", (what, "Huginn OS", why, "block")), "(h)", fds=True)
+                                GLib.Variant("(ssss)", (what, "Sunna OS", why, "block")), "(h)", fds=True)
         if got and fdl:
             return fdl.get(got[0])
         return None
@@ -1540,7 +1540,7 @@ class Session(QObject):
         if method == "GetSecrets":
             connection, path, setting, hints, flags = args
             if not flags & 0x1:                               # not allowed to ask anyone: nothing to give
-                inv.return_dbus_error(NM_NO_SECRETS, "Huginn only answers by asking")
+                inv.return_dbus_error(NM_NO_SECRETS, "Sunna only answers by asking")
                 return Ellipsis
             conn = connection.get("connection", {})
             wifi = connection.get("802-11-wireless", {})

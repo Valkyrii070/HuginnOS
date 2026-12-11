@@ -572,13 +572,13 @@ class Testing(QObject):
         self._runs = [
             dict(path="/demo/Hollow Fjord 2026-12-04 14.05.31.csv", name="Hollow Fjord", when=int(now - 3600), frames=8040, seconds=134.0, fps=60.0, low1=48.2, low01=31.5,
                  median=16.6, worst=44.1, hitches=4, hitchesPerMin=1.8, steady=97, gpuLoad=86, gpuTemp=74, cpuLoad=31, vram=6.4,
-                 gpu="AMD Radeon RX 7800 XT", cpu="AMD Ryzen 7 7700", os="Huginn OS 1.0", kernel="6.17.0-8-generic"),
+                 gpu="AMD Radeon RX 7800 XT", cpu="AMD Ryzen 7 7700", os="Sunna OS 1.0", kernel="6.17.0-8-generic"),
             dict(path="/demo/Hollow Fjord 2026-12-03 18.22.10.csv", name="Hollow Fjord", when=int(now - 26 * 3600), frames=7400, seconds=131.0, fps=56.5, low1=39.8, low01=22.0,
                  median=17.4, worst=71.3, hitches=11, hitchesPerMin=5.0, steady=91, gpuLoad=91, gpuTemp=77, cpuLoad=38, vram=7.1,
-                 gpu="AMD Radeon RX 7800 XT", cpu="AMD Ryzen 7 7700", os="Huginn OS 1.0", kernel="6.17.0-8-generic"),
+                 gpu="AMD Radeon RX 7800 XT", cpu="AMD Ryzen 7 7700", os="Sunna OS 1.0", kernel="6.17.0-8-generic"),
             dict(path="/demo/Ironwake 2026-12-02 11.40.02.csv", name="Ironwake", when=int(now - 50 * 3600), frames=21400, seconds=180.0, fps=118.9, low1=84.0, low01=61.3,
                  median=8.3, worst=25.0, hitches=2, hitchesPerMin=0.7, steady=98, gpuLoad=99, gpuTemp=80, cpuLoad=44, vram=9.8,
-                 gpu="AMD Radeon RX 7800 XT", cpu="AMD Ryzen 7 7700", os="Huginn OS 1.0", kernel="6.17.0-8-generic")]
+                 gpu="AMD Radeon RX 7800 XT", cpu="AMD Ryzen 7 7700", os="Sunna OS 1.0", kernel="6.17.0-8-generic")]
         for r in self._runs:
             r["whenWords"] = when_words(r["when"], now)
         still = next((f for f in (Path("/usr/share/huginn-os/live/stills/niflheim-day.jpg"), HERE.parent / "config/overlay/usr/share/huginn-os/live/stills/niflheim-day.jpg") if f.is_file()), None)

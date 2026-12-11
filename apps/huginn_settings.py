@@ -717,7 +717,7 @@ def upmix_on() -> bool:
 
 
 def upmix_conf(on: bool) -> str:
-    return ("# Huginn OS: Settings › Sound › Fill every speaker. " + ("Stereo is spread over all the speakers there are (voices in the\n"
+    return ("# Sunna OS: Settings › Sound › Fill every speaker. " + ("Stereo is spread over all the speakers there are (voices in the\n"
             "# centre, the low end to the subwoofer)." if on else "Off: stereo stays in the front two.") + "\n"
             "stream.properties = {\n"
             f"    channelmix.upmix        = {'true' if on else 'false'}\n"
@@ -1722,7 +1722,7 @@ def demo_state() -> dict:
                   "rows": [{"name": "Computer", "value": "Framework Laptop 13"},
                            {"name": "Processor", "value": "AMD Ryzen 7 7840U"}, {"name": "Graphics", "value": "Radeon 780M"},
                            {"name": "Memory", "value": "32 GB"}, {"name": "Storage", "value": "612 GB free of 1 TB"},
-                           {"name": "System", "value": "Huginn OS 0.1 (Ubuntu 26.04 LTS)"}, {"name": "Kernel", "value": "6.17.0-8-generic"}], "used": 0.39},
+                           {"name": "System", "value": "Sunna OS 0.1 (Ubuntu 26.04 LTS)"}, {"name": "Kernel", "value": "6.17.0-8-generic"}], "used": 0.39},
     }
 
 
@@ -1971,7 +1971,7 @@ class SystemSettings(QObject):
         self._report = {"busy": True, "step": "Starting", "path": "", "error": ""}
         self.reportChanged.emit()
         if self._demo:
-            self._report = {"busy": False, "step": "", "path": str(Path.home() / "Documents" / "Huginn OS report.zip"), "error": ""}
+            self._report = {"busy": False, "step": "", "path": str(Path.home() / "Documents" / "Sunna OS report.zip"), "error": ""}
             self.reportChanged.emit()
             return
 
@@ -2408,7 +2408,7 @@ class SystemSettings(QObject):
             Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync("org.huginn.Shell", "/org/huginn/Shell", "org.huginn.Shell", "Key",
                                                                  GLib.Variant("(s)", ("saver-now",)), None, 0, 3000, None)
         except Exception:                                      # noqa: BLE001
-            self.said.emit("The screen saver can be previewed in Huginn's own session.", True)
+            self.said.emit("The screen saver can be previewed in Sunna's own session.", True)
 
     @Slot(str, int, int)
     def placeScreen(self, name: str, x: int, y: int) -> None:
@@ -3129,7 +3129,7 @@ class SystemSettings(QObject):
 
     @Slot()
     def resetAllShortcuts(self) -> None:
-        self._shortcut_change(lambda data: data.update(keys={}) or "Huginn's shortcuts are as they came.")
+        self._shortcut_change(lambda data: data.update(keys={}) or "Sunna's shortcuts are as they came.")
 
     @Slot(str, str, str)
     def addOwnShortcut(self, run: str, name: str, combo: str) -> None:
@@ -3297,7 +3297,7 @@ class SystemSettings(QObject):
             return
         src = Path(path)
         if not src.is_file() or not src.name.lower().endswith(self._shell.PICTURES):
-            self.said.emit("That isn't a picture Huginn can show.", True)
+            self.said.emit("That isn't a picture Sunna can show.", True)
             return
         if self._demo:
             self._shell.set("wallpaper", str(src))

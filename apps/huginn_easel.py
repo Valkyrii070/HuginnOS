@@ -2617,7 +2617,7 @@ class Document:
         gen.setSize(QSize(self.w, self.h))
         gen.setViewBox(QRect(0, 0, self.w, self.h))
         gen.setTitle(Path(path).stem)
-        gen.setDescription("Made in Huginn Easel")
+        gen.setDescription("Made in Sunna Easel")
         p = QPainter(gen)
         self._paint_vectors(p)
         p.end()
@@ -2631,7 +2631,7 @@ class Document:
         from PySide6.QtGui import QPageLayout
         from PySide6.QtCore import QMarginsF
         writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Point)
-        writer.setCreator("Huginn Easel")
+        writer.setCreator("Sunna Easel")
         p = QPainter(writer)
         self._paint_vectors(p)
         p.end()

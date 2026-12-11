@@ -104,7 +104,7 @@ def viewer_args(host: str, port: int, user: str, password: str, full: bool, pin:
     if pin:
         colons = ":".join(pin[i:i + 2] for i in range(0, len(pin), 2))
         cert = f"/cert:fingerprint:sha256:{pin},fingerprint:sha256:{colons}"
-    args = [f"/v:{host}:{port}", f"/u:{user}", f"/p:{password}", cert, "/dynamic-resolution", "+clipboard", "/sound", "/t:" + f"{host} · Huginn"]
+    args = [f"/v:{host}:{port}", f"/u:{user}", f"/p:{password}", cert, "/dynamic-resolution", "+clipboard", "/sound", "/t:" + f"{host} · Sunna"]
     if full:
         args.append("/f")
     return args
@@ -198,7 +198,7 @@ def certificate(folder: Path = TLS) -> tuple:
     folder.mkdir(parents=True, exist_ok=True)
     os.chmod(folder, 0o700)
     k = rsa.generate_private_key(65537, 2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Huginn OS")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Sunna OS")])
     now = dt.datetime.now(dt.timezone.utc)
     names = [x509.DNSName(host)] + ([x509.DNSName(host + ".local")] if "." not in host else [])
     c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key()).serial_number(x509.random_serial_number())
@@ -392,7 +392,7 @@ class Sharing(QObject):
             self.changed.emit()
             return
         if not self._server:
-            self._why = "Sharing needs Huginn's own desktop session, which shares the screen itself."
+            self._why = "Sharing needs Sunna's own desktop session, which shares the screen itself."
             self.changed.emit()
             return
         self._stop_server()

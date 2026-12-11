@@ -158,7 +158,7 @@ def create(reason: str = "", dev: str = "", mine: bool = False, boot: Path = Non
            menu: bool = True) -> dict:
     dev = dev or system_device()
     if not dev:
-        raise Problem("Restore points need Huginn OS installed on btrfs (as the installer does). This system isn't.")
+        raise Problem("Restore points need Sunna OS installed on btrfs (as the installer does). This system isn't.")
     if boot is None and separate_boot():
         boot = Path("/boot")
     kernel = kernel or boot_kernel(boot or Path("/boot"))
@@ -369,7 +369,7 @@ def menu_text(points: list, fs_uuid: str, boot_uuid: str, args: str) -> str:
     if not points:
         return ""
     lines = ["# The restore points (huginn-snapshot writes this; /etc/grub.d/41_huginn_snapshots reads it).",
-             "submenu 'Huginn OS restore points' --id huginn-restore-points {"]
+             "submenu 'Sunna OS restore points' --id huginn-restore-points {"]
     for p in points:
         when = time.strftime("%a %d %b %Y, %H:%M", time.localtime(p["date"]))
         title = f"{when}: {plain_reason(p.get('reason', ''))}"

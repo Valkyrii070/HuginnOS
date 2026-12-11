@@ -326,7 +326,7 @@ class Easel(QObject):
         shapes = ez.new_layer("vector", "Title", 1600, 1000)
         shapes["shapes"] = [
             {"id": "s1", "type": "rect", "x": 110, "y": 120, "w": 620, "h": 250, "radius": 36, "fill": "#CCFFFFFF", "stroke": "", "width": 0, "opacity": 1},
-            {"id": "s2", "type": "text", "x": 150, "y": 150, "text": "Huginn\nEasel", "font": "Inter", "size": 84, "weight": 800, "fill": "#2E1A47", "opacity": 1},
+            {"id": "s2", "type": "text", "x": 150, "y": 150, "text": "Sunna\nEasel", "font": "Inter", "size": 84, "weight": 800, "fill": "#2E1A47", "opacity": 1},
             {"id": "s3", "type": "star", "x": 600, "y": 160, "w": 90, "h": 90, "points": 5, "inner": 0.45, "fill": "#FD6585", "stroke": "#2E1A47", "width": 4, "opacity": 1},
             {"id": "s4", "type": "path", "subs": [{"nodes": [{"x": 820, "y": 300, "ox": 900, "oy": 180}, {"x": 1000, "y": 260, "ix": 950, "iy": 330, "ox": 1050, "oy": 200},
                                                             {"x": 1180, "y": 240, "ix": 1120, "iy": 160}], "closed": False}], "fill": "", "stroke": "#FFFFFF", "width": 8, "opacity": 0.9}]

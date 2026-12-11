@@ -507,7 +507,7 @@ def write(deck: dict, path, title: str = "") -> None:
         if not frame and look.get("deco") and lay in ("content", "two", "titleonly"):
             t = next(r for r in sm.placeholders(lay, deck.get("size", "16:9")) if r[0] == "title")
             bar = {"id": "deco", "kind": "shape", "shape": "rounded", "x": t[1] + sm.INSET_X, "y": t[2] + t[4] + 4, "w": 112, "h": 8, "fill": "accent1",
-                   "name": "Huginn accent", "paras": []}
+                   "name": "Sunna accent", "paras": []}
             shapes += item_xml(bar, sid, lay, look, None, placeholders=False)
             sid += 1
         for role, x, y, w, h in sm.placeholders(lay, deck.get("size", "16:9")):
@@ -532,7 +532,7 @@ def write(deck: dict, path, title: str = "") -> None:
     deco = ""
     if look.get("deco") == "orb":
         orb = {"x": W * 0.68, "y": -sm.SLIDE_H * 0.45, "w": W * 0.5, "h": W * 0.5}
-        deco = (f'<p:sp><p:nvSpPr><p:cNvPr id="9" name="Huginn orb"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>{xfrm_xml(orb)}'
+        deco = (f'<p:sp><p:nvSpPr><p:cNvPr id="9" name="Sunna orb"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>{xfrm_xml(orb)}'
                 f'<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{hexval(look["accents"][0])}"><a:alpha val="10000"/>'
                 "</a:srgbClr></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>")
     mbg = bg_xml(look["bg"], lambda src: media_for(src, mrels))
@@ -691,7 +691,7 @@ def write(deck: dict, path, title: str = "") -> None:
                                   '<p:gridSpacing cx="76200" cy="76200"/></p:viewPr>')
     files["ppt/tableStyles.xml"] = f'{HEAD}<a:tblStyleLst xmlns:a="{A}" def="{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}"/>'
     files["docProps/app.xml"] = (f'{HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
-                                 f'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Huginn Slides</Application>'
+                                 f'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Sunna Slides</Application>'
                                  f'<Slides>{len(deck["slides"])}</Slides></Properties>')
     files["docProps/core.xml"] = (f'{HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
                                   f'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{escape(title)}</dc:title></cp:coreProperties>')

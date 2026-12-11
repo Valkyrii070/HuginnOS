@@ -229,9 +229,9 @@ if QObject is not None:
                 rows = [("Send the release notes", d(0), "10:00", "", False, True), ("Call Sam about the dock", d(0), "16:30", "He wanted widgets that snap to a grid.", False, False),
                         ("Water the plants", d(-1), "", "", False, False), ("Book the hardware test", d(2), "11:00", "", False, False), ("Renew the domain", d(9), "", "", False, False),
                         ("Back up the build machine", d(0), "", "", True, False)]
-                self._data = {"lists": [FIRST_LIST, "Huginn OS", "Home"], "gone": {},
+                self._data = {"lists": [FIRST_LIST, "Sunna OS", "Home"], "gone": {},
                               "items": [{"id": str(i), "title": t, "due": due, "time": at, "note": note, "done": done, "flag": flag, "repeat": "weekly" if i == 2 else "",
-                                         "list": ["Huginn OS", "Huginn OS", "Home", "Huginn OS", FIRST_LIST, "Home"][i], "changed": 0} for i, (t, due, at, note, done, flag) in enumerate(rows)]}
+                                         "list": ["Sunna OS", "Sunna OS", "Home", "Sunna OS", FIRST_LIST, "Home"][i], "changed": 0} for i, (t, due, at, note, done, flag) in enumerate(rows)]}
                 return
             self._data = _read(self._path)
             self._seen = self._stamp()

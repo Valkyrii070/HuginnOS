@@ -114,7 +114,7 @@ class Web:
 
     def call(self, method: str, url: str, body: bytes = None, headers: dict = None, depth: str = None, hops: int = 5) -> tuple:
         if not url.startswith("https://") and not url.startswith("http://127.0.0.1") and not url.startswith("http://localhost"):
-            raise AccountError("Huginn only talks to accounts over HTTPS.")
+            raise AccountError("Sunna only talks to accounts over HTTPS.")
         h = {"User-Agent": "Huginn-OS-Online-Accounts", **(headers or {}), **self.auth()}
         if depth is not None:
             h["Depth"] = depth
@@ -133,7 +133,7 @@ class Web:
             if err.code in (301, 302, 303, 307, 308) and hops > 0:
                 target = urllib.parse.urljoin(url, err.headers.get("Location", ""))
                 if self._site(urllib.parse.urlsplit(target).hostname) != self._site(urllib.parse.urlsplit(url).hostname):
-                    raise AccountError("The server sent Huginn somewhere else, so it stopped there to keep your sign-in safe.") from None
+                    raise AccountError("The server sent Sunna somewhere else, so it stopped there to keep your sign-in safe.") from None
                 return self.call("GET" if err.code == 303 else method, target, body, headers, depth, hops - 1)
             if err.code in (401, 403):
                 raise AccountError("The account didn't accept the sign-in. Sign in again from Settings.") from None
@@ -585,7 +585,7 @@ def sync_one(acct: dict, secret: dict, rotated=None, log=print) -> dict:
     except (OSError, ValueError, KeyError) as err:
         result["error"] = f"Something went wrong: {err}"[:200]
     except Exception as err:                                        # noqa: BLE001  (a sign-in error from huginn_mail, mostly)
-        result["error"] = "The account signed Huginn out. Sign in again from Settings." if str(err) == "signed-out" else str(err)[:200]
+        result["error"] = "The account signed Sunna out. Sign in again from Settings." if str(err) == "signed-out" else str(err)[:200]
     return result
 
 
@@ -661,7 +661,7 @@ def nextcloud_flow(server: str, open_url, stopped, wait: float = 600) -> dict:
         server = "https://" + server
     if not server.startswith("https://"):
         raise AccountError("Use the https:// address of your Nextcloud.")
-    req = urllib.request.Request(server + "/index.php/login/v2", data=b"", method="POST", headers={"User-Agent": "Huginn OS"})
+    req = urllib.request.Request(server + "/index.php/login/v2", data=b"", method="POST", headers={"User-Agent": "Sunna OS"})
     try:
         with urllib.request.urlopen(req, timeout=30) as reply:
             start = json.loads(reply.read())
@@ -676,7 +676,7 @@ def nextcloud_flow(server: str, open_url, stopped, wait: float = 600) -> dict:
         if stopped():
             raise AccountError("")
         time.sleep(2)
-        req = urllib.request.Request(poll["endpoint"], data=urllib.parse.urlencode({"token": poll.get("token", "")}).encode(), method="POST", headers={"User-Agent": "Huginn OS"})
+        req = urllib.request.Request(poll["endpoint"], data=urllib.parse.urlencode({"token": poll.get("token", "")}).encode(), method="POST", headers={"User-Agent": "Sunna OS"})
         try:
             with urllib.request.urlopen(req, timeout=20) as reply:
                 done = json.loads(reply.read())
@@ -686,7 +686,7 @@ def nextcloud_flow(server: str, open_url, stopped, wait: float = 600) -> dict:
                 raise AccountError(f"The Nextcloud answered {err.code}.") from None
         except (OSError, ValueError):
             continue
-    raise AccountError("Nobody finished signing in, so Huginn stopped waiting.")
+    raise AccountError("Nobody finished signing in, so Sunna stopped waiting.")
 
 
 def oauth_ready(provider: str) -> bool:
@@ -818,7 +818,7 @@ class Accounts(QObject):
             self.said.emit("Unlock Passwords first: that's where the sign-in is kept.", True)
             return
         if p["sign"] == "oauth" and not oauth_ready(provider):
-            self.said.emit(f"This copy of Huginn isn't registered with {p['name']} yet, so it can't use its sign-in page. See Help › Online Accounts.", True)
+            self.said.emit(f"This copy of Sunna isn't registered with {p['name']} yet, so it can't use its sign-in page. See Help › Online Accounts.", True)
             return
         self._adding, self._stop = provider, False
         self._waiting = p["name"] if p["sign"] != "password" else ""

@@ -935,7 +935,7 @@ class Sync:
             self.state["sent"] = now
             self.state["error"] = ""
         except OSError:
-            self.state["error"] = "Huginn couldn't write to the sync folder."
+            self.state["error"] = "Sunna couldn't write to the sync folder."
         self.state["last_sync"] = now
         self._save_state()
         return {"changed": sum(len(v) for v in changes.values()), "devices": seen, "error": self.state["error"], "kept": self.local.kept_copies}

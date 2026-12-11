@@ -349,10 +349,10 @@ def _read_dv(root, day_first: bool) -> tuple:
 
 def _comments_parts(notes: dict, n: int) -> tuple:
     """(comments xml, vml drawing) for a sheet's notes: Excel shows notes through the VML shapes."""
-    authors = sorted({x.get("by") or "Huginn Sheets" for x in notes.values()})
+    authors = sorted({x.get("by") or "Sunna Sheets" for x in notes.values()})
     rows, shapes = [], []
     for k, ((r, c), x) in enumerate(sorted(notes.items())):
-        who = x.get("by") or "Huginn Sheets"
+        who = x.get("by") or "Sunna Sheets"
         rows.append(f'<comment ref="{se.ref_name(r, c)}" authorId="{authors.index(who)}"><text><r><rPr><b/><sz val="9"/></rPr><t xml:space="preserve">{escape(who)}:</t></r>'
                     f'<r><rPr><sz val="9"/></rPr><t xml:space="preserve">\n{escape(x["text"])}</t></r></text></comment>')
         shapes.append(f'<v:shape id="_x0000_s{1025 + k}" type="#_x0000_t202" style="position:absolute;margin-left:59.25pt;margin-top:1.5pt;width:108pt;height:59.25pt;z-index:{k + 1};visibility:hidden" '

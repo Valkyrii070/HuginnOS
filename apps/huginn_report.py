@@ -136,10 +136,10 @@ def private_names() -> list:
 def gather(say=print) -> dict:
     """Each file of the report, by name."""
     files = {}
-    say("This computer and Huginn OS")
+    say("This computer and Sunna OS")
     live = Path("/cdrom/casper").is_dir()
     files["system.txt"] = "".join([
-        section("Huginn OS", read("/etc/os-release") + ("Running from the installation drive (live session)\n" if live else "")),
+        section("Sunna OS", read("/etc/os-release") + ("Running from the installation drive (live session)\n" if live else "")),
         section("Kernel", run(["uname", "-a"]) + read("/proc/cmdline")),
         section("Started", run(["uptime"]) + ("UEFI\n" if Path("/sys/firmware/efi").is_dir() else "BIOS (legacy)\n") + run(["mokutil", "--sb-state"])),
         section("Virtual machine", run(["systemd-detect-virt"])),
@@ -205,10 +205,10 @@ def gather(say=print) -> dict:
     return files
 
 
-README = """Huginn OS problem report, made {when}.
+README = """Sunna OS problem report, made {when}.
 
 These are plain text files: open any of them to see what's in it.
-  system.txt            Huginn OS's version, the kernel, processor, memory, disks, services that failed
+  system.txt            Sunna OS's version, the kernel, processor, memory, disks, services that failed
   hardware.txt          graphics (with the driver in use), screens, sound, network devices, Bluetooth, temperatures
   log-this-start.txt    the system's log since the computer started
   problems.txt          its warnings and errors, and the errors of the start before
@@ -229,11 +229,11 @@ def make(folder: Path = None, say=print) -> Path:
     files = gather(say)
     now = dt.datetime.now()
     folder = folder or next((p for p in (Path.home() / "Documents", Path.home()) if p.is_dir()), Path.home())
-    out = folder / f"Huginn OS report {now:%Y-%m-%d %H.%M}.zip"
+    out = folder / f"Sunna OS report {now:%Y-%m-%d %H.%M}.zip"
     n = 1
     while out.exists():
         n += 1
-        out = folder / f"Huginn OS report {now:%Y-%m-%d %H.%M} ({n}).zip"
+        out = folder / f"Sunna OS report {now:%Y-%m-%d %H.%M} ({n}).zip"
     say("Writing it")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("README.txt", README.format(when=now.strftime("%d %B %Y at %H:%M")))

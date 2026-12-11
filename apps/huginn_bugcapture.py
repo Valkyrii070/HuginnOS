@@ -323,11 +323,11 @@ def system_text(info: dict, app: str, frames: dict, now: float = None) -> str:
     return "".join([
         hr.section("The game", "\n".join(game) + "\n"),
         hr.section("When it was captured", "\n".join(readings + [time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(now))]) + "\n"),
-        hr.section("Huginn OS", os_line + "\n" + hr.run(["uname", "-r"], 5)),
+        hr.section("Sunna OS", os_line + "\n" + hr.run(["uname", "-r"], 5)),
         hr.section("Processor and memory", cpu_name + "\n" + hr.run(["free", "-h"], 5)),
         hr.section("Graphics", gpus + "\n" + gl + "\n"),
         hr.section("Vulkan", "\n".join(hr.run(["vulkaninfo", "--summary"], 15).splitlines()[:60]) + "\n"),
-        hr.section("Screens", ("\n".join(screens) or "(only Huginn's own desktop says)") + "\n"),
+        hr.section("Screens", ("\n".join(screens) or "(only Sunna's own desktop says)") + "\n"),
     ])
 
 

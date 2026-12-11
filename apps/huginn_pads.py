@@ -103,7 +103,7 @@ class PadTester(QObject):
         try:
             self._fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as e:
-            self._error = "Huginn OS isn't allowed to read this controller." if e.errno in (1, 13) else "The controller went away."
+            self._error = "Sunna OS isn't allowed to read this controller." if e.errno in (1, 13) else "The controller went away."
             self.changed.emit()
             return
         for code, name in AXES.items():

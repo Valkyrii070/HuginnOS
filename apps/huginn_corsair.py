@@ -96,7 +96,7 @@ def report(who: int, cmd: int, args=b"") -> bytes:
         or (who == HEADSET and cmd == WRITE and args[:1] == bytes([LIGHT_HANDLE]) and args[5:7] == COLOURS
             and int.from_bytes(args[1:5], "little") == len(args) - 5 <= LEN - 8))
     if not ok:
-        raise ValueError(f"not a report Huginn sends: {who:#04x} {cmd:#04x} {args.hex()}")
+        raise ValueError(f"not a report Sunna sends: {who:#04x} {cmd:#04x} {args.hex()}")
     rep = bytearray(LEN)
     rep[0], rep[1], rep[2] = 0x02, who, cmd
     rep[3:3 + len(args)] = args

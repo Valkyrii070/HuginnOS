@@ -116,7 +116,7 @@ def save_live(ident: str, spec, media: str = "") -> str:
         src = Path(media)
         kinds = PICTURES if spec["base"] == "picture" else VIDEOS
         if not src.is_file() or not src.name.lower().endswith(kinds):
-            raise Refused("That isn't a " + ("picture" if spec["base"] == "picture" else "video") + " Huginn can show.")
+            raise Refused("That isn't a " + ("picture" if spec["base"] == "picture" else "video") + " Sunna can show.")
         name = ("picture" if spec["base"] == "picture" else "video") + src.suffix.lower()
         if src.resolve() != (folder / name).resolve():
             part = folder / f".{name}.part"
@@ -168,11 +168,11 @@ def import_live(path: str) -> str:
     taken from it. Returns the new one's id."""
     src = Path(path)
     if not zipfile.is_zipfile(src):
-        raise Refused("That isn't a Huginn wallpaper file.")
+        raise Refused("That isn't a Sunna wallpaper file.")
     with zipfile.ZipFile(src) as z:
         names = set(z.namelist())
         if "wallpaper.json" not in names:
-            raise Refused("That isn't a Huginn wallpaper file.")
+            raise Refused("That isn't a Sunna wallpaper file.")
         if sum(i.file_size for i in z.infolist()) > 4 * 1024 ** 3:
             raise Refused("That wallpaper is too big to add.")
         spec = clean_spec(json.loads(z.read("wallpaper.json").decode("utf-8", "replace")))
@@ -413,7 +413,7 @@ def add_theme(path: str) -> list:
     written, links and odd paths are left out (tarfile's "data" filter), and a huge one is refused."""
     src = Path(path)
     if not src.is_file() or not src.name.lower().endswith(ARCHIVES):
-        raise Refused("That isn't a theme file Huginn can open (.tar.gz, .tar.xz or .zip).")
+        raise Refused("That isn't a theme file Sunna can open (.tar.gz, .tar.xz or .zip).")
     with tempfile.TemporaryDirectory(dir=str(CACHE) if CACHE.exists() else None) as tmp:
         root = Path(tmp) / "x"
         root.mkdir()

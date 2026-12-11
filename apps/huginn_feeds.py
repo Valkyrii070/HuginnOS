@@ -24,7 +24,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
-AGENT = "Huginn Feeds/1.0 (desktop app; https://github.com/Valkyrii070/HuginnOS)"
+AGENT = "Sunna Feeds/1.0 (desktop app; https://github.com/Valkyrii070/HuginnOS)"
 KEEP = 400                  # newest articles kept per feed (starred ones are always kept)
 FRESH = 30 * 60             # how often the open app checks again
 ATOM, RDF, RSS1, CONTENT, DC = ("{http://www.w3.org/2005/Atom}", "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}", "{http://purl.org/rss/1.0/}",
@@ -186,7 +186,7 @@ def find_feeds(page: bytes, base: str) -> list:
 def opml(feeds: list) -> str:
     rows = "".join(f'    <outline type="rss" text="{html.escape(f.get("title") or f["url"], quote=True)}" title="{html.escape(f.get("title") or f["url"], quote=True)}"'
                    f' xmlUrl="{html.escape(f["url"], quote=True)}" htmlUrl="{html.escape(f.get("site") or "", quote=True)}"/>\n' for f in feeds)
-    return f'<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <head><title>Feeds from Huginn OS</title></head>\n  <body>\n{rows}  </body>\n</opml>\n'
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <head><title>Feeds from Sunna OS</title></head>\n  <body>\n{rows}  </body>\n</opml>\n'
 
 
 def read_opml(raw: bytes) -> list:

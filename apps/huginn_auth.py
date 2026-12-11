@@ -143,7 +143,7 @@ def parse_migration(link: str) -> list:
             algo = {1: "SHA1", 2: "SHA256", 3: "SHA512", 4: "MD5"}.get(f.get(4, 1), "")
             digits = {1: 6, 2: 8, 3: 7}.get(f.get(5, 1), 0)
             if not algo or not digits:
-                raise ValueError(f"one account in it uses a kind of code Huginn doesn't know ({f.get(4)}, {f.get(5)}), so none were added")
+                raise ValueError(f"one account in it uses a kind of code Sunna doesn't know ({f.get(4)}, {f.get(5)}), so none were added")
             kind = {1: "hotp", 2: "totp"}.get(f.get(6, 2), "totp")
             name = f.get(2, b"").decode("utf-8", "replace")
             issuer = f.get(3, b"").decode("utf-8", "replace")

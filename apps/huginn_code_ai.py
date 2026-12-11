@@ -43,7 +43,7 @@ def secret(*names) -> bool:
 
 SKIP_PARTS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
 
-PROTOCOL = """You're helping with a software project in Code, Huginn OS's code editor. You're given the project's files
+PROTOCOL = """You're helping with a software project in Code, Sunna OS's code editor. You're given the project's files
 by name, and the file open in the editor. You can look at the project before you answer: reply with nothing but one
 or more of these lines, and you'll be given what they find.
 READ path              a file (paths as listed, relative to the project)
@@ -218,7 +218,7 @@ class ProjectAI(QObject):
 
     def _where_label(self) -> str:
         if getattr(self.host, "_demo", False):
-            return "Huginn AI (a demonstration)"
+            return "Sunna AI (a demonstration)"
         cfg = hai.load_config()
         prov = cfg.get("provider", "")
         if prov == "local":
@@ -381,7 +381,7 @@ class ProjectAI(QObject):
             return
         ctx = dict(ctx or {})
         if not getattr(self.host, "_demo", False) and not hai.ready("code"):
-            self._entries = self._entries + [{"kind": "you", "text": question}, {"kind": "trouble", "text": "Huginn AI is off for Forge. Turn it on in Settings › AI."}]
+            self._entries = self._entries + [{"kind": "you", "text": question}, {"kind": "trouble", "text": "Sunna AI is off for Forge. Turn it on in Settings › AI."}]
             self.changed.emit()
             return
         self._entries = self._entries + [{"kind": "you", "text": question}]

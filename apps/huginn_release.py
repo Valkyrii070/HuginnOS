@@ -480,7 +480,7 @@ def fetch_tree(root, get, stage: Path, log) -> tuple:
     """The newest Huginn OS on this system's branch, unpacked and checked in `stage`/tree: (folder, {sha, date, title})."""
     have = osu.source(root)
     new = osu.latest(have, get)
-    log(f"Fetching Huginn OS {new['date']} ({new['sha'][:7]})…")
+    log(f"Fetching Sunna OS {new['date']} ({new['sha'][:7]})…")
     data = get(f"https://codeload.github.com/{have['repo']}/tar.gz/{new['sha']}", 900, osu.MAX_TREE)
     kit = stage / "tree"
     if kit.exists():
@@ -489,7 +489,7 @@ def fetch_tree(root, get, stage: Path, log) -> tuple:
     bad = osu.check_kit(kit)
     if bad:
         shutil.rmtree(kit, ignore_errors=True)
-        raise Problem("The newest Huginn OS isn't sound, so nothing was made ready: " + "; ".join(bad[:3]) + ".")
+        raise Problem("The newest Sunna OS isn't sound, so nothing was made ready: " + "; ".join(bad[:3]) + ".")
     return kit, new
 
 
@@ -501,7 +501,7 @@ def stage(root, runner=osu.run, get=osu.fetch, log=print, kit: Path = None, room
     Huginn's Qt parts are built for the new Qt (both for the check script, which is where they get built)."""
     root = Path(root)
     if osu.is_live(root):
-        raise Problem("This is Huginn OS running from the installation drive: install it, and the installed system moves with Ubuntu.")
+        raise Problem("This is Sunna OS running from the installation drive: install it, and the installed system moves with Ubuntu.")
     now, nxt = next_release(root)
     if kit is not None:
         rels = read_releases(Path(kit) / TREE_RELEASES)
@@ -519,7 +519,7 @@ def stage(root, runner=osu.run, get=osu.fetch, log=print, kit: Path = None, room
         new = {"sha": sha or osu.source(root).get("commit", ""), "date": time.strftime("%Y-%m-%d"), "title": "this tree"}
     rels = read_releases(Path(kit) / TREE_RELEASES)
     if nxt["name"] not in [r["name"] for r in rels]:
-        raise Problem(f"Huginn OS isn't ready for Ubuntu {nxt['version']} yet: it hasn't been checked on it. It moves once it has.")
+        raise Problem(f"Sunna OS isn't ready for Ubuntu {nxt['version']} yet: it hasn't been checked on it. It moves once it has.")
     src = ubuntu_sources(root)
     text = (root / src["file"]).read_text(encoding="utf-8", errors="replace")
     side = stage_dir / "sources.list.d"
@@ -561,23 +561,23 @@ def stage(root, runner=osu.run, get=osu.fetch, log=print, kit: Path = None, room
             raise Problem("apt couldn't work out the move to Ubuntu " + nxt["version"] + " (" + (out.strip().splitlines() or ["apt failed"])[-1][:200] + "). Nothing was changed.")
     lost = sorted(set(plan["remove"]) & (set(want) | PROTECTED))
     if lost:
-        raise Problem(f"Moving to Ubuntu {nxt['version']} would take away {', '.join(lost[:5])}, which Huginn OS needs, so it wasn't made ready. A later Huginn OS will know what to do.")
+        raise Problem(f"Moving to Ubuntu {nxt['version']} would take away {', '.join(lost[:5])}, which Sunna OS needs, so it wasn't made ready. A later Sunna OS will know what to do.")
     comp = root / "usr/bin/huginn-compositor"
     libs = lib_packages(root, needed_libs(comp), runner) if comp.is_file() else {}
     _code, pol = runner(["apt-cache", "policy"] + apt_side() + sorted(set(want) | set(libs.values()) | {"libqt6core6t64"}), 300)
     cand = candidates(pol)
     gone = [p for p in want if not cand.get(p)]
     if gone:
-        raise Problem(f"Ubuntu {nxt['version']} has no {', '.join(gone[:5])}, which Huginn OS needs: not ready to move yet.")
+        raise Problem(f"Ubuntu {nxt['version']} has no {', '.join(gone[:5])}, which Sunna OS needs: not ready to move yet.")
     lost_libs = sorted(lib for lib, pkg in libs.items() if not cand.get(pkg) or pkg in plan["remove"])
     if lost_libs:
-        raise Problem(f"Huginn's compositor needs {', '.join(lost_libs[:4])}, which Ubuntu {nxt['version']} doesn't have: not ready to move yet.")
+        raise Problem(f"Sunna's compositor needs {', '.join(lost_libs[:4])}, which Ubuntu {nxt['version']} doesn't have: not ready to move yet.")
     qt = re.sub(r"^\d+:", "", cand.get("libqt6core6t64", ""))
     qt = re.match(r"\d+\.\d+\.\d+", qt).group(0) if re.match(r"\d+\.\d+\.\d+", qt) else ""
     if qt and not qt_first and (root / "usr/lib/x86_64-linux-gnu/qt6/plugins/platformthemes/libhuginntheme.so").is_file():
         parts, why = osu.qt_parts_for(kit, qt)
         if not parts:
-            raise Problem(f"Huginn's Qt look isn't built for Ubuntu {nxt['version']}'s Qt {qt} yet ({why}): not ready to move yet.")
+            raise Problem(f"Sunna's Qt look isn't built for Ubuntu {nxt['version']}'s Qt {qt} yet ({why}): not ready to move yet.")
     code, sizes = runner(["apt-get", "--print-uris", "-y"] + apt_side() + APT_KEEP + ["full-upgrade"] + named, 900)
     download, grows = parse_size(sizes, "get"), parse_size(sizes, "after")
     # room: the packages fetched, and every file the new packages write, not just what the system grows by — the
@@ -687,7 +687,7 @@ def identity(root, kit: Path, codename: str) -> str:
                     build[m.group(1)] = m.group(2).strip()
         except OSError:
             pass
-        name, version = build.get("DISTRO_NAME", "Huginn OS"), build.get("DISTRO_VERSION", "")
+        name, version = build.get("DISTRO_NAME", "Sunna OS"), build.get("DISTRO_VERSION", "")
         text = (f'NAME="{name}"\nPRETTY_NAME="{name} {version}"\nID={build.get("DISTRO_ID", "huginn-os")}\nID_LIKE="ubuntu debian"\n'
                 f'VERSION_ID="{version}"\nVERSION_CODENAME={codename}\nUBUNTU_CODENAME={codename}\nBUILD_ID={time.strftime("%Y%m%d")}\n')
     for key in ("VERSION_CODENAME", "UBUNTU_CODENAME"):
@@ -710,12 +710,12 @@ def move(root, runner=osu.run, streamer=stream, points: Points = None, log=print
     if not fine:
         return {"moved": False, "version": version, "back": False, "why": why, "later": True}
     kit = Path(staged["tree"])
-    bad = osu.check_kit(kit) if kit.is_dir() else ["the fetched Huginn OS is gone"]
+    bad = osu.check_kit(kit) if kit.is_dir() else ["the fetched Sunna OS is gone"]
     if bad:
         raise Problem("The move to Ubuntu " + version + " isn't sound any more (" + bad[0] + "). Software Update gets it ready again.")
     points = points or Points()
     if not points.available():
-        raise Problem("Moving to a new Ubuntu needs restore points (Huginn OS installed on btrfs, as the installer does), so it can go back if something goes wrong. This system has none.")
+        raise Problem("Moving to a new Ubuntu needs restore points (Sunna OS installed on btrfs, as the installer does), so it can go back if something goes wrong. This system has none.")
     if real:
         plymouth(runner, ["change-mode", "--system-upgrade"])
     say(f"Moving to Ubuntu {version}: making a restore point first…")
@@ -752,7 +752,7 @@ def move(root, runner=osu.run, streamer=stream, points: Points = None, log=print
                 if f.is_file():
                     shutil.copy2(f, lists / f.name)
     # the sources: the other ones off, Ubuntu's the new release's; the lists are the ones fetched with them
-    note = f"Huginn OS: off while moving to Ubuntu {version}; turn it on again once it has a version for {version}"
+    note = f"Sunna OS: off while moving to Ubuntu {version}; turn it on again once it has a version for {version}"
     for rel in staged.get("others") or []:
         f = root / rel
         if f.is_file():
@@ -816,7 +816,7 @@ def move(root, runner=osu.run, streamer=stream, points: Points = None, log=print
     if path.is_symlink():
         path.unlink()
     osu._put(os_release.encode(), path, 0o644)
-    say(f"Moving to Ubuntu {version}: putting Huginn OS in place…")
+    say(f"Moving to Ubuntu {version}: putting Sunna OS in place…")
     done, failed = {}, []
     try:
         osu.save_state(root, staged={"sha": staged["sha"] or osu.source(root)["commit"] or "0" * 40, "date": staged["date"], "title": staged.get("title", ""), "news": [], "kit": str(kit), "packages": []})
@@ -829,7 +829,7 @@ def move(root, runner=osu.run, streamer=stream, points: Points = None, log=print
             "huginn": failed[:3], "when": int(time.time())}
     save(root, staged=None, set=False, problem="", last=last)
     shutil.rmtree(stage_dir, ignore_errors=True)
-    say(f"Huginn OS is on Ubuntu {version}. Restarting…")
+    say(f"Sunna OS is on Ubuntu {version}. Restarting…")
     return dict(last, back=False, why="")
 
 
@@ -890,7 +890,7 @@ def main(argv: list) -> int:
             return 0
         if what == "ubuntu-stage":
             staged = stage(root, log=lambda t: print(t, flush=True))
-            print(f"Ready: Ubuntu {staged['version']}. It goes in when you choose." if staged else "This computer is on the newest Ubuntu Huginn OS is ready for.")
+            print(f"Ready: Ubuntu {staged['version']}. It goes in when you choose." if staged else "This computer is on the newest Ubuntu Sunna OS is ready for.")
             return 0
         if what == "ubuntu-move-at-restart":
             if not on_power(root)[0]:
