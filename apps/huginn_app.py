@@ -5265,10 +5265,14 @@ class Archives(QObject):
     Unpacking refuses entries that try to escape the folder."""
     changed = Signal()
     failed = Signal(str)
+    extractingChanged = Signal()
+    _unpacked = Signal(str, str, str)
 
     def __init__(self, target: Path = None):
         super().__init__()
         self._path, self._members, self._inside, self._note, self._last = None, [], "", "", ""
+        self._extracting = False
+        self._unpacked.connect(self._after_extract, Qt.ConnectionType.QueuedConnection)
         if target and target.is_file():
             self.open(str(target))
 
@@ -5290,12 +5294,15 @@ class Archives(QObject):
     isOpen = Property(bool, lambda self: self._path is not None, notify=changed)
     inside = Property(str, lambda self: self._inside, notify=changed)
     note = Property(str, lambda self: self._note, notify=changed)
+    extracting = Property(bool, lambda self: self._extracting, notify=extractingChanged)
     lastFolder = Property(str, lambda self: self._last, notify=changed)
     summary = Property(str, lambda self: (("1 file, " if sum(1 for m in self._members if not m['dir']) == 1 else f"{sum(1 for m in self._members if not m['dir'])} files, ")
                                           + f"{human_size(sum(m['bytes'] for m in self._members))} unpacked") if self._path else "", notify=changed)
 
     @Slot(str)
     def open(self, path: str) -> None:
+        if self._extracting:
+            return
         import tarfile
         import zipfile
         members = []
@@ -5360,45 +5367,84 @@ class Archives(QObject):
 
     @Slot()
     def close(self) -> None:
+        if self._extracting:
+            return
         self._path, self._members, self._inside, self._note = None, [], "", ""
         self.changed.emit()
 
     @Slot(str)
+    def startExtract(self, only: str) -> None:
+        if self._path is None or self._extracting:
+            return
+        path, members = self._path, self._members
+        unpack, emit = self._unpack, self._unpacked.emit
+        self._extracting = True
+        self.extractingChanged.emit()
+
+        def work():
+            try:
+                result = unpack(path, members, only)
+            except Exception as err:
+                result = "", "", f"Couldn't unpack the archive: {err}"
+            try:
+                emit(*result)
+            except RuntimeError:            # the backend was destroyed while unpacking
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
     def extract(self, only: str) -> None:
+        """Unpack synchronously for Python callers."""
+        if self._path is not None and not self._extracting:
+            self._after_extract(*self._unpack(self._path, self._members, only))
+
+    @Slot(str, str, str)
+    def _after_extract(self, note: str, folder: str, error: str) -> None:
+        if self._extracting:
+            self._extracting = False
+            self.extractingChanged.emit()
+        if error:
+            self.failed.emit(error)
+        else:
+            self._note, self._last = note, folder
+            self.changed.emit()
+
+    @staticmethod
+    def _unpack(path: Path, members: list, only: str) -> tuple:
         """Unpack everything (only="") or one file or folder, into a new folder beside the archive."""
         import tarfile
         import zipfile
-        if self._path is None:
-            return
-        stem = self._path.name
+        stem = path.name
         for ext in (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".zip", ".tar", ".7z", ".rar", ".cab", ".cpio", ".xar", ".lha", ".lzh", ".iso"):
             if stem.lower().endswith(ext):
                 stem = stem[:-len(ext)]
                 break
-        dest, n = self._path.parent / stem, 1
+        dest, n = path.parent / stem, 1
         while dest.exists():
             n += 1
-            dest = self._path.parent / f"{stem} {n}"
+            dest = path.parent / f"{stem} {n}"
         def wanted(name: str) -> bool:
             name = name[2:] if name.startswith("./") else name
             return not only or name == only or name.startswith(only + "/")
         # how much it unpacks to, against a limit and the room there is (a small archive could fill the disk:
         # the half-made folder was removed only after it had)
-        picked = [m for m in self._members if wanted(m["raw"].rstrip("/"))]
+        picked = [m for m in members if wanted(m["raw"].rstrip("/"))]
         size, files = sum(m["bytes"] for m in picked), sum(1 for m in picked if not m["dir"])
         try:
-            room = shutil.disk_usage(self._path.parent).free
+            room = shutil.disk_usage(path.parent).free
         except OSError:
             room = 0
         if files > UNPACK_MOST_FILES or size > room - 256 * 1024 * 1024:
-            self.failed.emit(f"This would unpack {files} files, {human_size(size)}, and there's {human_size(max(0, room))} free there: nothing was unpacked."
+            return "", "", (f"This would unpack {files} files, {human_size(size)}, and there's {human_size(max(0, room))} free there: nothing was unpacked."
                              if files <= UNPACK_MOST_FILES else f"This archive holds {files} files, more than Archives unpacks at once.")
-            return
         try:
             dest.mkdir(parents=True)
+        except OSError as err:
+            return "", "", f"Couldn't make the folder to unpack into: {err}"
+        try:
             root, count = dest.resolve(), 0
-            if zipfile.is_zipfile(self._path):
-                with zipfile.ZipFile(self._path) as z:
+            if zipfile.is_zipfile(path):
+                with zipfile.ZipFile(path) as z:
                     for info in z.infolist():
                         if not wanted(info.filename.rstrip("/")):
                             continue
@@ -5419,16 +5465,16 @@ class Archives(QObject):
                             continue
                         z.extract(info, root)
                         count += not info.is_dir()
-            elif tarfile.is_tarfile(self._path):
-                with tarfile.open(self._path) as t:
+            elif tarfile.is_tarfile(path):
+                with tarfile.open(path) as t:
                     picked = [m for m in t if wanted(m.name.rstrip("/"))]
                     t.extractall(root, members=picked, filter="data")      # "data" blocks escapes, devices and odd permissions
                     count = sum(1 for m in picked if m.isfile())
             else:                                             # libarchive: it refuses absolute paths and ".." by itself
-                names = [m["raw"] for m in self._members if wanted(m["raw"])]
+                names = [m["raw"] for m in members if wanted(m["raw"])]
                 if any(n.startswith("/") or ".." in Path(n).parts for n in names):
                     raise OSError("an entry points outside the folder")
-                cmd = ["bsdtar", "-xf", str(self._path), "-C", str(root), "--no-same-owner", "--no-same-permissions"]
+                cmd = ["bsdtar", "-xf", str(path), "-C", str(root), "--no-same-owner", "--no-same-permissions"]
                 if only:
                     cmd += ["--", *[n for n in names]]
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
@@ -5444,15 +5490,12 @@ class Archives(QObject):
                 count = sum(1 for q in root.rglob("*") if q.is_file())
         except (OSError, zipfile.BadZipFile, tarfile.TarError, zipfile.LargeZipFile, EOFError, subprocess.SubprocessError) as err:
             shutil.rmtree(dest, ignore_errors=True)
-            self.failed.emit(f"Unpacking stopped and nothing was kept: {err}")
-            return
+            return "", "", f"Unpacking stopped and nothing was kept: {err}"
         except (RuntimeError, NotImplementedError) as err:     # a password, or a kind of packing zipfile can't undo
             shutil.rmtree(dest, ignore_errors=True)
             why = "it's protected by a password" if "password" in str(err).lower() or "encrypt" in str(err).lower() else f"it's packed in a way Archives can't read ({err})"
-            self.failed.emit(f"Unpacking stopped and nothing was kept: {why}.")
-            return
-        self._note, self._last = f"Unpacked {count} file{'s' if count != 1 else ''} into “{dest.name}”", str(dest)
-        self.changed.emit()
+            return "", "", f"Unpacking stopped and nothing was kept: {why}."
+        return f"Unpacked {count} file{'s' if count != 1 else ''} into “{dest.name}”", str(dest), ""
 
     @Slot()
     def showFolder(self) -> None:

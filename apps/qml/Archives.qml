@@ -6,7 +6,7 @@ GlassWindow {
     title: "Archives"; heading: Backend.isOpen ? Backend.name : ""; glow: "bottom"; sidebarWidth: 240; padTop: 60; padBottom: 66
     property string picked: ""
     property string notice: ""
-    function extractAll() { Backend.extract("") }
+    function extractAll() { win.notice = ""; Backend.startExtract("") }
     function showFolder() { if (Backend.lastFolder !== "") Backend.showFolder() }
     Connections { target: Backend; function onFailed(msg) { win.notice = msg; hide.restart() } function onChanged() { win.picked = "" } }
     Timer { id: hide; interval: 7000; onTriggered: win.notice = "" }
@@ -19,10 +19,10 @@ GlassWindow {
         Island {   // the unpack bar: the main island
             visible: Backend.isOpen; x: 276 + (win.width - 276 - width) / 2; anchors { bottom: parent.bottom; bottomMargin: 14 }
             Label { leftPadding: 10; rightPadding: 6; width: Math.min(implicitWidth, win.width - 276 - 420); elide: Text.ElideRight; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter
-                color: win.notice ? Theme.t.danger : Theme.t.text_secondary; text: win.notice || Backend.note || Backend.summary }
+                color: win.notice ? Theme.t.danger : Theme.t.text_secondary; text: Backend.extracting ? "Unpacking…" : win.notice || Backend.note || Backend.summary }
             Seg { visible: Backend.lastFolder !== "" && Backend.note !== ""; icon: "folder"; text: "Show Folder"; onClicked: Backend.showFolder() }
-            Seg { visible: win.picked !== ""; icon: "download"; text: "Unpack Selected"; onClicked: Backend.extract(win.picked) }
-            Seg { icon: "download"; text: "Unpack All"; on: true; onClicked: Backend.extract("") }
+            Seg { enabled: !Backend.extracting; visible: win.picked !== ""; icon: "download"; text: "Unpack Selected"; onClicked: { win.notice = ""; Backend.startExtract(win.picked) } }
+            Seg { enabled: !Backend.extracting; icon: "download"; text: "Unpack All"; on: true; onClicked: win.extractAll() }
         }
     ]
     Column { visible: !Backend.isOpen; anchors.verticalCenter: parent.verticalCenter; x: win.middleX(width, parent.y + y, height) - parent.x; spacing: 8; width: 380
