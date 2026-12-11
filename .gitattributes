@@ -15,3 +15,8 @@ third_party/libiamf/code/src/iamf_dec/resample.license -text
 third_party/libiamf/code/test/tools/iamfdec/CMakeLists.txt -text
 third_party/libiamf/code/test/tools/iamfdec/include/vlogging_iamfmp4_sr.h -text
 third_party/libiamf/code/test/tools/iamfdec/src/vlogging_iamfmp4_sr.c -text
+
+# Pictures for the README and the social-preview card: left out of GitHub's downloads, so Software Update (which
+# fetches the tree from codeload.github.com) doesn't carry them to every installed system
+docs/screenshots/** export-ignore
+docs/social-preview.jpg export-ignore

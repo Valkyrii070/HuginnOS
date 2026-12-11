@@ -6142,3 +6142,27 @@ code keeps its own names (`huginn_*`, `org.huginn.*`, `/usr/share/huginn-*`, the
   KWin it switches at once. sun_follow_test 48 of 48; the fade ran in a test window offscreen, not on the compositor.
 - Same as before these changes, and not from them: compositor_hw_colour, compositor_round3, osupdate (the ready-built
   compositor's notes don't match its sources), icon_coverage and ship each fail one check on the untouched tree too.
+
+## The front page, credits, and the last of the old name (2026-12-11)
+
+- **README** rewritten for people who aren't developers: the logo, a one-line pitch, the desktop at sunset, why Sunna
+  (one look, light by day and dark by night, everything included, safe to keep using, private by default), a gallery
+  of 16 pictures, the nine painted scenes, what's in it with today's app names (Forge, Lookout, Muninn, Hangar,
+  Valhalla, Bifrost, Flipbook, PDF Reader), an honest "where it stands", and how to try it. The build details, the
+  repository and the tests are in a "For developers" fold.
+- **CREDITS.md** names everything: who made it (Valkyrii070; Claude, Codex and Antigravity as coding agents), what's
+  built from source or shipped in the repository (with VS Code's grammars and the U²-Net model, which the old list
+  missed), fonts, everything from Ubuntu's archive by area (Tempo's LV2 plugins, Tesseract, QEMU, Orca and more),
+  what's downloaded on request (Godot, PyTorch for Translate, SteamCMD and butler, themes from gnome-look.org), every
+  online service (with GeoNames behind Open-Meteo's place search, the account and AI services), and trademarks.
+- **Pictures**: from the preview on a Linux computer (the shell under Xvfb with Mesa for the painted scenes, the apps
+  offscreen, the sign-in and lock screens from their tests), as a sample account, Astrid Berg; 1.3 MB in all. They and
+  `docs/social-preview.jpg` are `export-ignore` in .gitattributes, so codeload's tarballs (and Software Update) leave
+  them out; nothing an update installs lives in `docs/`.
+- **The old name**: the sign-in and lock screens' "HUGINN OS" (and its preview in Settings › Sign-in Screen) now say
+  SUNNA OS; the rename had matched "Huginn OS" but not capitals. The three hidden entries (Shell, Session,
+  Authentication) are named Sunna.
+- **A bug in Follow the sun**: a sunrise set to 00:00 made the painted scenes use 07:00 (the wallpaper read 0 as no
+  time). sun_follow_test checks it (49 of 49).
+- The repository's description on GitHub says Sunna OS. The social-preview card is in `docs/social-preview.jpg`; GitHub
+  takes it only by upload in Settings › General › Social preview.
