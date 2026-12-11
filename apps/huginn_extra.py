@@ -1402,6 +1402,7 @@ class Books(Worker):
         super().__init__()
         self._demo, self._folder, self._file = demo, Path.home() / "Books", DATA_HOME / "books.json"
         self._books, self._open, self._chapter, self._text, self._info = [], "", 0, "", {}
+        self._scan_result, self._scan_again = None, False
         try:
             self._state = json.loads(self._file.read_text(encoding="utf-8")) if not demo else {}
         except (OSError, ValueError):
@@ -1412,6 +1413,14 @@ class Books(Worker):
             self._books = [{"path": f"d{i}", "title": t, "author": a, "cover": "", "progress": p} for i, (t, a, p) in enumerate(
                 [("The Raven's Road", "I. Halvorsen", 0.42), ("A Field Guide to Small Computers", "S. Okafor", 0.0), ("Letters from the North", "A. Lindqvist", 1.0), ("Notes on Glass", "V. Nordahl", 0.13)])]
             return
+        from PySide6.QtCore import QFileSystemWatcher
+
+        self._folders = (self._folder, Path.home() / "Downloads", Path.home() / "Documents")
+        self._watch = QFileSystemWatcher([str(Path.home())], self)
+        self._watch.directoryChanged.connect(self.rescan)
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(30)
+        self._scan_timer.timeout.connect(self._finish_scan)
         self.rescan()
         if target and Path(str(target)).suffix.lower() == ".epub" and Path(str(target)).is_file():
             QTimer.singleShot(0, lambda: self.open(str(target)))
@@ -1427,7 +1436,8 @@ class Books(Worker):
                 self._said_save = True
                 self.said.emit(f"Your place in your books couldn't be kept: {err.strerror or err}", True)
 
-    def _cover(self, path: Path, member: str) -> str:
+    @staticmethod
+    def _cover(path: Path, member: str) -> str:
         """The cover picture, copied out once into the cache so the screen can show it."""
         if not member:
             return ""
@@ -1435,21 +1445,29 @@ class Books(Worker):
         out = CACHE_HOME / "covers" / (hashlib.sha1(str(path).encode()).hexdigest()[:16] + Path(member).suffix.lower()[:5])
         try:
             if not out.exists() or out.stat().st_mtime < path.stat().st_mtime:
-                out.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(path) as z:
                     if z.getinfo(member).file_size > 12_000_000:
                         return ""
-                    out.write_bytes(z.read(member))
+                    import huginn_store
+
+                    huginn_store.write_bytes(out, z.read(member), mode=None)
             return QUrl.fromLocalFile(str(out)).toString()
         except (OSError, KeyError, zipfile.BadZipFile):
             return ""
 
-    @Slot()
-    def rescan(self) -> None:
-        if self._demo:
-            return
+    @staticmethod
+    def _folder_stamp(folder: Path):
+        try:
+            stamp = folder.stat()
+            return stamp.st_ino, stamp.st_mtime_ns
+        except OSError:
+            return None
+
+    @classmethod
+    def _read_shelf(cls, folders):
+        before = [cls._folder_stamp(folder) for folder in folders]
         found = []
-        for folder in (self._folder, Path.home() / "Downloads", Path.home() / "Documents"):
+        for folder in folders:
             try:
                 found += [p for p in folder.iterdir() if p.suffix.lower() == ".epub" and p.is_file() and not p.name.startswith(".")]
             except OSError:
@@ -1460,13 +1478,60 @@ class Books(Worker):
                 info = read_epub(path)
             except Exception:                                      # a damaged book is simply left out of the shelf
                 continue
-            seen = self._state.get(str(path), {})
-            total = max(1, len(info["chapters"]))
-            done = 1.0 if seen.get("done") else min(0.99, (seen.get("chapter", 0) + seen.get("at", 0)) / total) if seen else 0.0
-            books.append({"path": str(path), "title": info["title"], "author": info["author"], "cover": self._cover(path, info["cover"]), "progress": round(done, 3), "last": seen.get("when", 0)})
-        self._books = sorted(books, key=lambda b: (-b["last"], b["title"].lower()))
+            row = {"path": str(path), "title": info["title"], "author": info["author"], "cover": cls._cover(path, info["cover"])}
+            books.append((row, max(1, len(info["chapters"]))))
+        return books if before == [cls._folder_stamp(folder) for folder in folders] else None
+
+    @Slot()
+    def rescan(self) -> None:
+        if self._demo:
+            return
+        if self._scan_result is not None:
+            self._scan_again = True
+            return
+        from queue import SimpleQueue
+
+        folders, read, result = self._folders, type(self)._read_shelf, SimpleQueue()
+        watched = set(self._watch.directories())
+        for folder in folders:
+            if str(folder) not in watched and folder.is_dir():
+                self._watch.addPath(str(folder))
+
+        def scan():
+            try:
+                result.put(read(folders))
+            except Exception as err:
+                result.put(err)
+
+        # The worker owns no QObject. Closing the window can drop the queue and its polling timer.
+        self._scan_result = result
+        threading.Thread(target=scan, name="books-scan", daemon=True).start()
+        self._scan_timer.start()
         self.changed.emit()
 
+    @Slot()
+    def _finish_scan(self) -> None:
+        if self._scan_result.empty():
+            return
+        books = self._scan_result.get_nowait()
+        self._scan_result = None
+        self._scan_timer.stop()
+        if self._scan_again or books is None:
+            self._scan_again = False
+            self.rescan()
+            return
+        if isinstance(books, Exception):
+            self.said.emit("Your books couldn't be read.", True)
+            self.changed.emit()
+            return
+        for row, total in books:
+            seen = self._state.get(row["path"], {})
+            done = 1.0 if seen.get("done") else min(0.99, (seen.get("chapter", 0) + seen.get("at", 0)) / total) if seen else 0.0
+            row.update(progress=round(done, 3), last=seen.get("when", 0))
+        self._books = sorted((row for row, _ in books), key=lambda b: (-b["last"], b["title"].lower()))
+        self.changed.emit()
+
+    loading = Property(bool, lambda self: self._scan_result is not None, notify=changed)
     books = Property("QVariantList", lambda self: self._books, notify=changed)
     folder = Property(str, lambda self: str(self._folder), constant=True)
     reading = Property(str, lambda self: self._open, notify=changed)
