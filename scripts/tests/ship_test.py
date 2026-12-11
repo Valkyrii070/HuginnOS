@@ -285,7 +285,7 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), Serve)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_address[1]}"
 v = hs.get_butler(base + "/butler")
-ok("Get butler: fetched, unpacked into Huginn's tools, and it runs", v.startswith("v15.24.0") and os.access(hs.TOOLS / "butler/butler", os.X_OK), v)
+ok("Get butler: fetched, unpacked into Sunna's tools, and it runs", v.startswith("v15.24.0") and os.access(hs.TOOLS / "butler/butler", os.X_OK), v)
 try:
     hs.get_butler(base + "/evil", dest=Path(home) / "evil-butler")
     ok("a download that would write outside its folder is refused", False)

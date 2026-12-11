@@ -56,7 +56,7 @@ check("with links: the other names point at the one drawn", (cur / "left_ptr").i
 check("without: files of their own, the same bytes", not (home / "copies/cursors/left_ptr").is_symlink()
       and (home / "copies/cursors/left_ptr").read_bytes() == (home / "copies/cursors/default").read_bytes())
 check("X11's default theme file", (home / "links/cursor.theme").read_text().strip().endswith("Inherits=Huginn")
-      and "Name=Huginn" in (home / "links/index.theme").read_text())
+      and "Name=Sunna" in (home / "links/index.theme").read_text())
 (home / "inside").mkdir()
 (home / "inside/index.theme").write_text("[Icon Theme]\nName=Huginn\nComment=icons\nInherits=hicolor\n")
 subprocess.run(tool + [str(home / "inside")], capture_output=True, timeout=300)
@@ -181,10 +181,10 @@ check("every realm's pointers, side by side", got.returncode == 0 and all((realm
 check("…and each again with a plain outline", all((realms / t / "cursors/default").is_file() for t in
       ("Huginn-Plain", "Huginn-Bifrost-Plain", "Huginn-Muspelheim-Plain", "Huginn-Niflheim-Plain")))
 plain_index = (realms / "Huginn-Plain/index.theme").read_text()
-check("…named Huginn Plain, falling back to Huginn", "Name=Huginn Plain" in plain_index and "Inherits=Huginn" in plain_index
+check("…named Sunna Plain, falling back to Huginn", "Name=Sunna Plain" in plain_index and "Inherits=Huginn" in plain_index
       and "Inherits=Huginn-Bifrost-Plain" in (realms / "Huginn-Bifrost-Plain/cursor.theme").read_text())
 bif = (realms / "Huginn-Bifrost/index.theme").read_text()
-check("…the others named for their realm, falling back to Huginn", "Name=Huginn Bifröst" in bif and "Inherits=Huginn" in bif
+check("…the others named for their realm, falling back to Huginn", "Name=Sunna Bifröst" in bif and "Inherits=Huginn" in bif
       and "Inherits=Huginn-Muspelheim" in (realms / "Huginn-Muspelheim/cursor.theme").read_text())
 def mean(img):
     w, h = img.width(), img.height()

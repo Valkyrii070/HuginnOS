@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("an emblem: the glyph in a ring", ring[24 * 48 + 2] or ring[24 * 48 + 3] or ring[24 * 48 + 4])
 
 tiles = {f.stem for f in (THEME / "scalable/apps").glob("*.svg")}
-check("Huginn's app tiles stand for the standard app names", {"accessories-calculator", "utilities-system-monitor", "applications-games",
+check("Sunna's app tiles stand for the standard app names", {"accessories-calculator", "utilities-system-monitor", "applications-games",
                                                               "preferences-desktop", "system-file-manager"} <= tiles)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

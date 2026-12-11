@@ -100,7 +100,7 @@ put(bug / "logs" / "godot.log", """
 put(bug / "logs" / "dotnet.log", "Unhandled exception. System.NullReferenceException: Object reference not set to an instance of an object.\n"
     "   at Lantern.Rope.Pull() in /home/user/Godot/Lantern Keeper/Source/Rope.cs:line 42\n   at Game.Tests.PlayerTests.Breaks() in /build/PlayerTests.cs:line 15\n")
 put(game / "Source/Rope.cs", "class Rope { void Pull() { } }\n")
-put(bug / "system.txt", "Huginn OS 1.0 (Ubuntu 26.04)\nKernel 6.17\nProcessor: AMD Ryzen 7 7840U\nGraphics: Radeon 780M, Mesa 26.0\n")
+put(bug / "system.txt", "Sunna OS 1.0 (Ubuntu 26.04)\nKernel 6.17\nProcessor: AMD Ryzen 7 7840U\nGraphics: Radeon 780M, Mesa 26.0\n")
 (bug / "clip.mp4").write_bytes(b"\0\0\0\x18ftypmp42")
 
 

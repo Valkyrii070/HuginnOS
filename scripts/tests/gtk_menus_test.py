@@ -39,7 +39,7 @@ def check(name, ok, detail=""):
 
 # ------------------------------------------------------------------------------------------------ labels and keys
 check("mnemonics go", gm.plain("_File") == "File" and gm.plain("Save __As") == "Save _As")
-check("GTK's keys as Huginn writes them", gm.keys("<Primary>n") == "Ctrl+N" and gm.keys("<Control><Shift>z") == "Ctrl+Shift+Z"
+check("GTK's keys as Sunna writes them", gm.keys("<Primary>n") == "Ctrl+N" and gm.keys("<Control><Shift>z") == "Ctrl+Shift+Z"
       and gm.keys("<Alt>F4") == "Alt+F4" and gm.keys("<Primary>plus") == "Ctrl++" and gm.keys("F11") == "F11" and gm.keys("") == ""
       and gm.keys("<Shift><Primary>Page_Up") == "Ctrl+Shift+PgUp", gm.keys("<Shift><Primary>Page_Up"))
 
@@ -135,7 +135,7 @@ check("About first, its own", menus["top"][0]["label"] == "About Menus" and menu
 check("Preferences as <App> Settings…", menus["top"][1]["label"] == "Menus Settings…" and menus["top"][1]["enabled"] and menus["settings"])
 check("Quit last, its own, with its keys", menus["bottom"][-1]["label"] == "Quit Menus" and menus["bottom"][-1]["keys"] == "Ctrl+Q"
       and menus["bottom"][-1]["id"].startswith("gtk:"))
-check("…Huginn's window items around it", [i["id"] for i in menus["bottom"][:3]] == ["shell:ontop", "shell:minimise", "shell:close"])
+check("…Sunna's window items around it", [i["id"] for i in menus["bottom"][:3]] == ["shell:ontop", "shell:minimise", "shell:close"])
 gm.activate(conn, where, refs[file_items[0]["id"]])
 check("choosing one does it in the app", wait("activated:new") is not None)
 gm.activate(conn, where, refs[rec["children"][1]["id"]])

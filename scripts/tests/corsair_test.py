@@ -239,7 +239,7 @@ hd.service(smgr, once=True, clock=lambda: 1000.0, warn=lambda *a: None, mute=lam
 sh = smgr.devices["fake-virtuoso"].link
 check("the service: the headset's colour put in when it appears", sh.lights == ["#E5484D"] * 6 and sh.props[cs.MODE] == cs.SOFTWARE)
 sh.press(0x01)
-check("…its mute button, with Huginn's lights: PipeWire mutes it", wait_for(lambda: muted == [0x2A02]), muted)
+check("…its mute button, with Sunna's lights: PipeWire mutes it", wait_for(lambda: muted == [0x2A02]), muted)
 sh.sent.clear()
 sh.props[cs.MODE], sh.handles, sh.lights = cs.HARDWARE, set(), []                       # turned off and on
 smgr.devices["fake-virtuoso"].software = True

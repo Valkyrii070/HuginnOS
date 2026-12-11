@@ -37,7 +37,7 @@ names = {p.name for p in KIT.rglob("*") if p.is_file() and ".git" not in p.parts
 check("no encoder in the kit: none of Google's LHDC sources are in it",
       not names & {"lhdcv5BT_enc.c", "lhdc_api.rs", "lhdc_enc_header.rs", "kiss_fft.rs", "lhdcv5_api.h", "lhdcv5BT.h"}, sorted(names & {"lhdcv5BT_enc.c", "lhdc_api.rs"}))
 lhdc_dir = KIT / "third_party/lhdc"
-check("what the kit has for it: PipeWire's plugin source and Huginn's shims",
+check("what the kit has for it: PipeWire's plugin source and Sunna's shims",
       (lhdc_dir / "pipewire-bluez5/meson.build").is_file() and (lhdc_dir / "encoder/Cargo.lock").is_file() and (lhdc_dir / "encoder/log/log.h").is_file()
       and (lhdc_dir / "encoder/lhdcv5.map").is_file() and (lhdc_dir / "pipewire-bluez5/spa/plugins/bluez5/a2dp-codec-lhdc.c").is_file())
 check("the plugin only builds LHDC when the encoder is there (auto), and says so", "option('lhdc', type : 'feature', value : 'auto'"
@@ -396,7 +396,7 @@ inst.setExtra("lhdc", True)
 extras_row = [r for r in inst._summary() if r["label"] == "Extras"]
 check("installer: ticked, it's in the plan and the summary", inst._plan()["extras"]["lhdc"] is True and extras_row and "LHDC built on this computer" in extras_row[0]["value"])
 qml = (KIT / "apps/qml/Installer.qml").read_text()
-check("installer page: the switch says Huginn doesn't include it and where it comes from", 'objectName: "lhdc"' in qml and "Google's Android source" in qml)
+check("installer page: the switch says Sunna doesn't include it and where it comes from", 'objectName: "lhdc"' in qml and "Google's Android source" in qml)
 
 # ================================================================================ Settings › Bluetooth
 import huginn_settings as hs

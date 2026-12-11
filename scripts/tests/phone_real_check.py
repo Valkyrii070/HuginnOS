@@ -181,7 +181,7 @@ if child == 0:
 
     def new_core():
         desk = Desk()
-        core = ph.Core(ph.Me(conf, "Huginn Check", "desktop"), ph.Store(conf), desk, payload_ports=range(1739, 1765))
+        core = ph.Core(ph.Me(conf, "Sunna Check", "desktop"), ph.Store(conf), desk, payload_ports=range(1739, 1765))
         core.downloads = TOP / "ours/Downloads"
         return core, desk
 

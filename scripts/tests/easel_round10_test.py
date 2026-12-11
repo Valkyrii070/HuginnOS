@@ -138,7 +138,7 @@ ok("a big mark is brought down to 256 across", ez.tip_from_picture(huge).shape =
 def text_box(**style):
     e, _ = fresh(600, 300, "transparent"); e.addLayer("vector"); e.setPersona("vector"); e.setTextStyle("size", 40)
     for k, v in style.items(): e.setTextStyle(k, v)
-    e.setTool("text"); e.press(20, 20, 1, 0); e.release(20, 20, 0); e.setText("Huginn\nEasel"); e.doneText()
+    e.setTool("text"); e.press(20, 20, 1, 0); e.release(20, 20, 0); e.setText("Sunna\nEasel"); e.doneText()
     return e, ez.shape_bounds(e.doc.layer()["shapes"][0])
 e0, plain = text_box()
 e1, wide = text_box(tracking=50)

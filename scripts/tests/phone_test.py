@@ -223,7 +223,7 @@ async def until(cond, wait=5.0):
 
 # ================================================================================================ the computer
 conf = home / ".config/huginn/phone"
-me = ph.Me(conf, "Huginn Desk", "desktop")
+me = ph.Me(conf, "Sunna Desk", "desktop")
 check("the computer's id: a certificate of its own, its common name a valid id", ph.ID_OK.match(me.id) and me.id == ph.common_name(me.cert_der))
 check("…kept private", oct((conf / "key.pem").stat().st_mode & 0o777) == "0o600" and oct(conf.stat().st_mode & 0o777) == "0o700")
 check("…and the same the next time", ph.Me(conf, "x").id == me.id)
@@ -262,7 +262,7 @@ async def scenario():
     pixel = Phone()
     theirs = await pixel.dial(port, my_pem)
     check("connected: TLS with the computer as its client end, then its identity", theirs["type"] == "kdeconnect.identity" and theirs["body"]["deviceId"] == me.id
-          and theirs["body"]["deviceName"] == "Huginn Desk")
+          and theirs["body"]["deviceName"] == "Sunna Desk")
     check("an unpaired phone shows, in reach", await until(lambda: any(d["id"] == pixel.id and d["here"] and not d["paired"] for d in json.loads(core.snapshot))))
     pixel.send("kdeconnect.ping", {"message": "too soon"})
     await asyncio.sleep(0.2)
@@ -378,7 +378,7 @@ async def scenario():
           and Path(n.get("image", "/")).read_bytes() == icon and n.get("actions") == [("act:Mark read", "Mark read")] and n.get("reply") is True, n)
     core.notice(key, "reply", "Yes!")
     got = await pixel.get("kdeconnect.notification.reply")
-    check("a reply typed in Huginn goes back to the app", got["body"] == {"requestReplyId": "r-7", "message": "Yes!"})
+    check("a reply typed in Sunna goes back to the app", got["body"] == {"requestReplyId": "r-7", "message": "Yes!"})
     core.notice(key, "action", "act:Mark read")
     got = await pixel.get("kdeconnect.notification.action")
     check("…and its buttons", got["body"] == {"key": "0|com.chat|7", "action": "Mark read"})
@@ -497,7 +497,7 @@ async def scenario():
     other_home = home / "other"
     other = ph.Me(other_home, "Study PC", "desktop")
     other_desk = Desk()
-    ph.Store(other_home).save_devices({me.id: {"name": "Huginn Desk", "type": "desktop", "cert": my_pem, "protocol": 8}})
+    ph.Store(other_home).save_devices({me.id: {"name": "Sunna Desk", "type": "desktop", "cert": my_pem, "protocol": 8}})
     ph.Store(conf).save_devices({other.id: {"name": "Study PC", "type": "desktop", "cert": (other_home / "cert.pem").read_text(), "protocol": 8}})
     core2 = ph.Core(other, ph.Store(other_home), other_desk, udp_port=None, tcp_ports=ph.TCP_PORTS, payload_ports=range(41730, 41740))
     await core2.start()
@@ -772,8 +772,8 @@ for _ in range(120):
         refused = r
         break
     time.sleep(0.25)
-check("as it runs for real: a program that isn't one of Huginn's (gdbus here) is refused, texts and all",
-      refused is not None and refused.returncode != 0 and "Huginn's own programs" in refused.stderr and gated.poll() is None,
+check("as it runs for real: a program that isn't one of Sunna's (gdbus here) is refused, texts and all",
+      refused is not None and refused.returncode != 0 and "Sunna's own programs" in refused.stderr and gated.poll() is None,
       (refused and refused.stderr, gated.poll()))
 gated.terminate()
 gated_said = gated.communicate(timeout=5)[0]
@@ -781,7 +781,7 @@ if refused is None:
     print(gated_said[-1500:])
 import huginn_caller as hcl  # noqa: E402
 env0 = b"HOME=/home/astrid\0LANG=C\0"
-check("who counts as Huginn's: its Python scripts, its binaries; not python -c, not a script elsewhere, not one slipped a library",
+check("who counts as Sunna's: its Python scripts, its binaries; not python -c, not a script elsewhere, not one slipped a library",
       hcl.judge("/usr/bin/python3.14", b"python3\0-u\0/usr/share/huginn-apps/huginn_app.py\0messages\0", env0)
       and hcl.judge("/usr/bin/huginn-compositor", b"huginn-compositor\0", env0)
       and not hcl.judge("/usr/bin/python3", b"python3\0-c\0import os\0", env0)

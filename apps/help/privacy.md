@@ -1,5 +1,5 @@
 # What goes online
-Huginn keeps your things on this computer. These are the only times an app talks to the internet, and what it sends.
+Sunna keeps your things on this computer. These are the only times an app talks to the internet, and what it sends.
 
 ## Apps that only work with the internet
 - **Mail** talks to your mail provider, always encrypted.

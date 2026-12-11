@@ -156,7 +156,7 @@ finally:
 
 # ============================================================================ with OpenCV
 if ez.cv2 is None:
-    print("skip  the rest needs OpenCV (python3-opencv, as Huginn OS has it)")
+    print("skip  the rest needs OpenCV (python3-opencv, as Sunna OS has it)")
 else:
     print("== the cut-out")
     rgba, truth, (cx, cy), box = scene()

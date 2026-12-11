@@ -1,4 +1,4 @@
-# Huginn OS
+# Sunna OS
 
 An Ubuntu-based Linux OS with a desktop of its own: a Wayland compositor written in Rust (on Smithay), a QML shell
 and 50+ native apps that share one look. It's built on Ubuntu 26.04 LTS and moves to each new Ubuntu in place.
@@ -10,7 +10,7 @@ and 50+ native apps that share one look. It's built on Ubuntu 26.04 LTS and move
 | ![The sign-in screen](docs/screenshots/sign-in.jpg) | ![The installer](docs/screenshots/installer.jpg) |
 | **Sign-in**: each realm has its own living scene | **Installer**: nine short questions, then it puts itself in place |
 | ![The welcome tour](docs/screenshots/welcome-tour.jpg) | ![Software Update](docs/screenshots/software-update.jpg) |
-| **Welcome**: a short tour of the dock, the top bar and windows | **Software Update**: Huginn OS updates itself from this repository |
+| **Welcome**: a short tour of the dock, the top bar and windows | **Software Update**: Sunna OS updates itself from this repository |
 | ![The App Store](docs/screenshots/store.jpg) | ![Settings](docs/screenshots/settings.jpg) |
 | **App Store**: Today, Kits and Flathub | **Settings**: light or dark, four realms |
 | ![Mail](docs/screenshots/mail.jpg) | ![Calendar](docs/screenshots/calendar.jpg) |
@@ -25,16 +25,16 @@ shown with their sample content.
 
 ## What's in it
 
-- **The desktop.** Huginn's own compositor and shell: a top bar of islands, the dock, the start menu, the Control
+- **The desktop.** Sunna's own compositor and shell: a top bar of islands, the dock, the start menu, the Control
   Centre, widgets, notifications, and the boot, sign-in and lock screens. Live wallpapers for four realms, light or
-  dark. Qt and GTK apps get Huginn's look and put their menus in the top bar. No KDE or GNOME desktop underneath.
+  dark. Qt and GTK apps get Sunna's look and put their menus in the top bar. No KDE or GNOME desktop underneath.
 - **Everyday apps.** Files, Mail, Calendar, Contacts, Reminders, Notes, Photos, Music, Media Player, Podcasts, Books,
   Feeds, Messages, Phone, Maps, Weather, Clock, Calculator, Translate, Look Up, Camera, Voice Recorder, Screenshot
   and Games.
 - **Office.** Writer, Sheets, Slides and Documents (PDFs and plain text).
 - **The pro suite**, taken round by round toward the tools people know: **Code** (Xcode, VS Code), **Clips** (Final
   Cut Pro, DaVinci Resolve), **Tempo** (Logic Pro, Ableton Live) and **Easel** (Photoshop, Illustrator).
-- **System.** Settings, App Store (Huginn's kits and Flathub), System Monitor, Disks, Backup, Passwords,
+- **System.** Settings, App Store (Sunna's kits and Flathub), System Monitor, Disks, Backup, Passwords,
   Authenticator, Privacy Report, Screen Sharing, Machines (virtual machines), Print & Scan, Terminal, Archives,
   Characters, Fonts, Shortcuts and Help.
 - **Gaming.** Game Mode (Steam's big-screen interface on gamescope, as on SteamOS), controllers in Settings, game stats,
@@ -57,7 +57,7 @@ shown with their sample content.
 ## Where it stands
 
 - Installed and used start to finish in a virtual machine (2026-11-29): Secure Boot, the installer, sign-in, all
-  52 apps, and Huginn OS updating itself.
+  52 apps, and Sunna OS updating itself.
 - Earlier builds have run on a desktop PC with three screens. This build's test on real hardware is next.
 - What hasn't been tried yet is named where each part is described in [docs/notes.md](docs/notes.md).
 
@@ -85,10 +85,10 @@ On any computer with Python 3 and PySide6:
 
 ## The repository
 
-    compositor/                  Huginn's compositor (Rust, on Smithay), built inside the image
+    compositor/                  Sunna's compositor (Rust, on Smithay), built inside the image
     shell/                       the shell: top bar, dock, start menu, Control Centre, widgets (Python + QML)
     apps/                        the apps (a Python host and QML for each), the shared kit, the portal backends
-    qt/, gtk/                    Huginn's look for Qt and GTK apps
+    qt/, gtk/                    Sunna's look for Qt and GTK apps
     tokens/                      design tokens, the one source for colours and shapes
     shaders/, pointers/, branding/   live wallpapers, pointers, logos
     prebuilt/                    the compositor and Qt look built ahead, for Software Update to hand out
@@ -108,7 +108,7 @@ On any computer with Python 3 and PySide6:
 
 ## Credits
 
-Huginn OS stands on a lot of other people's work. Each part keeps its own licence; the files are next to the code in
+Sunna OS stands on a lot of other people's work. Each part keeps its own licence; the files are next to the code in
 the repository, and under `/usr/share/doc` in the image.
 
 **Built into the image from source**
@@ -123,11 +123,11 @@ the repository, and under `/usr/share/doc` in the image.
 | [PipeWire](https://pipewire.org)'s Bluetooth plugin | Rebuilt with LHDC, on the person's computer, only when asked | MIT |
 
 Devices talks to Razer devices with reports laid out as the [OpenRazer](https://github.com/openrazer/openrazer) project
-worked them out (GPL-2.0). Huginn's code is its own: OpenRazer's driver was the reference, not a part. Corsair
+worked them out (GPL-2.0). Sunna's code is its own: OpenRazer's driver was the reference, not a part. Corsair
 headsets' reports come from Huginn's own recordings of Corsair's software; their shape matches the one
 [liquidctl](https://github.com/liquidctl/liquidctl) documents for Corsair's Commander Core.
 
-**Built on the person's computer, only when asked (Huginn OS ships none of it)**
+**Built on the person's computer, only when asked (Sunna OS ships none of it)**
 
 | What | Used for | Licence |
 |---|---|---|
@@ -144,7 +144,7 @@ headsets' reports come from Huginn's own recordings of Corsair's software; their
 | Fonts: Inter, JetBrains Mono, Noto, Carlito, Caladea, Liberation (from Ubuntu) | The look, and documents from other office suites | SIL OFL 1.1, Apache 2.0 |
 
 **From Ubuntu's archive** (each under its own licence): the system itself, Qt and PySide6, PipeWire and WirePlumber,
-FFmpeg, MLT (Clips), FluidSynth and the FluidR3 GM sound font (Tempo), llama.cpp (Huginn AI), gamescope (Game
+FFmpeg, MLT (Clips), FluidSynth and the FluidR3 GM sound font (Tempo), llama.cpp (Sunna AI), gamescope (Game
 Mode), pyte (Terminal), Flatpak, and the drivers.
 
 **Downloaded when someone chooses them**, under their own terms: Whisper speech models (OpenAI, MIT, from

@@ -48,7 +48,7 @@ for p in ("platformthemes/libhuginntheme.so", "styles/libhuginnstyle.so"):
 
 # ------------------------------------------------------------------------------------------------ what the look writes
 out = subprocess.run([sys.executable, str(KIT / "tokens/gen_theme.py"), str(KIT / "tokens/tokens.json"), str(home / "theme")], capture_output=True, text=True)
-check("the tokens make Huginn's Qt colours for every realm, dark and light", out.returncode == 0 and len(list((home / "theme/qt").glob("*.conf"))) == 8, out.stdout[-300:])
+check("the tokens make Sunna's Qt colours for every realm, dark and light", out.returncode == 0 and len(list((home / "theme/qt").glob("*.conf"))) == 8, out.stdout[-300:])
 (share / "huginn-os").mkdir(parents=True)
 os.symlink(home / "theme/qt", share / "huginn-os/qt")
 os.symlink(home / "theme/color-schemes", share / "color-schemes")
@@ -62,7 +62,7 @@ def colours_of(name):
 
 check("written once", hl.write_qt("bifrost", False, icons="Papirus") and not hl.write_qt("bifrost", False, icons="Papirus"))
 text = qt_conf.read_text()
-check("…light, the icons chosen, Huginn's fonts, menus in the top bar", "scheme=light" in text and "icons=Papirus" in text
+check("…light, the icons chosen, Sunna's fonts, menus in the top bar", "scheme=light" in text and "icons=Papirus" in text
       and "font=Inter Variable,10" in text and "fixed=JetBrains Mono,10" in text and "top_bar=true" in text, text[:400])
 check("…the realm's colours", f"accent={colours_of('HuginnBifrostLight')['accent']}" in text and "[Colours]" in text)
 qt_conf.write_text(text.replace("top_bar=true", "top_bar = false"))
@@ -74,7 +74,7 @@ check("apply() writes it with the rest of the look", hl.apply("aurora", True, fo
       and f"accent={colours_of('HuginnAuroraDark')['accent']}" in qt_conf.read_text())
 kg = home / ".config/kdeglobals"
 kd = kg.read_text() if kg.is_file() else ""
-check("…and kdeglobals, which App Store Qt apps read: Huginn's style and fonts", "widgetStyle=Huginn" in kd
+check("…and kdeglobals, which App Store Qt apps read: Sunna's style and fonts", "widgetStyle=Huginn" in kd
       and "\nfont=Inter Variable,10," in kd and "\nfixed=JetBrains Mono,10," in kd and "ColorScheme=HuginnAuroraDark" in kd, kd[:300])
 kg.write_text(kd.replace("\nfont=Inter Variable,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1", "\nfont=Noto Sans,11", 1))
 hl.apply("aurora", False, force=True)
@@ -214,12 +214,12 @@ os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(home / "no-bus")
 a = App()
 s = a.state()
 dark = colours_of("HuginnAuroraDark")
-check("an app takes Huginn's style", s.get("style") == "huginn", s)
+check("an app takes Sunna's style", s.get("style") == "huginn", s)
 check("…the realm's colours", s.get("window", "").upper() == dark["window"] and s.get("accent", "").upper() == dark["accent"]
       and s.get("highlighted", "").upper() == dark["on_accent"], s)
 check("…menus in the menu colour", s.get("menuWindow", "").upper() == dark["menu"], s)
 check("…dark", "Dark" in s.get("scheme", ""), s)
-check("…Huginn's fonts", s.get("font") == "Inter Variable" and s.get("size") == 10 and s.get("fixed") == "JetBrains Mono", s)
+check("…Sunna's fonts", s.get("font") == "Inter Variable" and s.get("size") == 10 and s.get("fixed") == "JetBrains Mono", s)
 check("…and its own menu bar, while there's no top bar to take it", s.get("native") is False and s.get("barShown") is True, s)
 hl.write_qt("muspelheim", False)
 light = colours_of("HuginnMuspelheimLight")
@@ -271,7 +271,7 @@ time.sleep(0.3)
 a = App()
 s = a.state()
 pid = s.get("pid")
-check("with Huginn's shell there, the menu bar leaves the window", s.get("native") is True and s.get("barShown") is False, s)
+check("with Sunna's shell there, the menu bar leaves the window", s.get("native") is True and s.get("barShown") is False, s)
 m = menus(pid)
 names = [g["name"] for g in m["groups"]]
 check("the app's menus, by name, without their mnemonics", names == ["File", "Edit", "View"], names)

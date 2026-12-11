@@ -29,7 +29,7 @@ ok("…what a kit adds is named by its Flathub id", all(re.fullmatch(r"[A-Za-z0-
 music = next(k for k in kits if k["id"] == "music")
 ok("…the music kit: Tempo, Audacity, MuseScore if you write scores (Voice Recorder is for memos, not production)", music["own"] == ["tempo"] and music["add"] == ["org.audacityteam.Audacity"]
    and music["optional"] == [{"id": "org.musescore.MuseScore", "why": "If you write sheet music"}], music)
-ok("…nothing a kit adds is something Huginn already has an app for in that kit", all(not (set(k["own"]) & {"recorder", "music", "photos", "camera", "screenshot"}) for k in kits))
+ok("…nothing a kit adds is something Sunna already has an app for in that kit", all(not (set(k["own"]) & {"recorder", "music", "photos", "camera", "screenshot"}) for k in kits))
 picks = sf.picks()
 ok("the App of the Week's list: half a year of picks, each with its line, none twice", len(picks) >= 26 and all(p.get("line") for p in picks) and len({p["id"] for p in picks}) == len(picks), len(picks))
 

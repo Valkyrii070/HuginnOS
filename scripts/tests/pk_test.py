@@ -113,7 +113,7 @@ def run(c, **kw):
     return subprocess.CompletedProcess(c, 1 if "broken" in c else 0, "Putting in clangd\nThe password wasn't given, so nothing was changed.\n" if "broken" in c else "", "")
 
 
-check("Code's languages and Huginn AI: through huginn_pk.py, lists fetched when stale",
+check("Code's languages and Sunna AI: through huginn_pk.py, lists fetched when stale",
       huginn_packages.install(["clangd", "gdb"], run=run, which=lambda n: "/usr/bin/pkgcli", stale=True) == ""
       and ran[-1] == cmd + ["install", "--refresh", "clangd", "gdb"], ran)
 check("…and why not, in its own sentence", huginn_packages.install(["broken"], run=run, which=lambda n: "/usr/bin/pkgcli", stale=False)

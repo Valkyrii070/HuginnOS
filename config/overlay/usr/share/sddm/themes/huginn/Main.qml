@@ -473,7 +473,7 @@ Rectangle {
         opacity: 0.85 * intro.ui * (root.idle || root.done ? 0 : 1)
         Behavior on opacity { NumberAnimation { duration: 700; easing.type: Easing.InOutQuad } }
         Image { source: "logo.svg"; width: 22 * root.k; height: width; sourceSize.width: 64; sourceSize.height: 64; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: "Huginn OS"; color: root.ink; font.family: root.face; font.pixelSize: 13 * root.k; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+        Text { text: "Sunna OS"; color: root.ink; font.family: root.face; font.pixelSize: 13 * root.k; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         Text { text: sddm.hostName || ""; visible: text !== ""; color: root.soft; font.family: root.face; font.pixelSize: 13 * root.k; anchors.verticalCenter: parent.verticalCenter }
     }
 

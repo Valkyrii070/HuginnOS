@@ -254,7 +254,7 @@ except urllib.error.HTTPError as e:
 
 # game state
 cfg_text = hl.gsi_config("cs2")
-check("Counter-Strike 2's file: Huginn's address, health, flashes and the bomb asked for",
+check("Counter-Strike 2's file: Sunna's address, health, flashes and the bomb asked for",
       f'"uri" "http://127.0.0.1:{hl.PORT}/gsi/cs2"' in cfg_text and '"player_state" "1"' in cfg_text and '"bomb" "1"' in cfg_text)
 cs = hl.gsi_state("cs2", {"player": {"state": {"health": 40, "flashed": 0, "burning": 0}}, "round": {"bomb": "planted"}}, {})
 check("…its message read: 40 health, the bomb planted", cs["health"] == 40 and cs["bomb"] == "planted")

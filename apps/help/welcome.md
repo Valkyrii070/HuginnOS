@@ -8,4 +8,4 @@ Two pages to start: hello, then light or dark and the realm colour (the desktop 
 Open Welcome from the apps, or Help. It plays the tour again on your desktop.
 
 ## After an update
-When an update to Huginn OS brings something new, a short "What's new" tour shows it the first time you sign in afterwards, the same way: an island on the thing itself, and a Try it.
+When an update to Sunna OS brings something new, a short "What's new" tour shows it the first time you sign in afterwards, the same way: an island on the thing itself, and a Try it.

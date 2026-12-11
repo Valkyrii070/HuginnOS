@@ -1,4 +1,4 @@
-# AGENTS.md — rules for AI coding agents working on Huginn OS
+# AGENTS.md — rules for AI coding agents working on Sunna OS (formerly Huginn OS)
 
 > DRAFT. Open questions are collected in §10.
 
@@ -12,9 +12,11 @@
 
 ## 1. Project overview
 
-Huginn OS is an Ubuntu 26.04-based Linux distribution with its own desktop: a Wayland compositor written in Rust on
+Sunna OS (called Huginn OS until December 2026) is an Ubuntu 26.04-based Linux distribution with its own desktop: a Wayland compositor written in Rust on
 Smithay (`compositor/`), a Python + QML shell (`shell/`), and 50+ apps that run from one Python program plus one QML
-page each (`apps/`). `scripts/build.sh` builds a bootable ISO. Installed systems **update themselves from this
+page each (`apps/`). `scripts/build.sh` builds a bootable ISO. **The name people see is Sunna OS; the code's own names stay
+`huginn`** (`huginn_*` files, `org.huginn.*` D-Bus names, `/usr/share/huginn-*`, the `huginn-os` branch), and the browser is still
+called Huginn. Write "Sunna" in anything shown to people, and keep the internal names as they are. Installed systems **update themselves from this
 repository's `huginn-os` branch**, so whatever lands on that branch ships to every installed machine.
 
 ## 2. Repository map

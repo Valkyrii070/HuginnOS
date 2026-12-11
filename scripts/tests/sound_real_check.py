@@ -130,7 +130,7 @@ try:
     shutil.copy(KIT / "config/overlay/etc/pipewire/client.conf.d/50-huginn-upmix.conf", user / "50-huginn-upmix.conf")
     six = record("room", 6, ["FL", "FR", "FC", "LFE", "RL", "RR"], ["pw-play", str(noise)])
     levels = [rms(c) for c in six]
-    check("stereo fill (Huginn's default): the centre, the subwoofer and the back speakers play too", all(v > 0.001 for v in levels), levels)
+    check("stereo fill (Sunna's default): the centre, the subwoofer and the back speakers play too", all(v > 0.001 for v in levels), levels)
     (user / "50-huginn-upmix.conf").write_text(hs.upmix_conf(False))
     six = record("room", 6, ["FL", "FR", "FC", "LFE", "RL", "RR"], ["pw-play", str(noise)])
     levels = [rms(c) for c in six]

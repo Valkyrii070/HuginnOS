@@ -50,7 +50,7 @@ def make_kit(where: Path, releases: str = RELEASES, qt_extra: str = "6.11.2") ->
     (where / "config/overlay/usr/bin/huginn-session").write_text("#!/bin/sh\n")
     (where / "config/package-lists/10-base.list").write_text("python3\npython3-pyside6.qtcore  # the apps\nhuginn-thing\nnewly-listed\n")
     (where / rel.TREE_RELEASES).write_text(releases)
-    (where / "config/build.conf").write_text('SUITE="resolute"\nDISTRO_NAME="Huginn OS"\nDISTRO_VERSION="0.1"\nDISTRO_ID="huginn-os"\n')
+    (where / "config/build.conf").write_text('SUITE="resolute"\nDISTRO_NAME="Sunna OS"\nDISTRO_VERSION="0.1"\nDISTRO_ID="huginn-os"\n')
     (where / "qt/theme.cpp").write_text("// theme\n")
     built = where.parent / f"{where.name}-qtbuilt"
     (built / "org/huginn/layershell").mkdir(parents=True, exist_ok=True)
@@ -153,7 +153,7 @@ rel.set_conf(r, "ubuntu", "stay")
 ok("staying: no next release", rel.next_release(r)[1] is None)
 rel.set_conf(r, "ubuntu", "every"); rel.set_conf(r, "auto", "yes")
 (r / rel.RELEASES).write_text("noble 24.04 lts\n")
-ok("a release Huginn OS's list doesn't know isn't moved from", rel.next_release(r) == ({"name": "resolute", "version": "", "lts": False}, None))
+ok("a release Sunna OS's list doesn't know isn't moved from", rel.next_release(r) == ({"name": "resolute", "version": "", "lts": False}, None))
 (r / rel.RELEASES).write_text(RELEASES)
 (r / "etc/apt/sources.list.d/ubuntu.sources").write_text(UBUNTU.replace("resolute-security", "stonking-security"))
 ok("sources that name two releases are refused, with both named", "resolute, stonking" in problem(rel.ubuntu_sources, r))
@@ -199,10 +199,10 @@ r = make_root(home / "root2")
 before = {f: f.read_bytes() for f in (r / "etc/apt").rglob("*") if f.is_file()}
 fake = Fake()
 st = rel.stage(r, runner=fake, kit=kit, room=10 << 30, log=lambda t: None, sha="b" * 40)
-ok("a move is made ready: to the next release, with what it changes, its size and where Huginn's own files come from",
+ok("a move is made ready: to the next release, with what it changes, its size and where Sunna's own files come from",
    st and st["to"] == "stonking" and st["version"] == "26.10" and st["from"] == "resolute" and st["download"] == 2144000000 and st["grows"] == 959000000 and st["qt"] == "6.11.2"
    and st["remove"] == ["libold1"] and st["sha"] == "b" * 40 and Path(st["tree"]) == kit.resolve(), st)
-ok("…apt naming what it kept back (dbus, which newly needs dbus-broker) and the packages Huginn OS lists that aren't in yet",
+ok("…apt naming what it kept back (dbus, which newly needs dbus-broker) and the packages Sunna OS lists that aren't in yet",
    st["packages"] == ["dbus", "dbus-bin", "newly-listed"] and st["upgrade"] == 3 and st["new"] == 2, st)
 ok("…every apt step beside the system, never on its own lists", all(f"Dir::State::Lists=/{rel.STAGE}/lists" in c for c in fake.calls if c[0] in ("apt-get", "apt-cache"))
    and any("--download-only" in c for c in fake.calls), [c[:3] for c in fake.calls])
@@ -219,11 +219,11 @@ def try_stage(**over):
     rr = make_root(home / f"root-{len(list(home.iterdir()))}")
     kk = over.pop("kit", kit)
     return problem(rel.stage, rr, runner=Fake(**over), kit=kk, room=10 << 30, log=lambda t: None)
-ok("nothing Huginn OS needs is taken away (a removal of one stops it)", "would take away python3-pyside6.qtcore" in try_stage(sim=SIM.replace("Remv libold1 [1.0-1]", "Remv python3-pyside6.qtcore [6.10.2-6ubuntu1]")))
+ok("nothing Sunna OS needs is taken away (a removal of one stops it)", "would take away python3-pyside6.qtcore" in try_stage(sim=SIM.replace("Remv libold1 [1.0-1]", "Remv python3-pyside6.qtcore [6.10.2-6ubuntu1]")))
 ok("…nor anything the computer needs to start (the kernel)", "would take away linux-generic" in try_stage(sim=SIM.replace("Remv libold1 [1.0-1]", "Remv linux-generic [7.0.0-44.44]")))
-ok("a package Huginn OS lists that the new release doesn't have stops it", "has no huginn-thing" in try_stage(policy={"huginn-thing": ""}))
+ok("a package Sunna OS lists that the new release doesn't have stops it", "has no huginn-thing" in try_stage(policy={"huginn-thing": ""}))
 ok("the compositor's libraries must still be there", "compositor needs libc.so.6" in try_stage(policy={"libc6": ""}))
-ok("Huginn's Qt look must be built for the new release's Qt", "isn't built for Ubuntu 26.10's Qt 6.12.0" in try_stage(policy={"libqt6core6t64": "6.12.0+dfsg-1"}))
+ok("Sunna's Qt look must be built for the new release's Qt", "isn't built for Ubuntu 26.10's Qt 6.12.0" in try_stage(policy={"libqt6core6t64": "6.12.0+dfsg-1"}))
 ok("a tree that hasn't been checked on the release doesn't move there", "isn't ready for Ubuntu 26.10 yet" in try_stage(kit=make_kit(home / "kit-old", "resolute 26.04 lts\n")))
 ok("not enough room: said, with how much", "needs 5.3 GB free and there's 1.0 GB" in problem(rel.stage, make_root(home / "root-room"), runner=Fake(), kit=kit, room=1000000000, log=lambda t: None))
 ok("lists that can't be fetched: said, nothing changed", "couldn't be fetched (E: Temporary failure resolving 'archive.ubuntu.com')" in try_stage(update=(100, "Err:1 https://archive.ubuntu.com/ubuntu stonking InRelease\nE: Temporary failure resolving 'archive.ubuntu.com'")))
@@ -250,7 +250,7 @@ def get(url, timeout=60, cap=0):
     raise rel.Problem("unexpected " + url)
 r = make_root(home / "root-fetch")
 st = rel.stage(r, runner=Fake(), get=get, room=10 << 30, log=lambda t: None)
-ok("without a tree given, the newest Huginn OS on the branch is fetched and checked with the move", st and st["sha"] == "c" * 40 and st["date"] == "2026-11-29" and st["title"] == "Ubuntu moves"
+ok("without a tree given, the newest Sunna OS on the branch is fetched and checked with the move", st and st["sha"] == "c" * 40 and st["date"] == "2026-11-29" and st["title"] == "Ubuntu moves"
    and Path(st["tree"]) == (r / rel.STAGE / "tree").resolve() and (r / rel.STAGE / "tree/apps/huginn_app.py").is_file(), st)
 r = make_root(home / "root-stay"); rel.set_conf(r, "ubuntu", "stay")
 ok("staying: nothing made ready", rel.stage(r, runner=Fake(), kit=kit, room=10 << 30, log=lambda t: None) == {})
@@ -299,10 +299,10 @@ ok("…then apt's full upgrade from what was fetched, with what was named, keepi
    and f"Dir::Cache::Archives=/{rel.STAGE}/cache/archives" in s.calls[0], s.calls)
 ok("…the sources now the new release's, the lists the ones fetched with them", "Suites: stonking stonking-updates" in (r / "etc/apt/sources.list.d/ubuntu.sources").read_text()
    and sorted(f.name for f in (r / "var/lib/apt/lists").glob("*")) == ["a_dists_stonking_InRelease", "b_dists_stonking_main_binary-amd64_Packages", "lock"])
-ok("…other sources turned off, saying why", "Enabled: no" in (r / "etc/apt/sources.list.d/ppa.sources").read_text() and (r / "etc/apt/sources.list.d/steam.list").read_text().startswith("# Huginn OS: off while moving to Ubuntu 26.10"))
-ok("…Huginn OS's own files put in place again from the fetched tree, after the new sources", calls and calls[-1][1] == str(kit.resolve()) and "stonking" in calls[-1][2])
+ok("…other sources turned off, saying why", "Enabled: no" in (r / "etc/apt/sources.list.d/ppa.sources").read_text() and (r / "etc/apt/sources.list.d/steam.list").read_text().startswith("# Sunna OS: off while moving to Ubuntu 26.10"))
+ok("…Sunna OS's own files put in place again from the fetched tree, after the new sources", calls and calls[-1][1] == str(kit.resolve()) and "stonking" in calls[-1][2])
 osr = r / "etc/os-release"
-ok("…and Huginn OS's identity kept, for the new release, in a file of its own (Ubuntu's base-files can't take it)", not osr.is_symlink() and "ID=huginn-os" in osr.read_text()
+ok("…and Sunna OS's identity kept, for the new release, in a file of its own (Ubuntu's base-files can't take it)", not osr.is_symlink() and "ID=huginn-os" in osr.read_text()
    and "VERSION_CODENAME=stonking" in osr.read_text() and "UBUNTU_CODENAME=stonking" in osr.read_text(), osr.read_text())
 ok("…the start-up picture told how far along", ["plymouth", "change-mode", "--system-upgrade"] in fake.calls and ["plymouth", "system-update", "--progress=57"] in fake.calls
    and any(c[:2] == ["plymouth", "display-message"] and "leave the computer on" in c[2] for c in fake.calls))
@@ -381,7 +381,7 @@ ok("the mover's refusals are the updater's own kind (the timer catches them)", r
 
 # ------------------------------------------------------------------------------- Qt parts for more than one Qt
 parts, why = osu.qt_parts_for(kit, "6.11.2")
-ok("a tree carries Huginn's Qt parts for another release's Qt in a folder of its own, picked by version", parts and not why and (kit / "prebuilt/qt-6.11/huginn-qt.for").is_file()
+ok("a tree carries Sunna's Qt parts for another release's Qt in a folder of its own, picked by version", parts and not why and (kit / "prebuilt/qt-6.11/huginn-qt.for").is_file()
    and osu.read_pairs(kit / "prebuilt/qt-6.11/huginn-qt.for")["qt"] == "6.11.2")
 ok("…the image's own Qt still from prebuilt/", osu.qt_parts_for(kit, "6.10.5")[0] and not osu.qt_parts_for(kit, "6.12.0")[0] and "6.10.2 and 6.11.2" in osu.qt_parts_for(kit, "6.12.0")[1])
 (kit / "qt/theme.cpp").write_text("// changed\n")

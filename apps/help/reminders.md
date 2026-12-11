@@ -2,7 +2,7 @@
 Things to do, said the way you'd say them.
 
 ## Add one
-Type it as you'd say it: "Call Sam tomorrow 9am", "rent 1 dec", "in 2 weeks at noon". Huginn works out the time.
+Type it as you'd say it: "Call Sam tomorrow 9am", "rent 1 dec", "in 2 weeks at noon". Sunna works out the time.
 
 ## Lists and views
 Today, Scheduled, All, Flagged and Done sit beside your own lists.

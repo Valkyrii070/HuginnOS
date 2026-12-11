@@ -182,7 +182,7 @@ if not WINDOW:
     fake_dbg = b"#!/bin/sh\necho 'NET Core debugger 3.1.2-1054 (fake)'\n"
     asked = []
     ver = hd.get_netcoredbg("https://example.invalid/n.tar.gz", tools / "netcoredbg", fetch=lambda u: asked.append(u) or pack({"netcoredbg/netcoredbg": (fake_dbg, 0o755), "netcoredbg/libdbgshim.so": (b"x", 0o644)}))
-    ok("netcoredbg is fetched into Huginn's tools folder, and must run to count", ver.startswith("NET Core debugger") and (tools / "netcoredbg/netcoredbg").is_file()
+    ok("netcoredbg is fetched into Sunna's tools folder, and must run to count", ver.startswith("NET Core debugger") and (tools / "netcoredbg/netcoredbg").is_file()
        and (tools / "netcoredbg/libdbgshim.so").is_file() and asked == ["https://example.invalid/n.tar.gz"], ver)
     for what, files in (("a package with a file outside its folder", {"netcoredbg/netcoredbg": (fake_dbg, 0o755), "../evil": (b"x", 0o644)}),
                         ("one without netcoredbg in it", {"other/thing": (b"x", 0o755)}),

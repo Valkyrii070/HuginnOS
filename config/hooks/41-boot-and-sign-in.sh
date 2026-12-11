@@ -49,7 +49,7 @@ if [ "$(readlink /etc/systemd/system/casper-md5check.service 2>/dev/null)" = /de
     rm -f /etc/systemd/system/casper-md5check.service
 fi
 # A text console (Ctrl+Alt+F3) greets you as Huginn OS, without Ubuntu's news.
-printf 'Huginn OS \\n \\l\n\n' > /etc/issue
-printf 'Huginn OS\n' > /etc/issue.net
+printf 'Sunna OS \\n \\l\n\n' > /etc/issue
+printf 'Sunna OS\n' > /etc/issue.net
 [ -f /etc/default/motd-news ] && sed -i 's/^ENABLED=.*/ENABLED=0/' /etc/default/motd-news
 true

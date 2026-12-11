@@ -51,7 +51,7 @@ def conf() -> str:
         for i, pos in enumerate(POSITIONS[8:]):
             links.append(f'{{ output = "c{pos}{side}:Out" input = "b{side}:In {i + 2}" }}')
     ind = "                    "
-    return f"""# Huginn OS: 3D sound for headphones. Made by scripts/make-huginn-3d.py; huginn-3d.service runs
+    return f"""# Sunna OS: 3D sound for headphones. Made by scripts/make-huginn-3d.py; huginn-3d.service runs
 # `pipewire -c` on it. A 7.1.4 sink, each speaker heard through a Neumann KU100's two ears where that speaker would
 # stand (SADIE database, Apache 2.0: /usr/share/huginn/spatial/README). It's a smart filter: WirePlumber puts it in
 # front of the headphones huginn-3d names (the "filters" metadata), and leaves it out for anything else.

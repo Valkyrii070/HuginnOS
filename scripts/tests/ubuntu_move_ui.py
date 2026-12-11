@@ -153,7 +153,7 @@ def checks(engine):
     flick_to(oscard)
     settle(300)
     words = " · ".join(texts(oscard))
-    check("Huginn OS ready, with Restart Later and Restart Now", "Ready: 2026-11-28 · 4b1e9c2" in words and "Restart Later" in words
+    check("Sunna OS ready, with Restart Later and Restart Now", "Ready: 2026-11-28 · 4b1e9c2" in words and "Restart Later" in words
           and "Restart Now" in words and shown(find(oscard, "osRestart")), words[:300])
     restart, later = find(oscard, "osRestart"), find(oscard, "osFinish")
     check("Restart Now is primary and Restart Later is secondary", shown(restart) and shown(later)
@@ -206,7 +206,7 @@ def check_os_deferral():
                 patch.object(osu, "stage", side_effect=lambda root, **kw: stage(root, get, **kw)), patch.object(updates, "_os_do", side_effect=helper) as command:
             updates.osRestartLater()
             check("Restart Later leaves a queued update ready without invoking a helper",
-                  ready.is_file() and osu.source(root)["commit"] == old and not command.called and messages == [("The Huginn OS update will install the next time you restart, before you sign in.", False)])
+                  ready.is_file() and osu.source(root)["commit"] == old and not command.called and messages == [("The Sunna OS update will install the next time you restart, before you sign in.", False)])
             ready.unlink()
             updates.osRestartLater()
             check("Restart Later re-arms a missing marker through staging, without applying",

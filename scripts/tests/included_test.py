@@ -30,7 +30,7 @@ ok("every included app has a launcher in the image", all((KIT / "config/overlay/
                                                        for k in inc.APPS for n in inc.launchers(k)), [n for k in inc.APPS for n in inc.launchers(k) if not (KIT / "config/overlay/usr/share/applications" / n).is_file()])
 import huginn_app as ha  # noqa: E402
 ok("…and is one of huginn_app's apps", all(k in ha.APPS for k in inc.APPS))
-ok("Huginn itself is never offered (Files, Settings, the App Store, Mail…)", not {"files", "settings", "store", "mail", "terminal", "help", "installer"} & set(inc.APPS))
+ok("Sunna itself is never offered (Files, Settings, the App Store, Mail…)", not {"files", "settings", "store", "mail", "terminal", "help", "installer"} & set(inc.APPS))
 lists = set()
 for f in list((KIT / "config/package-lists").glob("*.list")) + [KIT / "config/multiarch.list"]:
     for line in f.read_text().splitlines():
@@ -126,7 +126,7 @@ purges = [c for c in ran if c[:3] == ["apt-get", "-y", "purge"]]
 ok("the engine hides Tempo and keeps the list", inc.is_hidden(target, "tempo") and inc.left_out(target) == ["tempo"])
 ok("…removes the packages apt can take alone", purges and set(purges[0][3:]) == set(inc.packages_out(["tempo"])) - {"x42-plugins"}, purges)
 ok("…and the log counts what really went, not what was planned (fluidsynth stayed)", str(len(set(inc.packages_out(["tempo"])) - {"x42-plugins", "fluidsynth"})) + " of their own packages removed" in e.lines[-1], e.lines[-1])
-ok("…then what only they needed, never a library Huginn's apps load, nor what was already spare",
+ok("…then what only they needed, never a library Sunna's apps load, nor what was already spare",
    len(purges) == 2 and purges[1][3:] == ["libfluidsynth3"], purges)
 ok("…the 32-bit architecture stays while something of it is installed", not any(c[:2] == ["dpkg", "--remove-architecture"] for c in ran))
 ran.clear()
@@ -350,7 +350,7 @@ def asks(action, program="", user="huginn", is_live=True):
     js.globalObject().setProperty("live", is_live)
     return js.evaluate(f"rule({{id: {json.dumps(action)}, lookup: function (k) {{ return k === 'program' ? {json.dumps(program)} : ''; }}}},"
                        f" {{user: {json.dumps(user)}, local: true, active: true}})").toString()
-ok("live: Huginn's own actions and putting in software need no password",
+ok("live: Sunna's own actions and putting in software need no password",
    asks("org.huginn.installer") == "yes" and asks("org.freedesktop.packagekit.package-install") == "yes"
    and asks("org.freedesktop.policykit.exec", "/usr/bin/apt-get") == "yes" and asks("org.freedesktop.policykit.exec", "/usr/libexec/huginn-system-settings") == "yes")
 ok("…but pkexec of any other program asks, as do other people and an installed system",

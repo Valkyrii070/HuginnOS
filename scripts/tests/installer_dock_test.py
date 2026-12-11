@@ -34,7 +34,7 @@ plan = {"mode": "erase", "disk": "/dev/sdb", "user": {"name": "astrid", "passwor
         "windows": {"part": "/dev/nvme0n1p3", "user": "Astrid", "folders": ["documents", "pictures", "bogus"], "how": "copy"}}
 check("a plan with the new parts is a good plan", eng.check_plan(plan) == [], eng.check_plan(plan))
 check("a made-up recovery key isn't taken", eng.check_plan(dict(plan, recoveryKey="1234")) != [])
-check("apps to leave out: Huginn's own only, and game tools not without Forge and Godot Manager",
+check("apps to leave out: Sunna's own only, and game tools not without Forge and Godot Manager",
       eng.check_plan(dict(plan, apps=dict(plan["apps"], leaveOut=["tempo", "games"]))) == []
       and eng.check_plan(dict(plan, apps=dict(plan["apps"], leaveOut=["files"]))) != []
       and eng.check_plan(dict(plan, apps=dict(plan["apps"], leaveOut=["code"]))) != [] and eng.check_plan(dict(plan, apps=dict(plan["apps"], leaveOut=["godot"]))) != [])

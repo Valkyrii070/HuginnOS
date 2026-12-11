@@ -20,4 +20,4 @@ Accounts are kept up to date every 15 minutes while you're signed in, and Passwo
 In Passwords, under your master password, never on disk in the clear. If Passwords is locked, Online Accounts asks you to unlock it.
 
 ## Not registered yet?
-Google and Microsoft only let an app use their sign-in page once it's registered with them (free, done once by whoever builds this copy of Huginn OS). Until then their tiles say so; iCloud and Nextcloud work regardless. The registration goes in /etc/huginn/mail-oauth.json.
+Google and Microsoft only let an app use their sign-in page once it's registered with them (free, done once by whoever builds this copy of Sunna OS). Until then their tiles say so; iCloud and Nextcloud work regardless. The registration goes in /etc/huginn/mail-oauth.json.

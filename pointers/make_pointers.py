@@ -39,13 +39,13 @@ REALM = "aurora"
 # each realm's pointers: its theme's folder and name, the rim's two colours (light ones on dark glass, deep ones on
 # frost), the faint glow's colour, and the colours that turn in the busy pointer (tokens.json's realms, widened)
 REALMS = {
-    "aurora": {"theme": "Huginn", "name": "Huginn", "light": ("#8AF5DE", "#A99BFF"), "deep": ("#0E9C80", "#5B45E0"), "glow": (61, 214, 181),
+    "aurora": {"theme": "Huginn", "name": "Sunna", "light": ("#8AF5DE", "#A99BFF"), "deep": ("#0E9C80", "#5B45E0"), "glow": (61, 214, 181),
                "spin": ["#3DD6B5", "#86F2CF", "#4FB6F0", "#7B61FF", "#C36BFF", "#5FE0C0"]},
-    "bifrost": {"theme": "Huginn-Bifrost", "name": "Huginn Bifröst", "light": ("#B3A6FF", "#FF9CCB"), "deep": ("#563AD1", "#C2367A"), "glow": (142, 123, 255),
+    "bifrost": {"theme": "Huginn-Bifrost", "name": "Sunna Bifröst", "light": ("#B3A6FF", "#FF9CCB"), "deep": ("#563AD1", "#C2367A"), "glow": (142, 123, 255),
                 "spin": ["#8E7BFF", "#5BC8F5", "#6EF0A6", "#FFD36B", "#FF8A6B", "#FF7AB8"]},
-    "muspelheim": {"theme": "Huginn-Muspelheim", "name": "Huginn Muspelheim", "light": ("#FFAD7A", "#FFD98A"), "deep": ("#AE4518", "#B8741A"),
+    "muspelheim": {"theme": "Huginn-Muspelheim", "name": "Sunna Muspelheim", "light": ("#FFAD7A", "#FFD98A"), "deep": ("#AE4518", "#B8741A"),
                    "glow": (255, 138, 76), "spin": ["#FF5F3A", "#FF8A4C", "#FFC857", "#FFE7A3", "#FF9A5C", "#E8452C"]},
-    "niflheim": {"theme": "Huginn-Niflheim", "name": "Huginn Niflheim", "light": ("#A6D6FF", "#E6F4FF"), "deep": ("#2361AE", "#4A86CF"), "glow": (124, 196, 255),
+    "niflheim": {"theme": "Huginn-Niflheim", "name": "Sunna Niflheim", "light": ("#A6D6FF", "#E6F4FF"), "deep": ("#2361AE", "#4A86CF"), "glow": (124, 196, 255),
                  "spin": ["#4F8DF7", "#7CC4FF", "#D6EEFF", "#9FD2FF", "#6FA8FF", "#B9E2FF"]},
 }
 # the plain ones: the same pointers with an ordinary outline (white round the dark glass, near-black round frost) and
@@ -389,7 +389,7 @@ def write_theme(out: Path, style: str, links: bool, realm: str = REALM, plain: b
     r = REALMS[realm]
     name_ = r["name"] + (" Plain" if plain else "")
     if not (out / "index.theme").exists():
-        comment = "Huginn OS's own pointers" + (f", in {realm.title()}'s colours" if realm != "aurora" else "") + (", with a plain outline" if plain else "")
+        comment = "Sunna OS's own pointers" + (f", in {realm.title()}'s colours" if realm != "aurora" else "") + (", with a plain outline" if plain else "")
         (out / "index.theme").write_text(f"[Icon Theme]\nName={name_}\nComment={comment}\n"
                                          + ("Inherits=Huginn\n" if realm != "aurora" or plain else ""), encoding="utf-8")
     (out / "cursor.theme").write_text(f"[Icon Theme]\nName={name_}\nInherits={theme_name(realm, plain)}\n", encoding="utf-8")

@@ -122,7 +122,7 @@ if not UI:
     plugged, inside = hd.read(pc())
     names = [d["name"] for d in inside]
     ok("inside the computer: Windows' drive, the games SSD and the BitLocker drive", names == ["Windows", "Games", "500 GB BitLocker Drive"], names)
-    ok("…not the EFI, reserved or recovery partitions, Huginn OS's own, swap or a snap", not any(d["dev"] in ("/dev/nvme0n1p1", "/dev/nvme0n1p2", "/dev/nvme0n1p4",
+    ok("…not the EFI, reserved or recovery partitions, Sunna OS's own, swap or a snap", not any(d["dev"] in ("/dev/nvme0n1p1", "/dev/nvme0n1p2", "/dev/nvme0n1p4",
                                                                                                              "/dev/nvme0n1p5", "/dev/sdb2", "/dev/loop0") for d in inside + plugged))
     ok("…marked inside, with their identity and format", all(d["internal"] for d in inside) and inside[1]["uuid"] == "GAMES-1" and inside[1]["fs"] == "ext4", inside)
     bl = inside[2]
@@ -137,7 +137,7 @@ if not UI:
         part("/dev/nvme1n1p2", "ext4", LINUX, 2 * GB, mounts=["/boot"]),
         part("/dev/nvme1n1p3", "crypto_LUKS", LINUX, 990 * GB, uuid="LUKS", kids=[
             {"name": "/dev/mapper/huginn-root", "size": 990 * GB, "type": "crypt", "fstype": "btrfs", "mountpoints": ["/", "/home"], "rm": False}])]}]
-    ok("Huginn OS's own encrypted disk isn't offered", hd.read(luks_root) == ([], []), hd.read(luks_root))
+    ok("Sunna OS's own encrypted disk isn't offered", hd.read(luks_root) == ([], []), hd.read(luks_root))
     legacy = [{"name": "/dev/sdd", "size": 500 * GB, "type": "disk", "rm": False, "mountpoint": None, "children": [
         {"name": "/dev/sdd1", "label": None, "partlabel": "Basic data partition", "size": 500 * GB, "mountpoint": None, "rm": False, "fstype": "ntfs", "type": "part",
          "parttype": "0x7", "uuid": "D1"}]}]

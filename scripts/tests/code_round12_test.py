@@ -245,7 +245,7 @@ def backend_checks():
     (cfgdir / "ai.json").write_text(json.dumps(dict(cfg, enabled=False)))
     n_asked = len(svc.asked)
     pa.ask("Anything?", {"tab": i_main, "line": 0})
-    ok("Huginn AI off: it says where to turn it on, and nothing is sent", pa.entries[-1]["kind"] == "trouble" and "Settings › AI" in pa.entries[-1]["text"] and len(svc.asked) == n_asked)
+    ok("Sunna AI off: it says where to turn it on, and nothing is sent", pa.entries[-1]["kind"] == "trouble" and "Settings › AI" in pa.entries[-1]["text"] and len(svc.asked) == n_asked)
     (cfgdir / "ai.json").write_text(json.dumps(cfg))
     pa.clear()
 
@@ -274,7 +274,7 @@ def ui(engine):
         def find(name):
             return next((it for it in walk(top) if it.objectName() == name), None)
         tool = find("rail-ai")
-        ok("the rail has Huginn AI's tool when it's on", tool is not None and tool.isVisible())
+        ok("the rail has Sunna AI's tool when it's on", tool is not None and tool.isVisible())
         root.setProperty("panel", "ai")
         root.setProperty("side", True)
         spin(200)

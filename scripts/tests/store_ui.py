@@ -95,7 +95,7 @@ def checks(engine):
     click(side["kits"])
     page = find(top, "kitsPage")
     words = " · ".join(texts(page))
-    check("Kits: each kit, with Huginn's own apps first and what it adds", shown(page) and not shown(find(top, "todayPage")) and all(shown(find(page, "kit-" + k)) for k in ("game", "music", "video", "design"))
+    check("Kits: each kit, with Sunna's own apps first and what it adds", shown(page) and not shown(find(top, "todayPage")) and all(shown(find(page, "kit-" + k)) for k in ("game", "music", "video", "design"))
           and "Make a game" in words and "Record and produce" in words and "Built in" in words, words[:300])
     game, music = find(page, "kit-game"), find(page, "kit-music")
     gw, mw = " · ".join(texts(game)), " · ".join(texts(music))

@@ -86,7 +86,7 @@ def get(url, timeout=60, cap=0):
     raise up.Problem("GitHub answered 404 for the update.")
 
 # ------------------------------------------------------------------------------------------- what a system says it is
-root = home / "root"; (root / "etc").mkdir(parents=True); (root / "etc/os-release").write_text('NAME="Huginn OS"\nBUILD_ID=20261120\n')
+root = home / "root"; (root / "etc").mkdir(parents=True); (root / "etc/os-release").write_text('NAME="Sunna OS"\nBUILD_ID=20261120\n')
 ok("a system that doesn't say what it is can't be updated, and says to install once", "Install the newest image once" in problem(up.look, root, get))
 theme1 = home / "theme1"
 made = up.make_theme(kits[1], root, theme1)
@@ -215,7 +215,7 @@ same = {k: v for k, v in after_back.items()} == {k: v for k, v in before.items()
 ok("Go Back puts every file back exactly as it was before the update: bytes and modes, the removed ones returned, the new ones gone", same and went["commit"] == SHA[1],
    {k: (before.get(k), after_back.get(k)) for k in set(before) | set(after_back) if before.get(k) != after_back.get(k)})
 lnk = home / "lnk"; (lnk / "etc").mkdir(parents=True); (lnk / "usr/lib").mkdir(parents=True)
-(lnk / "usr/lib/os-release").write_text('NAME="Huginn OS"\nBUILD_ID=20261120\n'); os.chmod(lnk / "usr/lib/os-release", 0o640)
+(lnk / "usr/lib/os-release").write_text('NAME="Sunna OS"\nBUILD_ID=20261120\n'); os.chmod(lnk / "usr/lib/os-release", 0o640)
 (lnk / "etc/os-release").symlink_to("../usr/lib/os-release")
 up.stamp_release(lnk, "2026-12-06")
 ok("BUILD_ID is stamped into the file a link points to, the link kept and the file's mode as it was",
@@ -234,7 +234,7 @@ ok("applied a second time it lands the same", tree_state(root) == kept_state)
 (root / "etc/xdg/mimeapps.list").write_text((kits[1] / "config/overlay/etc/xdg/mimeapps.list").read_text())
 m = json.loads((root / up.MANIFEST).read_text()); m["etc/xdg/mimeapps.list"] = up.sha256(root / "etc/xdg/mimeapps.list"); (root / up.MANIFEST).write_text(json.dumps(m))
 p = up.plan(kits[2], root, None)
-ok("a settings file still exactly as Huginn OS put it is brought up to date", "etc/xdg/mimeapps.list" in p["write"] and p["kept"] == [], (list(p["write"]), p["kept"]))
+ok("a settings file still exactly as Sunna OS put it is brought up to date", "etc/xdg/mimeapps.list" in p["write"] and p["kept"] == [], (list(p["write"]), p["kept"]))
 (root / "etc/systemd/system/huginn-thing.service").write_text("[Service]\nExecStart=/bin/false\n")
 ok("a system file that isn't a settings file is always put right", "etc/systemd/system/huginn-thing.service" in up.plan(kits[2], root, None)["write"])
 (root / "usr/share/huginn-shell/qml/Panel.qml").unlink(); (root / "usr/share/huginn-shell/qml/Panel.qml").mkdir()
@@ -283,7 +283,7 @@ for part, (name, _rel) in up.QT_PARTS.items():
     data = (b"\x7fELF" + os.urandom(2000)) if name.endswith(".so") else f"module org.huginn.layershell\n# {part}\n".encode()
     (built / name).parent.mkdir(parents=True, exist_ok=True); (built / name).write_bytes(data); parts[part] = data
 qnote = up.make_prebuilt_qt(kits[3], built, "6.10.2")
-ok("Huginn's Qt parts, built, are put in a tree, noted as for their sources and their Qt", qnote.get("written") and qnote["qt"] == "6.10.2"
+ok("Sunna's Qt parts, built, are put in a tree, noted as for their sources and their Qt", qnote.get("written") and qnote["qt"] == "6.10.2"
    and qnote["sources"] == up.tree_hash(kits[3] / "qt") and all((kits[3] / f"prebuilt/huginn-qt-{k}.xz").is_file() for k in up.QT_PARTS))
 ok("…made again from the same, the tree doesn't change", not up.make_prebuilt_qt(kits[3], built, "6.10.2").get("written"))
 ok("…not with a Qt version that isn't one", "isn't a Qt version" in problem(up.make_prebuilt_qt, kits[3], built, "six"))
@@ -365,7 +365,7 @@ marker = home / "handed-over"
 (kits[3] / "compositor/src/main.rs").write_text("fn main() {}\n"); up.make_prebuilt(kits[3], home / "built")
 up.stage(root, get, force=True); up.mark_ready(root)
 r = cmd("apply-at-start")
-ok("at start-up a ready update is put in place, by the new version's own installer", r.returncode == 0 and up.source(root)["commit"] == SHA[3] and marker.read_text() == "apply-at-start" and "Huginn OS is now 2026-11-28" in r.stdout
+ok("at start-up a ready update is put in place, by the new version's own installer", r.returncode == 0 and up.source(root)["commit"] == SHA[3] and marker.read_text() == "apply-at-start" and "Sunna OS is now 2026-11-28" in r.stdout
    and not (up.state_dir(root) / "ready").exists(), (r.returncode, r.stdout[-300:], r.stderr[-300:]))
 ok("“back” from the command", cmd("back").returncode == 0 and up.source(root)["commit"] == SHA[2])
 up.stage(root, get, force=True); up.mark_ready(root)

@@ -51,7 +51,7 @@ from gi.repository import Gtk, Gdk, GLib
 out = sys.argv[1]
 win = Gtk.Window(title="Shapes")
 win.set_default_size(560, 330)
-hb = Gtk.HeaderBar(title="Huginn shapes", show_close_button=True)
+hb = Gtk.HeaderBar(title="Sunna shapes", show_close_button=True)
 win.set_titlebar(hb)
 grid = Gtk.Grid(column_spacing=12, row_spacing=12, margin=16)
 win.add(grid)
@@ -117,7 +117,7 @@ if PICTURE:
         sheet.paste(b, (a.width + 20, 30))
         d = ImageDraw.Draw(sheet)
         d.text((14, 8), "Before: Adwaita's shapes", fill="#B9C2CB")
-        d.text((a.width + 24, 8), "After: Huginn's shapes", fill="#B9C2CB")
+        d.text((a.width + 24, 8), "After: Sunna's shapes", fill="#B9C2CB")
         sheet.save(PICTURE)
     except ImportError:
         shutil.copy(work / "Huginn.png", PICTURE)

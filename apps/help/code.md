@@ -61,7 +61,7 @@ A file with a line over 20,000 characters, such as a minified .json or .js, open
 Font ligatures (joined arrows and the like) are off unless you turn on Ligatures in Settings → Editor, because they make big files slower to open.
 
 ## Perforce
-Many studios keep their projects in Perforce (Helix Core). Huginn doesn't include Perforce's own p4 command: install the Helix Command-Line Client from perforce.com and Forge works with any folder inside one of your Perforce workspaces. The Changes panel then shows the workspace: what you have checked out, Submit with a description, Get Latest, and a way to find files changed without Perforce being told (Reconcile).
+Many studios keep their projects in Perforce (Helix Core). Sunna doesn't include Perforce's own p4 command: install the Helix Command-Line Client from perforce.com and Forge works with any folder inside one of your Perforce workspaces. The Changes panel then shows the workspace: what you have checked out, Submit with a description, Get Latest, and a way to find files changed without Perforce being told (Reconcile).
 Files stay read-only until they're checked out, as Perforce leaves them. Starting to change one checks it out; a file someone else has open exclusively says who has it. Hover a checked-out file to lock it or revert it. To check out only when you choose, turn off “Check out or lock a file when you start changing it” in Forge's settings.
 
 ## Rename and find every use
@@ -132,7 +132,7 @@ Run as a Steam Deck (in the same menu, for Godot's Run the Game, Unreal's Play, 
 ## Ship to Steam and itch.io
 In a game project, the Build panel's Ship to Steam or itch.io… opens the Ship sheet. Say where each build folder goes: an itch.io channel (windows, linux, mac or html5 tag it for that system) and a Steam depot, with the app ID and a branch to set it live on. That set-up is kept in .huginn-ship.json in the project, so your team ships the same way; the Steam account that uploads stays your own.
 
-Neither uploader comes with Huginn OS: Get butler fetches itch.io's from itch.io, Get steamcmd fetches Valve's from Valve (or use the one in your Steamworks SDK). Sign In opens Forge's terminal for you to finish: butler in your browser, steamcmd with your password and Steam Guard code, once (Steam remembers it after that).
+Neither uploader comes with Sunna OS: Get butler fetches itch.io's from itch.io, Get steamcmd fetches Valve's from Valve (or use the one in your Steamworks SDK). Sign In opens Forge's terminal for you to finish: butler in your browser, steamcmd with your password and Steam Guard code, once (Steam remembers it after that).
 
 Give the version (Forge reads it from the project) and the patch notes (it starts them with the commits since the last release), and choose whether to tag the commit. Look Them Over checks each folder first: there, not empty, a program for its system, and nothing that shouldn't ship (debug files are left out; steam_appid.txt is flagged). Check What Would Ship asks both stores without uploading anything. Ship to itch.io, Ship to Steam and Ship Everywhere run in the Build panel and end with each build's number. Players get Steam builds from the default branch, and Valve only lets that be set live on Steamworks' site. Each release is listed at the bottom of the sheet.
 
@@ -154,7 +154,7 @@ A breakpoint with a condition shows a bar in its dot; one the debugger couldn't 
 
 Python is debugged with debugpy. C, C++, Rust and Go use GDB, or LLDB if you choose it in Settings › Debugging (or a launch.json entry asks for it, or it's the only one installed). Build the program with debugging information (gcc -g, cargo build). Forge asks which program the first time, guesses the newest one in the build folders, and keeps it in .huginn-debug.
 
-**C#** is debugged with netcoredbg, Samsung's open-source .NET debugger. The first time, Forge offers to fetch it from GitHub into Huginn's tools folder. F5 builds first (dotnet build, its output in the Debug console), then runs a Godot C# game with its Godot .NET, or a .NET program from its .dll. A launch.json entry of type coreclr (as Godot's own documentation writes it) works too.
+**C#** is debugged with netcoredbg, Samsung's open-source .NET debugger. The first time, Forge offers to fetch it from GitHub into Sunna's tools folder. F5 builds first (dotnet build, its output in the Debug console), then runs a Godot C# game with its Godot .NET, or a .NET program from its .dll. A launch.json entry of type coreclr (as Godot's own documentation writes it) works too.
 
 **Games.** In a Godot 4 project, open it in Godot's editor, then use the command palette's "Debug: The Game in Godot" (or F5 in a script or scene): the game starts from the editor and stops at your breakpoints in GDScript. In an Unreal project, "Debug: Unreal Editor with This Project" or "Debug: The Game on Its Own (Unreal)" runs it under GDB, after building it in the Build tab.
 
@@ -182,8 +182,8 @@ indentation. Both can be switched off in the command list (Ctrl+Shift+P).
 If the project has an .editorconfig, Forge follows it: tabs or spaces and how many, whether line ends are tidied and
 a last newline added when saving, and the line endings of new files. The status bar says when one is in force.
 
-## Ask about the project (Huginn AI)
-With Huginn AI on, the sparkle in the rail (or Ctrl+Alt+I) opens a conversation about the whole project. Ask how something works, or for a change that touches several files. It looks at the files it needs first. Changes are listed one file at a time: look at each in the diff view, then Put In or Leave It. They go in as unsaved changes, and Undo takes each one back. Help › Huginn AI says more.
+## Ask about the project (Sunna AI)
+With Sunna AI on, the sparkle in the rail (or Ctrl+Alt+I) opens a conversation about the whole project. Ask how something works, or for a change that touches several files. It looks at the files it needs first. Changes are listed one file at a time: look at each in the diff view, then Put In or Leave It. They go in as unsaved changes, and Undo takes each one back. Help › Sunna AI says more.
 
 ## Several folders in one window
 "Workspace: Add a Folder…" in the command list (Ctrl+Shift+P), or right-click a folder in Files, puts another folder beside this one. The Changes panel then lists them all, with each repository's branch and how many changes it has: click one to work in it. Files shows what's changed in every one of them.
@@ -192,4 +192,4 @@ With Huginn AI on, the sparkle in the rail (or Ctrl+Alt+I) opens a conversation 
 If the project has a .devcontainer/devcontainer.json, "Container: Open This Project in Its Container…" starts it with Docker or Podman. Build, Run, the debugger and the terminal then work inside it, while you edit the files here as always. Before the first start, Forge lists everything the file will do on this computer: read it first, since it's the project's instructions, not yours.
 - Projects that use Docker Compose start their services together; Forge works in the one the file names.
 - Dev Container Features (the "features" list) are downloaded and added to the image. If one asks for more power over the container, the terminal asks you first.
-- Neither Docker nor Podman comes with Huginn: Forge says which to install.
+- Neither Docker nor Podman comes with Sunna: Forge says which to install.

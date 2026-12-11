@@ -47,7 +47,7 @@ def check(name, ok, detail=""):
 
 
 # ------------------------------------------------------------------------------------------------ small parts
-check("dbusmenu's shortcuts as Huginn writes keys", am.keys([["Control", "N"]]) == "Ctrl+N" and am.keys([["Shift", "Control", "s"]]) == "Ctrl+Shift+S"
+check("dbusmenu's shortcuts as Sunna writes keys", am.keys([["Control", "N"]]) == "Ctrl+N" and am.keys([["Shift", "Control", "s"]]) == "Ctrl+Shift+S"
       and am.keys([["Control", "plus"]]) == "Ctrl++" and am.keys([["F5"]]) == "F5" and am.keys([]) == "" and am.keys(None) == ""
       and am.keys([["Alt", "Delete"], ["Control", "X"]]) == "Alt+Del", am.keys([["Shift", "Control", "s"]]))
 check("sound addresses only", am.sound({"service": ":1.42", "path": "/MenuBar/1"}) and am.sound({"service": "org.kde.kate", "path": "/"})

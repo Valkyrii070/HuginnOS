@@ -659,7 +659,7 @@ def theme(colours: dict) -> int:
             count += 1
     dirs.append(("scalable/apps", "Applications", None))
     # nothing of KDE's underneath any more: what Huginn doesn't draw is the apps' own (hicolor)
-    lines = ["[Icon Theme]", "Name=Huginn", "Comment=Huginn OS: folders, files and devices in smoked glass, and Huginn's own line icons",
+    lines = ["[Icon Theme]", "Name=Sunna", "Comment=Sunna OS: folders, files and devices in smoked glass, and Sunna's own line icons",
              "Inherits=hicolor", "Example=folder", "Directories=" + ",".join([d for d, _, _ in dirs] + [d for d, _ in sym_dirs] + ["wrapped/apps"]), ""]
     for d, context, size in dirs:
         if size is None:
@@ -775,7 +775,7 @@ def main() -> int:
     for name, (bright, deep, ink) in MARKS.items():
         write(name, icon(name, bright, deep, pic=RAVEN, ink=ink, clip=True), sizes=(512, 256, 128, 64, 48, 32, 24, 16))
     print(f"Drew {len(made)} icons into {OUT}")
-    print(f"Drew {theme(colours)} icons for the Huginn theme (places, files, devices, status, actions) into {THEME}")
+    print(f"Drew {theme(colours)} icons for the Sunna theme (places, files, devices, status, actions) into {THEME}")
     if "--sheet" in sys.argv:
         target, cols = sys.argv[sys.argv.index("--sheet") + 1], 7
         rows = -(-len(made) // cols)

@@ -5,4 +5,4 @@ Every drive, how it's divided and how full it is.
 Open, close, eject and rename drives.
 
 ## Erase a drive
-Erase to exFAT (works everywhere), ext4 (Linux) or FAT. You type the drive's name and tick a box to confirm. The drive Huginn runs from can never be erased here.
+Erase to exFAT (works everywhere), ext4 (Linux) or FAT. You type the drive's name and tick a box to confirm. The drive Sunna runs from can never be erased here.

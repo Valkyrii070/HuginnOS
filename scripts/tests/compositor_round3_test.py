@@ -71,7 +71,7 @@ for name, what in (("windows", "Windows"), ("overview_do", "OverviewDo"), ("spac
                    ("set_keyboard_layout", "SetKeyboardLayout"), ("pause_shortcuts", "PauseShortcuts"),
                    ("night_light", "NightLight"), ("judge_colour", "JudgeColour")):
     b = body(dbus, f"async fn {name}(")
-    check(f"{what}: only for Huginn's own programs", b and f'allowed(conn, &hdr, "{what}")' in b, name)
+    check(f"{what}: only for Sunna's own programs", b and f'allowed(conn, &hdr, "{what}")' in b, name)
 for name in ("idle_time", "locked", "lock", "frame_stats", "displays", "keyboard_layout"):
     check(f"{name} stays open (it only reads, or locks)", f"    fn {name}(&self" in dbus)
 

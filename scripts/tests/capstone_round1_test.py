@@ -100,7 +100,7 @@ r = subprocess.run([sys.executable, str(KIT / "apps/huginn_osupdate.py"), "recor
                    env=dict(os.environ, PKEXEC_UID="1000"))
 check("the build's own verbs refuse pkexec (A3-L12)", r.returncode == 77, (r.returncode, r.stderr[-200:]))
 helper = text("config/overlay/usr/libexec/huginn-system-settings")
-check("the firewall lets Huginn's own features through when it's turned on (A3-M4)", "firewall)" in helper and "1714:1764/udp" in helper and "3389/tcp" in helper)
+check("the firewall lets Sunna's own features through when it's turned on (A3-M4)", "firewall)" in helper and "1714:1764/udp" in helper and "3389/tcp" in helper)
 check("…and the installer turns it on unless asked not to", 'sf.get("firewall", True) is not False' in text("apps/huginn_install_engine.py"))
 iso = text("scripts/iso-boot.sh")
 check("the ISO carries every file's sum (A2-F2)", "md5sum.txt" in iso and "xargs -0 md5sum" in iso)

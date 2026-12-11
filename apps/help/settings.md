@@ -20,16 +20,16 @@ Choose where sound plays and which microphone listens, and how loud each is. Ale
 The ring shows the charge; under it, the battery's health (how much it holds compared with new) and its charge cycles. Power mode trades speed for battery. Choose when the screen turns off and the computer sleeps, plugged in and on battery, and what closing the lid and the power button do.
 
 ## Keyboard shortcuts
-Every one of Huginn's shortcuts, grouped: Change, then press the new keys (Escape leaves it as it was, Backspace turns it off). A key already used by another shortcut moves to the new one, and Settings says which lost it. Under "Your own", choose an app or type a command and press its keys. Reset All puts Huginn's back as they came. **Hold Super to see them all** (on at first): hold Super on its own for a moment and every shortcut shows, grouped, until you let go; press one while it shows and it works as usual.
+Every one of Sunna's shortcuts, grouped: Change, then press the new keys (Escape leaves it as it was, Backspace turns it off). A key already used by another shortcut moves to the new one, and Settings says which lost it. Under "Your own", choose an app or type a command and press its keys. Reset All puts Sunna's back as they came. **Hold Super to see them all** (on at first): hold Super on its own for a moment and every shortcut shows, grouped, until you let go; press one while it shows and it works as usual.
 
 ## Keyboard and mouse
 Add keyboard layouts and switch between them with Super+Ctrl+Space, or by clicking the letters in the top bar (they show when there's more than one). Make Caps Lock another Control or Escape, choose whether Num Lock is on when you sign in, turn on the Compose key, and set how keys repeat. Each touchpad and mouse has its own speed, acceleration (off for games: the pointer goes exactly as far as you move), scroll speed, natural scrolling, tap to click, how a touchpad right-clicks (two fingers, or its bottom-right corner) and left-handed buttons.
 
 ## Date, time and language
-Pick your time zone and whether time servers keep the clock right. On a computer that also starts Windows, "Keep the clock as Windows does" keeps the computer's own clock in local time, as Windows does, so neither one's time is off by hours after the other ran (the Installer turns it on when it puts Huginn OS beside Windows). Language sets what the system speaks; Formats sets how dates, numbers and money look, with a sample underneath. A language the computer doesn't have yet is added first (it asks for the administrator password). Language changes take effect the next time you sign in; Huginn's own apps are in English for now, other apps follow it where they're translated.
+Pick your time zone and whether time servers keep the clock right. On a computer that also starts Windows, "Keep the clock as Windows does" keeps the computer's own clock in local time, as Windows does, so neither one's time is off by hours after the other ran (the Installer turns it on when it puts Sunna OS beside Windows). Language sets what the system speaks; Formats sets how dates, numbers and money look, with a sample underneath. A language the computer doesn't have yet is added first (it asks for the administrator password). Language changes take effect the next time you sign in; Sunna's own apps are in English for now, other apps follow it where they're translated.
 
 ## Users
-Change your picture (Huginn draws some from your initials, or pick a photo), your name and your password. Sign in by itself skips the password when the computer starts (only for a computer at home: anyone who switches it on gets in; the screen still locks when you leave it). Administrators can add people: they choose their own password the first time they sign in. The system asks for your password before adding or removing anyone.
+Change your picture (Sunna draws some from your initials, or pick a photo), your name and your password. Sign in by itself skips the password when the computer starts (only for a computer at home: anyone who switches it on gets in; the screen still locks when you leave it). Administrators can add people: they choose their own password the first time they sign in. The system asks for your password before adding or removing anyone.
 
 ## Default apps
 Each tile is a kind of file: click it to choose which app opens it. Open when you sign in lists apps that start by themselves.
@@ -38,7 +38,7 @@ Each tile is a kind of file: click it to choose which app opens it. Open when yo
 Printers on your network that need no driver (nearly all made since 2015) appear by themselves while they're switched on. Use First picks the one apps print to unless you choose; Add a printer by its address is for one on another network. Scanners lists what Scan can use. Printing and scanning themselves are in Print & Scan.
 
 ## Privacy and security
-The firewall keeps everything outside from reaching this computer unless you allow it. What apps may use lists the camera, microphone, location and more that apps from Flathub have asked for: switch any off, or Reset to be asked again. Screen lock: whether the screen locks by itself, after how long without use (the screen can turn off sooner and stay unlocked until then), and whether it locks before the computer sleeps. Turning off Remember recent files stops Huginn's apps and others from noting what you open. Empty the Trash by itself deletes what's been in the Trash longer than you choose. Clipboard history is here, off until you turn it on.
+The firewall keeps everything outside from reaching this computer unless you allow it. What apps may use lists the camera, microphone, location and more that apps from Flathub have asked for: switch any off, or Reset to be asked again. Screen lock: whether the screen locks by itself, after how long without use (the screen can turn off sooner and stay unlocked until then), and whether it locks before the computer sleeps. Turning off Remember recent files stops Sunna's apps and others from noting what you open. Empty the Trash by itself deletes what's been in the Trash longer than you choose. Clipboard history is here, off until you turn it on.
 
 ## Sign-in screen
 Put widgets beside the time on the sign-in screen: Today (your next events), Weather, This PC (updates, downloads that finished, the battery) and Now Playing (what last played). Add them, choose small, wide or tall, and drag them in the picture to change their order. Each has a Before sign-in switch: on, it shows what your desktop last saw, for anyone at the computer to read; off, it shows only its name and a lock. Today and Now Playing start off. Apps can bring widgets of their own, such as Forge's Last Build and Tempo's Current Song; they're in Add a widget, and start private too. Nobody at the sign-in screen can change them; only you, here, once you've signed in.
@@ -61,7 +61,7 @@ Bifröst's bridge of light, Muspelheim's fire and Niflheim's ice. It moves on th
 after you sign in. Turn on **Live wallpaper** to keep it moving on the desktop too (it uses a little more power, and
 stays still when Reduce motion is on). **Sign-in screen** shows which realm everyone sees before signing in; **Use …**
 changes it to yours, after the administrator password. **On the desktop** can show **A picture** of your own instead:
-pick one of your newest from Pictures, or Other… for any. It's copied into Huginn's own folder, so moving or deleting
+pick one of your newest from Pictures, or Other… for any. It's copied into Sunna's own folder, so moving or deleting
 the original doesn't take it away; Realm's scene brings the realm back. **Accent colour** under the realms is the
 realm's own, or **From wallpaper**: the colour your wallpaper is most about, made bright enough (or deep enough, in
 light mode) for the words on it to read. It changes when the wallpaper does; a wallpaper with too little colour keeps
@@ -77,10 +77,10 @@ in Documents to give someone, and **Add from a file…** puts one you were given
 while a window fills the screen (a game, a film), and stay still with Live wallpaper off or Reduce motion on.
 
 ## Icons and the pointer
-Appearance › **Icons**: Huginn's own puts every app on smoked glass; Breeze, Breeze Dark and elementary change apps'
+Appearance › **Icons**: Sunna's own puts every app on smoked glass; Breeze, Breeze Dark and elementary change apps'
 and folders' icons everywhere (some apps show them after they're opened again). **Find More** opens gnome-look.org;
 download an icon theme there (a .tar.gz or .tar.xz), then **Add icons from a file…**. Ones you added can be removed.
-**Change an app's icon…** gives any app a picture of your own, on Huginn's glass or just as it is; **Its Own Again**
+**Change an app's icon…** gives any app a picture of your own, on Sunna's glass or just as it is; **Its Own Again**
 puts its icon back.
 
 Appearance › **Pointer**: each pointer style shows its arrow, hand, text, waiting and moving pointers; click one to use
@@ -98,7 +98,7 @@ Tab moves from control to control in every Huginn app and in the dock and contro
 About › Name › Rename… sets what other devices see (over Bluetooth, on the network). The network name is made from it: "Astrid's Desk" is astrids-desk.
 
 ## Sync
-Settings › Sync keeps your Notes, Reminders, Calendar, Contacts and Huginn OS's settings the same on all your computers, together with Huginn's Favorites, Reading List, passwords and open tabs. There's no account: your devices meet in a folder you choose, such as one Syncthing, Nextcloud or Dropbox keeps in step, a network share, or a USB stick, and everything in it is sealed so only your devices can read it. Start Syncing on the first computer; on the others, choose the same folder and paste the pairing key from Add a Device. A note changed on two computers at once keeps both versions; settings that belong to one computer, like its screens, stay with it. Stop Syncing leaves everything that's on the computer as it is.
+Settings › Sync keeps your Notes, Reminders, Calendar, Contacts and Sunna OS's settings the same on all your computers, together with Huginn's Favorites, Reading List, passwords and open tabs. There's no account: your devices meet in a folder you choose, such as one Syncthing, Nextcloud or Dropbox keeps in step, a network share, or a USB stick, and everything in it is sealed so only your devices can read it. Start Syncing on the first computer; on the others, choose the same folder and paste the pairing key from Add a Device. A note changed on two computers at once keeps both versions; settings that belong to one computer, like its screens, stay with it. Stop Syncing leaves everything that's on the computer as it is.
 
 ## A problem report
 About › Make a Problem Report gathers what helps someone find out what went wrong (the logs, the hardware, crashes) into one .zip in Documents. Names and addresses are left out; open it to see everything that's in it before you send it.

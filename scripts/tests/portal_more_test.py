@@ -159,7 +159,7 @@ import huginn_look as hl  # noqa: E402
 qt = home / ".config/huginn/qt.conf"
 check("Qt apps' look: written once", hl.write_qt("aurora", True) and not hl.write_qt("aurora", True))
 text = qt.read_text()
-check("…the chosen icon theme, Huginn's fonts, dark", "icons=Papirus" in text and "font=Inter Variable,10" in text and "scheme=dark" in text, text)
+check("…the chosen icon theme, Sunna's fonts, dark", "icons=Papirus" in text and "font=Inter Variable,10" in text and "scheme=dark" in text, text)
 check("…a new icon theme reaches it", hl.write_qt(icons="Huginn") and "icons=Huginn" in qt.read_text())
 check("…and nothing is written for qt6ct or Kvantum any more", not (home / ".config/qt6ct").exists() and not (home / ".config/Kvantum").exists())
 
@@ -177,7 +177,7 @@ hl.STATE = home / ".local/state/huginn/look"
 hl._run = lambda cmd: None
 check("the look is put in place", hl.apply("muspelheim", True, False))
 g3, g4 = home / ".config/gtk-3.0", home / ".config/gtk-4.0"
-check("GTK 3: Huginn's theme, the realm's colours where they win", "gtk-theme-name=Huginn" in (g3 / "settings.ini").read_text()
+check("GTK 3: Sunna's theme, the realm's colours where they win", "gtk-theme-name=Huginn" in (g3 / "settings.ini").read_text()
       and "@define-color huginn_accent #FF8C50;" in (g3 / "colors.css").read_text() and "@import 'colors.css';" in (g3 / "gtk.css").read_text(),
       ((g3 / "settings.ini").read_text(), (g3 / "colors.css").read_text()[:200]))
 check("GTK 4: GTK's own theme, libadwaita's colours, nothing of Breeze's", "gtk-theme-name=Default" in (g4 / "settings.ini").read_text()
