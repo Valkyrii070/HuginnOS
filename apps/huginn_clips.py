@@ -2554,6 +2554,7 @@ class Clips(QObject):
 
     def __init__(self, demo: bool = False, target=None, provider=None):
         super().__init__()
+        self._gone = False                                  # (set once the window has closed: see _post)
         self._back.connect(lambda fn: fn())
         self._frame.connect(self._got_frame)
         self._demo, self._provider = demo, provider
@@ -2576,7 +2577,7 @@ class Clips(QObject):
         # freed by Python's collector on whichever thread ran it, a worker's too, where Qt can't stop its timers: a crash)
         me = weakref.ref(self)
         self._engine = Engine(lambda n, img: me() is not None and me()._frame.emit(n, img),
-                              lambda n: me() is not None and me()._back.emit(lambda: me() is not None and me()._ended(n)))
+                              lambda n: me() is not None and me()._post(lambda: me() is not None and me()._ended(n)))
         self._still = QTimer(self, singleShot=True, interval=60)
         self._still.timeout.connect(self._render_still)
         self._melt_busy = False
@@ -2854,6 +2855,17 @@ class Clips(QObject):
         finishes late is set aside, never put into the new one."""
         return lambda *a: fn(*a) if gen == self._project_gen else None
 
+    def _post(self, fn) -> None:
+        """Run fn here (on the window's thread), from a job on a thread of its own. After the window has closed, the
+        job's answer is dropped: it used to be sent to a window Qt had already freed, and the error that made, written
+        while Python itself was shutting down, could abort Clips as it closed."""
+        if self._gone:
+            return
+        try:
+            self._back.emit(fn)
+        except RuntimeError:                                  # (freed between the check and here: Signal source has been deleted)
+            pass
+
     def _bg(self, work, then, always: bool = False) -> None:
         """work on a thread, then `then` here with its result. `always` False: not after another project was opened."""
         if not always:
@@ -2864,7 +2876,7 @@ class Clips(QObject):
                 result = work()
             except Exception as e:                            # a broken file must not take the app down
                 result = e
-            self._back.emit(lambda: then(result))
+            self._post(lambda: then(result))
         threading.Thread(target=go, daemon=True).start()
 
     def _make_thumbs(self, m: dict) -> None:
@@ -4337,9 +4349,9 @@ class Clips(QObject):
                 offs = [0.0] + [audio_sync(base, sound_of(q), 8000, sure) for q in paths[1:]]
             except Exception as err:                       # noqa: BLE001  (said, not a stuck "Lining up…")
                 why = f"Couldn't line the cameras up: {err}"
-                self._back.emit(self._same(gen, lambda: self.said.emit(why, True)))
+                self._post(self._same(gen, lambda: self.said.emit(why, True)))
                 return
-            self._back.emit(self._same(gen, lambda: self._made_multicam(clips, offs, before, sure)))
+            self._post(self._same(gen, lambda: self._made_multicam(clips, offs, before, sure)))
         threading.Thread(target=work, daemon=True).start()
 
     def _made_multicam(self, clips: list, offsets: list, before: list = None, sure: list = None) -> None:
@@ -4487,7 +4499,7 @@ class Clips(QObject):
                 boxes = [[round(start + k / fps, 3), round(bx / W, 4), round(by / H, 4), round(bw / W, 4), round(bh / H, 4)] for k, (bx, by, bw, bh) in enumerate(path)]
             except Exception as err:                         # noqa: BLE001
                 boxes = err
-            self._back.emit(self._same(gen, lambda: self._tracked(cid, boxes)))
+            self._post(self._same(gen, lambda: self._tracked(cid, boxes)))
         threading.Thread(target=work, daemon=True).start()
 
     def _tracked(self, cid: str, boxes) -> None:
@@ -5188,7 +5200,7 @@ class Clips(QObject):
                         else:
                             self.said.emit("The video couldn't be made: " + why, True)
                         self.changed.emit()
-                    self._back.emit(back)
+                    self._post(back)
                 threading.Thread(target=mix, daemon=True).start()
                 return
             if code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0:
@@ -5468,7 +5480,7 @@ class Clips(QObject):
 
         def work():
             colour = screen_colour(frame_of(m["path"], at if m.get("kind") == "video" else 0))
-            self._back.emit(self._same(gen, lambda: self._set_key(cid, colour) if colour else self.said.emit("No green or blue screen found in this picture: pick its colour instead.", True)))
+            self._post(self._same(gen, lambda: self._set_key(cid, colour) if colour else self.said.emit("No green or blue screen found in this picture: pick its colour instead.", True)))
         threading.Thread(target=work, daemon=True).start()
 
     @Slot(str, float, float)
@@ -5507,7 +5519,7 @@ class Clips(QObject):
                 x, y = int(px * (w - 1)), int(py * (h - 1))
                 patch = f[max(0, y - 3):y + 4, max(0, x - 3):x + 4].reshape(-1, 3)
                 colour = "#%02X%02X%02X" % tuple(int(v) for v in np.median(patch, axis=0))
-            self._back.emit(self._same(gen, lambda: self._set_key(cid, colour) if colour else self.said.emit("Couldn't read the picture there.", True)))
+            self._post(self._same(gen, lambda: self._set_key(cid, colour) if colour else self.said.emit("Couldn't read the picture there.", True)))
         threading.Thread(target=work, daemon=True).start()
 
     @Slot(str, bool)
@@ -5794,7 +5806,7 @@ class Clips(QObject):
                 frames, times = frames_between(m["path"], max(lo, at - 1.0), min(hi, at + 120.0), 48)
                 found += [t for t in shot_changes(frames, times) if not found or t - found[-1] > 0.3]
                 at += 120.0
-            self._back.emit(self._same(gen, lambda: self._shots_found(cid, found)))
+            self._post(self._same(gen, lambda: self._shots_found(cid, found)))
         threading.Thread(target=work, daemon=True).start()
 
     def _shots_found(self, cid: str, cuts: list) -> None:
@@ -6202,7 +6214,7 @@ class Clips(QObject):
                 bpm, beats = beat_times(np.frombuffer(raw[:len(raw) // 2 * 2], np.int16), rate)
             except Exception:                                # noqa: BLE001  (anything: said as no beat, never left "Listening…")
                 bpm, beats = 0.0, []
-            self._back.emit(self._same(gen, lambda: self._beats_found(cid, bpm, [lo + b for b in beats])))
+            self._post(self._same(gen, lambda: self._beats_found(cid, bpm, [lo + b for b in beats])))
         threading.Thread(target=work, daemon=True).start()
 
     def _beats_found(self, cid: str, bpm: float, beats: list) -> None:
@@ -6286,6 +6298,7 @@ class Clips(QObject):
         return [{"id": x["id"], "name": media_of(self._p, x["media"]).get("name", ""), "at": clock(x["at"])} for x in out[:8]]
 
     def leaving(self) -> None:
+        self._gone = True                                    # (jobs still going on threads of their own answer no one now)
         self._engine.stop()
         # every helper still going (an export, its chapters, words being listened to, steadying, IAMF): stopped with
         # the window, not left running on (only the export was)
