@@ -1,5 +1,5 @@
 [Unit]
-Description=Huginn OS: 3D sound for headphones
+Description=Sunna OS: 3D sound for headphones
 Documentation=file:///usr/share/huginn/spatial/README
 # Switched on and off in Settings › Sound or the Control Centre (huginn_3d.py on|off enables it); it comes and goes
 # with PipeWire.

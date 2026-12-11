@@ -3,9 +3,9 @@
 #   smoke     every app and the shell open headless in their demo mode and draw themselves, with no QML or
 #             Python errors; the theme generator and the settings portal run (scripts/ci-smoke.py)
 #   tests     the quick suites in scripts/tests (each needs only Python, Qt and the kit)
-#   packages  by hand (Actions › Huginn OS › Run workflow): every package in config/package-lists resolves in
+#   packages  by hand (Actions › Sunna OS › Run workflow): every package in config/package-lists resolves in
 #             Ubuntu 26.04's archive and installs together (a dry run)
-name: Huginn OS
+name: Sunna OS
 
 on:
   push:

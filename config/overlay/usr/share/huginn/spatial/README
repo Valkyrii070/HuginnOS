@@ -1,4 +1,4 @@
-Huginn OS: 3D sound for headphones
+Sunna OS: 3D sound for headphones
 ==================================
 
 huginn-3d.conf is a PipeWire filter chain: a 7.1.4 sink in which each speaker is heard through a dummy head's two

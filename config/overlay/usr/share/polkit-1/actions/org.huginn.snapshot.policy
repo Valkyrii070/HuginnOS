@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Huginn OS</vendor>
-  <vendor_url>https://github.com/Valkyrii070/HuginnOS</vendor_url>
+  <vendor>Sunna OS</vendor>
+  <vendor_url>https://github.com/Valkyrii070/SunnaOS</vendor_url>
   <action id="org.huginn.snapshot">
     <description>Make a restore point, or go back to one</description>
     <message>Settings wants to change this computer's restore points: make one, go back to one, or remove one.</message>

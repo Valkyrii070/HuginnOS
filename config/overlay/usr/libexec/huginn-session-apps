@@ -85,7 +85,7 @@ else
             safe=1 tries=0 since=$now
             aside="$state/shell-settings-set-aside-$(date +%Y%m%d-%H%M%S)"
             if [ -d "$conf" ] && mv "$conf" "$aside"; then
-                (sleep 8; notify-send -a "Huginn OS" "The desktop kept stopping" \
+                (sleep 8; notify-send -a "Sunna OS" "The desktop kept stopping" \
                     "So it started with its settings set aside. They're kept in $aside; what it said is in $state/shell-errors.log." 2>/dev/null) &
             fi
             echo "huginn-session: the shell kept stopping; starting it with its settings set aside" >&2

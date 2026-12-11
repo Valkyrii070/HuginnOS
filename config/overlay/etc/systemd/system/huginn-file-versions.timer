@@ -1,5 +1,5 @@
 [Unit]
-Description=Huginn OS: earlier versions of your files, every hour
+Description=Sunna OS: earlier versions of your files, every hour
 
 [Timer]
 OnCalendar=hourly

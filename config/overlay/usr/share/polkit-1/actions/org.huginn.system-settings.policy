@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Huginn OS</vendor>
-  <vendor_url>https://github.com/Valkyrii070/HuginnOS</vendor_url>
+  <vendor>Sunna OS</vendor>
+  <vendor_url>https://github.com/Valkyrii070/SunnaOS</vendor_url>
   <action id="org.huginn.system-settings">
     <description>Change how this computer signs in, or add a language</description>
     <message>Settings wants to change something for everyone on this computer: signing in by itself, or a language.</message>

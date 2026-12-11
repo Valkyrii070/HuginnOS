@@ -105,7 +105,7 @@ check("…and the installer turns it on unless asked not to", 'sf.get("firewall"
 iso = text("scripts/iso-boot.sh")
 check("the ISO carries every file's sum (A2-F2)", "md5sum.txt" in iso and "xargs -0 md5sum" in iso)
 check("…and casper checks it again", "ln -sf /dev/null /etc/systemd/system/casper-md5check.service" not in text("config/hooks/41-boot-and-sign-in.sh"))
-check("every policy names one address (A3-P1)", all("Valkyrii070/HuginnOS<" in p.read_text() for p in (KIT / "config/overlay/usr/share/polkit-1/actions").glob("*.policy")))
+check("every policy names one address (A3-P1)", all("Valkyrii070/SunnaOS<" in p.read_text() for p in (KIT / "config/overlay/usr/share/polkit-1/actions").glob("*.policy")))
 check("the piped bootstrap can't be pointed elsewhere (A1-L1)", "[ ! -t 0 ]" in text("scripts/switch-to-updates.sh"))
 
 # ============================================================================================ A4: the session and the shell

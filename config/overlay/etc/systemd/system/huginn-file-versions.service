@@ -1,5 +1,5 @@
 [Unit]
-Description=Huginn OS: a snapshot of your files, for Files' Earlier Versions
+Description=Sunna OS: a snapshot of your files, for Files' Earlier Versions
 ConditionPathIsMountPoint=/home
 After=local-fs.target
 

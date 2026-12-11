@@ -1,5 +1,5 @@
 [Unit]
-Description=Put a waiting Huginn OS update in place before anyone signs in
+Description=Put a waiting Sunna OS update in place before anyone signs in
 Documentation=file:///usr/share/huginn-apps/huginn_osupdate.py
 ConditionPathExists=/var/lib/huginn-os-update/ready
 After=local-fs.target systemd-tmpfiles-setup.service
