@@ -86,7 +86,7 @@ class Problem(Exception):
 
 
 def fetch(url: str, timeout: float = 60, cap: int = 8 * 1024 * 1024) -> bytes:
-    if not url.startswith("https://") and not os.environ.get("HUGINN_OSUPDATE_TEST"):
+    if not url.startswith("https://"):                       # no switch turns this off: tests hand stage() their own get (F01)
         raise Problem("Updates are only fetched over HTTPS.")
     req = urllib.request.Request(url, headers={"User-Agent": "Huginn-OS-Update", "Accept": "application/vnd.github+json"})
     try:
