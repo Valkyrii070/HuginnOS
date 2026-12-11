@@ -284,14 +284,26 @@ class Serve(BaseHTTPRequestHandler):
 srv = ThreadingHTTPServer(("127.0.0.1", 0), Serve)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_address[1]}"
-v = hs.get_butler(base + "/butler")
-ok("Get butler: fetched, unpacked into Sunna's tools, and it runs", v.startswith("v15.24.0") and os.access(hs.TOOLS / "butler/butler", os.X_OK), v)
+from hashlib import sha256  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+from urllib.request import urlopen  # noqa: E402
+
+
+def fetch_fixture(url):
+    with urlopen(url) as response:
+        return response.read()
+
+
+with patch.object(subprocess, "Popen") as launched:
+    v = hs.get_butler(base + "/butler", fetch=fetch_fixture, sha256=sha256(FILES["/butler"]).hexdigest())
+    where = hs.get_steamcmd(base + "/steamcmd.tgz", fetch=fetch_fixture, sha256=sha256(FILES["/steamcmd.tgz"]).hexdigest())
+    launched.assert_not_called()
+ok("Get butler: verified fixture unpacked into Sunna's tools", v.startswith("v15.24.0") and os.access(hs.TOOLS / "butler/butler", os.X_OK), v)
 try:
-    hs.get_butler(base + "/evil", dest=Path(home) / "evil-butler")
+    hs.get_butler(base + "/evil", dest=Path(home) / "evil-butler", fetch=fetch_fixture, sha256=sha256(FILES["/evil"]).hexdigest())
     ok("a download that would write outside its folder is refused", False)
 except OSError:
     ok("a download that would write outside its folder is refused", not (Path(home) / "escape.sh").exists() and not (Path(home) / "evil-butler").exists())
-where = hs.get_steamcmd(base + "/steamcmd.tgz")
 ok("Get steamcmd: Valve's unpacked, ready to sign in", where == str(hs.TOOLS / "steamcmd/steamcmd.sh") and os.access(where, os.X_OK))
 ok("…and found there when it isn't on the PATH", hs.find_steamcmd({}) == f"{home}/bin/steamcmd" and hs.find_steamcmd({"steamcmd": where}) == where)
 sdk = Path(home) / "sdk/tools/ContentBuilder/builder_linux"

@@ -121,25 +121,33 @@ def netcoredbg() -> str:
     return str(mine) if mine.is_file() and os.access(mine, os.X_OK) else ""
 
 
-NETCOREDBG_URL = "https://github.com/Samsung/netcoredbg/releases/latest/download/netcoredbg-linux-{arch}.tar.gz"
+NETCOREDBG_VERSION = "3.2.0-1092"
+NETCOREDBG_URL = f"https://github.com/Samsung/netcoredbg/releases/download/{NETCOREDBG_VERSION}/netcoredbg-linux-{{arch}}.tar.gz"
+# Linux asset digests from https://api.github.com/repos/Samsung/netcoredbg/releases/tags/3.2.0-1092
+NETCOREDBG_SHA256 = {
+    "amd64": "080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa",
+    "arm64": "065ff49badec8a695dbea2de6ab6a330c774a191e426a217ab8cc05250627ccb",
+}
 
 
-def netcoredbg_url() -> str:
+def _netcoredbg_arch() -> str:
     arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
     if not arch:
         raise OSError(f"netcoredbg isn't made for this computer's processor ({platform.machine()}).")
-    return NETCOREDBG_URL.format(arch=arch)
+    return arch
 
 
-def get_netcoredbg(url: str = "", dest: Path = None, fetch=None) -> str:
-    """netcoredbg from its makers' releases on GitHub, into Huginn's tools folder: its version, or raises OSError.
-    They publish no checksum beside it; it comes over HTTPS from them, nothing in it is run but netcoredbg itself
-    (asked for its version), and a package whose files would land outside its folder is refused."""
+def netcoredbg_url() -> str:
+    return NETCOREDBG_URL.format(arch=_netcoredbg_arch())
+
+
+def get_netcoredbg(url: str = "", dest: Path = None, fetch=None, *, sha256: str = None) -> str:
+    """Install Samsung's verified debugger archive and return its pinned version."""
+    import huginn_ship
+
     dest = Path(dest or _tools() / "netcoredbg")
-    if fetch is None:
-        import huginn_ship
-        fetch = huginn_ship._fetch
-    data = fetch(url or netcoredbg_url())
+    expected = NETCOREDBG_SHA256[_netcoredbg_arch()] if sha256 is None else sha256
+    data = huginn_ship._verified_download(url or netcoredbg_url(), expected, "NetCoreDbg", fetch)
     part = dest.with_name(dest.name + ".part")
     shutil.rmtree(part, ignore_errors=True)
     part.mkdir(parents=True)
@@ -155,18 +163,10 @@ def get_netcoredbg(url: str = "", dest: Path = None, fetch=None) -> str:
         raise OSError(str(err) if isinstance(err, OSError) and "isn't netcoredbg" in str(err) else f"what came isn't netcoredbg ({err})") from None
     exe = part / "netcoredbg" / "netcoredbg"
     os.chmod(exe, 0o755)
-    try:
-        ver = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        ver = None
-    if ver is None or ver.returncode != 0:
-        shutil.rmtree(part, ignore_errors=True)
-        raise OSError("netcoredbg didn't run here")
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(part / "netcoredbg", dest)
     shutil.rmtree(part, ignore_errors=True)
-    first = (ver.stdout or ver.stderr).strip().splitlines()
-    return first[0] if first else "netcoredbg"
+    return f"NET Core debugger {NETCOREDBG_VERSION}"
 
 
 def guess_dll(root: Path) -> str:

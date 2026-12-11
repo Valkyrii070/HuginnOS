@@ -29,6 +29,7 @@ Valve's; Ubuntu's steamcmd package, or the one in a Steamworks SDK you have, are
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import io
 import json
 import os
@@ -38,8 +39,10 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -50,8 +53,21 @@ USER = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hug
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "ship"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "ship"
 TOOLS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "tools"
-BUTLER_URL = "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
+BUTLER_VERSION = "15.24.0"
+BUTLER_URL = f"https://broth.itch.zone/butler/linux-amd64/{BUTLER_VERSION}/archive/default"
+# https://broth.itch.zone/butler/linux-amd64/15.24.0/archive/default (2026-12-11)
+# hash computed on download; vendor publishes no checksum
+BUTLER_SHA256 = "bee1d708b5ed3dc7efcda3b5416ad5ca87a04d7e5fb6ebada510f3ba0cba3b69"
+# Valve's 2018-01-05 Linux bootstrap archive has no versioned URL. The digest pins its exact bytes.
+# https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz (2026-12-11)
+# hash computed on download; vendor publishes no checksum for this bootstrap tarball
 STEAMCMD_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
+STEAMCMD_SHA256 = "cebf0046bfd08cf45da6bc094ae47aa39ebf4155e5ede41373b579b8f1071e7c"
+_DOWNLOAD_HOSTS = frozenset((
+    "broth.itch.zone", "itchio-mirror.cb031a832f44726753d6267436f3b414.r2.cloudflarestorage.com",
+    "steamcdn-a.akamaihd.net", "github.com", "release-assets.githubusercontent.com",
+))
+_MAX_DOWNLOAD = 400 * 2**20
 EXCLUDE = ["*.pdb", "*.debug", "*.dSYM", ".DS_Store", "Thumbs.db", "desktop.ini"]
 PLATFORMS = {"windows": ("windows", "win"), "linux": ("linux",), "mac": ("mac", "osx"), "android": ("android",), "web": ("html", "html5", "web")}
 
@@ -393,11 +409,10 @@ def _safe_name(name: str) -> bool:
     return not (name.startswith("/") or ".." in Path(name).parts)
 
 
-def get_butler(url: str = BUTLER_URL, dest: Path = None, fetch=None) -> str:
-    """butler from itch.io's own server, into Huginn's tools folder: its version, or raises OSError. itch.io
-    publishes no checksum for it; it comes over HTTPS from them, and it must run to count."""
+def get_butler(url: str = BUTLER_URL, dest: Path = None, fetch=None, *, sha256: str = BUTLER_SHA256) -> str:
+    """Install itch.io's verified Butler archive and return its pinned version."""
     dest = Path(dest or TOOLS / "butler")
-    data = (fetch or _fetch)(url)
+    data = _verified_download(url, sha256, "Butler", fetch)
     z = zipfile.ZipFile(io.BytesIO(data))
     names = z.namelist()
     if "butler" not in names or not all(_safe_name(n) for n in names):
@@ -409,20 +424,16 @@ def get_butler(url: str = BUTLER_URL, dest: Path = None, fetch=None) -> str:
     for n in names:
         if not n.endswith("/"):
             os.chmod(part / n, 0o755)
-    ver = subprocess.run([str(part / "butler"), "version"], capture_output=True, text=True, timeout=60)
-    if ver.returncode != 0:
-        shutil.rmtree(part, ignore_errors=True)
-        raise OSError("butler didn't run")
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(part, dest)
-    return (ver.stdout or ver.stderr).strip().splitlines()[0] if (ver.stdout or ver.stderr).strip() else "butler"
+    return f"v{BUTLER_VERSION}"
 
 
-def get_steamcmd(url: str = STEAMCMD_URL, dest: Path = None, fetch=None) -> str:
+def get_steamcmd(url: str = STEAMCMD_URL, dest: Path = None, fetch=None, *, sha256: str = STEAMCMD_SHA256) -> str:
     """Valve's steamcmd, unpacked into Huginn's tools folder (it fetches the rest of itself the first time it runs,
     in Forge's terminal when you sign in). Returns where it is, or raises OSError."""
     dest = Path(dest or TOOLS / "steamcmd")
-    data = (fetch or _fetch)(url)
+    data = _verified_download(url, sha256, "SteamCMD", fetch)
     part = dest.with_name(dest.name + ".part")
     shutil.rmtree(part, ignore_errors=True)
     part.mkdir(parents=True)
@@ -438,10 +449,37 @@ def get_steamcmd(url: str = STEAMCMD_URL, dest: Path = None, fetch=None) -> str:
     return str(dest / "steamcmd.sh")
 
 
+def _check_download_url(url: str) -> None:
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme == "https" and parsed.hostname in _DOWNLOAD_HOSTS
+                and parsed.port in (None, 443) and parsed.username is None):
+            return
+    except ValueError:
+        pass
+    raise OSError("Tool downloads must use HTTPS on an approved download server.")
+
+
+class _ToolRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _fetch(url: str) -> bytes:
-    import urllib.request
-    with urllib.request.urlopen(url, timeout=120) as r:
-        return r.read(400 * 2**20)
+    _check_download_url(url)
+    with urllib.request.build_opener(_ToolRedirect()).open(url, timeout=120) as response:
+        data = response.read(_MAX_DOWNLOAD + 1)
+    if len(data) > _MAX_DOWNLOAD:
+        raise OSError("The tool download is too large.")
+    return data
+
+
+def _verified_download(url: str, expected: str, name: str, fetch=None) -> bytes:
+    data = (fetch or _fetch)(url)
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise OSError(f"The {name} download couldn't be verified.")
+    return data
 
 
 # ------------------------------------------------------------------------------------------- shipping

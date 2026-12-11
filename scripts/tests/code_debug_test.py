@@ -181,19 +181,27 @@ if not WINDOW:
         return buf.getvalue()
     fake_dbg = b"#!/bin/sh\necho 'NET Core debugger 3.1.2-1054 (fake)'\n"
     asked = []
-    ver = hd.get_netcoredbg("https://example.invalid/n.tar.gz", tools / "netcoredbg", fetch=lambda u: asked.append(u) or pack({"netcoredbg/netcoredbg": (fake_dbg, 0o755), "netcoredbg/libdbgshim.so": (b"x", 0o644)}))
-    ok("netcoredbg is fetched into Sunna's tools folder, and must run to count", ver.startswith("NET Core debugger") and (tools / "netcoredbg/netcoredbg").is_file()
+    from hashlib import sha256
+    from unittest.mock import patch
+
+    archive = pack({"netcoredbg/netcoredbg": (fake_dbg, 0o755), "netcoredbg/libdbgshim.so": (b"x", 0o644)})
+    with patch.object(subprocess, "Popen") as launched:
+        ver = hd.get_netcoredbg("https://example.invalid/n.tar.gz", tools / "netcoredbg",
+                               fetch=lambda u: asked.append(u) or archive, sha256=sha256(archive).hexdigest())
+        launched.assert_not_called()
+    ok("a verified netcoredbg is installed into Sunna's tools folder", ver.startswith("NET Core debugger")
+       and os.access(tools / "netcoredbg/netcoredbg", os.X_OK)
        and (tools / "netcoredbg/libdbgshim.so").is_file() and asked == ["https://example.invalid/n.tar.gz"], ver)
     for what, files in (("a package with a file outside its folder", {"netcoredbg/netcoredbg": (fake_dbg, 0o755), "../evil": (b"x", 0o644)}),
-                        ("one without netcoredbg in it", {"other/thing": (b"x", 0o755)}),
-                        ("one whose netcoredbg doesn't run", {"netcoredbg/netcoredbg": (b"#!/bin/sh\nexit 3\n", 0o755)})):
+                        ("one without netcoredbg in it", {"other/thing": (b"x", 0o755)})):
+        archive = pack(files)
         try:
-            hd.get_netcoredbg("u", Path(home) / "t2" / "netcoredbg", fetch=lambda u, f=files: pack(f)); refused = ""
+            hd.get_netcoredbg("u", Path(home) / "t2" / "netcoredbg", fetch=lambda u: archive, sha256=sha256(archive).hexdigest()); refused = ""
         except OSError as err:
             refused = str(err)
         ok(f"…{what} is refused, and nothing is left", refused and not (Path(home) / "t2/netcoredbg").exists() and not (Path(home) / "t2/netcoredbg.part").exists(), refused)
     try:
-        hd.get_netcoredbg("u", Path(home) / "t3/netcoredbg", fetch=lambda u: b"not a tarball"); refused = ""
+        hd.get_netcoredbg("u", Path(home) / "t3/netcoredbg", fetch=lambda u: b"not a tarball", sha256=sha256(b"not a tarball").hexdigest()); refused = ""
     except OSError as err:
         refused = str(err)
     ok("…as is something that isn't a package at all", "isn't netcoredbg" in refused, refused)
