@@ -1,5 +1,6 @@
 # Huginn OS: checks on every change.
-#   lint      Python (flake8: undefined and unused names, syntax) and every shell script's syntax
+#   lint      Python (Ruff and flake8) and every shell script's syntax
+#   compositor  Clippy and Rust unit tests with the target Ubuntu release's libraries
 #   smoke     every app and the shell open headless in their demo mode and draw themselves, with no QML or
 #             Python errors; the theme generator and the settings portal run (scripts/ci-smoke.py)
 #   tests     the quick suites in scripts/tests (each needs only Python, Qt and the kit)
@@ -31,7 +32,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install --require-hashes -r scripts/ci-lint-requirements.txt
-      - name: Python
+      - name: Python lint
+        run: ruff check --no-cache apps shell tokens scripts config/overlay
+      - name: Python name checks (flake8)
         run: flake8 --select=F --extend-ignore=F541 --exclude=__pycache__ apps shell tokens scripts
       - name: Shell scripts
         run: |
@@ -45,6 +48,74 @@ jobs:
             esac
           done
           exit $status
+
+  compositor:
+    runs-on: ubuntu-24.04
+    # Smithay's libdisplay-info bindings require the 0.3 API available in Ubuntu 26.04.
+    container: ubuntu:26.04
+    env:
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: compositor
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Rust and compositor libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates cargo-1.93 rustc-1.93 rust-1.93-clippy build-essential cmake pkg-config python3 \
+            libudev-dev libinput-dev libgbm-dev libseat-dev libxkbcommon-dev libegl-dev libgles-dev libdrm-dev \
+            libpixman-1-dev libdisplay-info-dev libwayland-dev
+          export PATH="/usr/lib/rust-1.93/bin:$PATH"
+          echo "/usr/lib/rust-1.93/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo clippy --version
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: ubuntu-26.04-${{ runner.arch }}-cargo-registry-${{ hashFiles('compositor/Cargo.lock') }}
+          restore-keys: ubuntu-26.04-${{ runner.arch }}-cargo-registry-
+      - name: Clippy
+        run: |
+          clippy_status=0
+          cargo clippy --locked --message-format=json > "$RUNNER_TEMP/clippy.json" || clippy_status=$?
+          python3 - "$RUNNER_TEMP/clippy.json" <<'PY'
+          import json
+          import sys
+          from collections import Counter
+
+          # Ubuntu 26.04 / Clippy 1.93.1. Lower a limit when its warnings are fixed.
+          limits = {
+              "clippy::collapsible_if": 16,
+              "clippy::manual_is_multiple_of": 1,
+              "clippy::single_match": 1,
+              "clippy::too_many_arguments": 1,
+              "clippy::type_complexity": 7,
+              "clippy::wrong_self_convention": 1,
+          }
+          warnings = Counter()
+          with open(sys.argv[1], encoding="utf-8") as log:
+              for line in log:
+                  event = json.loads(line)
+                  if event["reason"] != "compiler-message":
+                      continue
+                  message = event["message"]
+                  if message["rendered"]:
+                      print(message["rendered"], end="")
+                  if message["level"] == "warning":
+                      warnings[(message["code"] or {}).get("code", "uncategorized")] += 1
+          print(f"Clippy warnings: {warnings.total()} (baseline: {sum(limits.values())})")
+          regressions = warnings - Counter(limits)
+          for code in sorted(regressions):
+              print(f"::error::{code}: {warnings[code]} warnings, baseline {limits.get(code, 0)}")
+          sys.exit(bool(regressions))
+          PY
+          exit "$clippy_status"
+      - name: Rust unit tests
+        run: cargo test --locked
 
   smoke:
     runs-on: ubuntu-24.04
@@ -80,7 +151,10 @@ jobs:
       - name: Suites
         run: |
           status=0
-          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test ship_test; do
+          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test \
+            leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test \
+            code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test ship_test \
+            save_helper_test books_background_test writer_md_txt_keep_test office_inplace_test clips_projects_test; do
             echo "::group::$t"
             bash scripts/setup-test-env.sh run /tmp/venv/bin/python "$t" || { echo "::error::$t failed"; status=1; }
             echo "::endgroup::"
