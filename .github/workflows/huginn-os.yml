@@ -73,23 +73,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
-      - name: Python and Qt's libraries
+      - name: Test environment
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-venv python3-gi gir1.2-glib-2.0 python3-numpy python3-scipy \
-            python3-cryptography python3-pil python3-regex libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-noto-core \
-            libpulse0 libpulse-mainloop-glib0 libva2 libva-drm2 libdrm2 \
-            python3-pyte   # the Terminal's screen (code_speed_test times a terminal taking in 20,000 lines)
-          python3 -m venv --system-site-packages /tmp/venv
-          /tmp/venv/bin/pip install --require-hashes -r scripts/ci-smoke-requirements.txt
+          bash scripts/setup-test-env.sh system
+          bash scripts/setup-test-env.sh python /tmp/venv
       - name: Suites
-        env:
-          QT_QPA_PLATFORM: offscreen
         run: |
           status=0
-          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test; do
+          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test ship_test; do
             echo "::group::$t"
-            /tmp/venv/bin/python scripts/tests/$t.py . || { echo "::error::$t failed"; status=1; }
+            bash scripts/setup-test-env.sh run /tmp/venv/bin/python "$t" || { echo "::error::$t failed"; status=1; }
             echo "::endgroup::"
           done
           exit $status
