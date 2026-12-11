@@ -1,3 +1,3 @@
 # The compositor, built for exactly these sources (compositor/ and third_party/smithay/).
-sources: de595d467bb455d332a9a2a18c68353ce009acbd8382164d12e25079ba98991d
-sha256: d2493c830111c1d20d9db2e80e4101694072f9783ead68994112993de08908a4
+sources: 9ba959a7eadd88370b9a16837916187224bed0632b271ceec318721d640d1362
+sha256: e25e755ee31c8bea67ebd4d99d0cdda6fa55d615da58915d42c4c4a5e1cf9a49
