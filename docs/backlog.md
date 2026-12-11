@@ -97,3 +97,11 @@ Bugs the human found running Huginn OS on the physical test bench.
 |---|---|---|---|
 | 41 | Clips' Projects list and title panel, and Tempo's Graphic EQ, needed a tidy-up: long project names ran over the buttons, colour fields didn't line up, and in a small window the EQ hid its volume and clipping controls. | Everything lines up, stays readable in light and dark, has a name for screen readers, and fits a small window. | done (e6eae07, 5fd4f57). Checked offscreen with screenshots in light and dark at normal and narrow sizes; not in a real window or with a screen reader. |
 | 42 | Bifrost's empty screen didn't say what to do, and Software Update's Restart Now and Restart Later looked alike. | Bifrost shows three steps (install and open KDE Connect, same Wi-Fi, allow it to find devices) with Look again and Help; Restart Now is the main button and Restart Later the second, side by side. | done (31cf4c0, 89ed675). Checked offscreen with screenshots and tests; not in a real window. |
+
+## Queue 4 (2026-12-10)
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 43 | Clips crashed once while closing (seen during item 14's testing, never repeated, not fixed by 68728b6). | Closing Clips at any moment (playing, scrubbing, background work running) never crashes across many test runs. | in progress (Claude, lane 1) |
+| 44 | Sheets cut and paste (item 21) left gaps: empty cells in the cut don't clear the cells they land on, and named ranges and conditional-formatting rules don't move with the cells. | Cut and paste replaces the whole destination as Excel does, and named ranges and conditional formatting follow the moved cells; one undo puts it all back; copy and paste is unchanged. | in progress (Codex, lane 2) |
+| 45 | No map of which apps depend on which shared modules, where code is duplicated, or where the bottlenecks are. | A read-only audit report, saved as a note, in plain English with file:line evidence. | in progress (Antigravity, lane 3) |
