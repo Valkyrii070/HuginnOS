@@ -6112,3 +6112,33 @@ adds, Alt takes away, Quick Mask tidies. Good enough for simple thumbnails; not 
 - Not yet: groups, overlapping figures and busy backgrounds need manual cleanup or Quick Selection and Refine Edge;
   characters the same colour as the background; dark scenes. A bigger model is backlog item 13, long-term. Not tried
   in a VM or on hardware.
+
+## Sunna OS: the new name, painted scenes, Files' sidebar, the sun mark, Follow the sun (2026-12-11)
+
+Huginn OS is called Sunna OS from here on (dd8bf88, 31e878a, 9732c6a). The browser keeps the name Huginn, and the
+code keeps its own names (`huginn_*`, `org.huginn.*`, `/usr/share/huginn-*`, the `huginn-os` branch); AGENTS.md says so.
+- **The rename** went through every Python string (not docstrings), QML string, help page, .desktop line and the
+  README with a tokenizer-aware script, leaving identifiers, the browser's own text (pages, tabs, bookmarks, Sync, its
+  updates), lone "Huginn" strings and the KEEP list (Huginn Backups, Huginn Hotspot, Huginn lighting…). Manual: the
+  image's name (build.conf, /etc/issue), the shell's default app name, polkit's fallback, the pointer and icon themes'
+  names. smoke 59 of 59; the 14 CI suites and 25 others matched the untouched tree's results.
+- **Painted scenes** (9240e48, efe7dba, 55e3c86): nine wallpapers (Haust, Myrkviðr, Yggdrasil, Sunna, Hvergelmir,
+  Draupnir, Sköll, Miðgarðr, Ginnungagap) as depth layers painted once on the graphics card (SceneWallpaper.qml) and
+  slid by each scene's own camera move, with the particles drawn every frame and the sun following sunrise and
+  sunset. Settings › Appearance › Wallpaper › Scenes picks one (`scene:<name>`). The 18 compiled shaders and 18 stills
+  are in the kit (2.9 MB, so every update carries them). scenes_test 25 of 25. Compared under Xvfb with Mesa against
+  the scenes' own compositor (within 1/255); under 10 fps painting it falls back to the still. Not on real hardware.
+- **Files** (11939f1, 542ee39): the places, drives and Trash down a sidebar (icons only below 680 px), the folder in a
+  pane beside it with the path and tabs at its top and the count and Show Hidden Files at its foot, as the first R1
+  mockup. Tabs, drives (eject, unlock), drag and drop and the selection actions stay. daily_driver_test now checks the
+  sidebar (59 of 59); files_unlock_background_test, a11y and smoke pass. Looked at offscreen, not on a real desktop.
+- **The sun mark** (514d1bc): a white sun half risen over the water, in amber and coral; the browser keeps the raven.
+  Only the mark's icons were drawn again (a full make-icons.py run would rewrite ~198 others). The boot screen has
+  the mark, Sunna's fjord at night behind it and an amber line. Not seen on a real boot.
+- **Follow the sun** (149505a): Settings › Appearance › Light, Dark or Follow the sun (light from sunrise, dark from
+  sunset, by the time zone's city or set times; Gradually or At once; the scene following the sun; waiting while
+  something is full screen). The shell's SunFollower acts when the sun turns, so Light or Dark picked by hand holds
+  until the next turn. Gradually fades a picture of the whole screen over the new look on Sunna's own compositor; under
+  KWin it switches at once. sun_follow_test 48 of 48; the fade ran in a test window offscreen, not on the compositor.
+- Same as before these changes, and not from them: compositor_hw_colour, compositor_round3, osupdate (the ready-built
+  compositor's notes don't match its sources), icon_coverage and ship each fail one check on the untouched tree too.
