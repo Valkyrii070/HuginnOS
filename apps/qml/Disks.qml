@@ -12,11 +12,11 @@ GlassWindow {
     Connections { target: Backend
         function onFailed(msg) { toast.say(msg, true) }
         function onSaid(msg) { toast.say(msg, false) } }
-    Timer { interval: 3000; running: !Backend.busy && win.sheet === null; repeat: true; onTriggered: Backend.refresh() }
+    Timer { interval: 3000; running: !Backend.busy && !Backend.loading && win.sheet === null; repeat: true; onTriggered: Backend.refresh() }
 
     islands: [
-        Island { visible: Backend.busy; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
-            Label { leftPadding: 12; rightPadding: 12; anchors.verticalCenter: parent.verticalCenter; text: Backend.doing + "  Leave the drive plugged in."; font.pixelSize: 12 } },
+        Island { visible: Backend.busy || Backend.loading; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+            Label { leftPadding: 12; rightPadding: 12; anchors.verticalCenter: parent.verticalCenter; text: Backend.loading ? "Reading drives…" : Backend.doing + "  Leave the drive plugged in."; font.pixelSize: 12 } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
             Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
@@ -73,7 +73,7 @@ GlassWindow {
                     Rectangle { x: 16; y: 14; width: 42; height: 42; radius: 12; color: Theme.t.group; Glyph { anchors.centerIn: parent; name: slab.modelData.removable ? "disc" : "memory"; size: 22; ink: Theme.t.accent } }
                     Label { x: 70; y: 14; text: slab.modelData.name; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Label { x: 70; y: 36; text: slab.modelData.detail + (slab.modelData.system ? "  ·  Huginn runs from this drive" : ""); secondary: true; font.pixelSize: 12 }
-                    Btn { visible: slab.modelData.canEject; anchors { right: parent.right; rightMargin: 14 } y: 18; text: "Eject"; opacity: Backend.busy ? 0.5 : 1; onClicked: Backend.eject(slab.modelData.dev) }
+                    Btn { visible: slab.modelData.canEject; anchors { right: parent.right; rightMargin: 14 } y: 18; text: "Eject"; enabled: !Backend.busy && !Backend.loading; opacity: enabled ? 1 : 0.5; onClicked: Backend.eject(slab.modelData.dev) }
                     Row { x: 16; y: 68; width: parent.width - 32; height: 12; spacing: 3     // how the drive is divided, and how full each part is
                         Repeater { model: slab.modelData.parts
                             Rectangle { required property var modelData; height: 12; radius: 6; color: Theme.t.group
@@ -85,9 +85,9 @@ GlassWindow {
                                 Label { x: 10; y: 5; width: 230; elide: Text.ElideRight; text: modelData.name; font.weight: Font.Medium }
                                 Label { x: 10; y: 23; text: modelData.kind + " · " + modelData.sizeText; secondary: true; font.pixelSize: 11 }
                                 Label { x: 250; anchors.verticalCenter: parent.verticalCenter; text: modelData.locked ? "Locked: open it in Files with its password" : modelData.usedText; secondary: true; font.pixelSize: 12 }
-                                Row { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } spacing: 2; visible: modelData.canChange; opacity: Backend.busy ? 0.5 : 1
+                                Row { anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } spacing: 2; visible: modelData.canChange; enabled: !Backend.busy && !Backend.loading; opacity: enabled ? 1 : 0.5
                                     Seg { anchors.verticalCenter: undefined; text: modelData.mount ? "Close" : "Open"; onClicked: modelData.mount ? Backend.close(modelData.dev) : Backend.open(modelData.dev) }
                                     Seg { anchors.verticalCenter: undefined; text: "Rename"; onClicked: win.sheet = { kind: "rename", dev: modelData.dev, name: modelData.name, fs: modelData.fs } }
                                     Seg { anchors.verticalCenter: undefined; text: "Erase"; danger: true; onClicked: win.sheet = { kind: "erase", dev: modelData.dev, name: modelData.name, fs: modelData.fs, sizeText: modelData.sizeText, fsName: modelData.kind } } } } } } } }
-            Label { visible: Backend.drives.length === 0; width: parent.width; height: 200; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; secondary: true; text: "No drives found" } } }
+            Label { visible: !Backend.loading && Backend.drives.length === 0; width: parent.width; height: 200; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; secondary: true; text: "No drives found" } } }
 }

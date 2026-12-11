@@ -2104,13 +2104,20 @@ class Disks(QObject):
     changed = Signal()
     failed = Signal(str)
     said = Signal(str)
-    _finished = Signal(str, str)
+    loadingChanged = Signal()
+    _loaded = Signal(object, str)
+    _finished = Signal(str, str, object)
 
     def __init__(self, demo: bool = False):
         super().__init__()
         self._demo, self._rows, self._busy, self._what = demo, [], False, ""
         self._finished.connect(self._after)
-        self.refresh()
+        self._loaded.connect(self._after_read)
+        self._loading = False
+        if demo:
+            self._rows = self._read()
+        else:
+            self.refresh()
 
     def _sh(self, args, timeout: int = 30) -> tuple:
         try:
@@ -2174,8 +2181,34 @@ class Disks(QObject):
 
     @Slot()
     def refresh(self) -> None:
-        rows = self._read()
-        if rows != self._rows:
+        if self._busy or self._loading or self._demo:
+            return
+        self._loading = True
+        self.loadingChanged.emit()
+        read, emit = self._read, self._loaded.emit
+
+        def work():
+            try:
+                rows, error = read(), ""
+            except Exception as err:
+                rows, error = None, f"Couldn't read the drives: {err}"
+            try:
+                emit(rows, error)
+            except RuntimeError:            # the backend was destroyed while reading
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot(object, str)
+    def _after_read(self, rows, error: str) -> None:
+        self._update_rows(rows)
+        self._loading = False
+        self.loadingChanged.emit()
+        if error:
+            self.failed.emit(error)
+
+    def _update_rows(self, rows) -> None:
+        if rows is not None and rows != self._rows:
             self._rows = rows
             self.changed.emit()
 
@@ -2196,10 +2229,11 @@ class Disks(QObject):
 
     formats = Property("QVariantList", lambda self: FORMATS, constant=True)
     busy = Property(bool, lambda self: self._busy, notify=changed)
+    loading = Property(bool, lambda self: self._loading, notify=loadingChanged)
     doing = Property(str, lambda self: self._what, notify=changed)
 
-    def _find(self, dev: str):
-        for d in self._rows:
+    def _find(self, dev: str, rows=None):
+        for d in self._rows if rows is None else rows:
             for p in d["parts"]:
                 if p["dev"] == dev:
                     return d, p
@@ -2240,18 +2274,30 @@ class Disks(QObject):
         self._busy, self._what = True, what
         self.changed.emit()
 
+        read, emit = self._read, self._finished.emit
+
         def run():
             try:
                 good, bad = work()
             except Exception as err:
                 good, bad = "", f"It stopped: {err}"
-            self._finished.emit(good, bad)
+            try:
+                rows = read()
+            except Exception as err:
+                rows = None
+                bad = bad or f"Couldn't refresh the drives: {err}"
+            try:
+                emit(good, bad, rows)
+            except RuntimeError:            # the backend was destroyed during the operation
+                pass
         self._worker = threading.Thread(target=run, daemon=True)
         self._worker.start()
 
-    def _after(self, good: str, bad: str) -> None:
+    @Slot(str, str, object)
+    def _after(self, good: str, bad: str, rows) -> None:
+        if rows is not None:
+            self._rows = rows
         self._busy, self._what = False, ""
-        self.refresh()
         self.changed.emit()
         if bad:
             self.failed.emit(bad)
@@ -2274,7 +2320,7 @@ class Disks(QObject):
     @Slot(str)
     def open(self, dev: str) -> None:
         d, p = self._find(dev)
-        if p is None or self._busy:
+        if p is None or self._busy or self._loading:
             return
 
         def work():
@@ -2285,7 +2331,7 @@ class Disks(QObject):
     @Slot(str)
     def close(self, dev: str) -> None:
         d, p = self._allowed(dev)
-        if p is None or self._busy:
+        if p is None or self._busy or self._loading:
             return
 
         def work():
@@ -2296,7 +2342,7 @@ class Disks(QObject):
     @Slot(str)
     def eject(self, drive: str) -> None:
         d = next((x for x in self._rows if x["dev"] == drive), None)
-        if d is None or self._busy:
+        if d is None or self._busy or self._loading:
             return
         if d["system"] or not d["removable"]:
             self.failed.emit("That drive is part of this computer.")
@@ -2327,7 +2373,7 @@ class Disks(QObject):
     @Slot(str, str)
     def rename(self, dev: str, label: str) -> None:
         d, p = self._allowed(dev)
-        if p is None or self._busy:
+        if p is None or self._busy or self._loading:
             return
         problem = self.labelProblem(p["fs"], label)
         if problem:
@@ -2359,7 +2405,7 @@ class Disks(QObject):
 
     def _erase(self, dev: str, fs: str, label: str, sure: bool, passphrase: str) -> None:
         d, p = self._allowed(dev)
-        if p is None or self._busy:
+        if p is None or self._busy or self._loading:
             return
         if not sure:
             self.failed.emit("Tick the box to say you understand everything on it will be erased.")
