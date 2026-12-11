@@ -58,11 +58,8 @@ def load_config(path: Path = None) -> dict:
 
 
 def save_config(cfg: dict, path: Path = None) -> None:
-    path = path or CONFIG
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.new")
-    tmp.write_text(json.dumps(cfg, indent=1, sort_keys=True))
-    os.replace(tmp, path)
+    import huginn_store
+    huginn_store.write_json(path or CONFIG, cfg, mode=None, indent=1, sort_keys=True)
 
 
 def own_settings(cfg: dict, model) -> dict:
@@ -289,12 +286,9 @@ def status_of(mgr: Manager, batteries: dict) -> dict:
 
 
 def write_status(status: dict, path: Path = None) -> None:
-    path = path or RUNTIME
+    import huginn_store
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.new")
-        tmp.write_text(json.dumps(status))
-        os.replace(tmp, path)
+        huginn_store.write_json(path or RUNTIME, status, mode=None)
     except OSError:
         pass
 

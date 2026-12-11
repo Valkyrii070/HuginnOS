@@ -339,7 +339,7 @@ back.setHeadsetLight("static", "#F59E0B")
 back.setHeadsetSleep(60)
 hfake = back.mgr.devices["fake-virtuoso"].link
 end = time.time() + 5
-while time.time() < end and hfake.lights != ["#F59E0B"] * 6:
+while time.time() < end and (hfake.lights != ["#F59E0B"] * 6 or hfake.props.get(cs.SLEEP_AFTER) != 3600000):
     qapp.processEvents()
     time.sleep(0.02)
 check("…its page's changes reach it: transparency, a colour, sleep after an hour",

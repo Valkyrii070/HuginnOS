@@ -228,8 +228,9 @@ class Me:
         cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
                 .serial_number(int.from_bytes(os.urandom(19), "big") >> 1).not_valid_before(now - dt.timedelta(days=365))
                 .not_valid_after(now + dt.timedelta(days=3650)).sign(key, hashes.SHA256()))
-        write_private(self.key_file, key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-        write_private(self.cert_file, cert.public_bytes(serialization.Encoding.PEM))
+        import huginn_store
+        huginn_store.write_bytes(self.key_file, key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), mode=0o600)
+        huginn_store.write_bytes(self.cert_file, cert.public_bytes(serialization.Encoding.PEM), mode=0o600)
 
     def server(self, their_pem: str) -> ssl.SSLContext:
         """For a paired device, when this side opened the connection (or offers a file): TLS's server end, and their
@@ -254,14 +255,6 @@ class Me:
         return body
 
 
-def write_private(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".new")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
-
-
 def from_kde_connect(home: Path, kde: Path) -> bool:
     """The first time, on a computer that had KDE Connect: its id, key and certificate, and the phones it trusted, so
     phones paired before stay paired."""
@@ -274,9 +267,9 @@ def from_kde_connect(home: Path, kde: Path) -> bool:
         serialization.load_pem_private_key(key, None)
     except (OSError, ValueError, TypeError):
         return False
-    home.mkdir(parents=True, exist_ok=True)
-    write_private(home / "key.pem", key)
-    write_private(home / "cert.pem", cert)
+    import huginn_store
+    huginn_store.write_bytes(home / "key.pem", key, mode=0o600)
+    huginn_store.write_bytes(home / "cert.pem", cert, mode=0o600)
     devices = {}
     for ident, values in read_ini(kde / "trusted_devices").items():
         pem = values.get("certificate", "")
@@ -329,10 +322,10 @@ class Store:
         return {"devices": devices, "addresses": [str(a) for a in got.get("addresses") or [] if isinstance(a, str)][:32]}
 
     def save_devices(self, devices: dict) -> None:
+        import huginn_store
         got = self.load()
         got["devices"] = devices
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        write_private(self.path, json.dumps(got, indent=1).encode())
+        huginn_store.write_json(self.path, got, mode=0o600, indent=1)
 
 
 # =================================================================================================== devices

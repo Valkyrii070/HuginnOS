@@ -245,10 +245,8 @@ class Keeper:
         if any(not isinstance(c, str) or "\n" in c or "\x00" in c for c in commandline) or len(commandline) > 64:
             return False
         try:
-            self.autostart.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f".{path.name}.new")
-            tmp.write_text(autostart_entry(app_id, commandline, bool(flags & 1)), encoding="utf-8")
-            os.replace(tmp, path)
+            import huginn_store
+            huginn_store.write_text(path, autostart_entry(app_id, commandline, bool(flags & 1)), mode=None)
             return True
         except OSError:
             return False

@@ -173,10 +173,8 @@ def keep(prefs: Path, uuid: str, on: bool) -> None:
     if on:
         now.append(uuid)
     data["keepDrives"] = now[-16:]
-    prefs.parent.mkdir(parents=True, exist_ok=True)
-    tmp = prefs.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    tmp.replace(prefs)
+    import huginn_store
+    huginn_store.write_json(prefs, data, mode=None)
 
 
 def reopen_kept(prefs: Path, run=sh, tree: list = None) -> list:

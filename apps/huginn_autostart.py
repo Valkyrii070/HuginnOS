@@ -154,9 +154,8 @@ def set_enabled(ident: str, on: bool, config: Path = None, sysdirs: list = None)
         out.append(line)
     if not placed:
         out = ["[Desktop Entry]", f"Hidden={'false' if on else 'true'}"] + out
-    tmp = mine.with_suffix(".desktop.tmp")
-    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
-    os.replace(tmp, mine)
+    import huginn_store
+    huginn_store.write_text(mine, "\n".join(out) + "\n", mode=None)
     return ""
 
 
@@ -211,10 +210,8 @@ def usage_of(sids: set, proc: Path = Path("/proc")) -> dict:
 
 
 def _save(data: dict) -> None:
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STATE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, STATE)
+    import huginn_store
+    huginn_store.write_json(STATE, data, mode=None, indent=1)
 
 
 def load_state() -> dict:

@@ -78,10 +78,8 @@ def prefs() -> dict:
 
 
 def save_prefs(p: dict) -> None:
-    prefs_file().parent.mkdir(parents=True, exist_ok=True)
-    tmp = prefs_file().with_suffix(".tmp")
-    tmp.write_text(json.dumps(p, indent=1))
-    os.replace(tmp, prefs_file())
+    import huginn_store
+    huginn_store.write_json(prefs_file(), p, mode=None, indent=1)
 
 
 def engine():

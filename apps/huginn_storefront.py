@@ -167,10 +167,8 @@ def shelves(path: Path = None, get=fetch, now: float = None, n: int = 24) -> dic
     if fetched:
         out["when"] = now
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            part = path.with_suffix(".part")
-            part.write_text(json.dumps(out), encoding="utf-8")
-            os.replace(part, path)
+            import huginn_store
+            huginn_store.write_json(path, out, mode=None)
         except OSError:
             pass
     return out

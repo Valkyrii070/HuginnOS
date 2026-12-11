@@ -388,10 +388,8 @@ def run_stream(argv: list, on_line, stopped=lambda: False) -> int:
 
 def save_state(state: dict) -> None:
     try:
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        part = STATE.with_name(".updates.json.part")
-        part.write_text(json.dumps(state, indent=1), encoding="utf-8")
-        os.replace(part, STATE)
+        import huginn_store
+        huginn_store.write_json(STATE, state, mode=None, indent=1)
     except OSError:
         pass
 

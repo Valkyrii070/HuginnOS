@@ -22,11 +22,9 @@ def _read(path: Path, default: dict) -> dict:
 
 
 def _write(path: Path, data: dict) -> None:
+    import huginn_store
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(".saving")
-        part.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-        part.replace(path)
+        huginn_store.write_json(path, data, mode=None, indent=1)
     except OSError:
         pass
 

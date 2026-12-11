@@ -320,9 +320,8 @@ def run(out: Path, quiet: bool = False, sheet: str = "") -> int:
             if not quiet:
                 print(f"wrapped {name}  ({desktop_id}, from {source})")
     try:
-        part = stamps_file.with_name(".sources.json.part")
-        part.write_text(json.dumps(stamps, indent=1), encoding="utf-8")
-        os.replace(part, stamps_file)
+        import huginn_store
+        huginn_store.write_json(stamps_file, stamps, mode=None, indent=1)
     except OSError:
         pass
     if sheet and pictures:

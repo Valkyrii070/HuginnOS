@@ -24,7 +24,6 @@ import html
 import json
 import os
 import sqlite3
-import tempfile
 import re
 import shutil
 import subprocess
@@ -359,10 +358,8 @@ class Notifications(QObject):
         """Do Not Disturb on or off from the control centre: the same switch as Settings › Notifications."""
         self._prefs["dnd"] = on
         try:
-            NOTIFY_FILE.parent.mkdir(parents=True, exist_ok=True)
-            part = NOTIFY_FILE.with_suffix(".saving")
-            part.write_text(json.dumps(self._prefs, indent=1), encoding="utf-8")
-            part.replace(NOTIFY_FILE)
+            import huginn_store
+            huginn_store.write_json(NOTIFY_FILE, self._prefs, mode=None, indent=1)
         except OSError:
             pass
 
@@ -526,10 +523,8 @@ class Notifications(QObject):
                     kept.append(line)
             except (ValueError, AttributeError):
                 continue
-        fd, tmp = tempfile.mkstemp(dir=HISTORY.parent, prefix=".notifications.")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("".join(line + "\n" for line in kept))
-        os.replace(tmp, HISTORY)
+        import huginn_store
+        huginn_store.write_text(HISTORY, "".join(line + "\n" for line in kept), mode=0o600)
 
     def close(self, nid: int, reason: int) -> None:
         self._default_actions.pop(nid, None)

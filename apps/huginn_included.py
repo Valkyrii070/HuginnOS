@@ -99,21 +99,14 @@ def kept_out_packages(root="/") -> set:
     return set(packages_out(left_out(root)))
 
 
-def _write(path: Path, text: str, mode: int = 0o644) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name("." + path.name + ".part")
-    part.write_text(text, encoding="utf-8")
-    os.chmod(part, mode)
-    os.replace(part, path)
-
-
 def save(root, keys) -> None:
+    import huginn_store
     keys = clean(keys)
     path = Path(root) / LEFT_OUT
     if not keys:
         path.unlink(missing_ok=True)
         return
-    _write(path, json.dumps({"apps": keys}, indent=1) + "\n")
+    huginn_store.write_json(path, {"apps": keys}, mode=0o644, indent=1, trailing_newline=True)
 
 
 def hidden_entry(key: str) -> str:
@@ -125,9 +118,10 @@ def hidden_entry(key: str) -> str:
 
 def hide(root, keys) -> None:
     """Hide these apps' launchers on the system at root."""
+    import huginn_store
     for key in clean(keys):
         for name in launchers(key):
-            _write(Path(root) / OVERRIDES / name, hidden_entry(key))
+            huginn_store.write_text(Path(root) / OVERRIDES / name, hidden_entry(key), mode=0o644)
 
 
 def show(root, key: str) -> None:

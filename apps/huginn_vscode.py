@@ -781,10 +781,8 @@ def load_user(path=None) -> dict:
 def save_user(cfg: dict, path=None) -> bool:
     path = Path(path or SETTINGS_FILE)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".saving")
-        tmp.write_text(json.dumps(cfg, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        import huginn_store
+        huginn_store.write_json(path, cfg, mode=None, indent=4, trailing_newline=True)
         return True
     except OSError:
         return False

@@ -155,15 +155,18 @@ def load_state(root) -> dict:
         return {}
 
 
+def _store():
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import huginn_store
+    return huginn_store
+
+
 def save_state(root, **changes) -> dict:
     st = load_state(root)
     st.update(changes)
-    d = state_dir(root)
-    d.mkdir(parents=True, exist_ok=True)
-    part = d / ".state.json.part"
-    part.write_text(json.dumps(st, indent=1), encoding="utf-8")
-    os.chmod(part, 0o644)
-    os.replace(part, d / "state.json")
+    _store().write_json(state_dir(root) / "state.json", st, mode=0o644, indent=1)
     return st
 
 
@@ -640,12 +643,12 @@ def plan(kit: Path, root, theme: Path = None) -> dict:
 
 # ------------------------------------------------------------------------------------------------ putting it in place
 def _put(src, dest: Path, mode: int) -> None:
+    if isinstance(src, bytes):
+        _store().write_bytes(dest, src, mode=mode)
+        return
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".{dest.name}.huginn-part")
-    if isinstance(src, bytes):
-        part.write_bytes(src)
-    else:
-        shutil.copyfile(src, part)
+    shutil.copyfile(src, part)
     os.chmod(part, mode)
     os.replace(part, dest)                                         # (a running program keeps the file it has open)
 

@@ -33,7 +33,6 @@ beside it, so the sign-in service needs nothing of the app's to show it.
 """
 import datetime as dt
 import json
-import os
 import re
 import sys
 import time
@@ -184,12 +183,8 @@ def publish(wid: str, home=None, **fields) -> bool:
             return False
     except (OSError, ValueError, AttributeError):
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{wid}.json.new")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
+    import huginn_store
+    huginn_store.write_text(path, text, mode=0o600)
     return True
 
 
@@ -221,10 +216,8 @@ def _save(home, rows: list, options: dict) -> None:
     if not rows and options == OPTIONS:                      # nothing chosen: no file at all
         path.unlink(missing_ok=True)
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(".signin-widgets.json.new")
-    tmp.write_text(json.dumps({"v": 1, "widgets": rows, **options}, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    import huginn_store
+    huginn_store.write_json(path, {"v": 1, "widgets": rows, **options}, mode=None, indent=1)
 
 
 def write_layout(home, widgets: list, apps: dict = None) -> list:
@@ -351,12 +344,8 @@ def write_snapshot(home, data: dict) -> bool:
             return False
     except OSError:
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(".signin-snapshot.json.new")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
+    import huginn_store
+    huginn_store.write_text(path, text, mode=0o600)
     return True
 
 

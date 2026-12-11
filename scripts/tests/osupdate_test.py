@@ -43,6 +43,7 @@ def make_kit(where: Path, version: int) -> Path:
     w("apps/huginn_app.py", f"VERSION = {version}\n"); w("apps/huginn_code.py", f"print('code v{version}')\n"); w("apps/qml/Code.qml", f"// v{version}\n")
     w("apps/qml/grain.png", "png"); w("apps/help/code.md", f"# Code {version}\n"); w("apps/data/emoji/list.txt", "smile\n")
     shutil.copy(KIT / "apps/huginn_osupdate.py", where / "apps/huginn_osupdate.py")
+    shutil.copy(KIT / "apps/huginn_store.py", where / "apps/huginn_store.py")
     w("shell/huginn_shell.py", f"SHELL = {version}\n"); w("shell/qml/Panel.qml", f"// panel {version}\n"); w("shell/qml/util.js", "var a = 1\n")
     shutil.copy(KIT / "tokens/tokens.json", where / "tokens/tokens.json"); shutil.copy(KIT / "tokens/gen_theme.py", where / "tokens/gen_theme.py")
     w("config/package-lists/10-base.list", "python3   # the language\ngdb\n# a comment\n" + ("podman\n" if version >= 2 else ""))

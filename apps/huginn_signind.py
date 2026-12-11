@@ -187,14 +187,11 @@ def save_state(root: Path, **changes) -> None:
     d = {**load_state(root), **changes}
     where = root / "var/lib/huginn-signin"
     try:
-        where.mkdir(parents=True, exist_ok=True)
-        tmp = where / ".state.json.new"
         # (root's alone: who signed in last is told to the sign-in screen over its socket, not read by anyone)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(d))
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, where / "state.json")
+        if str(Path(__file__).resolve().parent) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import huginn_store
+        huginn_store.write_json(where / "state.json", d, mode=0o600)
     except OSError as err:
         say("can't remember who signed in:", err)
 
@@ -416,11 +413,10 @@ def write_as(pw, path: Path, text, timeout: float = 4.0) -> bool:
                     pass
             else:
                 os.makedirs(path.parent, mode=0o700, exist_ok=True)
-                part = path.with_name("." + path.name + ".part")
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(text)
-                os.replace(part, path)
+                if str(Path(__file__).resolve().parent) not in sys.path:
+                    sys.path.insert(0, str(Path(__file__).resolve().parent))
+                import huginn_store
+                huginn_store.write_text(path, text, mode=0o600)
             code = 0
         except BaseException:                                          # noqa: BLE001  (whatever it is: not written)
             code = 1

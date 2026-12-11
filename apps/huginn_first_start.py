@@ -228,9 +228,8 @@ def bring_bookmarks(person: Path, home: Path, owner: str, running=browser_runnin
             if not (home / d).exists():
                 (home / d).mkdir()
                 made.append(home / d)
-        tmp = data_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, data_path)
+        import huginn_store
+        huginn_store.write_json(data_path, data, mode=None)
         made.append(data_path)
         note = f"{len(new)} bookmarks from Windows are in Huginn's Favorites"
     except (OSError, ValueError):

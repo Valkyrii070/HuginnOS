@@ -247,10 +247,8 @@ class Chooser(QObject):
     def remember(self, **what) -> None:
         self._memory.update(what)
         try:
-            MEMORY.parent.mkdir(parents=True, exist_ok=True)
-            tmp = MEMORY.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._memory, indent=1), encoding="utf-8")
-            tmp.replace(MEMORY)
+            import huginn_store
+            huginn_store.write_json(MEMORY, self._memory, mode=None, indent=1)
         except OSError:
             pass
 

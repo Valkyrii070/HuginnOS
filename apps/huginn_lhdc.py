@@ -125,13 +125,10 @@ def read_state() -> dict:
 
 
 def write_state(**changes) -> dict:
+    import huginn_store
     st = read_state()
     st.update(changes)
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STATE.with_name(f".{STATE.name}.new")
-    tmp.write_text(json.dumps(st, indent=1) + "\n")
-    tmp.chmod(0o644)
-    os.replace(tmp, STATE)
+    huginn_store.write_json(STATE, st, mode=0o644, indent=1, trailing_newline=True)
     return st
 
 

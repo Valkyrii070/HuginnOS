@@ -120,11 +120,8 @@ def leftovers(top: Path) -> list:
 def save_state(points: list, left: list, state: Path = STATE) -> None:
     """What Settings shows, readable without root."""
     try:
-        state.parent.mkdir(parents=True, exist_ok=True)
-        part = state.with_name(".snapshots.json.saving")
-        part.write_text(json.dumps({"points": points, "leftovers": left, "updated": time.time()}, indent=1))
-        os.chmod(part, 0o644)
-        os.replace(part, state)
+        import huginn_store
+        huginn_store.write_json(state, {"points": points, "leftovers": left, "updated": time.time()}, mode=0o644, indent=1)
     except OSError:
         pass
 
@@ -409,9 +406,8 @@ def write_menu(points: list = None, grub_dir: Path = Path("/boot/grub")) -> None
     text = menu_text(points, uuid, boot_uuid, kernel_args())
     target = grub_dir / MENU
     if text:
-        part = grub_dir / f".{MENU}.saving"
-        part.write_text(text)
-        os.replace(part, target)
+        import huginn_store
+        huginn_store.write_text(target, text, mode=None)
     elif target.exists():
         target.unlink()
 

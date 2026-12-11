@@ -66,10 +66,8 @@ def load_project(root) -> dict:
 
 
 def save_project(root, cfg: dict) -> None:
-    p = Path(root) / CONFIG_NAME
-    part = p.with_name(f".{p.name}.{os.getpid()}.part")
-    part.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
-    os.replace(part, p)
+    import huginn_store
+    huginn_store.write_json(Path(root) / CONFIG_NAME, cfg, mode=None, indent=1, trailing_newline=True)
 
 
 def load_user() -> dict:
@@ -103,9 +101,8 @@ def record(root, entry: dict) -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     p = DATA / f"{project_key(root)}.json"
     rows = (history(root) + [entry])[-200:]
-    part = p.with_name(f".{p.name}.{os.getpid()}.part")
-    part.write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    os.replace(part, p)
+    import huginn_store
+    huginn_store.write_json(p, rows, mode=None, indent=1)
 
 
 def next_release(root) -> dict:

@@ -124,8 +124,9 @@ check("one that ended before it was forgotten doesn't come back", all(e["app"] !
 # ============================================================================================ Settings
 import huginn_settings as hse
 check("only a Bluetooth address reaches bluetoothctl (SE-6)", hse.MAC.fullmatch("AA:BB:CC:00:11:22") and not hse.MAC.fullmatch("--help"))
+import huginn_store as hst
 f = Path(home) / "conf" / "power.json"
-hse._whole(f, '{"a": 1}')
+hst.write_text(f, '{"a": 1}', mode=None)
 check("settings files are written whole (SE-4)", json.loads(f.read_text()) == {"a": 1} and not list(f.parent.glob(".*saving")))
 src_settings = (Path(ROOT) / "apps/huginn_settings.py").read_text()
 helper = (Path(ROOT) / "config/overlay/usr/libexec/huginn-system-settings").read_text()

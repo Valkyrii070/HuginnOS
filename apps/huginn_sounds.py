@@ -37,12 +37,10 @@ def settings() -> dict:
 
 
 def save(change: dict) -> dict:
+    import huginn_store
     now = settings()
     now.update({k: v for k, v in change.items() if k in DEFAULTS})
-    FILE.parent.mkdir(parents=True, exist_ok=True)
-    part = FILE.with_name(f".sound.json.{os.getpid()}.part")
-    part.write_text(json.dumps(now, indent=1), encoding="utf-8")
-    os.replace(part, FILE)
+    huginn_store.write_json(FILE, now, mode=None, indent=1)
     return now
 
 

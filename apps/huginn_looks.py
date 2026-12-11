@@ -135,9 +135,8 @@ def save_live(ident: str, spec, media: str = "") -> str:
         for old in folder.iterdir():
             if old.is_file() and old.name.startswith(("picture", "video")):
                 old.unlink()
-    part = folder / ".wallpaper.json.part"
-    part.write_text(json.dumps(spec, indent=1), encoding="utf-8")
-    os.replace(part, folder / "wallpaper.json")
+    import huginn_store
+    huginn_store.write_json(folder / "wallpaper.json", spec, mode=None, indent=1)
     return folder.name
 
 
@@ -554,10 +553,8 @@ def set_app_icon(desktop_id: str, picture: str, original: Path, glass: bool = Tr
         lines = _set_key(_desktop_lines(Path(original)), MADE, "true")
     lines = _set_key(lines, "Icon", str(icon))
     lines = _set_key(lines, MARK, "true")
-    mine.parent.mkdir(parents=True, exist_ok=True)
-    part = mine.with_name(f".{mine.name}.part")
-    part.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(part, mine)
+    import huginn_store
+    huginn_store.write_text(mine, "\n".join(lines) + "\n", mode=None)
     return str(icon)
 
 

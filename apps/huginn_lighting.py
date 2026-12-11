@@ -47,14 +47,10 @@ def gsi_token() -> str:
             return t
     except OSError:
         pass
+    import huginn_store
     import secrets
     t = secrets.token_hex(24)
-    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    part = TOKEN_FILE.with_name(f".lighting-token.{os.getpid()}")
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(t)
-    os.replace(part, TOKEN_FILE)
+    huginn_store.write_text(TOKEN_FILE, t, mode=0o600)
     return t
 
 # Razer Chroma's keyboard grid (6 rows by 22 columns), which Razer keyboards' own lights follow: key -> (row, col)

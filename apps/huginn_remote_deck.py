@@ -75,11 +75,8 @@ def load(path: Path = None) -> list:
 
 
 def save(decks: list, path: Path = None) -> None:
-    path = path or CONFIG
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(decks, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    import huginn_store
+    huginn_store.write_json(path or CONFIG, decks, mode=None, indent=1)
 
 
 def find(name: str = "", decks: list = None) -> dict | None:

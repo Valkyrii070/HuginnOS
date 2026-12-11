@@ -115,9 +115,8 @@ def steer(node: int, target: str) -> bool:
 def write_runtime(state: dict) -> None:
     f = runtime_file()
     try:
-        tmp = f.with_name(f".{f.name}.new")
-        tmp.write_text(json.dumps(state))
-        os.replace(tmp, f)
+        import huginn_store
+        huginn_store.write_json(f, state, mode=None)
     except OSError:
         pass
 

@@ -52,13 +52,6 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][AB012]|[\x01\x02]")
 MAC = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
 
 
-def _whole(path: Path, text: str) -> None:
-    """A settings file written whole or not at all."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f".{path.name}.{os.getpid()}.saving")
-    part.write_text(text, encoding="utf-8")
-    os.replace(part, path)
-
 def run(argv: list, stdin: str = None, timeout: float = 25) -> tuple:
     """(exit code, output, errors) of a tool. A tool that isn't installed gives 127, one that hangs 124."""
     try:
@@ -140,10 +133,8 @@ def kconfig_write(path: Path, groups, key: str, value) -> None:
             while at > start + 1 and not lines[at - 1].strip():
                 at -= 1
             lines.insert(at, f"{key}={value}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f".{path.name}.saving")
-    part.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(part, path)
+    import huginn_store
+    huginn_store.write_text(path, "\n".join(lines) + "\n", mode=None)
 
 
 def dbus_call(bus: str, dest: str, path: str, method: str, *args) -> None:
@@ -816,8 +807,8 @@ def power_rules() -> dict:
 def save_power(change) -> None:
     rules = power_rules()
     change(rules)
-    POWER_FILE.parent.mkdir(parents=True, exist_ok=True)
-    _whole(POWER_FILE, json.dumps(rules, indent=2))                # (written in place: a crash mid-write broke it)
+    import huginn_store
+    huginn_store.write_json(POWER_FILE, rules, mode=None, indent=2)  # (written in place: a crash mid-write broke it)
     dbus_call("session", "org.huginn.Session", "/org/huginn/Session", "org.huginn.Session.Reload")
 
 
@@ -952,10 +943,8 @@ def load_keys(apps: dict) -> dict:
 
 
 def write_shortcuts_file(data: dict) -> None:
-    SHORTCUTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SHORTCUTS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    tmp.replace(SHORTCUTS_FILE)
+    import huginn_store
+    huginn_store.write_json(SHORTCUTS_FILE, data, mode=None, indent=1)
     own_compositor("ReloadShortcuts")
 
 
@@ -1493,10 +1482,8 @@ def save_notifications(change) -> None:
     except (OSError, ValueError):
         saved = {}
     change(saved)
-    NOTIFY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    part = NOTIFY_FILE.with_name(".notifications.json.saving")
-    part.write_text(json.dumps(saved, indent=1), encoding="utf-8")
-    os.replace(part, NOTIFY_FILE)
+    import huginn_store
+    huginn_store.write_json(NOTIFY_FILE, saved, mode=None, indent=1)
 
 
 # ---------------------------------------------------------------------------------------------- about
@@ -2387,8 +2374,8 @@ class SystemSettings(QObject):
                 new[k] = int(v) if k == "space" else v
         rules = [r for r in rules if r is not old] + ([new] if len(new) > 1 else [])
         try:
-            self._rules_file().parent.mkdir(parents=True, exist_ok=True)
-            _whole(self._rules_file(), json.dumps(rules, indent=1))
+            import huginn_store
+            huginn_store.write_json(self._rules_file(), rules, mode=None, indent=1)
         except OSError as err:
             self.said.emit(f"Couldn't keep that: {err.strerror or err}", True)
         self.rulesChanged.emit()
@@ -2397,7 +2384,8 @@ class SystemSettings(QObject):
     def removeWindowRule(self, app: str) -> None:
         rules = [r for r in self._read_rules() if not (r["app"].lower() == app.lower() and not r.get("title"))]
         try:
-            _whole(self._rules_file(), json.dumps(rules, indent=1))
+            import huginn_store
+            huginn_store.write_json(self._rules_file(), rules, mode=None, indent=1)
         except OSError:
             pass
         self.rulesChanged.emit()

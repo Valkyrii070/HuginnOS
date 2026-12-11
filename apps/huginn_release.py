@@ -217,25 +217,17 @@ def live_sources(root) -> bool:
             keyring = next((s.get("signed-by") for s in stanzas(text) if s.get("signed-by")), "/usr/share/keyrings/ubuntu-archive-keyring.gpg")
             new = (f"Types: deb\nURIs: {ARCHIVE}\nSuites: {rel} {rel}-updates\nComponents: {comps}\nSigned-By: {keyring}\n\n"
                    f"Types: deb\nURIs: {SECURITY}\nSuites: {rel}-security\nComponents: {comps}\nSigned-By: {keyring}\n")
-            _put_text(f, new)
+            import huginn_store
+            huginn_store.write_text(f, new, mode=0o644)
             changed = True
     conf = root / "etc/apt/apt.conf.d/90huginn"
     if conf.is_file():
         text = conf.read_text(encoding="utf-8", errors="replace")
         if LOOSE.search(text):
-            _put_text(conf, LOOSE.sub("", text).replace("\n\n\n", "\n\n"))
+            import huginn_store
+            huginn_store.write_text(conf, LOOSE.sub("", text).replace("\n\n\n", "\n\n"), mode=0o644)
             changed = True
     return changed
-
-
-def _put_text(path: Path, text: str) -> None:
-    part = path.with_name(f".{path.name}.huginn-new")
-    with open(part, "w", encoding="utf-8") as out:
-        out.write(text)
-        out.flush()
-        os.fsync(out.fileno())
-    os.chmod(part, 0o644)
-    os.replace(part, path)
 
 
 def next_release(root, rels: list = None) -> tuple:

@@ -235,9 +235,8 @@ def record(entry: dict, home: Path = HOME) -> None:
     home.mkdir(parents=True, exist_ok=True)
     rows = [r for r in history(home) if r.get("id") != entry.get("id")] + [entry]
     rows = rows[-300:]
-    part = home / f".history.json.{os.getpid()}.part"
-    part.write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    os.replace(part, home / "history.json")
+    import huginn_store
+    huginn_store.write_json(home / "history.json", rows, mode=None, indent=1)
 
 
 def tidy(build: str, home: Path = HOME, keep: int = KEEP_RUNS) -> None:
