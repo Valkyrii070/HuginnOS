@@ -5,7 +5,8 @@
 ## 0. Roles
 
 - **ARCHITECT** = the primary Claude Code session plus the human. Owns every path marked ARCHITECT.
-- **WORKER** = Codex or a delegated Claude subagent. Works on one app, inside the paths its task assigns.
+- **WORKER** = Codex, Antigravity (Gemini, via Kepler; used for big read-heavy or multi-file sweeps), or a delegated Claude
+  session. Works on one app, inside the paths its task assigns.
 - **Agents push their own finished work to `huginn-os`** once it passes the completion gate in §8. No agent merges
   another agent's branch. Anything beyond that, such as merging other branches or closing PRs, is the human's.
 
@@ -30,6 +31,10 @@ The working branch is **`huginn-os`** (the GitHub default). `main` contains only
 | `apps/qml/` (shared components) | Every QML file in `apps/qml/` that is **not** an app page named in `APPS`: Btn, Card, Field, Glyph, GlassWindow, Island*, Label, Pressable, Rail, Ring, Seg, Toggle, ToolBtn, TextBox, Toast, FileChooser, Portal*, Session*, Set* (Settings pages), … | ARCHITECT |
 | `apps/` (shared modules) | Modules imported from more than one app or from shell/system, e.g. `huginn_more`, `huginn_extra`, `huginn_vault`, `huginn_live`, `huginn_menu`, `huginn_look`, `huginn_store`, `huginn_recent`, `huginn_ai`, `huginn_capture`, `huginn_clipboard`, `huginn_colour`, `huginn_iamf`, `huginn_lazy`, `huginn_picker`, `huginn_helpers`, `huginn_packages`, `huginn_build`, `huginn_godot`, `huginn_games` | ARCHITECT |
 | `apps/` (system / security) | `huginn_sessiond`, `huginn_osupdate`, `huginn_release`, `huginn_snapshots`, `huginn_install_engine`, `huginn_installer`, `huginn_first_start`, `huginn_signind`, `huginn_signin_widgets`, `huginn_pam`, `huginn_polkit`, `huginn_pk`, `huginn_auth`, `huginn_accounts`, `huginn_portal*`, `huginn_sync`, `huginn_settings`, `huginn_phoned`, `huginn_sharing`, `huginn_devices`, `huginn_razer`, `huginn_corsair` | ARCHITECT |
+| `apps/` (more shared modules, checked with grep 2026-12-11; importers in brackets) | `huginn_office` (Notes, Photos and Documents in `huginn_app`, plus Writer, Sheets, Slides; see the Office contract in §4), `huginn_alarms` (Clock in `huginn_app`, `shell/huginn_island`), `huginn_chars` (`huginn_app`, shell), `huginn_iconwrap` (`huginn_looks`, shell, `scripts/make-icons.py`), `huginn_mail` (`huginn_app`, `huginn_accounts`, `huginn_vault`), `huginn_reminders` (`huginn_app`, `huginn_mail`, `shell/huginn_shell`, `shell/huginn_today`), `huginn_privacy` / `huginn_shortcuts` / `huginn_updates` (`huginn_app`, `huginn_helpers`; privacy also shell), `huginn_screencast` (`huginn_app`, `shell/huginn_gametest`), `huginn_shader_preview` / `huginn_vcs` (`huginn_app`, `huginn_code`), `huginn_dictate` (`huginn_app`, `huginn_captions`, `libexec/huginn-dictate`), `huginn_storage` (`huginn_monitor`, `huginn_settings`) | ARCHITECT |
+| `apps/` (game build, test and crash chain, shared by Forge, Games and the shell's game tester) | `huginn_code_game` (`huginn_code`, `huginn_app`, `huginn_gametesting`), `huginn_godot_link` (`huginn_budgets`, `huginn_code_game`), `huginn_godot_scene` (`huginn_code_game`), `huginn_bugcapture`, `huginn_crash`, `huginn_frametimes`, `huginn_report` (each used by several of `huginn_code`, `huginn_code_game`, `huginn_games`, `huginn_gametesting`, `huginn_settings`, `shell/huginn_gametest`), `huginn_gametesting` (`huginn_games`), `huginn_container`, `huginn_features`, `huginn_vscode`, `huginn_remote_deck`, `huginn_deck`, `huginn_protontest`, `huginn_ship` (each used through `huginn_build`, `huginn_games` or several Forge files) | ARCHITECT |
+| `apps/` (backends of apps that live in `huginn_app.py`) | `huginn_photoedit` (Photos), `huginn_storefront`, `huginn_debapps` (App Store), `huginn_deskprefs` (`huginn_app` itself), `huginn_drives` (Files, and `huginn_sessiond`) | ARCHITECT |
+| `apps/` (more system / security, used by Settings, sessiond, the shell or `config/overlay`) | `huginn_3d`, `huginn_autostart`, `huginn_caller`, `huginn_captions`, `huginn_included`, `huginn_lhdc`, `huginn_lighting`, `huginn_looks`, `huginn_pads`, `huginn_pick_screen`, `huginn_pinentry`, `huginn_sounds`, `huginn_sun` (`huginn_portal_ask`, `huginn_portal_more`, `huginn_portal_settings` are under `huginn_portal*` above) | ARCHITECT |
 | `apps/` (per-app) | App-only modules + the app's QML page (see §4) | WORKER (one app per task) |
 | `apps/data/` | Bundled data: emoji list (Characters), wipe patterns in `lumas/` (Clips), store kits/picks (App Store), VS Code's TextMate grammars in `grammars/` (Code, with their own licence files). Installed by `scripts/build.sh:525` and shipped by Software Update (`apps/huginn_osupdate.py:395-398`) | ARCHITECT |
 | `apps/shots/` | 26 old app screenshots (PNG). No code reads them; not installed by build.sh or Software Update | ARCHITECT (PROPOSED — confirm; §10) |
@@ -134,8 +139,8 @@ change to an ARCHITECT path, stop and report it (see §8).
 | clips | `apps/huginn_clips.py`, `apps/qml/Clips.qml` |
 | easel | `apps/huginn_easel.py`, `apps/huginn_easel_more.py`, `apps/huginn_easel_ui.py`, `apps/qml/Easel.qml` |
 | tempo | `apps/huginn_tempo.py`, `apps/huginn_tempo_{edit,editor,engine,game,lv2}.py`, `apps/qml/Tempo.qml`, `apps/qml/TempoEditor.qml` |
-| writer + sheets + slides (one unit) | `apps/huginn_{writer,docx,review,office,ooxml,sendmail,sheets,sheet_engine,sheet_checks,sheet_rules,xlsx,slides,slides_model,pptx}.py`, `apps/qml/{Writer,Sheets,Slides,SlideFace}.qml` |
-| code (Forge) | `apps/huginn_code.py` (keep its public names stable), `apps/huginn_code_{ai,deck,more,studio,tests}.py`, `apps/huginn_{emmet,extensions,debug,notebook,nb_kernel,remote,shipping,lsp_tcp,textmate}.py`, `apps/qml/Code.qml`, `apps/qml/NotebookView.qml` |
+| writer + sheets + slides (one unit) | `apps/huginn_{writer,docx,review,ooxml,sendmail,sheets,sheet_engine,sheet_checks,sheet_rules,xlsx,slides,slides_model,pptx}.py`, `apps/qml/{Writer,Sheets,Slides,SlideFace}.qml` |
+| code (Forge) | `apps/huginn_code.py` (keep its public names stable), `apps/huginn_code_{ai,deck,more,studio,tests}.py`, `apps/huginn_{budgets,emmet,extensions,debug,notebook,nb_kernel,remote,shipping,lsp_tcp,textmate}.py`, `apps/qml/Code.qml`, `apps/qml/NotebookView.qml` |
 | feeds | `apps/huginn_feeds.py`, `apps/qml/Feeds.qml` |
 | fonts | `apps/huginn_fonts.py`, `apps/qml/Fonts.qml` |
 | money | `apps/huginn_money.py`, `apps/qml/Money.qml` |
@@ -148,6 +153,18 @@ change to an ARCHITECT path, stop and report it (see §8).
 | help | `apps/huginn_help.py`, `apps/qml/Help.qml`, `apps/help/**` |
 
 Plus, for any of the apps above: **new** files `scripts/tests/<app>_*_test.py` / `<app>_*_ui.py`.
+
+**Office contract.** `huginn_office` is ARCHITECT (§2): Notes, Photos and Documents in `huginn_app.py` use its
+`demo_folder` and `write_atomic`. Files' thumbnails (`FileThumb` in `huginn_app.py`) import four Office modules, so an
+Office worker must keep these names and their behaviour stable: `huginn_sheets.read_hsheet` (returns `(sheets, front)`),
+`huginn_xlsx.read` (returns `(sheets, dropped)`), `huginn_sheet_engine.Book` (`.sheets`, `.raw`, `.value`) with
+`col_name`, `scalar` and `text`, and `huginn_slides_model.upgrade`, `slide_w`, `SLIDE_H` and `paint_slide`. No test
+covers these thumbnails yet, so run `python3 scripts/ci-smoke.py files` too, and say in the final message that the
+thumbnails weren't checked beyond that.
+
+**Forge and Games.** `huginn_code_game` (and the Godot modules it imports) is ARCHITECT, because Games' Game Testing
+imports it (`huginn_gametesting`: `project_for_report`). `huginn_build` is imported only by Forge's files today
+(`huginn_code`, `huginn_code_game`, `huginn_code_studio`, `huginn_budgets`, `huginn_debug`) but stays ARCHITECT as listed.
 
 **QML-only work** on apps whose backend lives inside `apps/huginn_app.py` (files, calendar, store, music, video, notes,
 photos, documents, calculator, clock, terminal, screenshot, archives): a worker may edit only that app's page
@@ -298,10 +315,12 @@ Say exactly where something was run. Never write "tested" for a case below unles
 
 ## 10. Open questions for the human
 
-1. **The §4 worker-safe list comes from a text scan**, not a full import graph. A module counted as app-only if no other file
-   in `apps/`, `shell/`, `scripts/*.py` or `config/overlay/` has an `import`/`from` line for it or mentions its `.py` file. Missed:
-   imports resolved at run time, imports inside functions under another name, and `scripts/tests/`. Check especially Code
-   (`huginn_code` is also imported by `huginn_packages`, `huginn_code_game` and `huginn_code_tests`) and the office unit.
+1. **Resolved (checked with grep on 2026-12-11, including imports inside functions).** `huginn_code` is imported by
+   `huginn_app.py` (the `code` branch), `huginn_code_ai` and `huginn_code_game`. `huginn_packages` and `huginn_code_tests`
+   only name it in a docstring. `huginn_code_game` is also imported by `huginn_gametesting` (Games), so it is ARCHITECT (§4,
+   "Forge and Games"). `huginn_office` is used by Notes, Photos and Documents, so it moved to ARCHITECT, and Files'
+   thumbnails rely on four Office modules (§4, "Office contract"). Every `apps/*.py` module is now in §2 or §4. Still not
+   covered: imports built from strings at run time, and `scripts/tests/`.
 2. **The shared-QML rule** ("any `apps/qml` file that isn't a page in `APPS`") is a heuristic. Some files may belong to one
    app: `MapPane` (Maps), `PlayerBar` (Music), `Set*.qml` (Settings).
 3. **Borderline worker-safe apps.** Monitor (it imports sessiond, settings and the autostart modules) and Game Mode (it calls the
