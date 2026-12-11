@@ -111,7 +111,8 @@ import huginn_mail as hmail
 check("Proton Bridge's ports start TLS after hello (MAIL-1)", 1143 in hmail.STARTTLS_IMAP and 1025 in hmail.STARTTLS_SMTP)
 draft = Path(home) / "mail" / "unsent.json"
 draft.parent.mkdir(parents=True)
-hmail.private_write(draft, b"{}")
+import huginn_store as _hst
+_hst.write_bytes(draft, b"{}", mode=0o600)
 check("a draft is readable only by you (MAIL-3)", stat.S_IMODE(os.stat(draft).st_mode) == 0o600)
 from email.message import EmailMessage
 msg = EmailMessage()

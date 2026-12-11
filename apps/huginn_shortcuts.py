@@ -83,13 +83,8 @@ def approve(cmds: list, make: bool = False) -> None:
         have = set()
     want = have | {_print(c) for c in cmds if c and c.strip()}
     if want != have or (make and not _approved_file().exists()):
-        f = _approved_file()
-        f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_name(f".{f.name}.{os.getpid()}")
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as out:
-            out.write("\n".join(sorted(want)) + "\n")
-        os.replace(tmp, f)
+        import huginn_store
+        huginn_store.write_text(_approved_file(), "\n".join(sorted(want)) + "\n", mode=0o600)
 
 
 def state() -> dict:
@@ -108,9 +103,8 @@ def note_run(ident: str, ok: bool, words: str) -> None:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = state()
         data[ident] = {"time": int(time.time()), "ok": ok, "words": words[:300]}
-        part = path.with_name(".shortcuts-state.saving")
-        part.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(part, path)
+        import huginn_store
+        huginn_store.write_json(path, data, mode=None)
 
 
 # ============================================================================================= the world, read

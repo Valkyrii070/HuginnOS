@@ -838,9 +838,8 @@ class Maps(Worker):
         if self._demo:
             return
         try:                                  # whole, and yours alone: "Home" and the places you keep say where you live (M-2)
-            from huginn_more import write_whole
-            write_whole(self._file, json.dumps({"places": self._saved, "miles": self._miles, "view": self._view}).encode("utf-8"))
-            os.chmod(self._file, 0o600)
+            import huginn_store
+            huginn_store.write_json(self._file, {"places": self._saved, "miles": self._miles, "view": self._view}, mode=0o600)
         except OSError:
             pass
 
@@ -1087,10 +1086,8 @@ class Podcasts(Worker):
         if self._demo:
             return
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            part = self._file.with_name(".podcasts.json.saving")
-            part.write_text(json.dumps({"shows": self._shows}), encoding="utf-8")
-            os.replace(part, self._file)
+            import huginn_store
+            huginn_store.write_json(self._file, {"shows": self._shows}, mode=None)
         except OSError as err:
             self.said.emit(f"Couldn't save your shows: {err.strerror or err}", True)
 
@@ -1423,8 +1420,8 @@ class Books(Worker):
         if self._demo:
             return
         try:                                            # whole or not at all (a cut-short books.json lost every book's place)
-            from huginn_more import write_whole
-            write_whole(self._file, json.dumps(self._state).encode("utf-8"))
+            import huginn_store
+            huginn_store.write_json(self._file, self._state, mode=0o600)
         except OSError as err:
             if not getattr(self, "_said_save", False):        # said once, not at every page turned
                 self._said_save = True

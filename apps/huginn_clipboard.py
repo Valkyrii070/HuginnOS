@@ -55,11 +55,10 @@ def _index() -> list:
 
 
 def _save(rows: list) -> None:
+    import huginn_store
     DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(DIR, 0o700)
-    tmp = DIR / "index.json.saving"
-    tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, DIR / "index.json")
+    huginn_store.write_json(DIR / "index.json", rows, mode=None)
 
 
 MOST_DAYS = 30                       # an unpinned thing copied longer ago than this goes (it stayed for ever)

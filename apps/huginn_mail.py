@@ -744,20 +744,6 @@ def tls_context(host: str) -> ssl.SSLContext:
     return ctx
 
 
-def private_write(path: Path, data: bytes) -> None:
-    """A file only its owner can read, written whole: drafts and the cards and invitations handed to other apps (they
-    were written readable by anyone, unlike the 0600 message store)."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.part")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
 class Engine:
     """One account's conversation with its servers. Every method blocks; Mail runs them on a worker thread."""
     HEADERS = "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE)])"
@@ -1477,9 +1463,8 @@ class Mail(QObject):
             folder = Path(base) / "huginn" / "badges"
             folder.mkdir(parents=True, exist_ok=True)
             if n:
-                part = folder / ".mail.part"
-                part.write_text(str(n), encoding="ascii")
-                os.replace(part, folder / "mail")
+                import huginn_store
+                huginn_store.write_text(folder / "mail", str(n), mode=None, encoding="ascii")
             else:
                 (folder / "mail").unlink(missing_ok=True)
         except OSError:
@@ -1493,10 +1478,8 @@ class Mail(QObject):
         return next((a for a in self._accounts if a["id"] == self._acct), {})
 
     def _save_accounts(self) -> None:
-        MAIL_HOME.mkdir(parents=True, exist_ok=True)
-        part = MAIL_HOME / ".accounts.json.saving"
-        part.write_text(json.dumps(self._accounts), encoding="utf-8")
-        os.replace(part, MAIL_HOME / "accounts.json")
+        import huginn_store
+        huginn_store.write_json(MAIL_HOME / "accounts.json", self._accounts, mode=None)
         self._listed = self._list_stamp()
 
     def _job(self, work, then=None, quiet: bool = False, line: "_Line" = None) -> None:
@@ -1596,7 +1579,8 @@ class Mail(QObject):
             for old in cache.iterdir():
                 old.unlink(missing_ok=True)
             target = cache / ("card.vcf" if app == "contacts" else "event.ics")
-            private_write(target, data[:2_000_000])
+            import huginn_store
+            huginn_store.write_bytes(target, data[:2_000_000], mode=0o600)
             return target
         self._job(work, lambda target: subprocess.Popen([sys.executable, str(Path(__file__).with_name("huginn_app.py")), app, str(target)], start_new_session=True,
                                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -1622,7 +1606,8 @@ class Mail(QObject):
         os.chmod(cache, 0o700)
         esc = lambda t: re.sub(r"([\\;,])", r"\\\1", str(t)).replace("\n", " ").replace("\r", " ")      # noqa: E731
         name = r["from_name"] or r["from_addr"].split("@")[0]
-        private_write(cache / "card.vcf", f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{esc(name)}\r\nEMAIL;TYPE=INTERNET:{esc(r['from_addr'])}\r\nEND:VCARD\r\n".encode("utf-8"))
+        import huginn_store
+        huginn_store.write_text(cache / "card.vcf", f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{esc(name)}\r\nEMAIL;TYPE=INTERNET:{esc(r['from_addr'])}\r\nEND:VCARD\r\n", mode=0o600)
         subprocess.Popen([sys.executable, str(Path(__file__).with_name("huginn_app.py")), "contacts", str(cache / "card.vcf")], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     hasAccount = Property(bool, lambda self: bool(self._accounts), notify=changed)
@@ -1779,10 +1764,8 @@ class Mail(QObject):
         folder = self._outbox_dir(ident)
         folder.mkdir(parents=True, exist_ok=True)
         os.chmod(folder, 0o700)
-        part = folder / f".{uuid.uuid4().hex}.part"
-        part.write_bytes(msg.as_bytes())
-        os.chmod(part, 0o600)
-        os.replace(part, folder / f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}.eml")
+        import huginn_store
+        huginn_store.write_bytes(folder / f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}.eml", msg.as_bytes(), mode=0o600)
 
     @Slot()
     def flushOutbox(self) -> None:
@@ -2482,7 +2465,8 @@ class Mail(QObject):
                     for k in ("to", "cc", "subject", "body", "files", "replyId", "refs", "replyTo", "title")}
             if clean_event(form.get("event")):
                 kept["event"] = clean_event(form.get("event"))
-            private_write(MAIL_HOME / "unsent.json", json.dumps(kept).encode("utf-8"))   # (0600, as the message store is)
+            import huginn_store
+            huginn_store.write_json(MAIL_HOME / "unsent.json", kept, mode=0o600)         # (0600, as the message store is)
         except (OSError, TypeError):
             pass
 

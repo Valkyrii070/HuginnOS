@@ -325,11 +325,8 @@ def load_config(path: Path = None) -> dict:
 
 
 def save_config(cfg: dict, path: Path = None) -> None:
-    path = path or places()["config"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    import huginn_store
+    huginn_store.write_json(path or places()["config"], cfg, mode=None, indent=1)
 
 
 def pick_for(major: int, dotnet: bool, minor: int = None, have: list = None, default: str = None) -> dict:

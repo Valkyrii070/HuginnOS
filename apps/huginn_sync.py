@@ -32,7 +32,6 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -343,15 +342,8 @@ class KeyKeeper:
                 return
             except (OSError, subprocess.SubprocessError):
                 pass                                              # no keyring running: the file
-        tmp = self._file().with_suffix(".tmp")
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(secret.hex())
-        os.replace(tmp, self._file())
+        import huginn_store
+        huginn_store.write_text(self._file(), secret.hex(), mode=0o600)
 
     def delete(self) -> None:
         if shutil.which("secret-tool"):
@@ -375,14 +367,6 @@ def _safe_name(name: str) -> str:
     if not name or Path(name).suffix.lower() not in (".md", ".txt"):
         return ""
     return name
-
-
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".huginn-sync-", suffix=".part")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 def _to_trash(path: Path) -> None:
@@ -431,6 +415,7 @@ class Local:
         return items
 
     def apply_notes(self, changes: dict, conflicts: set) -> None:
+        import huginn_store
         files = self._note_files()
         for item_id, data in changes.items():
             here = files.get(item_id)
@@ -450,9 +435,9 @@ class Local:
                     mine = None
                 if mine is not None and mine != text:
                     copy = self._free_name(here.stem + f" ({self.name})", here.suffix)
-                    _write(copy, mine)
+                    huginn_store.write_text(copy, mine, mode=0o600)
                     self.kept_copies.append(copy.name)
-            _write(target, text)
+            huginn_store.write_text(target, text, mode=0o600)
 
     def _free_name(self, stem: str, suffix: str) -> Path:
         stem = stem.replace("/", "-")[:180]
@@ -511,9 +496,8 @@ class Local:
             lists = [n for n in lists if n not in drop_lists or n in used]   # (a list still holding reminders stays)
             data["items"], data["lists"] = items, lists or ["Reminders"]
             data.setdefault("gone", {})
-            part = self.reminders.with_name(".reminders.json.saving")
-            part.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            os.replace(part, self.reminders)
+            import huginn_store
+            huginn_store.write_json(self.reminders, data, mode=None, indent=1)
 
     # Calendar: each event by its id (the Calendar app keeps them in one JSON list)
     def _read_calendar(self) -> list:
@@ -543,10 +527,8 @@ class Local:
                     at[item_id] = len(events)
                     events.append(change["event"])
         events = [e for n, e in enumerate(events) if n not in drop]
-        self.calendar.parent.mkdir(parents=True, exist_ok=True)
-        part = self.calendar.with_name(".calendar.json.saving")
-        part.write_text(json.dumps(events, indent=1), encoding="utf-8")
-        os.replace(part, self.calendar)                           # (an open Calendar takes it in within seconds)
+        import huginn_store
+        huginn_store.write_json(self.calendar, events, mode=None, indent=1)  # (an open Calendar takes it in within seconds)
 
     # Contacts: each card by its UID (the Contacts app keeps one ordinary .vcf)
     def _read_contacts(self) -> list:
@@ -560,7 +542,8 @@ class Local:
         return {bifrost_item_id("card", c["id"]): {"card": c} for c in self._read_contacts()}
 
     def apply_contacts(self, changes: dict) -> None:
-        from huginn_more import write_vcards, write_whole
+        from huginn_more import write_vcards
+        import huginn_store
         cards = self._read_contacts()
         at = {bifrost_item_id("card", c["id"]): n for n, c in enumerate(cards)}
         drop = set()
@@ -576,7 +559,7 @@ class Local:
                     at[item_id] = len(cards)
                     cards.append(card)
         cards = [c for n, c in enumerate(cards) if n not in drop]
-        write_whole(self.contacts, write_vcards(cards).encode("utf-8"))
+        huginn_store.write_text(self.contacts, write_vcards(cards), mode=0o600)
 
     # Huginn OS's settings: each setting by its name, but not this computer's own (its screens, its hardware)
     def _read_settings(self) -> dict:
@@ -608,7 +591,8 @@ class Local:
             elif isinstance(change.get("k"), str) and self._shared(change["k"], change.get("v")):
                 data[change["k"]] = change.get("v")
         if data != before:
-            _write(self.settings, json.dumps(data, indent=1))     # the shell and the apps watch it, and follow
+            import huginn_store
+            huginn_store.write_json(self.settings, data, mode=0o600, indent=1)  # the shell and the apps watch it, and follow
 
     # together
     def scan(self, collections) -> dict:
@@ -696,8 +680,8 @@ class Sync:
         return config
 
     def _save_config(self) -> None:
-        self.own.mkdir(parents=True, exist_ok=True)
-        _write(self.own / "config.json", json.dumps(self.config, indent=1))
+        import huginn_store
+        huginn_store.write_json(self.own / "config.json", self.config, mode=0o600, indent=1)
 
     def browser_config(self) -> dict:
         try:
@@ -707,8 +691,8 @@ class Sync:
         return config if isinstance(config, dict) else {}
 
     def _save_browser_config(self, config: dict) -> None:
-        self.browser.mkdir(parents=True, exist_ok=True)
-        _write(self.browser / "config.json", json.dumps(config))
+        import huginn_store
+        huginn_store.write_json(self.browser / "config.json", config, mode=0o600)
 
     def _load_state(self) -> dict:
         state = None
@@ -727,12 +711,9 @@ class Sync:
     def _save_state(self) -> None:
         if not self.secret:
             return
-        self.own.mkdir(parents=True, exist_ok=True)
+        import huginn_store
         blob = bifrost_seal(self.secret, self.device, {"device": self.device, "records": [], **self.state})
-        fd, tmp = tempfile.mkstemp(dir=self.own, prefix=".state-", suffix=".part")
-        with os.fdopen(fd, "wb") as f:
-            f.write(blob)
-        os.replace(tmp, self.own / "state.sealed")
+        huginn_store.write_bytes(self.own / "state.sealed", blob, mode=0o600)
 
     @property
     def device(self) -> str:
@@ -928,10 +909,8 @@ class Sync:
             self._scan(collections, now)                         # (the copies sync too)
         payload = {"device": self.device, "name": self.local.name, "at": now, "records": bifrost_records(known, collections)}
         try:
-            fd, tmp = tempfile.mkstemp(dir=folder, prefix=".huginn-", suffix=".part")
-            with os.fdopen(fd, "wb") as f:
-                f.write(bifrost_seal(self.secret, self.device, payload))
-            os.replace(tmp, folder / f"{self.device}{OWN_SUFFIX}")
+            import huginn_store
+            huginn_store.write_bytes(folder / f"{self.device}{OWN_SUFFIX}", bifrost_seal(self.secret, self.device, payload), mode=0o600)
             self.state["sent"] = now
             self.state["error"] = ""
         except OSError:

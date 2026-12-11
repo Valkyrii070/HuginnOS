@@ -80,10 +80,8 @@ def read_list() -> list:
 
 
 def write_list(accounts: list) -> None:
-    LIST_FILE.parent.mkdir(parents=True, exist_ok=True)
-    part = LIST_FILE.with_name(".accounts.json.saving")
-    part.write_text(json.dumps(accounts, indent=1), encoding="utf-8")
-    os.replace(part, LIST_FILE)
+    import huginn_store
+    huginn_store.write_json(LIST_FILE, accounts, mode=None, indent=1)
 
 
 def read_status() -> dict:
@@ -94,10 +92,8 @@ def read_status() -> dict:
 
 
 def write_status(status: dict) -> None:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    part = STATE_DIR / ".status.json.saving"
-    part.write_text(json.dumps(status, indent=1), encoding="utf-8")
-    os.replace(part, STATE_DIR / "status.json")
+    import huginn_store
+    huginn_store.write_json(STATE_DIR / "status.json", status, mode=None, indent=1)
 
 
 # ------------------------------------------------------------------------------------------- talking HTTP
@@ -513,10 +509,8 @@ def merge_calendar(acct_id: str, events: list) -> None:
     except (OSError, ValueError):
         local = []
     keep = [e for e in local if isinstance(e, dict) and e.get("account") != acct_id]
-    CAL_FILE.parent.mkdir(parents=True, exist_ok=True)
-    part = CAL_FILE.with_name(".calendar.json.accounts")
-    part.write_text(json.dumps(keep + events, indent=1), encoding="utf-8")
-    os.replace(part, CAL_FILE)
+    import huginn_store
+    huginn_store.write_json(CAL_FILE, keep + events, mode=None, indent=1)
 
 
 def merge_contacts(acct_id: str, vcards: list) -> int:
@@ -534,10 +528,8 @@ def merge_contacts(acct_id: str, vcards: list) -> int:
         for c in read_vcards(text):
             c["extra"] = [x for x in (c.get("extra") or []) if not x.startswith("X-HUGINN-ACCOUNT")] + [tag]
             fresh.append(c)
-    CARD_FILE.parent.mkdir(parents=True, exist_ok=True)
-    part = CARD_FILE.with_name(".contacts.vcf.accounts")
-    part.write_text(write_vcards(keep + fresh), encoding="utf-8")
-    os.replace(part, CARD_FILE)
+    import huginn_store
+    huginn_store.write_text(CARD_FILE, write_vcards(keep + fresh), mode=None)
     return len(fresh)
 
 
@@ -647,10 +639,8 @@ def set_mail(acct: dict, secret: dict, vault, on: bool) -> None:
         listed.append(cfg)
     else:
         vault.set_secret("mail", cfg["id"], None)
-    MAIL_HOME.mkdir(parents=True, exist_ok=True)
-    part = MAIL_HOME / ".accounts.json.saving"
-    part.write_text(json.dumps(listed), encoding="utf-8")
-    os.replace(part, MAIL_HOME / "accounts.json")
+    import huginn_store
+    huginn_store.write_json(MAIL_HOME / "accounts.json", listed, mode=None)
 
 
 # ------------------------------------------------------------------------------------------- signing in

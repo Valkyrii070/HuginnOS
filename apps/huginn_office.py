@@ -31,36 +31,6 @@ def documents_dir() -> Path:
     return Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home() / "Documents")
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """The file written whole or not at all, and kept: through a temporary file of its own beside it (two windows on
-    one file no longer share one), flushed to the disk before it takes the name (and the folder after), with the
-    original's permissions (a 0600 document stayed 0600 only until the first autosave), and through a symbolic link
-    to the file it points at (the link itself was replaced)."""
-    path = Path(os.path.realpath(path))
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".", suffix=".saving")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        try:
-            shutil.copymode(path, tmp)
-        except OSError:
-            os.chmod(tmp, 0o666 & ~_umask())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    try:
-        d = os.open(str(path.parent), os.O_RDONLY)
-        try:
-            os.fsync(d)
-        finally:
-            os.close(d)
-    except OSError:
-        pass
-
-
 TEXT_MOST = 64 << 20                                     # a text file's size Writer opens (more froze the editor)
 
 
@@ -85,12 +55,6 @@ def read_text_file(path: Path) -> tuple:
         return raw.decode("cp1252"), "Windows-1252 (Western)"
     except UnicodeDecodeError:
         return raw.decode("latin-1"), "Latin-1"
-
-
-def _umask() -> int:
-    m = os.umask(0)
-    os.umask(m)
-    return m
 
 
 def stamp(path: Path) -> tuple:

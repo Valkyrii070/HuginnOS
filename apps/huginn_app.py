@@ -1204,10 +1204,8 @@ class Files(QObject):
                 out += ([""] if out and out[-1].strip() else []) + ["[Default Applications]"]
             out.append(f"{kind}={app_id}")
         try:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            part = file.parent / ".mimeapps.list.saving"
-            part.write_text("\n".join(out).rstrip("\n") + "\n", encoding="utf-8")
-            os.replace(part, file)
+            import huginn_store
+            huginn_store.write_text(file, "\n".join(out).rstrip("\n") + "\n", mode=None)
         except OSError as err:
             return f"Couldn't remember that choice: {err.strerror or err}"
         return ""
@@ -2245,10 +2243,8 @@ class Files(QObject):
                 cache[key] = summary
                 if len(cache) > 400:
                     cache = dict(list(cache.items())[-300:])
-                self.SUMMARY_CACHE.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.SUMMARY_CACHE.with_suffix(".part")
-                tmp.write_text(json.dumps(cache), encoding="utf-8")
-                os.replace(tmp, self.SUMMARY_CACHE)
+                import huginn_store
+                huginn_store.write_json(self.SUMMARY_CACHE, cache, mode=None)
             except OSError:
                 pass
             self._summed.emit(path, summary, "")
@@ -3449,8 +3445,8 @@ class Notes(QObject):
         if not self._dirty or self._path is None:
             return True
         try:
-            from huginn_office import write_atomic
-            write_atomic(self._path, self._text)            # whole or not at all, flushed, its permissions kept
+            import huginn_store
+            huginn_store.write_text(self._path, self._text, mode=None, preserve_mode=True, follow_symlink=True)  # whole or not at all, flushed, its permissions kept
             self._dirty = False
             self._seen = self._stamp(self._path)
         except OSError as err:
@@ -4135,17 +4131,10 @@ class Documents(QObject):
             except UnicodeEncodeError:                            # a letter Latin-1 doesn't have was typed: the file becomes UTF-8
                 self._encoding = "utf-8"
                 data = text.encode("utf-8")
-            tmp = target.with_name(f".{target.name}.saving")
             try:                                                  # write beside it, then swap: a crash can't leave half a file
-                tmp.write_bytes(data)
-                if target.exists():
-                    shutil.copymode(target, tmp)
-                os.replace(tmp, target)
+                import huginn_store
+                huginn_store.write_bytes(target, data, mode=None, preserve_mode=True)
             except PermissionError:                               # the folder can't be written but the file can
-                try:
-                    tmp.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 # written in place, then, but never left half-written: the file isn't emptied first ("wb" did that,
                 # so a full disk left it truncated), and if the write fails the old words go back into the room
                 # they already had
@@ -4232,10 +4221,8 @@ class Calculator(QObject):
         if self._demo:
             return
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._file.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"history": self._history, "degrees": self._degrees}), encoding="utf-8")
-            os.replace(tmp, self._file)
+            import huginn_store
+            huginn_store.write_json(self._file, {"history": self._history, "degrees": self._degrees}, mode=None)
         except OSError:
             pass
 
@@ -5722,10 +5709,8 @@ class Library(QObject):
         if fresh:
             self._tags = {p: t for p, t in self._tags.items() if os.path.exists(p)}
             try:
-                self._tags_file.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self._tags_file.with_suffix(".tmp")
-                tmp.write_text(json.dumps(self._tags), encoding="utf-8")
-                os.replace(tmp, self._tags_file)
+                import huginn_store
+                huginn_store.write_json(self._tags_file, self._tags, mode=None)
             except OSError:
                 pass
             self._tagged.emit()
@@ -5815,10 +5800,8 @@ class Library(QObject):
             return
         self._places = dict(sorted(self._places.items(), key=lambda kv: kv[1].get("when", 0))[-200:])
         try:
-            self._places_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._places_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._places), encoding="utf-8")
-            os.replace(tmp, self._places_file)
+            import huginn_store
+            huginn_store.write_json(self._places_file, self._places, mode=None)
         except OSError:
             pass
 

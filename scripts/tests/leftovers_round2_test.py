@@ -129,14 +129,14 @@ check("a second address and site are kept for export (CT-1)", any("Kaia 2" in x 
 check("…and written back out", "Kaia 2" in hm.write_vcards(cards) and "two.example" in hm.write_vcards(cards))
 src_extra = (KIT / "apps/huginn_extra.py").read_text()
 check("an EPUB's parts are measured before they're unpacked (B-2)", "z.getinfo(name).file_size > most" in src_extra)
-check("Books keeps its place whole (B-1)", 'write_whole(self._file, json.dumps(self._state).encode("utf-8"))' in src_extra)
+check("Books keeps its place whole (B-1)", "huginn_store.write_json(self._file, self._state, mode=0o600)" in src_extra)
 check("a big calendar is imported whole or not at all (CAL-4)", "read_bytes()[:5_000_000]" not in src_app and "over 50 MB: nothing was added" in src_app)
 import huginn_monitor as mon
 check("Monitor never pauses the desktop's own parts (MO-1)", "huginn-compositor" in mon.Monitor.NEVER_PAUSED if hasattr(mon, "Monitor") else
       "NEVER_PAUSED" in (KIT / "apps/huginn_monitor.py").read_text())
 check("GE-Proton's download can't be larger than its release says (G-1)", "larger than the release says" in (KIT / "apps/huginn_games.py").read_text())
-check("Maps' places are yours alone (M-2)", "os.chmod(self._file, 0o600)" in src_extra)
-check("Feeds' store is yours alone (F-4)", "os.chmod(part, 0o600)" in (KIT / "apps/huginn_feeds.py").read_text())
+check("Maps' places are yours alone (M-2)", 'huginn_store.write_json(self._file, {"places": self._saved, "miles": self._miles, "view": self._view}, mode=0o600)' in src_extra)
+check("Feeds' store is yours alone (F-4)", 'huginn_store.write_json(self._file, {"feeds": self._feeds, "items": self._items, "size": self._size}, mode=0o600)' in (KIT / "apps/huginn_feeds.py").read_text())
 import huginn_money as money
 m = money.Money(demo=True) if "demo" in money.Money.__init__.__code__.co_varnames else None
 if m is not None:

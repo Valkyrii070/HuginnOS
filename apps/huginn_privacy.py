@@ -224,9 +224,8 @@ def prune(now: float) -> None:
                 return False
         kept = [ln for ln in lines if '"end"' in ln and recent(ln)] if lines else []
         if len(kept) != len(lines):
-            part = LOG.with_name(".privacy.jsonl.saving")
-            part.write_text("".join(ln + "\n" for ln in kept), encoding="utf-8")
-            os.replace(part, LOG)
+            import huginn_store
+            huginn_store.write_text(LOG, "".join(ln + "\n" for ln in kept), mode=0o600)
         try:
             net = json.loads(NET.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -247,9 +246,8 @@ def add_net(day: str, seen: list) -> None:
         for app, _, ip in seen:
             today.setdefault(app, {})
             today[app][ip] = today[app].get(ip, 0) + 1
-        part = NET.with_name(".privacy-net.saving")
-        part.write_text(json.dumps(net), encoding="utf-8")
-        os.replace(part, NET)
+        import huginn_store
+        huginn_store.write_json(NET, net, mode=None)
     _locked(go)
 
 

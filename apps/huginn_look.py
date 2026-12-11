@@ -48,13 +48,11 @@ def read_settings() -> tuple:
 
 
 def _write(path: Path, text: str) -> bool:
+    import huginn_store
     try:
         if path.exists() and path.read_text(encoding="utf-8") == text:
             return False
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".huginn-tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        huginn_store.write_text(path, text, mode=None)
         return True
     except OSError:
         return False

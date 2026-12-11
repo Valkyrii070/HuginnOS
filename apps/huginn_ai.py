@@ -166,15 +166,6 @@ def strip_fences(text: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------- settings and keys
-def _save_json(path: Path, data: dict, private: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f".{path.name}.{os.getpid()}.part")
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=1)
-    os.replace(part, path)
-
-
 def load_config() -> dict:
     cfg = json.loads(json.dumps(DEFAULTS))
     try:
@@ -190,7 +181,8 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    _save_json(CONFIG, cfg)
+    import huginn_store
+    huginn_store.write_json(CONFIG, cfg, mode=0o644, indent=1)
 
 
 def _vault():
@@ -258,7 +250,8 @@ def set_key(provider: str, key: str) -> str:
             where = "a private file"
         else:
             keys.pop(provider, None)
-    _save_json(KEYS, keys, private=True)
+    import huginn_store
+    huginn_store.write_json(KEYS, keys, mode=0o600, indent=1)
     cfg = load_config()
     cfg.setdefault("kept", {})
     if where:
@@ -638,7 +631,8 @@ def download_local(ident: str, progress, stopped=lambda: False) -> str:
                 raise Failed("The download isn't the file Hugging Face lists (its SHA-256 differs), so it was thrown away. Try again.")
         os.replace(part, target)
         done_before += size
-    _save_json(folder / "ready.json", {"files": [Path(p).name for p, _, _h in files], "repo": m["repo"], "quant": m["quant"]})
+    import huginn_store
+    huginn_store.write_json(folder / "ready.json", {"files": [Path(p).name for p, _, _h in files], "repo": m["repo"], "quant": m["quant"]}, mode=0o644, indent=1)
     return local_file(ident)
 
 
@@ -734,8 +728,9 @@ def serve(ident: str, gpu: bool) -> int:
     quarter of an hour (or told to stop)."""
     RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = local_file(ident)
+    import huginn_store
     if not path:
-        _save_json(SERVER_STATE, {"failed": "The model isn't downloaded."})
+        huginn_store.write_json(SERVER_STATE, {"failed": "The model isn't downloaded."}, mode=0o644, indent=1)
         return 1
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -745,7 +740,7 @@ def serve(ident: str, gpu: bool) -> int:
             "-c", "16384", "--jinja", "--no-webui", "-ngl", "all" if gpu else "0"]
     log = open(RUNTIME / "ai-server.log", "w", encoding="utf-8")       # noqa: SIM115
     proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
-    _save_json(SERVER_STATE, {"port": port, "token": token, "model": ident, "gpu": gpu, "pid": proc.pid, "supervisor": os.getpid()}, private=True)
+    huginn_store.write_json(SERVER_STATE, {"port": port, "token": token, "model": ident, "gpu": gpu, "pid": proc.pid, "supervisor": os.getpid()}, mode=0o600, indent=1)
     touch_used()
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -769,7 +764,7 @@ def serve(ident: str, gpu: bool) -> int:
             proc.kill()
     elif proc.returncode:
         tail = (RUNTIME / "ai-server.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:]
-        _save_json(SERVER_STATE, {"failed": "The local model stopped: " + (tail[0][:160] if tail else f"code {proc.returncode}")})
+        huginn_store.write_json(SERVER_STATE, {"failed": "The local model stopped: " + (tail[0][:160] if tail else f"code {proc.returncode}")}, mode=0o644, indent=1)
         return 1
     try:
         st = json.loads(SERVER_STATE.read_text(encoding="utf-8"))

@@ -27,6 +27,8 @@ from pathlib import Path
 from PySide6.QtCore import Property, QLocale, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+import huginn_store
+
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 
 
@@ -36,36 +38,6 @@ def human_size(n: float) -> str:
             return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
         n /= 1024
     return ""
-
-
-def write_whole(path: Path, data: bytes, mode: int = 0o600) -> None:
-    """Write a file so that it is either the old one or the new one, never half of each."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # a temporary file of its own (two saves at once shared one name, and a link left there was followed), and the
-    # folder flushed after the swap so the swap itself is kept
-    import tempfile
-    fd, part = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".saving")
-    try:
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(part, path)
-    except BaseException:
-        try:
-            os.unlink(part)
-        except OSError:
-            pass
-        raise
-    try:
-        d = os.open(str(path.parent), os.O_RDONLY)
-        try:
-            os.fsync(d)
-        finally:
-            os.close(d)
-    except OSError:
-        pass
 
 
 def ago(stamp: float, now: float = None) -> str:
@@ -586,7 +558,7 @@ class Vault(QObject):
         for r in self._rows():
             writer.writerow([r.get("title", ""), r.get("url") or r.get("place", ""), r.get("username", ""), r.get("password", ""), r.get("note", "")])
         try:
-            write_whole(Path(path), out.getvalue().encode("utf-8"))
+            huginn_store.write_text(Path(path), out.getvalue(), mode=0o600)
         except OSError as err:
             self.failed.emit(f"Couldn't write it: {err.strerror or err}")
             return False
@@ -863,7 +835,7 @@ class Contacts(QObject):
         try:
             self._seen = None
             self._absorb()                                         # never write over what another window added meanwhile
-            write_whole(self._file, write_vcards(self._cards).encode("utf-8"))
+            huginn_store.write_text(self._file, write_vcards(self._cards), mode=0o600)
             self._seen = self._stamp()
             return True
         except OSError as err:
@@ -1011,7 +983,7 @@ class Contacts(QObject):
         path = QUrl(path).toLocalFile() if path.startswith("file:") else path
         cards = [c for c in self._cards if not ident or c["id"] == ident]
         try:
-            write_whole(Path(path), write_vcards(cards).encode("utf-8"), 0o644)
+            huginn_store.write_text(Path(path), write_vcards(cards), mode=0o644)
         except OSError as err:
             self.failed.emit(f"Couldn't write it: {err.strerror or err}")
             return False
@@ -1150,7 +1122,7 @@ class Weather(QObject):
         if self._demo:
             return
         try:
-            write_whole(self._file, json.dumps({"places": self._places, "unit": self._unit, "at": self._at, "data": self._data, "got": self._got}).encode(), 0o644)
+            huginn_store.write_json(self._file, {"places": self._places, "unit": self._unit, "at": self._at, "data": self._data, "got": self._got}, mode=0o644)
         except OSError:
             pass
 
@@ -1665,7 +1637,7 @@ def backup_state(update: dict = None) -> dict:
     if update:
         state.update(update)
         try:
-            write_whole(file, json.dumps(state).encode(), 0o644)
+            huginn_store.write_json(file, state, mode=0o644)
         except OSError:
             pass
     return state
@@ -1712,7 +1684,7 @@ class Backup(QObject):
     def _keep(self) -> None:
         if not self._demo:
             try:
-                write_whole(DATA_HOME / "backup.json", json.dumps(self._cfg).encode(), 0o644)
+                huginn_store.write_json(DATA_HOME / "backup.json", self._cfg, mode=0o644)
             except OSError as err:
                 self.failed.emit(f"Couldn't save the settings: {err.strerror or err}")
 

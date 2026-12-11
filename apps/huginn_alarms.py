@@ -34,11 +34,8 @@ def read() -> dict:
 
 
 def write(data: dict) -> None:
-    p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.part")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, p)
+    import huginn_store
+    huginn_store.write_json(path(), data, mode=None, indent=1)
 
 
 def change(edit) -> dict:

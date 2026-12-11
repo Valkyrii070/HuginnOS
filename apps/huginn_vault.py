@@ -378,27 +378,10 @@ class VaultFile:
             self._header["data"] = seal(self._key, json.dumps(payload).encode("utf-8"), b"data")
             # a temporary file of its own (made new, never through a link someone left at a known name), flushed,
             # then the folder flushed after the swap so the swap itself survives a power cut
-            fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), prefix=".vault-", suffix=".tmp")
-            try:
-                os.fchmod(fd, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(self._header, f)
-                    f.flush()
-                    os.fsync(f.fileno())
-                if self.exists():
-                    shutil.copy2(self.path, str(self.path) + ".bak")   # the previous version, in case of a crash
-                os.replace(tmp, self.path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-            try:
-                d = os.open(str(self.path.parent), os.O_RDONLY)
-                try:
-                    os.fsync(d)
-                finally:
-                    os.close(d)
-            except OSError:
-                pass
+            import huginn_store
+            if self.exists():
+                shutil.copy2(self.path, str(self.path) + ".bak")   # the previous version, in case of a crash
+            huginn_store.write_json(self.path, self._header, mode=0o600, ensure_ascii=True)
             self._stamp, self._base = self._disk_stamp(), self._snapshot()
         finally:
             lock.close()

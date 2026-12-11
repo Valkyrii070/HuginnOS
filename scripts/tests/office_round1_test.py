@@ -51,15 +51,16 @@ class Quick:                                   # what the editor hands Writer: i
 said = []
 
 # ============================================================================================ the shared layer
-# write_atomic: the file's permissions kept, through a link to the file, no temporary left behind
+# write_text: the file's permissions kept, through a link to the file, no temporary left behind
+import huginn_store as hst
 p = Path(docs) / "secret.txt"
 p.write_text("a")
 os.chmod(p, 0o600)
-ho.write_atomic(p, "b")
+hst.write_text(p, "b", mode=None, preserve_mode=True, follow_symlink=True)
 check("a 0600 file stays 0600 after a save", stat.S_IMODE(os.stat(p).st_mode) == 0o600, oct(os.stat(p).st_mode))
 link = Path(docs) / "link.txt"
 os.symlink(p, link)
-ho.write_atomic(link, "through")
+hst.write_text(link, "through", mode=None, preserve_mode=True, follow_symlink=True)
 check("a save through a link writes the file, and the link stays a link", link.is_symlink() and p.read_text() == "through", (link.is_symlink(), p.read_text()))
 check("no temporary file is left beside it", not [x for x in os.listdir(docs) if x.endswith(".saving")], os.listdir(docs))
 link.unlink(); p.unlink()

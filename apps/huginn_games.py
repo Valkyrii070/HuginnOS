@@ -217,9 +217,8 @@ def switch_account(root: Path, steamid: str, home: Path = None) -> str:
     backup = path.with_name("loginusers.vdf.before-huginn")
     if not backup.exists():
         shutil.copy2(path, backup)
-    part = path.with_name(".loginusers.vdf.saving")
-    part.write_text(write_vdf(data), encoding="utf-8")
-    os.replace(part, path)
+    import huginn_store
+    huginn_store.write_text(path, write_vdf(data), mode=None)
     for registry in ((home or Path.home()) / ".steam/registry.vdf", root.parent / "registry.vdf"):
         text = _read(registry, 5_000_000)
         if not text:
@@ -227,9 +226,7 @@ def switch_account(root: Path, steamid: str, home: Path = None) -> str:
         safe = login.replace("\\", "\\\\").replace('"', '\\"')
         new, count = re.subn(r'("AutoLoginUser"\s+)"(?:[^"\\]|\\.)*"', lambda m: f'{m.group(1)}"{safe}"', text, count=1)
         if count and new != text:
-            part = registry.with_name(".registry.vdf.saving")
-            part.write_text(new, encoding="utf-8")
-            os.replace(part, registry)
+            huginn_store.write_text(registry, new, mode=None)
     return login
 
 
@@ -585,9 +582,8 @@ def write_steam_side(folder: Path, appid: str, script: str) -> Path:
     if not wrapper.exists() or wrapper.read_text(errors="replace") != WRAPPER:
         wrapper.write_text(WRAPPER)
     wrapper.chmod(0o755)
-    part = folder / f".{appid}.sh.saving"
-    part.write_text(script)
-    os.replace(part, folder / f"{appid}.sh")
+    import huginn_store
+    huginn_store.write_text(folder / f"{appid}.sh", script, mode=None)
     return wrapper
 
 
@@ -655,9 +651,8 @@ def hook_games(root: Path, appids: list, wrapper: str) -> int:
             backup = path.with_name("localconfig.vdf.before-huginn")
             if not backup.exists():
                 shutil.copy2(path, backup)
-            part = path.with_name(".localconfig.vdf.saving")
-            part.write_text(write_vdf(data), encoding="utf-8")
-            os.replace(part, path)
+            import huginn_store
+            huginn_store.write_text(path, write_vdf(data), mode=None)
             changed += 1
     return changed
 
@@ -708,9 +703,8 @@ def set_compat_tools(root: Path, wants: dict) -> bool:
     backup = path.with_name("config.vdf.before-huginn")
     if not backup.exists():
         shutil.copy2(path, backup)
-    part = path.with_name(".config.vdf.saving")
-    part.write_text(write_vdf(data), encoding="utf-8")
-    os.replace(part, path)
+    import huginn_store
+    huginn_store.write_text(path, write_vdf(data), mode=None)
     return True
 
 
@@ -912,10 +906,8 @@ class Games(QObject):
         if self._demo:
             return
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            part = self._file.with_name(".games.json.saving")
-            part.write_text(json.dumps({"games": self._own, "steam": self._profiles}, indent=1), encoding="utf-8")
-            os.replace(part, self._file)
+            import huginn_store
+            huginn_store.write_json(self._file, {"games": self._own, "steam": self._profiles}, mode=None, indent=1)
         except OSError as err:
             self.said.emit(f"Couldn't save your games: {err.strerror or err}", True)
 
