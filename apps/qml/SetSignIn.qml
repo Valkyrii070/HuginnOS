@@ -83,7 +83,7 @@ Column {
             fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 1440 }
         // the bar
         Rectangle { x: 20 * stage.k; y: 16 * stage.k; height: 44 * stage.k; width: 128 * stage.k; radius: height / 2; color: Qt.rgba(0.08, 0.08, 0.13, 0.6); border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.14)
-            Text { anchors.centerIn: parent; text: "HUGINN OS"; color: "white"; font.pixelSize: Math.max(6, 13 * stage.k); font.weight: Font.DemiBold; font.letterSpacing: 1 } }
+            Text { anchors.centerIn: parent; text: "SUNNA OS"; color: "white"; font.pixelSize: Math.max(6, 13 * stage.k); font.weight: Font.DemiBold; font.letterSpacing: 1 } }
         // the time: in the middle, or at the left (beside the widgets, or as you chose)
         Column {
             x: stage.atLeft ? 88 * stage.k : (stage.width - width) / 2

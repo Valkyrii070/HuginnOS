@@ -267,7 +267,7 @@ FocusScope {
 
     // --------------------------------------------------------------------------------------------------- the top bar
     Glass { id: barLeft; visible: view.main; x: 20; y: 16; height: 44; radius: 22; width: brand.width + 36
-        Text { id: brand; anchors.centerIn: parent; text: "HUGINN OS"; color: view.ink; font { family: view.face; pixelSize: 13; weight: Font.DemiBold; letterSpacing: 2 } } }
+        Text { id: brand; anchors.centerIn: parent; text: "SUNNA OS"; color: view.ink; font { family: view.face; pixelSize: 13; weight: Font.DemiBold; letterSpacing: 2 } } }
     Glass { id: barRight; visible: view.main; anchors { right: parent.right; rightMargin: 20 } y: 16; height: 44; radius: 22; width: status.width + 36
         Row { id: status; anchors.centerIn: parent; spacing: 16
             // which session: only when there's a choice (Game Mode installed); click to change

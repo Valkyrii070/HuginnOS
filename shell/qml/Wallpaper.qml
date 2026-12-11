@@ -34,8 +34,8 @@ Item {
             item.scene = Qt.binding(function () { return Settings.wallpaper.slice(6) })
             item.moving = Qt.binding(function () { return paper.moving })
             item.dark = Qt.binding(function () { return Theme.t.dark })
-            item.sunrise = Qt.binding(function () { return Theme.t.sunrise || 420 })
-            item.sunset = Qt.binding(function () { return Theme.t.sunset || 1140 })
+            item.sunrise = Qt.binding(function () { return Theme.t.sunrise !== undefined ? Theme.t.sunrise : 420 })   // 0 (midnight) is a time
+            item.sunset = Qt.binding(function () { return Theme.t.sunset !== undefined ? Theme.t.sunset : 1140 })
             // Settings › Appearance › Follow the sun › The scene follows the sun too: else day in Light, night in Dark
             item.followSun = Qt.binding(function () { return Settings.sunScene })
             item.pace = 0.6

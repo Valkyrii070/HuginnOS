@@ -172,6 +172,7 @@ check("the compositor fades, says when something is full screen, and says it can
       "function onSwitching(dark)" in comp and 'property: "held"; value: !!comp.fullscreenWindow' in comp and "Sun.canFade = true" in comp)
 wall = (KIT / "shell/qml/Wallpaper.qml").read_text(encoding="utf-8")
 check("the painted scene follows the sun only when asked", "item.followSun = Qt.binding(function () { return Settings.sunScene })" in wall)
+check("…and takes a sunrise at midnight as midnight (0 isn't \"no time\")", "Theme.t.sunrise || " not in wall and "Theme.t.sunrise !== undefined" in wall)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
