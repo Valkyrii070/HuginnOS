@@ -200,7 +200,11 @@ GlassWindow {
         pointAt(r, c); ptAnchor = [r, c]; return true
     }
     // the clipboard (through a hidden text box: QML has no clipboard of its own)
-    function copyCells(cut) { var t = Backend.copy(r0, c0, r1, c1, !!cut); clipHelper.text = t; clipHelper.selectAll(); clipHelper.copy(); clip = [r0, c0, r1, c1] }
+    function copyCells(cut) {
+        if (cut) Backend.cutToClipboard(r0, c0, r1, c1)
+        else { clipHelper.text = Backend.copy(r0, c0, r1, c1, false); clipHelper.selectAll(); clipHelper.copy() }
+        clip = [r0, c0, r1, c1]
+    }
     function pasteCells() { clipHelper.text = ""; clipHelper.paste(); var got = Backend.paste(r0, c0, r1, c1, clipHelper.text)
         if (got.length === 4) { ar = got[0]; ac = got[1]; cr = got[2]; cc = got[3] } clip = null; tick++ }
     function fmtSel(key, value) { Backend.setFormat(r0, c0, r1, c1, key, value); tick++ }

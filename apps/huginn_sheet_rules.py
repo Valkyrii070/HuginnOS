@@ -15,11 +15,11 @@ STYLES = {"red": {"fill": "#FFC7CE", "color": "#9C0006"}, "yellow": {"fill": "#F
           "green": {"fill": "#C6EFCE", "color": "#006100"}, "blue": {"fill": "#DDEBF7", "color": "#1F4E78"},
           "redtext": {"color": "#C00000"}, "bold": {"b": True}}
 COMPARE = {"gt": ">", "ge": ">=", "lt": "<", "le": "<=", "eq": "=", "ne": "<>"}
-KINDS = tuple(COMPARE) + ("between", "text", "starts", "dup", "unique", "top", "bottom", "above", "below", "blank", "notblank", "error", "scale", "bar")
+KINDS = tuple(COMPARE) + ("between", "text", "starts", "dup", "unique", "top", "bottom", "above", "below", "blank", "notblank", "error", "scale", "bar", "formula")
 WORDS = {"gt": "Greater than", "ge": "At least", "lt": "Less than", "le": "At most", "eq": "Equal to", "ne": "Not equal to", "between": "Between",
          "text": "Text that contains", "starts": "Text that begins with", "dup": "Duplicate values", "unique": "Values that appear once",
          "top": "Top", "bottom": "Bottom", "above": "Above average", "below": "Below average", "blank": "Empty cells", "notblank": "Cells with something",
-         "error": "Errors", "scale": "Colour scale", "bar": "Data bars"}
+         "error": "Errors", "scale": "Colour scale", "bar": "Data bars", "formula": "Formula"}
 
 
 def clean_rule(raw) -> dict | None:
@@ -30,6 +30,11 @@ def clean_rule(raw) -> dict | None:
         return None
     r0, c0, r1, c1 = rng
     rule = {"id": str(raw.get("id") or "")[:20], "range": [min(r0, r1), min(c0, c1), max(r0, r1), max(c0, c1)], "kind": raw["kind"]}
+    if rule["kind"] == "formula":
+        formula = raw.get("formula")
+        if not isinstance(formula, str) or not formula.startswith("=") or len(formula) < 2:
+            return None
+        rule["formula"] = formula
     for k in ("a", "b"):
         if raw.get(k) not in (None, ""):
             rule[k] = str(raw[k])[:200]
@@ -77,6 +82,8 @@ def describe(rule: dict) -> str:
         return f"{words} {rule.get('a', '')}"
     if k == "between":
         return f"Between {rule.get('a', '')} and {rule.get('b', '')}"
+    if k == "formula":
+        return rule["formula"]
     if k in ("top", "bottom"):
         return f"{words} {rule.get('n', 10)}"
     return words
@@ -177,7 +184,10 @@ class Rules:
             if styled:
                 continue
             hit = False
-            if k in COMPARE:
+            if k == "formula":
+                formula = se.shift_formula(rule["formula"], r - r0, c - c0)
+                hit = self.book.test_formula(formula, s, r, c)
+            elif k in COMPARE:
                 want = _lit(rule.get("a", ""))
                 kinds_differ = (_number(want) is None) != (num is None) and k not in ("eq", "ne")   # (text isn't "more than 10")
                 hit = raw != "" and not kinds_differ and _cmp(COMPARE[k], v, want)

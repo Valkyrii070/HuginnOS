@@ -157,6 +157,8 @@ def _cf_xml(rules: list, styles) -> str:
         if kind in CF_OPS:
             body = "".join(f"<formula>{escape(_cf_value(rule.get(x, '')))}</formula>" for x in (("a", "b") if kind == "between" else ("a",)))
             cf = f'<cfRule type="cellIs"{dxf} priority="{pri}" operator="{CF_OPS[kind]}">{body}</cfRule>'
+        elif kind == "formula":
+            cf = f'<cfRule type="expression"{dxf} priority="{pri}"><formula>{escape(rule["formula"][1:])}</formula></cfRule>'
         elif kind == "text":
             t = rule.get("a", "")
             cf = (f'<cfRule type="containsText"{dxf} priority="{pri}" operator="containsText" text="{_attr(t)}">'
@@ -234,6 +236,8 @@ def _read_cf(root, dxfs: list) -> tuple:
                 want = {"kind": back[op], "a": value(formulas[0] if formulas else ""), "b": value(formulas[1] if len(formulas) > 1 else "")}
                 if want["kind"] == "between" and not want["b"]:
                     want = {}
+            elif t == "expression" and formulas and formulas[0]:
+                want = {"kind": "formula", "formula": "=" + formulas[0].lstrip("=")}
             elif t == "containsText" or (t == "beginsWith"):
                 want = {"kind": "text" if t == "containsText" else "starts", "a": rule.get("text", "")}
             elif t in ("duplicateValues", "uniqueValues"):
@@ -259,7 +263,10 @@ def _read_cf(root, dxfs: list) -> tuple:
             look = dxfs[int(dxf_id)] if dxf_id and dxf_id.isdigit() and int(dxf_id) < len(dxfs) else {}
             pri = int(rule.get("priority", "999") or 999)
             for span in spans:
-                made = hr.clean_rule({"id": "", "range": span, **want, **look})
+                fields = want
+                if "formula" in want:
+                    fields = dict(want, formula=se.shift_formula(want["formula"], span[0] - spans[0][0], span[1] - spans[0][1]))
+                made = hr.clean_rule({"id": "", "range": span, **fields, **look})
                 if made:
                     found.append((pri, made))
     found.sort(key=lambda x: x[0])
@@ -783,7 +790,7 @@ def _read(path) -> tuple:
             ("missing", "sheet the file lists but doesn't contain", "sheets the file lists but doesn't contain", "")):
         if lost[key]:
             dropped.append(f"{lost[key]} {one if lost[key] == 1 else many}{tail}")
-    for key, words in (("cf", "some conditional formatting (icon sets and rules by formula)"), ("dv", "some limits on what cells take (by formula or a named list)"), ("comments", "comments"),
+    for key, words in (("cf", "some conditional formatting (such as icon sets)"), ("dv", "some limits on what cells take (by formula or a named list)"), ("comments", "comments"),
                        ("pictures", "pictures and shapes"), ("pivots", "pivot tables (their last results are kept as values)"),
                        ("merges", "merged cells (shown as separate cells; they're merged again in Excel files Sheets makes)")):
         if lost[key]:

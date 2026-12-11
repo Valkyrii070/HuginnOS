@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import Property, QAbstractTableModel, QLocale, QModelIndex, QObject, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
 
 import huginn_sheet_engine as se
 import huginn_sheet_rules as rules_
@@ -632,6 +632,11 @@ class Sheets(FileList):
                       "sheet": self.sh}
         return text
 
+    @Slot(int, int, int, int)
+    def cutToClipboard(self, r0: int, c0: int, r1: int, c1: int) -> None:
+        # Copying a blank through QML's TextEdit leaves the previous clipboard text in place.
+        QGuiApplication.clipboard().setText(self.copy(r0, c0, r1, c1, True))
+
     @Slot(int, int, int, int, str, result="QVariantList")
     @on_grid
     def paste(self, r: int, c: int, r1: int, c1: int, text: str) -> list:
@@ -680,23 +685,69 @@ class Sheets(FileList):
             return [r, c, r + h - 1, c + w - 1]
         self._keep("paste", whole=True)
         block = (fr, fc, fr + h - 1, fc + w - 1)
+        destination = (r, c, r + h - 1, c + w - 1)
+        dr, dc = r - fr, c - fc
         source, target = src["name"], dst["name"]
-        for dr, dc in clip["cells"]:
-            src["raw"].pop((fr + dr, fc + dc), None)
-            src["fmt"].pop((fr + dr, fc + dc), None)
-            dst["raw"].pop((r + dr, c + dc), None)
-            dst["fmt"].pop((r + dr, c + dc), None)
+
+        def retarget(formula, old, new):
+            return se.cut_refs(formula, old, new, source, target, block, dr, dc)
+
+        for name in ("raw", "fmt", "notes", "cached"):
+            old, new = src.get(name, {}), dst.get(name, {})
+            moved = {(r + row, c + col): old[(fr + row, fc + col)] for row, col in clip["cells"]
+                     if name in ("notes", "cached") and (fr + row, fc + col) in old}
+            for row, col in clip["cells"]:
+                old.pop((fr + row, fc + col), None)
+                new.pop((r + row, c + col), None)
+            if moved:
+                dst.setdefault(name, {}).update(moved)
         for sheet in self.book.sheets:
             name = sheet["name"]
             for key, raw in sheet["raw"].items():
-                sheet["raw"][key] = se.cut_refs(raw, name, name, source, target, block, r - fr, c - fc)
-        for (dr, dc), (raw, fmt) in clip["cells"].items():
-            moved = se.cut_refs(raw, source, target, source, target, block, r - fr, c - fc)
-            self._set(r + dr, c + dc, moved, guess_format=False)
+                sheet["raw"][key] = retarget(raw, name, name)
+        self._cut_range_items("rules", "c", src, dst, block, destination, retarget)
+        self._cut_range_items("checks", "v", src, dst, block, destination, retarget)
+        for (row, col), (raw, fmt) in clip["cells"].items():
+            self._set(r + row, c + col, retarget(raw, source, target), guess_format=False)
             if fmt:
-                dst["fmt"][(r + dr, c + dc)] = copy.deepcopy(fmt)
+                dst["fmt"][(r + row, c + col)] = copy.deepcopy(fmt)
         self._done()
-        return [r, c, r + h - 1, c + w - 1]
+        return list(destination)
+
+    def _cut_range_items(self, key, prefix, src, dst, block, destination, retarget):
+        """Move the source intersections and keep the pieces outside the cut and overwritten cells."""
+        dr, dc = destination[0] - block[0], destination[1] - block[1]
+        used = {item["id"] for sheet in self.book.sheets for item in sheet.get(key, [])}
+        number = max((int(i[1:]) for i in used if i.startswith(prefix) and i[1:].isdecimal()), default=0)
+        transferred = []
+        for sheet in self.book.sheets:
+            items = sheet.get(key)
+            if not items:
+                continue
+            kept = []
+            for item in items:
+                bounds = item["range"]
+                moving, remains = cut_rectangle(bounds, block) if sheet is src else (None, [bounds])
+                if sheet is dst:
+                    remains = [part for rect in remains for part in cut_rectangle(rect, destination)[1]]
+                pieces = [(rect, sheet, kept) for rect in remains]
+                if moving:
+                    pieces.append((moving, dst, kept if sheet is dst else transferred))
+                for n, (rect, owner, items_out) in enumerate(pieces):
+                    part = dict(item)
+                    if n or owner is not sheet:
+                        number += 1
+                        part["id"] = f"{prefix}{number}"
+                    if "formula" in part:
+                        formula = se.shift_formula(part["formula"], rect[0] - bounds[0], rect[1] - bounds[1])
+                        part["formula"] = retarget(formula, sheet["name"], owner["name"])
+                    if part.get("source"):
+                        part["source"] = retarget("=" + part["source"].lstrip("="), sheet["name"], owner["name"])[1:]
+                    part["range"] = [rect[0] + dr, rect[1] + dc, rect[2] + dr, rect[3] + dc] if rect is moving else list(rect)
+                    items_out.append(part)
+            sheet[key] = kept
+        if transferred:
+            dst[key] = transferred + dst.get(key, [])
 
     @Slot(int, int, int, int, int, int)
     @on_grid
@@ -1767,6 +1818,17 @@ def chart_series(book, s: int, ch: dict) -> dict:
     flat = [v for se_ in series for v in se_["values"]] or [0.0]
     return {"kind": ch["kind"], "title": ch.get("title") or (series[0]["name"] if len(series) == 1 and head_row else ""), "labels": labels,
             "series": series, "low": min(0.0, min(flat)), "high": max(0.0, max(flat)), "legend": ch.get("legend", True)}
+
+
+def cut_rectangle(rect, block):
+    """The intersection and the rectangles left outside it."""
+    r0, c0, r1, c1 = rect
+    top, left = max(r0, block[0]), max(c0, block[1])
+    bottom, right = min(r1, block[2]), min(c1, block[3])
+    if top > bottom or left > right:
+        return None, [rect]
+    parts = [(r0, c0, top - 1, c1), (bottom + 1, c0, r1, c1), (top, c0, bottom, left - 1), (top, right + 1, bottom, c1)]
+    return (top, left, bottom, right), [p for p in parts if p[0] <= p[2] and p[1] <= p[3]]
 
 
 def snap_sheet(sh: dict) -> dict:

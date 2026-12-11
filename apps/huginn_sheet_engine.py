@@ -584,6 +584,16 @@ class Book:
     def raw(self, s: int, r: int, c: int) -> str:
         return self.sheets[s]["raw"].get((r, c), "")
 
+    def test_formula(self, formula: str, s: int, r: int, c: int) -> bool:
+        """Whether a conditional-formatting expression is true at its current cell."""
+        host, self._host = self._host, (s, r, c)
+        try:
+            return truth(scalar(self.eval(Parser(formula[1:]).parse(), s, set())))
+        except (Err, ArithmeticError, ValueError, TypeError, IndexError, RecursionError):
+            return False
+        finally:
+            self._host = host
+
     def value(self, s: int, r: int, c: int, _stack=None):
         key = (s, r, c)
         hit = self._cache.get(key)
