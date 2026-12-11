@@ -735,11 +735,8 @@ for (var i = 0; i < all.length; i++) {{ var w = all[i]; if (String(w.internalId)
             return
         self._bar_text = text
         try:
-            self.BAR_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.BAR_FILE.with_suffix(".tmp")
-            tmp.write_text(text)
-            tmp.replace(self.BAR_FILE)
-        except OSError:
+            apps_module("huginn_store").write_text(self.BAR_FILE, text, mode=None)
+        except (OSError, AttributeError, ImportError):
             pass
 
     @Slot(QObject, "QVariantList")
@@ -861,12 +858,8 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
             self._demo_sets = sets
         else:
             try:
-                path = self._sets_file()
-                path.parent.mkdir(parents=True, exist_ok=True)
-                part = path.with_name(".window-sets.json.saving")
-                part.write_text(json.dumps(sets[:20], indent=1), encoding="utf-8")
-                os.replace(part, path)
-            except OSError as err:
+                apps_module("huginn_store").write_json(self._sets_file(), sets[:20], mode=None, indent=1)
+            except (OSError, AttributeError, ImportError) as err:
                 return f"Couldn't keep it: {err.strerror or err}"
         self.windowSetsChanged.emit()
         return ""
@@ -1324,11 +1317,8 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
             else:
                 lines.insert(start + 1, value)
         try:
-            self.NIGHT.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.NIGHT.with_name(".kwinrc.saving")
-            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            os.replace(tmp, self.NIGHT)                  # (the session daemon sees ~/.config change, and follows)
-        except OSError:
+            apps_module("huginn_store").write_text(self.NIGHT, "\n".join(lines) + "\n", mode=None)  # (the session daemon sees ~/.config change, and follows)
+        except (OSError, AttributeError, ImportError):
             pass
 
     # ------------------------------------------------------------------ keyboard layouts, the screen reader, the bell

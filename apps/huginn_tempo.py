@@ -522,12 +522,9 @@ class Tempo(QObject):
         if self._demo or self._folder is None or self._p is None:
             return
         try:
-            self._folder.mkdir(parents=True, exist_ok=True)
-            tmp = self._folder / "project.json.saving"
-            tmp.write_text(json.dumps(self._p), encoding="utf-8")
-            os.replace(tmp, self._folder / "project.json")
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            STATE.write_text(json.dumps({"last": str(self._folder)}), encoding="utf-8")
+            import huginn_store
+            huginn_store.write_json(self._folder / "project.json", self._p, mode=None)
+            huginn_store.write_json(STATE, {"last": str(self._folder)}, mode=None)
         except OSError as e:
             self.said.emit(f"Couldn't save the song: {e.strerror or e}", True)
             return
@@ -4043,9 +4040,8 @@ class Tempo(QObject):
         if names == self._marked:
             return
         try:
-            tmp = OPEN_MARK.with_suffix(".saving")
-            tmp.write_text(json.dumps({"plugins": names}), encoding="utf-8")
-            os.replace(tmp, OPEN_MARK)
+            import huginn_store
+            huginn_store.write_json(OPEN_MARK, {"plugins": names}, mode=None)
             self._marked = names
         except OSError:
             pass

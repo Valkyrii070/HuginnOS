@@ -782,13 +782,9 @@ def history_keep(path: str, text: str, now: float = None) -> bool:
         if have and have[-1].read_bytes() == data:
             return False
         (folder / "path").write_text(os.path.abspath(path), encoding="utf-8", errors="surrogatepass")
+        import huginn_store
         stamp = max(int(now * 1000), int(have[-1].stem) + 1 if have else 0)
-        tmp = folder / f"{stamp}.saving"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, folder / f"{stamp}.txt")
+        huginn_store.write_bytes(folder / f"{stamp}.txt", data, mode=0o600)
         have.append(folder / f"{stamp}.txt")
         for k, f in enumerate(have):
             from_end = len(have) - k

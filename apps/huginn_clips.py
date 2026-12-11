@@ -15,7 +15,6 @@ import re
 import shutil
 import subprocess
 import threading
-import tempfile
 import time
 import weakref
 from pathlib import Path
@@ -1472,12 +1471,9 @@ def match_cube(src: tuple, ref: tuple, path: str, size: int = 33, amount: float 
     lab = _lab(rgb)
     moved = (lab - ms) * scale + mr
     out = _rgb(lab + (moved - lab) * max(0.0, min(1.0, amount)))
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.part"                  # (whole or not at all, as range_cube: the renderer reads it)
-    with open(tmp, "w") as fh:
-        fh.write(f"TITLE \"Clips colour match\"\nLUT_3D_SIZE {size}\n")
-        fh.write("\n".join(f"{r:.5f} {gg:.5f} {bb:.5f}" for r, gg, bb in out) + "\n")
-    os.replace(tmp, path)
+    import huginn_store
+    # (whole or not at all, as range_cube: the renderer reads it)
+    huginn_store.write_text(path, f'TITLE "Clips colour match"\nLUT_3D_SIZE {size}\n' + "\n".join(f"{r:.5f} {gg:.5f} {bb:.5f}" for r, gg, bb in out) + "\n", mode=None)
     return path
 
 
@@ -1587,11 +1583,9 @@ def range_cube(spec: dict, size: int = 33) -> str:
     out = np.select([(i == k)[:, None] for k in range(6)],
                     [np.stack([v2, t, p_], 1), np.stack([q, v2, p_], 1), np.stack([p_, v2, t], 1),
                      np.stack([p_, q, v2], 1), np.stack([t, p_, v2], 1), np.stack([v2, p_, q], 1)])
-    RANGES.mkdir(parents=True, exist_ok=True)
+    import huginn_store
     lines = ["TITLE \"Sunna Clips colour range\"", f"LUT_3D_SIZE {size}"] + [f"{x:.5f} {y:.5f} {z:.5f}" for x, y, z in out]
-    part = path.with_suffix(".part")
-    part.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(part, path)
+    huginn_store.write_text(path, "\n".join(lines) + "\n", mode=None)
     return str(path)
 
 
@@ -2520,15 +2514,9 @@ def free_name(path: Path) -> Path:
 
 
 def write_atomic(path: Path, data: bytes) -> None:
-    """A new file, then swapped in: a crash half way can't leave half a project."""
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".project.", suffix=".saving")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    """Thin alias for huginn_store.write_bytes (kept for clips_projects_test patching)."""
+    import huginn_store
+    huginn_store.write_bytes(path, data, mode=0o600)
 
 
 def read_back(path: Path) -> bytes:
@@ -2704,8 +2692,8 @@ class Clips(QObject):
         if self._demo or self._file.parent.suffix != ".clips" or not self._file.exists():
             return
         try:
-            STORE.mkdir(parents=True, exist_ok=True)
-            write_atomic(STORE / "state.json", json.dumps({"last": str(self._file.parent)}).encode("utf-8"))
+            import huginn_store
+            huginn_store.write_json(STORE / "state.json", {"last": str(self._file.parent)}, mode=0o600)
         except OSError:
             pass
 
@@ -2748,8 +2736,8 @@ class Clips(QObject):
         if not self._demo:
             try:
                 first = not self._file.exists()
-                self._file.parent.mkdir(parents=True, exist_ok=True)
-                write_atomic(self._file, json.dumps(self._root).encode("utf-8"))
+                import huginn_store
+                huginn_store.write_json(self._file, self._root, mode=0o600)
             except OSError as e:
                 self.said.emit(f"Couldn't save the project: {e.strerror or e}", True)
                 return
@@ -4013,7 +4001,8 @@ class Clips(QObject):
         folder = free_folder(root, clean_name(name))
         folder.mkdir()
         p["name"] = folder.name[:-len(".clips")]
-        write_atomic(folder / "project.json", json.dumps(p).encode("utf-8"))
+        import huginn_store
+        huginn_store.write_json(folder / "project.json", p, mode=0o600)
         return folder
 
     def _switch(self, file: Path, p: dict) -> None:
@@ -4158,7 +4147,8 @@ class Clips(QObject):
                 data = json.loads((target / "project.json").read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     data["name"] = name
-                    write_atomic(target / "project.json", json.dumps(data).encode("utf-8"))
+                    import huginn_store
+                    huginn_store.write_json(target / "project.json", data, mode=0o600)
             except UNREADABLE:
                 pass                                         # (the folder has its new name; the film inside keeps its old one)
         return ""
@@ -6003,11 +5993,9 @@ class Clips(QObject):
                     self.said.emit("No speech was heard.", True)
                     self.pickChanged.emit()
                 return
-            HEARD.mkdir(parents=True, exist_ok=True)
+            import huginn_store
             out = heard_path(path)                           # (kept with the footage, whichever project is open)
-            part = out.with_suffix(".part")
-            part.write_text(json.dumps(words), encoding="utf-8")
-            os.replace(part, out)
+            huginn_store.write_json(out, words, mode=None)
             if gen != self._project_gen:
                 return
             fillers = sum(1 for w in words if is_filler(w[2]))

@@ -15,7 +15,8 @@ from PySide6.QtCore import Property, QByteArray, QMimeData, QStandardPaths, Qt, 
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImage, QTextCharFormat, QTextCursor
 
 import huginn_slides_model as sm
-from huginn_office import Bridge, FileList, fresh_path, stamp, write_atomic
+from huginn_office import Bridge, FileList, fresh_path, stamp
+import huginn_store
 
 MIME = "application/x-huginn-slide-items"
 TRANSITION_KINDS = ("none", "fade", "push", "wipe", "zoom", "cover", "uncover", "split", "flip")
@@ -399,7 +400,7 @@ class Slides(FileList):
         try:
             path = fresh_path(self._folder, self.STEM, ".hslides")
             deck = sm.upgrade({"slides": [{"layout": "title"}]})
-            write_atomic(path, json.dumps(deck))
+            huginn_store.write_json(path, deck, mode=None, preserve_mode=True, follow_symlink=True)
         except OSError as err:
             self.failed.emit(f"Couldn't create a presentation: {err.strerror or err}")
             return
@@ -417,7 +418,7 @@ class Slides(FileList):
                 import huginn_pptx
                 huginn_pptx.write(self._deck, target, target.stem)
             else:
-                write_atomic(self._target(), json.dumps(self._deck, ensure_ascii=False))
+                huginn_store.write_json(self._target(), self._deck, mode=None, preserve_mode=True, follow_symlink=True)
         except OSError as err:
             return self._not_saved(err)
         except Exception as err:                              # noqa: BLE001  (a deck the PowerPoint writer can't write: said, not a crash)

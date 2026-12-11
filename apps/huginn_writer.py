@@ -29,7 +29,8 @@ from PySide6.QtGui import (QAbstractTextDocumentLayout, QBrush, QColor, QFont, Q
 
 import huginn_docx as docx
 import huginn_review as rv
-from huginn_office import FileList, fresh_path, note_recent, read_text_file, stamp, write_atomic
+from huginn_office import FileList, fresh_path, note_recent, read_text_file, stamp
+import huginn_store
 
 PX_PER_MM = 96 / 25.4
 GAP = 28                       # between two sheets of paper on screen (part of each page's bottom margin)
@@ -643,7 +644,7 @@ class Writer(FileList):
             return
         try:
             path = fresh_path(self._folder, self.STEM, ".html")
-            write_atomic(path, "")
+            huginn_store.write_text(path, "", mode=None, preserve_mode=True, follow_symlink=True)
         except OSError as err:
             self.failed.emit(f"Couldn't create a document: {err.strerror or err}")
             return
@@ -775,7 +776,7 @@ class Writer(FileList):
                 # document beside it (the .md or .txt keeps the words as they were), and that's said
                 old = self._path
                 new = self._copy_place(old, ".html")
-                write_atomic(new, self.html_text())
+                huginn_store.write_text(new, self.html_text(), mode=None, preserve_mode=True, follow_symlink=True)
                 self._path, self._seen = new, None
                 note_recent(str(new), self.APP)
                 self._kept_as = {"from": old.name, "to": new.name, "path": str(new), "why": lost,
@@ -783,7 +784,7 @@ class Writer(FileList):
                 self.keptChanged.emit()
                 return self._saved()
             text = self._doc.toMarkdown() if kind == ".md" else self._doc.toPlainText() if kind == ".txt" else self.html_text()
-            write_atomic(self._target(), text)
+            huginn_store.write_text(self._target(), text, mode=None, preserve_mode=True, follow_symlink=True)
         except (OSError, docx.ConvertError) as err:
             return self._not_saved(err)
         return self._saved()

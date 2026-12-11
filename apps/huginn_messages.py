@@ -512,8 +512,8 @@ class Messages(QObject):
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if n:
-                (folder / ".messages.part").write_text(str(n), encoding="ascii")
-                os.replace(folder / ".messages.part", folder / "messages")
+                import huginn_store
+                huginn_store.write_text(folder / "messages", str(n), mode=None, encoding="ascii")
             else:
                 (folder / "messages").unlink(missing_ok=True)
         except OSError:

@@ -366,10 +366,9 @@ def catalogue(refresh: bool = False) -> list:
     found = [d for d in found if not (d["uri"] in seen or seen.add(d["uri"]))]
     found.sort(key=lambda d: (d["kind"], d["name"].lower()))
     try:
-        part = cache.with_name(f"plugins.{os.getpid()}.part")
+        import huginn_store
         # (one that was only slow isn't left out for good: the list isn't kept as final, so the next start looks again)
-        part.write_text(json.dumps({"stamp": stamp if not slow else "", "plugins": found, "broken": broken, "slow": slow}))
-        os.replace(part, cache)
+        huginn_store.write_json(cache, {"stamp": stamp if not slow else "", "plugins": found, "broken": broken, "slow": slow}, mode=None)
     except OSError:
         pass
     _RUNNABLE.clear()
@@ -662,10 +661,8 @@ def _keep_out(uri: str) -> None:
     have = crashed()
     if uri not in have:
         try:
-            CACHE.mkdir(parents=True, exist_ok=True)
-            part = CACHE / f"crashed.{os.getpid()}.part"
-            part.write_text(json.dumps({"crashed": (have + [uri])[-200:]}))
-            os.replace(part, CACHE / "crashed.json")
+            import huginn_store
+            huginn_store.write_json(CACHE / "crashed.json", {"crashed": (have + [uri])[-200:]}, mode=None)
         except OSError:
             pass
     _RUNNABLE.pop(uri, None)

@@ -3280,6 +3280,5 @@ def write_psd(doc: "Document", path: str) -> None:
     out += struct.pack(">H", 0)
     for c in (0, 1, 2, 3):
         out += flat[..., c].tobytes()
-    part = path + ".saving"
-    Path(part).write_bytes(bytes(out))
-    os.replace(part, path)
+    import huginn_store
+    huginn_store.write_bytes(path, bytes(out), mode=None)

@@ -2102,11 +2102,8 @@ def save_recipe(name: str, steps: list) -> dict:
     about = ", then ".join(FX[s["fx"]]["name"] for s in steps)
     r = {"id": uuid.uuid4().hex[:8], "name": name.strip()[:60] or "My Recipe", "about": about, "steps": steps}
     own = [x for x in own if x["name"] != r["name"]] + [r]
-    path = recipes_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps([{k: v for k, v in x.items() if k != "own"} for x in own], indent=1))
-    os.replace(tmp, path)
+    import huginn_store
+    huginn_store.write_json(recipes_file(), [{k: v for k, v in x.items() if k != "own"} for x in own], mode=None, indent=1)
     return dict(r, own=True)
 
 

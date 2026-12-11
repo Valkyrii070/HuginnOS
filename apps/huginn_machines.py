@@ -687,14 +687,9 @@ class Machines(QObject):
     def _save(self, m: dict) -> None:
         if self._demo:
             return
-        folder = HOME_DIR / m["id"]
-        folder.mkdir(parents=True, exist_ok=True)
-        part = folder / ".machine.json.saving"                    # whole or not at all (a crash mid-write lost the machine)
-        with open(part, "w", encoding="utf-8") as f:
-            f.write(json.dumps({k: v for k, v in m.items() if k != "id"}, indent=2))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(part, folder / "machine.json")
+        import huginn_store
+        # whole or not at all (a crash mid-write lost the machine)
+        huginn_store.write_json(HOME_DIR / m["id"] / "machine.json", {k: v for k, v in m.items() if k != "id"}, mode=None, indent=2)
 
     def _demo_fill(self) -> None:
         now = time.time()

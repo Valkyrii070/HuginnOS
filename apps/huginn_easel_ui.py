@@ -3581,10 +3581,8 @@ class Easel(QObject):
 
     def _save_actions(self) -> None:
         try:
-            ACTIONS.parent.mkdir(parents=True, exist_ok=True)
-            tmp = ACTIONS.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._actions, indent=1), encoding="utf-8")
-            os.replace(tmp, ACTIONS)
+            import huginn_store
+            huginn_store.write_json(ACTIONS, self._actions, mode=None, indent=1)
         except OSError as err:
             self.said.emit(f"Couldn't keep the actions: {err.strerror or err}", True)
 

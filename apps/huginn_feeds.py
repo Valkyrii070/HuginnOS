@@ -264,11 +264,8 @@ class Feeds(QObject):
         if self._demo:
             return
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            part = self._file.with_name(".feeds.json.saving")
-            part.write_text(json.dumps({"feeds": self._feeds, "items": self._items, "size": self._size}, ensure_ascii=False), encoding="utf-8")
-            os.chmod(part, 0o600)                                   # what you read is yours alone (F-4)
-            os.replace(part, self._file)
+            import huginn_store
+            huginn_store.write_json(self._file, {"feeds": self._feeds, "items": self._items, "size": self._size}, mode=0o600)  # what you read is yours alone (F-4)
         except OSError as err:
             self.said.emit(f"Couldn't save: {err.strerror or err}", True)
 

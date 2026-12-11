@@ -657,8 +657,8 @@ class SceneSide(QObject):
                 return "The merged scene is in its tab but couldn't be saved: save it, then mark it resolved."
         else:
             try:
-                import huginn_code as hc
-                hc.write_atomic(Path(path), got["text"])       # (git still has all three sides until it's marked resolved)
+                import huginn_store
+                huginn_store.write_text(Path(path), got["text"], mode=None, preserve_mode=True)  # (git still has all three sides until it's marked resolved)
             except OSError as e:
                 return f"Couldn't write it: {e.strerror or e}"
         self._code.refreshGit()

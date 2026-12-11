@@ -250,10 +250,15 @@ class Stacks(QObject):
 
     def _save_places(self) -> None:
         try:
-            tmp = DESK_PLACES.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._desk_places), encoding="utf-8")
-            os.replace(tmp, DESK_PLACES)
-        except OSError:
+            import sys
+            for d in (Path(__file__).resolve().parent.parent / "apps", Path("/usr/share/huginn-apps")):
+                if (d / "huginn_store.py").exists():
+                    if str(d) not in sys.path:
+                        sys.path.append(str(d))
+                    break
+            import huginn_store
+            huginn_store.write_json(DESK_PLACES, self._desk_places, mode=None)
+        except (OSError, ImportError):
             pass
 
     def _tick_downloads(self) -> None:

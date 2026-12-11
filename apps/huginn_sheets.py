@@ -22,7 +22,8 @@ import huginn_sheet_engine as se
 import huginn_sheet_rules as rules_
 import huginn_sheet_checks as checks_
 import huginn_xlsx as xlsx
-from huginn_office import FileList, fresh_path, read_text_file, stamp, write_atomic
+from huginn_office import FileList, fresh_path, read_text_file, stamp
+import huginn_store
 
 COL_W, ROW_H = 100, 26
 PALETTE = ["#4C6EF5", "#F59F00", "#12B886", "#E64980", "#7950F2", "#15AABF", "#FA5252", "#82C91E"]
@@ -1672,7 +1673,7 @@ class Sheets(FileList):
             return
         try:
             path = fresh_path(self._folder, self.STEM, ".hsheet")
-            write_atomic(path, write_hsheet([blank_sheet("Sheet 1")], 0))
+            huginn_store.write_text(path, write_hsheet([blank_sheet("Sheet 1")], 0), mode=None, preserve_mode=True, follow_symlink=True)
         except OSError as err:
             self.failed.emit(f"Couldn't create a sheet: {err.strerror or err}")
             return
@@ -1692,14 +1693,14 @@ class Sheets(FileList):
                 # a CSV holds one sheet: with more, the workbook becomes a Sheets file beside it (only the sheet in
                 # front was written before, and the rest went when it closed); the CSV stays as it last was
                 hs = fresh_path(self._path.parent, self._path.stem, ".hsheet")
-                write_atomic(hs, write_hsheet(self.book.sheets, self._at))
+                huginn_store.write_text(hs, write_hsheet(self.book.sheets, self._at), mode=None, preserve_mode=True, follow_symlink=True)
                 self.failed.emit(f"A CSV file holds one sheet, so with {len(self.book.sheets)} this is saved as {hs.name} from now on "
                                  f"({self._path.name} is as it was). Export › CSV makes a CSV of the sheet in front.")
                 self._path = hs
             elif self._path.suffix.lower() == ".csv":
-                write_atomic(self._target(), self._csv(values=False))
+                huginn_store.write_text(self._target(), self._csv(values=False), mode=None, preserve_mode=True, follow_symlink=True)
             else:
-                write_atomic(self._target(), write_hsheet(self.book.sheets, self._at))
+                huginn_store.write_text(self._target(), write_hsheet(self.book.sheets, self._at), mode=None, preserve_mode=True, follow_symlink=True)
         except (OSError, xlsx.ConvertError) as err:
             return self._not_saved(err)
         return self._saved()

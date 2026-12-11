@@ -166,11 +166,8 @@ def load(build: str, home: Path = DECK_HOME) -> dict:
 
 
 def save(build: str, state: dict, home: Path = DECK_HOME) -> None:
-    p = state_path(build, home)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    part = p.with_name(f".{p.name}.{os.getpid()}.part")
-    part.write_text(json.dumps(state, indent=1), encoding="utf-8")
-    os.replace(part, p)
+    import huginn_store
+    huginn_store.write_json(state_path(build, home), state, mode=None, indent=1)
 
 
 def worked_out(state: dict, proton_runs: list) -> dict:

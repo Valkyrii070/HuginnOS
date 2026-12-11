@@ -1054,18 +1054,11 @@ class Doc:
         except UnicodeEncodeError:
             self.encoding, self.wide = "utf-8", b""
             data = text.encode("utf-8")
-        tmp = target.with_name(f".{target.name}.saving")
         try:
-            tmp.write_bytes(data)
-            if target.exists():
-                shutil.copymode(target, tmp)
-            os.replace(tmp, target)
+            import huginn_store
+            huginn_store.write_bytes(target, data, mode=None, preserve_mode=True)
         except PermissionError:                               # a file you may change in a folder you may not: written in place
-            tmp.unlink(missing_ok=True)
             self._in_place(target, data)
-        except OSError:
-            tmp.unlink(missing_ok=True)
-            raise
         self.saved = self.text
         try:
             self.mtime = target.stat().st_mtime
@@ -1516,19 +1509,6 @@ def lsp_edit_ok(e) -> bool:
         return isinstance(e.get("newText"), str) and all(isinstance(r[k][f], int) and r[k][f] >= 0 for k in ("start", "end") for f in ("line", "character"))
     except (KeyError, TypeError, AttributeError):
         return False
-
-
-def write_atomic(target: Path, text: str) -> None:
-    """Write a small file whole or not at all (a crash halfway leaves the old one)."""
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        if target.exists():
-            shutil.copymode(target, tmp)
-        os.replace(tmp, target)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 def run_command(root: Path, doc_path: str, lang: str) -> str:
@@ -2227,10 +2207,8 @@ class Code(QObject):
                 spaces.pop(str(first), None)
         self._state.update(recent=self._recent, size=self._size, wrap=self._wrap, minimap=self._minimap, last=(self._space_file if self._space_file and Path(self._space_file).is_file() else str(first)) if first else "", theme=self._theme)
         try:
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = STATE.with_suffix(".saving")
-            tmp.write_text(json.dumps(self._state), encoding="utf-8")
-            os.replace(tmp, STATE)
+            import huginn_store
+            huginn_store.write_json(STATE, self._state, mode=None)
         except OSError:
             pass
 
@@ -3659,8 +3637,8 @@ def advice(sky: Sky) -> str:
         data = dict(old if isinstance(old, dict) else {}, folders=rows)
         data.setdefault("settings", dict(self._space) if self._space else {})
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(target, json.dumps(data, indent=4) + "\n")
+            import huginn_store
+            huginn_store.write_json(target, data, mode=None, indent=4, trailing_newline=True, preserve_mode=True)
         except OSError as err:
             return f"Couldn't write {target.name}: {err.strerror or err}"
         self._space_file = str(target)
@@ -4821,12 +4799,10 @@ def advice(sky: Sky) -> str:
                     UNSAVED.mkdir(parents=True, exist_ok=True)
                     os.chmod(UNSAVED, 0o700)
                     f = self._stash_file(d.path)
-                    tmp = f.with_suffix(".saving")
-                    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", errors="surrogatepass") as out:
-                        if getattr(d, "saved_sha", (None,))[0] is not d.saved:
-                            d.saved_sha = (d.saved, hashlib.sha1(d.saved.encode("utf-8", "surrogatepass")).hexdigest())
-                        json.dump({"path": d.path, "text": d.text, "base": d.saved_sha[1], "at": time.time()}, out)
-                    os.replace(tmp, f)
+                    if getattr(d, "saved_sha", (None,))[0] is not d.saved:
+                        d.saved_sha = (d.saved, hashlib.sha1(d.saved.encode("utf-8", "surrogatepass")).hexdigest())
+                    import huginn_store
+                    huginn_store.write_json(f, {"path": d.path, "text": d.text, "base": d.saved_sha[1], "at": time.time()}, mode=0o600, ensure_ascii=True)
                     d.stashed = d.text
                 except (OSError, ValueError):
                     pass
@@ -5666,7 +5642,8 @@ def advice(sky: Sky) -> str:
     def setRun(self, command: str) -> None:
         if self._root:
             try:
-                write_atomic(self._root / ".huginn-run", command.strip() + "\n")
+                import huginn_store
+                huginn_store.write_text(self._root / ".huginn-run", command.strip() + "\n", mode=None, preserve_mode=True)
                 self._allow(command)                         # (you wrote it: Run doesn't ask about it)
             except OSError as e:
                 self.said.emit(f"Couldn't save it: {e.strerror or e}", True)
@@ -7352,12 +7329,11 @@ def advice(sky: Sky) -> str:
             else:
                 try:
                     more.history_keep(path, text)
+                    import huginn_store
                     if any("\udc80" <= ch <= "\udcff" for ch in new):      # (bytes that weren't UTF-8 go back as they were)
-                        tmp = Path(path).with_name(f".{Path(path).name}.{os.getpid()}.tmp")
-                        tmp.write_bytes(new.encode("utf-8", "surrogateescape"))
-                        os.replace(tmp, path)
+                        huginn_store.write_bytes(path, new.encode("utf-8", "surrogateescape"), mode=None, preserve_mode=True)
                     else:
-                        write_atomic(Path(path), new)
+                        huginn_store.write_text(Path(path), new, mode=None, preserve_mode=True)
                 except OSError:
                     continue
             done += 1
@@ -7889,7 +7865,8 @@ def advice(sky: Sky) -> str:
         root = self._root or Path(d.path).parent
         if program:
             try:
-                write_atomic(root / ".huginn-debug", program + "\n")
+                import huginn_store
+                huginn_store.write_text(root / ".huginn-debug", program + "\n", mode=None, preserve_mode=True)
             except OSError:
                 pass
         if (d.path.endswith((".gd", ".tscn"))) and self._root and (self._root / "project.godot").is_file():

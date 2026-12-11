@@ -2153,9 +2153,8 @@ class Animate(QObject):
                 n += 1
                 self._path = d / f"Untitled Animation {n}.hanim"
         try:
-            tmp = self._path.with_suffix(".hanim.tmp")
-            tmp.write_text(json.dumps(self._doc), encoding="utf-8")
-            tmp.replace(self._path)
+            import huginn_store
+            huginn_store.write_json(self._path, self._doc, mode=None)
             self._dirty = False
             self._remember()
         except OSError as err:
@@ -2213,10 +2212,8 @@ class Animate(QObject):
                 except (ValueError, OSError):
                     la["sound"]["file"] = str(full)
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_suffix(".hanim.tmp")
-            tmp.write_text(json.dumps(moved), encoding="utf-8")
-            tmp.replace(target)
+            import huginn_store
+            huginn_store.write_json(target, moved, mode=None)
         except OSError as err:
             self.said.emit(f"Couldn't save it there: {err.strerror or err}", True)
             return False

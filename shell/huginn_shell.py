@@ -660,22 +660,22 @@ class Settings(QObject):
         self.changed.emit()
         if self._persist:
             try:
-                save_atomically(self._path, json.dumps(self._values, indent=2))
+                _store().write_json(self._path, self._values, mode=None, indent=2)
                 self._watch_file()
                 if key == "realm":
                     write_look(value)
-            except OSError as err:
+            except (OSError, ImportError) as err:
                 print(f"Could not save settings: {err}", file=sys.stderr)
 
 
-def save_atomically(path: Path, text: str) -> None:
-    """Writes a file whole and then puts it in place, so a reader never sees half of it, and every process watching
-    its folder (the shell, each app, the session daemon) is told: writing over a file in place only tells those
-    watching the file itself, which is how a change made in Settings could go unseen until the next sign-in."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f".{path.name}.{os.getpid()}.part")
-    part.write_text(text, encoding="utf-8")
-    os.replace(part, path)
+def _store():
+    for d in (HERE.parent / "apps", Path("/usr/share/huginn-apps")):
+        if (d / "huginn_store.py").exists():
+            if str(d) not in sys.path:
+                sys.path.append(str(d))
+            break
+    import huginn_store
+    return huginn_store
 
 
 def write_look(realm: str) -> None:
