@@ -55,14 +55,31 @@ Column {
     readonly property bool madeOne: Settings.wallpaper.slice(-15) === "/wallpaper.json"
     readonly property var liveList: pg.look.live || []
     readonly property var usedLive: liveList.filter(function (w) { return w.path === Settings.wallpaper })[0] || null
-    property string wallTab: madeOne ? "made" : Settings.wallpaper !== "" ? "picture" : "scene"
+    readonly property bool sceneOne: Settings.wallpaper.indexOf("scene:") === 0
+    // the painted scenes: [id, name]
+    readonly property var scenes: [["haust", "Haust"], ["myrkvidr", "Myrkviðr"], ["yggdrasil", "Yggdrasil"], ["sunna", "Sunna"], ["hvergelmir", "Hvergelmir"],
+        ["draupnir", "Draupnir"], ["skoll", "Sköll"], ["midgard", "Miðgarðr"], ["ginnungagap", "Ginnungagap"]]
+    property string wallTab: sceneOne ? "scenes" : madeOne ? "made" : Settings.wallpaper !== "" ? "picture" : "scene"
     SetCard { title: "Wallpaper"
         note: pg.wallTab === "picture" ? "Your picture is kept in Sunna's own folder, so moving or deleting the original doesn't take it off the desktop. The sign-in screen keeps the realm's scene."
-            : pg.wallTab === "made" ? "Make one from a realm's scene in your own colours, a picture or a video, with snow, rain, stars and more moving over it. Share… in the maker saves one as a file to give someone; Add from a file puts one you were given here." : ""
+            : pg.wallTab === "made" ? "Make one from a realm's scene in your own colours, a picture or a video, with snow, rain, stars and more moving over it. Share… in the maker saves one as a file to give someone; Add from a file puts one you were given here."
+            : pg.wallTab === "scenes" ? "Painted in layers: the near ones slide further as you move the pointer over the desktop, and each scene makes a slow move of its own when it's left alone. They follow the sun, dawn to night. The sign-in screen keeps the realm's scene." : ""
         SetRow { glyph: "image"; tile: "#7C3AED"; title: "On the desktop"
-            sub: pg.madeOne ? (pg.usedLive ? pg.usedLive.name : "A live wallpaper you made") : Settings.wallpaper !== "" ? Settings.wallpaper.split("/").pop() : "The realm's living scene"
-            SetChoice { objectName: "wallChoice"; each: 112; options: [["scene", "Realm's scene"], ["picture", "A picture"], ["made", "Made by you"]]; value: pg.wallTab
+            sub: pg.sceneOne ? (pg.scenes.filter(function (s) { return "scene:" + s[0] === Settings.wallpaper })[0] || ["", "A painted scene"])[1]
+               : pg.madeOne ? (pg.usedLive ? pg.usedLive.name : "A live wallpaper you made") : Settings.wallpaper !== "" ? Settings.wallpaper.split("/").pop() : "The realm's living scene"
+            SetChoice { objectName: "wallChoice"; each: 104; options: [["scene", "Realm's scene"], ["scenes", "Scenes"], ["picture", "A picture"], ["made", "Made by you"]]; value: pg.wallTab
                 onPicked: function (v) { pg.wallTab = v; if (v === "scene") Backend.setWallpaper(""); else if (v === "picture" && pg.pictures.length === 0) pg.choosePicture() } } }
+        // the painted scenes: in layers that follow the pointer, each with a slow move of its own when it's left alone
+        Flow { visible: pg.wallTab === "scenes"; x: 16; width: parent.width - 32; spacing: 10; topPadding: 4; bottomPadding: 12
+            Repeater { model: pg.scenes
+                Column { required property var modelData; spacing: 4; objectName: "scene-" + modelData[0]
+                    Rectangle { width: 136; height: 77; radius: 10; clip: true; color: Theme.t.hover
+                        border.width: Settings.wallpaper === "scene:" + modelData[0] ? 3 : 0; border.color: Theme.t.accent
+                        Image { anchors.fill: parent; anchors.margins: parent.border.width; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 272
+                            source: Theme.t.liveDir ? Theme.t.liveDir + "scenes/stills/" + modelData[0] + (Theme.t.dark ? "" : "-day") + ".jpg" : "" }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.useScene(modelData[0]) } }
+                    Label { width: 136; text: modelData[1]; font.pixelSize: 11; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter
+                        font.weight: Settings.wallpaper === "scene:" + modelData[0] ? Font.DemiBold : Font.Normal } } } }
         // your pictures
         Flow { visible: pg.wallTab === "picture"; x: 16; width: parent.width - 32; spacing: 8; topPadding: 4; bottomPadding: 12
             Repeater { model: pg.pictures
@@ -100,10 +117,11 @@ Column {
                     Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: "download"; size: 16 }
                     Label { anchors.horizontalCenter: parent.horizontalCenter; text: "Add from a file…"; font.pixelSize: 11 } } } }
         SetRow { glyph: "sparkle"; tile: Theme.t.accent; title: "Live wallpaper"
-            sub: pg.madeOne ? "It moves on the desktop. It rests while a window fills the screen, and stays still with this off."
+            sub: pg.sceneOne ? "It moves slowly on its own and follows the pointer. It rests while a window fills the screen, and stays still with this off."
+               : pg.madeOne ? "It moves on the desktop. It rests while a window fills the screen, and stays still with this off."
                : "The realm's scene keeps moving on the desktop too, slowly. It always moves on the sign-in screen, and comes to rest after you sign in. Uses a little more power."
-            enabled: Settings.wallpaper === "" || pg.madeOne; opacity: enabled ? 1 : 0.5
-            Toggle { objectName: "liveToggle"; on: Settings.liveWallpaper; enabled: !Settings.reduceMotion && (Settings.wallpaper === "" || pg.madeOne); onToggled: function (v) { Settings.set("liveWallpaper", v ? "true" : "false") } } }
+            enabled: Settings.wallpaper === "" || pg.madeOne || pg.sceneOne; opacity: enabled ? 1 : 0.5
+            Toggle { objectName: "liveToggle"; on: Settings.liveWallpaper; enabled: !Settings.reduceMotion && (Settings.wallpaper === "" || pg.madeOne || pg.sceneOne); onToggled: function (v) { Settings.set("liveWallpaper", v ? "true" : "false") } } }
         SetRow { visible: Settings.reduceMotion; glyph: "info"; tile: "#64748B"; title: "Reduce motion is on"; sub: "The wallpaper stays still everywhere, as Accessibility asks." }
         SetRow { objectName: "loginRow"; glyph: "lock"; tile: "#0EA5E9"; title: "Sign-in screen"
             sub: (pg.look.loginRealm || "own") === "own" ? "It wears your wallpaper when you're the one picked, as your desktop does. Everyone else's shows when they're picked."

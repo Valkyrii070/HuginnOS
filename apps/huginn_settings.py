@@ -3286,6 +3286,16 @@ class SystemSettings(QObject):
                          else (text.splitlines() or ["The printer couldn't be added."])[-1][:160])
         self._act("printers", work)
 
+    SCENES = ("haust", "myrkvidr", "yggdrasil", "sunna", "hvergelmir", "draupnir", "skoll", "midgard", "ginnungagap")
+
+    @Slot(str)
+    def useScene(self, scene: str) -> None:
+        """Settings › Appearance › Wallpaper: one of the painted scenes, which moves on its own and follows the pointer."""
+        if self._shell is None or scene not in self.SCENES:
+            return
+        self._shell_set("wallpaper", "scene:" + scene)
+        self._shell_set("liveWallpaper", "true")
+
     @Slot(str)
     def setWallpaper(self, path: str) -> None:
         """Settings › Appearance: a picture of your own on the desktop ("" for the realm's scene again). It's copied

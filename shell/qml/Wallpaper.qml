@@ -10,6 +10,7 @@ Item {
     readonly property bool live: scene.status === Loader.Ready
     // something real is drawn: the picture, the scene (or its still), or the painted sky in their place
     readonly property bool drawn: made ? madeScene.status !== Loader.Loading
+                                       : painted ? (paintedReady ? paintedScene.item.shown : paintedScene.status === Loader.Error)
                                        : picture.status === Image.Loading ? false
                                        : live ? scene.item.shown !== false : true
     Timer { running: paper.comingIn; interval: 2600; onTriggered: paper.comingIn = false }
@@ -19,6 +20,29 @@ Item {
     readonly property bool moving: !covered && (forceMoving || paper.comingIn || (Settings.liveWallpaper && !Settings.reduceMotion))
     // Settings › Appearance › Wallpaper: a live wallpaper someone made (CustomWallpaper.qml, next to the realms' scenes)
     readonly property bool made: Settings.wallpaper.slice(-15) === "/wallpaper.json"
+    // or one of the painted scenes ("scene:haust" and so on: SceneWallpaper.qml), in layers that follow the pointer
+    readonly property bool painted: Settings.wallpaper.indexOf("scene:") === 0
+    readonly property bool paintedReady: painted && paintedScene.status === Loader.Ready
+    HoverHandler { id: hover }
+    Loader {
+        id: paintedScene
+        anchors.fill: parent
+        z: 3
+        active: paper.painted && Theme.t.liveDir !== ""
+        source: active ? Theme.t.liveDir + "SceneWallpaper.qml" : ""
+        onLoaded: {
+            item.scene = Qt.binding(function () { return Settings.wallpaper.slice(6) })
+            item.moving = Qt.binding(function () { return paper.moving })
+            item.dark = Qt.binding(function () { return Theme.t.dark })
+            item.sunrise = Qt.binding(function () { return Theme.t.sunrise || 420 })
+            item.sunset = Qt.binding(function () { return Theme.t.sunset || 1140 })
+            item.pace = 0.6
+            // the pointer over the desktop: the near layers slide away from it, as if looking toward it
+            item.pointerActive = Qt.binding(function () { return hover.hovered })
+            item.pointer = Qt.binding(function () {
+                return Qt.point(1 - 2 * hover.point.position.x / Math.max(paper.width, 1), 2 * hover.point.position.y / Math.max(paper.height, 1) - 1) })
+        }
+    }
     Loader {
         id: madeScene
         anchors.fill: parent
@@ -32,13 +56,14 @@ Item {
         }
     }
     // a picture of your own, over the realm's scene (which then isn't drawn)
-    readonly property bool own: (Settings.wallpaper !== "" && !made && picture.status !== Image.Error) || (made && madeScene.status === Loader.Ready)
+    readonly property bool own: (Settings.wallpaper !== "" && !made && !painted && picture.status !== Image.Error) || (made && madeScene.status === Loader.Ready)
+                                || paintedReady
     Image {
         id: picture
         anchors.fill: parent
         z: 2
-        visible: Settings.wallpaper !== "" && !paper.made && status === Image.Ready
-        source: Settings.wallpaper && !paper.made ? "file://" + Settings.wallpaper : ""
+        visible: Settings.wallpaper !== "" && !paper.made && !paper.painted && status === Image.Ready
+        source: Settings.wallpaper && !paper.made && !paper.painted ? "file://" + Settings.wallpaper : ""
         fillMode: Image.PreserveAspectCrop
         asynchronous: true; cache: false; smooth: true; mipmap: true
         sourceSize: Qt.size(paper.width * 2, paper.height * 2)
@@ -47,7 +72,7 @@ Item {
         id: scene
         anchors.fill: parent
         z: 1
-        active: Theme.t.liveDir !== "" && !(paper.own && (picture.status === Image.Ready || paper.made))
+        active: Theme.t.liveDir !== "" && !(paper.own && (picture.status === Image.Ready || paper.made || paper.painted))
         source: Theme.t.liveDir ? Theme.t.liveDir + "LiveWallpaper.qml" : ""
         onLoaded: {
             item.realm = Qt.binding(function () { return Theme.t.realm })
@@ -61,7 +86,7 @@ Item {
         }
     }
     Rectangle {
-        visible: !paper.live && !picture.visible && !paper.made
+        visible: !paper.live && !picture.visible && !paper.made && !paper.paintedReady
         anchors.fill: parent
         gradient: Gradient {
             orientation: Gradient.Vertical
@@ -72,7 +97,7 @@ Item {
     }
     Canvas {
         id: sky
-        visible: !paper.live && !picture.visible && !paper.made
+        visible: !paper.live && !picture.visible && !paper.made && !paper.paintedReady
         anchors.fill: parent
         property string key: [Theme.t.dark, Theme.t.realm, Theme.t.glowA, Theme.t.tintA, Theme.t.tintB].join()   // what it's painted from
         onKeyChanged: requestPaint()

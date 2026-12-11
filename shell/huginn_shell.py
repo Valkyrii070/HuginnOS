@@ -28,6 +28,24 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickWindow  # noqa: F401  (QQ
 
 HERE = Path(__file__).resolve().parent
 TOKEN_PATHS = [HERE.parent / "tokens" / "tokens.json", Path("/usr/share/huginn-os/tokens.json")]
+def sun_today() -> tuple:
+    """Today's sunrise and sunset here, in minutes after midnight (huginn_sun.py, from the time zone's city), or 7:00
+    and 19:00 where that can't be told."""
+    for folder in (str(Path(__file__).resolve().parent.parent / "apps"), "/usr/share/huginn-apps"):
+        if folder not in sys.path and os.path.isdir(folder):
+            sys.path.append(folder)
+    try:
+        import huginn_sun
+        got = huginn_sun.today()
+        if got:
+            return int(got[0]), int(got[1])
+    except Exception:                                      # noqa: BLE001  (a fixed day rather than no theme)
+        pass
+    return 420, 1140
+
+
+# The painted scenes a wallpaper can be ("scene:<name>"; SceneWallpaper.qml, scripts/make-scene-wallpapers.py)
+SCENES = ("haust", "myrkvidr", "yggdrasil", "sunna", "hvergelmir", "draupnir", "skoll", "midgard", "ginnungagap")
 # The live wallpapers (shared with the sign-in screen): installed, or in the build kit when run from it.
 LIVE_PATHS = [Path("/usr/share/huginn-os/live"), HERE.parent / "config" / "overlay" / "usr" / "share" / "huginn-os" / "live"]
 
@@ -239,7 +257,15 @@ class Theme(QObject):
             except (TypeError, ValueError):
                 shade = 0.0
             return round(v * (1 - shade), 3) if v >= 0 else v
+        if wp.startswith("scene:"):
+            return wall_top(self._scene_still(wp[6:])) if live_dir() else -1.0
         return wall_top(wp) if wp else still(self._realm)
+
+    def _scene_still(self, scene: str) -> str:
+        """One of the painted scenes' stills (scenes/stills/, by day for the light appearance), for "scene:<name>"."""
+        stills = Path(QUrl(live_dir()).toLocalFile()) / "scenes" / "stills"
+        day = stills / f"{Path(scene).name}-day.jpg"
+        return str(day if not self._dark and day.exists() else stills / f"{Path(scene).name}.jpg")
 
     def _wall_picture(self) -> str:
         """The picture the wallpaper is (or starts from), for its accent: a picture; a live wallpaper's picture, or
@@ -258,6 +284,8 @@ class Theme(QObject):
             if base == "picture" and spec.get("file"):
                 return str(Path(wp).parent / spec["file"])
             return still(spec.get("scene") or "aurora") if base == "scene" else ""
+        if wp.startswith("scene:"):
+            return self._scene_still(wp[6:]) if live_dir() else ""
         return wp or still(self._realm)
 
     def _build(self) -> dict:
@@ -275,6 +303,7 @@ class Theme(QObject):
             if picked:
                 t["accent"], t["accentFromWall"] = accent_colour(picked, self._dark), True
         t["wallTop"] = self._wall_top()
+        t["sunrise"], t["sunset"] = sun_today()                # the painted scenes follow the sun (SceneWallpaper.qml)
         t.update({"radius" + k.title(): v for k, v in tk["radius"].items()})
         t.update({"space" + k.title(): v for k, v in tk["space"].items()})
         t.update({"panelOpacity": tk["glass"]["panel_opacity"], "popupOpacity": tk["glass"]["popup_opacity"],
@@ -472,6 +501,8 @@ class Settings(QObject):
 
     def _allowed(self, key: str, value) -> bool:
         if key == "wallpaper":                         # a path, not a choice: a picture or a live wallpaper that's there, or none
+            if isinstance(value, str) and value.startswith("scene:"):    # or one of the painted scenes, by name
+                return value[6:] in SCENES
             return value == "" or (isinstance(value, str) and (value.lower().endswith(self.PICTURES) or value.endswith("/wallpaper.json"))
                                    and os.path.isfile(value))
         if key == "wallpaperStamp":
