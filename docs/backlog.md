@@ -132,3 +132,36 @@ From Muse's audit, docs/safety_audit.md (F numbers are the audit's own). The rep
 | 56 | F01: system updates aren't signed, so anyone who can push to huginn-os (or takes over the GitHub account) ships code that runs as root on every installed machine. The HTTPS-only rule can also be skipped by a test setting in the environment. | Updates are signed with a key kept off this repository and off the agents' machines, and an unsigned update is refused; the test bypass can't apply on an installed system. | open: needs your decisions (who holds the signing key, and how already-installed machines move over without being locked out). A plan is queued alongside item 52; the test-bypass part can be fixed now. |
 | 57 | F02–F04: Forge downloads three helper programs (butler for itch.io, steamcmd for Steam, netcoredbg for C# debugging) from "latest" addresses and runs them with no fingerprint check. You later type your Steam password and Steam Guard code into steamcmd. | Each download is a pinned version with its SHA-256 written in the source, checked before it is unpacked; only HTTPS from the expected host; no download is run just to test it. | open (queued: Codex) |
 | 58 | F05–F06: a language server in Forge can rewrite any file on disk (for example shell start-up files or SSH settings) without asking, and any program listening on port 6005 is trusted as Godot and sent your code. | Language-server edits stay inside your project (anything outside asks first, with the same changed-on-disk check as a save), and Forge only talks to a Godot it can prove is yours. | open (queued: Claude) |
+
+## High Severity (Safety Audit)
+
+From docs/safety_audit.md (F07–F32; the rest of the report is still to come). Not queued yet: they wait until the current Critical and architecture queue is clear. Each finding's file and line numbers are in the report.
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 59 | F07: browser updates aren't signed. | Browser updates go through the same signature check as system updates (with item 56). | open (waits for signing) |
+| 60 | F08: an update can permanently point the computer at a different GitHub repository for all future updates. | Where updates come from can't be changed by an update; a change needs your approval and is shown to you. | open |
+| 61 | F09: Software Update installs files without forcing them to disk, so a power cut just after an update can leave a system file empty and the computer may not reach the sign-in screen. | Update file installs use the safe save method (flushed to disk, then swapped in). | open |
+| 62 | F10: first start rewrites the boot file list (/etc/fstab) in place, so a power cut at that moment can stop the computer booting. | fstab is written safely, with a backup copy kept. | open |
+| 63 | F11: a custom AI address starting with http:// sends your API key and prompts unencrypted. | Only HTTPS or this computer are accepted for AI addresses. | open |
+| 64 | F12: Forge's AI panel only checks file names for secrets, not what's inside, so an API key in an ordinary file goes to the cloud. | File contents are checked and secrets removed before sending; for cloud models you see what will be sent first. | open |
+| 65 | F13: language tools and translators install whatever version is newest that day, with no fingerprint check. | Exact versions with fingerprints; install scripts blocked where possible; what was installed is recorded. | open |
+| 66 | F14: opening a file in Forge starts its language server without asking whether you trust the project. | The first time a project's language server would start, Forge asks if you trust the project. | open |
+| 67 | F15: when no keyring is available, the sync master key is saved as an unencrypted file. | The fallback key is sealed (not plain text), and you're warned when no keyring is available. | open |
+| 68 | F16: account sign-in redirects can carry your password or token to a different organisation (e.g. two sites under co.uk). | Passwords and tokens are never sent on to a different host. | open |
+| 69 | F17: calendar and contact edits can vanish or revert if sync lands at the same moment (notes keep a conflict copy; these don't). | One lock covers each read-merge-write; edits made during sync survive. | open |
+| 70 | F18: shell settings changed at nearly the same time overwrite each other, so a setting you changed can quietly revert. | Settings writes re-read and merge under a lock; no change is lost. | open |
+| 71 | F19: Files and Drives each delete the other's saved settings in files.json (pinned folders, servers, remembered drives). | Both keep each other's settings and save safely; a damaged file is kept and reported. | open |
+| 72 | F20: all photo favourites and edit history live in one file that's written unsafely; a crash can wipe them. | photos.json is saved safely, and a damaged copy is kept and reported. | open |
+| 73 | F21: an interrupted copy of a photo's original can later replace the good photo, losing the original for good. | The original is copied safely and checked before it's trusted; edits and revert are locked per photo. | open |
+| 74 | F22: Office's "(original)" safety copy (item 10) can itself be half-written after a power cut and still be trusted. | The safety copy is written to a temporary file, flushed, checked and only then put in place. | open |
+| 75 | F23: Word, Excel, PowerPoint and Easel saves don't force data to disk, so a power cut after "saved" can leave the file empty or corrupt. | These saves use the safe save method, and leftover temporary files are cleaned up. | open |
+| 76 | F24: Easel saves (and its 90-second autosave) freeze the window on large pictures. | Saving runs in the background; the window keeps responding. | open |
+| 77 | F25: two windows on the same Clips project, Flipbook animation or Tempo song silently overwrite each other. | The second window is warned or blocked, as Office does. | open |
+| 78 | F26: Tempo's recording editor has no autosave, so a crash loses every edit since opening. | Edits are saved to a recovery copy at intervals and offered after a crash. | open |
+| 79 | F27: Forge's fallback save can mangle a file with no backup (files over 2 MB get no history copy). | It refuses or warns when no backup could be kept. | open |
+| 80 | F28: Forge's AI Apply can wipe a file made after the suggestion, and a crash while saving budgets loses them all. | New files are created without overwriting; budgets are saved safely. | open |
+| 81 | F29: a failed extension update can lose the working extension, and disabled extensions can switch back on. | The old version comes back on any failure; the on/off list is saved safely. | open |
+| 82 | F30: Games can write Steam settings while Steam is running, losing launch options or Proton choices. | Steam settings are written one at a time, only when Steam isn't running. | open |
+| 83 | F31: file moves between drives and backups report success before the data is on disk, so a power cut can lose the file or the backup. | Data is forced to disk before any original is deleted or an older backup removed. | open |
+| 84 | F32: changing the theme rewrites central KDE settings unsafely; a power cut can reset settings for every app. | Theme settings are saved safely, and failures are reported. | open |
