@@ -44,6 +44,16 @@ def sun_today() -> tuple:
     return 420, 1140
 
 
+def theme_sun(settings) -> tuple:
+    """The sunrise and sunset the painted scenes follow: Follow the sun's set times when it has them (and they don't
+    wrap past midnight), else today's, here."""
+    if getattr(settings, "followSun", False) and getattr(settings, "sunTimes", "place") == "set":
+        up, down = (int(t[:2]) * 60 + int(t[3:]) for t in (settings.sunUp, settings.sunDown))
+        if up < down:
+            return up, down
+    return sun_today()
+
+
 # The painted scenes a wallpaper can be ("scene:<name>"; SceneWallpaper.qml, scripts/make-scene-wallpapers.py)
 SCENES = ("haust", "myrkvidr", "yggdrasil", "sunna", "hvergelmir", "draupnir", "skoll", "midgard", "ginnungagap")
 # The live wallpapers (shared with the sign-in screen): installed, or in the build kit when run from it.
@@ -303,7 +313,7 @@ class Theme(QObject):
             if picked:
                 t["accent"], t["accentFromWall"] = accent_colour(picked, self._dark), True
         t["wallTop"] = self._wall_top()
-        t["sunrise"], t["sunset"] = sun_today()                # the painted scenes follow the sun (SceneWallpaper.qml)
+        t["sunrise"], t["sunset"] = theme_sun(self._settings)    # the painted scenes follow the sun (SceneWallpaper.qml)
         t.update({"radius" + k.title(): v for k, v in tk["radius"].items()})
         t.update({"space" + k.title(): v for k, v in tk["space"].items()})
         t.update({"panelOpacity": tk["glass"]["panel_opacity"], "popupOpacity": tk["glass"]["popup_opacity"],
@@ -453,14 +463,19 @@ class Settings(QObject):
                 # Settings › Appearance › Accent colour: the realm's own, or picked from the wallpaper (wall_accent)
                 "accentFrom": "realm",
                 # Settings › Appearance › Screen saver: what shows when the computer is left alone, and after how long
-                "saver": "clock", "saverAfter": "5"}
+                "saver": "clock", "saverAfter": "5",
+                # Settings › Appearance › Follow the sun (SunFollower): light from sunrise, dark from sunset, by the
+                # time zone's city ("place") or set times (sunUp, sunDown); the screen fading across or switching at
+                # once; a painted scene's sun following the clock; the switch waiting while a game or video is full screen
+                "followSun": "false", "sunTimes": "place", "sunUp": "07:00", "sunDown": "19:00", "sunSwitch": "gradual",
+                "sunScene": "true", "sunWait": "true"}
     CORNERS = ("", "overview", "desktop", "launcher", "control", "today", "search", "lookup", "saver", "lock")
     SAVERS = ("off", "clock", "photos", "wallpaper")
     WIDGETS = ("weather", "privacy", "next", "clock", "month", "system", "music", "photo")
     PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".avif", ".heic", ".jxl")
     SWITCHES = ("clock24", "barDate", "batteryPercent", "barEverywhere", "dockMakeRoom", "dockDots", "dockFollows", "frameTimes", "gameStats", "autoUpdate", "liveWallpaper", "contrast", "reduceTransparency", "reduceMotion",
                 "dockClickHides", "hotCorner", "spacesAllScreens", "fillButtonLayouts", "snapGaps", "keepSnapped", "reopenApps", "rememberPlaces", "sharpX11", "allowTearing", "gameMode",
-                "quietWhileJudging", "notifHistory", "keySheet", "captions", "desktopFiles", "dockEverywhere")
+                "quietWhileJudging", "notifHistory", "keySheet", "captions", "desktopFiles", "dockEverywhere", "followSun", "sunScene", "sunWait")
     QUICK_TILES = ("dnd", "night", "dark", "captions", "mute", "shot", "lookup", "saver", "spatial")
     SCALES = ("1", "1.25", "1.5", "1.75", "2")
 
@@ -472,7 +487,7 @@ class Settings(QObject):
                          "inAppMotion": ("grow", "slide"), "adaptiveSync": ("auto", "off"), "gameTesting": ("auto", "on", "off"), "glass": ("full", "light", "off"),
                          **{k: self.CORNERS for k in ("cornerTL", "cornerTR", "cornerBL", "cornerBR")},
                          "saver": self.SAVERS, "saverAfter": ("1", "2", "5", "10", "15", "30"),
-                         "accentFrom": ("realm", "wallpaper"), "captionsSize": ("small", "medium", "large"), "captionsModel": ("", "base", "small", "large-v3-turbo-q5_0"),
+                         "accentFrom": ("realm", "wallpaper"), "sunTimes": ("place", "set"), "sunSwitch": ("gradual", "once"), "captionsSize": ("small", "medium", "large"), "captionsModel": ("", "base", "small", "large-v3-turbo-q5_0"),
                          **{k: ("true", "false") for k in self.SWITCHES}}
         self._load()
         self._watcher = QFileSystemWatcher(self)
@@ -517,6 +532,8 @@ class Settings(QObject):
             return value == "" or self._places(value) is not None
         if key == "captionsPos":                       # the caption bar's middle, as parts of its screen
             return value == "" or (isinstance(value, str) and re.fullmatch(r"(0(\.\d{1,4})?|1(\.0{1,4})?),(0(\.\d{1,4})?|1(\.0{1,4})?)", value) is not None)
+        if key in ("sunUp", "sunDown"):                 # Follow the sun's set times: HH:MM, on the half hour
+            return isinstance(value, str) and re.fullmatch(r"([01]\d|2[0-3]):[03]0", value) is not None
         if key == "iconTheme":                         # a theme's folder name (Settings checks it's installed)
             return value == "" or (isinstance(value, str) and re.fullmatch(r"[\w.+ -]{1,80}", value) is not None and ".." not in value)
         return value in self._choices.get(key, ())
@@ -584,6 +601,13 @@ class Settings(QObject):
     captionsModel = Property(str, lambda self: self._values["captionsModel"], notify=changed)
     saver = Property(str, lambda self: self._values["saver"], notify=changed)
     saverAfter = Property(int, lambda self: int(self._values["saverAfter"]), notify=changed)
+    followSun = Property(bool, lambda self: self._values["followSun"] == "true", notify=changed)
+    sunTimes = Property(str, lambda self: self._values["sunTimes"], notify=changed)
+    sunUp = Property(str, lambda self: self._values["sunUp"], notify=changed)
+    sunDown = Property(str, lambda self: self._values["sunDown"], notify=changed)
+    sunSwitch = Property(str, lambda self: self._values["sunSwitch"], notify=changed)
+    sunScene = Property(bool, lambda self: self._values["sunScene"] == "true", notify=changed)
+    sunWait = Property(bool, lambda self: self._values["sunWait"] == "true", notify=changed)
     spacesAllScreens = Property(bool, lambda self: self._values["spacesAllScreens"] == "true", notify=changed)
     inAppMotion = Property(str, lambda self: self._values["inAppMotion"], notify=changed)
     fillButtonLayouts = Property(bool, lambda self: self._values["fillButtonLayouts"] == "true", notify=changed)
@@ -1648,6 +1672,85 @@ class Glance(QObject):
     photo = Property(str, lambda self: self._photo, notify=changed)
 
 
+class SunFollower(QObject):
+    """Settings › Appearance › Follow the sun: light from sunrise, dark from sunset (the time zone's city's, as for
+    night light, or set times). It acts when the sun turns, and when it's turned on: picking Light or Dark from the
+    Control Centre in between holds until the next sunrise or sunset. A turn that comes while a game or video is full
+    screen waits until it isn't (QML says, as `held`). On Sunna's own compositor "Gradually" fades the whole screen
+    across (Compositor.qml takes a picture, the look changes under it, the picture fades); elsewhere, with Reduce
+    Motion, or with At once, the look just changes."""
+    changed = Signal()
+    switching = Signal(bool)                 # Gradually: the compositor takes its picture, then calls apply()
+
+    def __init__(self, settings, run: bool = True, times=sun_today, clock=None):
+        super().__init__()
+        self._settings, self._times, self._clock = settings, times, clock or time.localtime
+        self._seen = None                    # the side of the sun last acted on (None: not following, or just turned on)
+        self._held, self._can_fade, self._day = False, False, None
+        settings.changed.connect(self.check)
+        if run:
+            self._timer = QTimer(self, interval=30000, timeout=self.check)
+            self._timer.start()
+            QTimer.singleShot(0, self.check)
+
+    def _sun(self) -> tuple:
+        """(sunrise, sunset) today, in minutes after midnight."""
+        s = self._settings
+        if s.sunTimes == "set":
+            up, down = (int(t[:2]) * 60 + int(t[3:]) for t in (s.sunUp, s.sunDown))
+            return up, down
+        now = self._clock()
+        if not self._day or self._day[0] != (now.tm_year, now.tm_yday):
+            self._day = ((now.tm_year, now.tm_yday), self._times())
+        return self._day[1]
+
+    def want_dark(self) -> bool:
+        up, down = self._sun()
+        now = self._clock()
+        m = now.tm_hour * 60 + now.tm_min
+        light = up <= m < down if up <= down else (m >= up or m < down)      # set times can wrap past midnight
+        return not light
+
+    def _get_held(self) -> bool:
+        return self._held
+
+    def _set_held(self, on: bool) -> None:
+        if bool(on) != self._held:
+            self._held = bool(on)
+            self.changed.emit()
+            if not on:
+                self.check()                 # left full screen: a turn that waited happens now
+
+    held = Property(bool, _get_held, _set_held, notify=changed)
+    # Sunna's own compositor can fade the screen across (Compositor.qml sets it)
+    canFade = Property(bool, lambda self: self._can_fade, lambda self, on: setattr(self, "_can_fade", bool(on)), notify=changed)
+    wantDark = Property(bool, lambda self: self.want_dark(), notify=changed)
+
+    @Slot()
+    def check(self) -> None:
+        s = self._settings
+        if not s.followSun:
+            self._seen = None
+            return
+        want = self.want_dark()
+        if want == self._seen:
+            return                           # no turn since the last one (Light or Dark picked by hand holds)
+        if want == s.dark:
+            self._seen = want
+            return
+        if self._held and s.sunWait:
+            return                           # a game or video is full screen: when it isn't
+        self._seen = want
+        if self._can_fade and s.sunSwitch == "gradual" and not s.reduceMotion:
+            self.switching.emit(want)
+        else:
+            self.apply(want)
+
+    @Slot(bool)
+    def apply(self, dark: bool) -> None:
+        self._settings.set("dark", "true" if dark else "false")
+
+
 class OnScreen(QObject):
     """Whether this desktop is the one on the screen yet. Signing in starts the desktop on a terminal of its own behind
     the sign-in screen, and it's brought to the front once it has loaded; the arrival from the sign-in screen waits
@@ -1863,6 +1966,8 @@ def main() -> int:
         print("The emoji picker isn't available:", err, file=sys.stderr)
     ctx.setContextProperty("EmojiPicker", emoji)
     ctx.setContextProperty("Settings", settings)
+    sun = SunFollower(settings, run=not (args.preview or args.shot))   # Settings › Appearance › Follow the sun
+    ctx.setContextProperty("Sun", sun)
     from huginn_livecaptions import CaptionFeed
     captions = CaptionFeed(settings, demo=bool(args.preview))           # live captions (Super+Ctrl+L): CaptionBar.qml
     ctx.setContextProperty("Captions", captions)

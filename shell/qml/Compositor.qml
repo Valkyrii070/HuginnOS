@@ -150,7 +150,7 @@ WaylandCompositor {
             onOpenChanged: if (open === "" && comp.focused && !Comp.locked) comp.focused.activate()   // the keys go back to the window
             property bool tabsOpen: false
             property bool settled: !arriving
-            Component.onCompleted: Comp.setScreen(screen)
+            Component.onCompleted: { Comp.setScreen(screen); Sun.canFade = true }
 
             Item {
                 id: backdropItem
@@ -301,6 +301,19 @@ WaylandCompositor {
                 windows: comp.windows.filter(function (w) { return w.role === "" && !w.closing }).sort(function (a, b) { return b.stack - a.stack })
                 onChosen: function (w) { w.restore() }
             }
+
+            // ---- Follow the sun, Gradually (SunFollower): a picture of the screen as it is, the look changes under
+            // it, then it fades, so light comes over everything at once, apps and all
+            Image { id: sunFade; objectName: "sunFade"; anchors.fill: parent; z: 3900; opacity: 0; visible: opacity > 0; cache: false
+                NumberAnimation on opacity { id: sunFadeOut; running: false; to: 0; duration: 2600; easing.type: Easing.InOutQuad } }
+            Timer { id: sunFadeLater; interval: 600; onTriggered: sunFadeOut.restart() }   // the apps have drawn their new look by then
+            Connections { target: Sun
+                function onSwitching(dark) {
+                    if (!screen.contentItem.grabToImage(function (shot) {
+                        sunFade.source = shot.url; sunFade.opacity = 1; Sun.apply(dark); sunFadeLater.restart() }))
+                        Sun.apply(dark)
+                } }
+            Binding { target: Sun; property: "held"; value: !!comp.fullscreenWindow }
 
             // ---- a screenshot's flash
             Rectangle { id: flashRect; anchors.fill: parent; z: 4000; color: "white"; opacity: 0

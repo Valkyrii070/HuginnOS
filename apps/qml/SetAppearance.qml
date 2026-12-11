@@ -1,6 +1,6 @@
 import QtQuick
 
-// Appearance: light or dark, the realm (the colour of everything), the wallpaper (a picture, or a live one you made),
+// Appearance: light, dark or following the sun, the realm (the colour of everything), the wallpaper (a picture, or a live one you made),
 // the icons (a theme, or one app's own) and the pointer.
 Column {
     id: pg
@@ -12,19 +12,64 @@ Column {
         Picker.open("Choose a picture for the desktop", [["Pictures", "*.jpg *.jpeg *.png *.webp *.bmp *.gif *.avif *.heic *.jxl *.JPG *.JPEG *.PNG"]],
                     function (paths) { if (paths.length) Backend.setWallpaper(paths[0]) })
     }
+    // Light, Dark, or Follow the sun (light from sunrise, dark from sunset: the shell's SunFollower switches)
+    readonly property string mode: Settings.followSun ? "sun" : Theme.t.dark ? "true" : "false"
+    readonly property real cardW: Math.min(200, (width - 28) / 3)
+    readonly property var sun: (look && look.sun) || {}
+    function halfHours() { var out = []; for (var h = 0; h < 24; h++) for (var m = 0; m < 60; m += 30) { var t = (h < 10 ? "0" : "") + h + ":" + (m ? "30" : "00"); out.push({ id: t, label: t }) } return out }
     Row { spacing: 14
-        Repeater { model: [["false", "Light", "#F4F5F8", "#DDE1E8", "#14171C"], ["true", "Dark", "#1B1E26", "#0E1015", "#F3F4F6"]]
-            Column { required property var modelData; spacing: 8
-                Rectangle { width: 200; height: 128; radius: 16; border.width: (Theme.t.dark ? "true" : "false") === modelData[0] ? 3 : 1
-                    border.color: (Theme.t.dark ? "true" : "false") === modelData[0] ? Theme.t.accent : Theme.t.separator
-                    gradient: Gradient { GradientStop { position: 0; color: modelData[2] } GradientStop { position: 1; color: modelData[3] } }
-                    Rectangle { x: 18; y: 22; width: 120; height: 76; radius: 10; color: modelData[0] === "true" ? "#2A2E38" : "#FFFFFF"; border.width: 1; border.color: "#22000000"
+        Repeater { model: [["false", "Light", "#F4F5F8", "#DDE1E8", "#14171C"], ["true", "Dark", "#1B1E26", "#0E1015", "#F3F4F6"], ["sun", "Follow the sun", "", "", ""]]
+            Column { id: choice; required property var modelData; spacing: 8
+                readonly property bool picked: pg.mode === modelData[0]
+                readonly property bool split: modelData[0] === "sun"
+                Rectangle { width: pg.cardW; height: Math.round(pg.cardW * 0.64); radius: 16; clip: true; border.width: picked ? 3 : 1
+                    border.color: picked ? Theme.t.accent : Theme.t.separator
+                    gradient: Gradient { orientation: split ? Gradient.Horizontal : Gradient.Vertical
+                        GradientStop { position: 0; color: split ? "#F4F5F8" : modelData[2] }
+                        GradientStop { position: split ? 0.5 : 1; color: split ? "#E2E5EC" : modelData[3] }
+                        GradientStop { position: split ? 0.5001 : 1; color: split ? "#1B1E26" : modelData[3] }
+                        GradientStop { position: 1; color: split ? "#0E1015" : modelData[3] } }
+                    Item { x: parent.width * 0.09; y: parent.height * 0.17; width: parent.width * 0.6; height: parent.height * 0.6; clip: true
+                        Rectangle { anchors.fill: parent; radius: 10; color: modelData[0] === "true" ? "#2A2E38" : "#FFFFFF"; border.width: 1; border.color: "#22000000" }
+                        Item { visible: split; x: parent.width * 0.5; width: parent.width * 0.5; height: parent.height; clip: true   // its dark half
+                            Rectangle { x: -parent.width; width: parent.width * 2; height: parent.height; radius: 10; color: "#2A2E38" } }
                         Row { x: 8; y: 8; spacing: 4; Repeater { model: ["#FF5F57", "#FEBC2E", "#28C840"]; Rectangle { required property string modelData; width: 7; height: 7; radius: 4; color: modelData } } }
-                        Rectangle { x: 8; y: 26; width: 70; height: 6; radius: 3; color: Theme.t.accent }
-                        Rectangle { x: 8; y: 40; width: 96; height: 5; radius: 3; color: modelData[4]; opacity: 0.25 }
-                        Rectangle { x: 8; y: 52; width: 80; height: 5; radius: 3; color: modelData[4]; opacity: 0.25 } }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Theme.setDark(modelData[0] === "true") } }
-                Label { anchors.horizontalCenter: parent.horizontalCenter; text: modelData[1]; font.weight: (Theme.t.dark ? "true" : "false") === modelData[0] ? Font.DemiBold : Font.Normal } } } }
+                        Rectangle { x: 8; y: parent.height * 0.34; width: parent.width * 0.58; height: 6; radius: 3; color: Theme.t.accent }
+                        Repeater { model: [[0.53, 0.8], [0.68, 0.66]]
+                            Item { required property var modelData; x: 8; y: parent.height * modelData[0]; width: parent.width * modelData[1]; height: 5; clip: true
+                                Rectangle { width: parent.width; height: 5; radius: 3; color: choice.split ? "#14171C" : choice.modelData[4]; opacity: 0.25 }
+                                Rectangle { visible: choice.split; x: parent.parent.width * 0.5 - 8; width: parent.width; height: 5; color: "#F3F4F6"; opacity: 0.25 } } } }
+                    // the sun on the line between them
+                    Item { visible: split; x: parent.width / 2 - 13; y: parent.height * 0.86 - 13; width: 26; height: 13; clip: true
+                        Rectangle { width: 26; height: 26; radius: 13; color: "#FFB547" } }
+                    Rectangle { visible: split; x: parent.width / 2 - 22; y: parent.height * 0.86; width: 44; height: 2; radius: 1; color: "#FFB547" }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (split) { Settings.set("followSun", "true"); return }
+                            Settings.set("followSun", "false")
+                            Theme.setDark(modelData[0] === "true")
+                        } } }
+                Label { anchors.horizontalCenter: parent.horizontalCenter; text: modelData[1]; font.weight: picked ? Font.DemiBold : Font.Normal } } } }
+    SetCard { visible: Settings.followSun; title: "Follow the sun"
+        note: "Light from sunrise, dark from sunset. Picking Light or Dark in the Control Centre holds until the sun next rises or sets."
+        SetRow { title: "When"; glyph: "sun"; tile: "#F0A23B"
+            sub: Settings.sunTimes === "set" ? "Light from " + Settings.sunUp + ", dark from " + Settings.sunDown
+                 : pg.sun.sunrise ? "Today light from " + pg.sun.sunrise + ", dark from " + pg.sun.sunset + (pg.sun.place ? ", in " + pg.sun.place + " (your time zone's city)" : "")
+                 : "Sunrise and sunset where your time zone is"
+            SetChoice { each: 130; options: [["place", "Your location"], ["set", "Set times"]]; value: Settings.sunTimes; onPicked: function (v) { Settings.set("sunTimes", v) } } }
+        SetRow { visible: Settings.sunTimes === "set"; title: "Times"
+            Row { spacing: 8
+                Label { text: "Light from"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
+                SetPick { text: Settings.sunUp; onClicked: win.pick("Light from", pg.halfHours(), Settings.sunUp, function (v) { Settings.set("sunUp", v) }) }
+                Label { text: "dark from"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
+                SetPick { text: Settings.sunDown; onClicked: win.pick("Dark from", pg.halfHours(), Settings.sunDown, function (v) { Settings.set("sunDown", v) }) } } }
+        SetRow { title: "Switching"
+            sub: Settings.sunSwitch === "gradual" ? "The whole screen fades from one to the other over a few seconds (on Sunna's own compositor; elsewhere at once)" : "Everything changes in a moment"
+            SetChoice { each: 110; options: [["gradual", "Gradually"], ["once", "At once"]]; value: Settings.sunSwitch; onPicked: function (v) { Settings.set("sunSwitch", v) } } }
+        SetRow { title: "The scene follows the sun too"; sub: "A painted scene's sun rises and sets with the clock. Off, it shows day in Light and night in Dark."
+            Toggle { on: Settings.sunScene; onToggled: function (v) { Settings.set("sunScene", v ? "true" : "false") } } }
+        SetRow { title: "Wait while a game or video is full screen"; sub: "The switch happens when you leave full screen."
+            Toggle { on: Settings.sunWait; onToggled: function (v) { Settings.set("sunWait", v ? "true" : "false") } } } }
     SetCard { title: "Realm"; note: "A realm sets the accent colour, the window tint and the wallpaper everywhere at once: each has its own living scene. Each app still keeps its own colour."
         Flow { width: parent.width; padding: 14; spacing: 12
             Repeater { model: Theme.t.realms

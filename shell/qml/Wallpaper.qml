@@ -36,6 +36,8 @@ Item {
             item.dark = Qt.binding(function () { return Theme.t.dark })
             item.sunrise = Qt.binding(function () { return Theme.t.sunrise || 420 })
             item.sunset = Qt.binding(function () { return Theme.t.sunset || 1140 })
+            // Settings › Appearance › Follow the sun › The scene follows the sun too: else day in Light, night in Dark
+            item.followSun = Qt.binding(function () { return Settings.sunScene })
             item.pace = 0.6
             // the pointer over the desktop: the near layers slide away from it, as if looking toward it
             item.pointerActive = Qt.binding(function () { return hover.hovered })

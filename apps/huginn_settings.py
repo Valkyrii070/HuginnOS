@@ -1685,7 +1685,7 @@ def demo_state() -> dict:
         "a11y": {"reader": False, "hasReader": True, "zoom": True, "zoomStep": 1.2, "zoomFollow": "0", "filter": "", "filterStrength": 1.0,
                  "filters": [{"id": i, "label": l} for i, l in FILTERS], "cursor": 24, "sticky": False, "stickyLock": True, "slow": False,
                  "slowDelay": 300, "bounce": False, "bounceDelay": 500, "mouseKeys": False, "flash": False, "osk": False, "hasOsk": True, "animations": True},
-        "look": {"loginRealm": "own", "canChange": True},
+        "look": {"loginRealm": "own", "canChange": True, "sun": {"sunrise": "07:42", "sunset": "16:05", "place": "Oslo"}},
         "signin": {"widgets": [{"kind": "today", "size": "wide", "before": False}, {"kind": "weather", "size": "small", "before": True},
                                {"kind": "pc", "size": "small", "before": True}, {"kind": "music", "size": "wide", "before": False}],
                    "catalog": [{"id": "today", "label": "Today", "sub": "Your next events, from Calendar", "sizes": ["small", "wide", "tall"], "size": "wide", "before": False},
@@ -1824,7 +1824,21 @@ def load_look() -> dict:
     return {"loginRealm": realm, "canChange": os.access(LOGIN_LOOK, os.X_OK) and bool(HAVE("pkexec")),
             "iconThemes": hl.list_icon_themes(), "iconTheme": current_icon_theme(),
             "pointerThemes": pointers, "pointerTheme": pointer_choice(kconfig_read(CONFIG / "kcminputrc", ["Mouse"], "cursorTheme", "") or "Huginn"),
-            "pointerSize": size, "live": hl.list_live(), "appIcons": sorted(changed, key=lambda a: a["name"].lower())}
+            "pointerSize": size, "live": hl.list_live(), "appIcons": sorted(changed, key=lambda a: a["name"].lower()), "sun": sun_here()}
+
+
+def sun_here() -> dict:
+    """Today's sunrise and sunset where the time zone's city is, for Appearance › Follow the sun (as night light)."""
+    out = {"sunrise": "", "sunset": "", "place": ""}
+    try:
+        import huginn_sun
+        sun = huginn_sun.today()
+        if sun:
+            out["sunrise"], out["sunset"] = huginn_sun.hhmm(sun[0]), huginn_sun.hhmm(sun[1])
+        out["place"] = huginn_sun.local_zone().rsplit("/", 1)[-1].replace("_", " ")
+    except Exception:                                            # noqa: BLE001
+        pass
+    return out
 
 
 def current_icon_theme() -> str:
