@@ -9,8 +9,8 @@ Each icon is a tile of smoked glass (a squircle) with a picture of what the app 
 soft halo of it on the glass. The tile is thick glass: a lit top edge, a darker foot, a shadow under it, and along its
 bottom edge a thin line of the app's colour, as the dock's Ring. (Chosen on the design canvas, round 22: "smoked glass,
 all together, without the spark".) They are written as SVG (hicolor/scalable) and as PNG at 256, 128, 64 and 48
-pixels, named huginn-<app>, which is what the .desktop files and the dock ask for. It also renders the two marks kept in branding/: huginn-os (the
-system's own logo) and huginn-browser. The pictures are drawn here, by hand, in SVG; nothing is traced or
+pixels, named huginn-<app>, which is what the .desktop files and the dock ask for. It also renders the two marks kept in branding/: huginn-os (Sunna
+OS's own logo, a sun on the water) and huginn-browser (the raven). The pictures are drawn here, by hand, in SVG; nothing is traced or
 borrowed. Change a picture below and run this again.
 """
 import json
@@ -217,14 +217,33 @@ def squircle(x: float, y: float, w: float, h: float, n: float = 5.0, steps: int 
 TILE, INNER = squircle(14, 14, 228, 228), squircle(16.5, 16.5, 223, 223)
 
 
-# The two marks, in the same glass: the raven glowing in the realm's light (Huginn OS) and in violet (the browser).
+# The two marks, in the same glass: Sunna OS's sun (below) and the browser's raven, glowing in violet.
 # Their bright original artwork stays in branding/ for Welcome, the boot screen and the browser's own project.
 RAVEN = (f'<path {W} d="M14 200 C36 164 66 132 104 110 C108 80 126 56 152 56 C168 56 181 64 188 77 C206 78 226 88 238 104 '
          f'C222 106 205 111 190 116 C192 124 186 131 182 136 C174 166 174 206 182 242 H70 A56 56 0 0 1 14 186 Z"/>'
          f'<path fill="none" stroke="{{c}}" stroke-width="9" stroke-linecap="round" opacity=".55" d="M52 204 C84 168 122 160 150 178"/>'
          f'<path fill="none" stroke="{{c}}" stroke-width="9" stroke-linecap="round" opacity=".55" d="M96 226 C116 202 140 196 158 206"/>'
          f'<circle fill="{{c}}" cx="160" cy="86" r="7.5"/><circle {W} cx="162" cy="84" r="2.6"/>')
-MARKS = {"huginn-os": ("#3DD6B5", "#7B61FF", ("#B9F5E8", "#7B61FF")), "huginn-browser": ("#8E7BFF", "#5B3FD6", ("#D9D2FF", "#7B61FF"))}
+
+
+
+def _sun() -> str:
+    """Sunna OS's mark: the sun half risen over a fjord, its light on the water below."""
+    import math
+    rays = []
+    for deg in (180, 207, 234, 270, 306, 333, 360):          # round the top of the sun, a gap where it meets the water
+        a = math.radians(deg)
+        x1, y1, x2, y2 = 128 + 84 * math.cos(a), 156 + 84 * math.sin(a), 128 + 104 * math.cos(a), 156 + 104 * math.sin(a)
+        rays.append(f'<path fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" d="M{x1:.1f} {y1:.1f} L{x2:.1f} {y2:.1f}"/>')
+    return (f'<path {W} d="M60 160 A68 68 0 0 1 196 160 Z"/>' + "".join(rays)
+            + f'<rect {W} x="34" y="172" width="188" height="12" rx="6"/>'
+            + f'<rect {W} x="80" y="196" width="96" height="11" rx="5.5" opacity=".75"/>'
+            + f'<rect {W} x="106" y="218" width="44" height="10" rx="5" opacity=".5"/>')
+
+
+SUN = _sun()
+# Sunna OS's sun in Sunna's amber and coral; the browser keeps Huginn's raven, in violet
+MARKS = {"huginn-os": ("#FFB547", "#FF6F7D", ("#FFE3A8", "#FF8A5C"), SUN), "huginn-browser": ("#8E7BFF", "#5B3FD6", ("#D9D2FF", "#7B61FF"), RAVEN)}
 
 
 STYLE = "lit"         # what the pictures inside the glass look like (picture()): solid, as macOS and iOS draw them
@@ -771,9 +790,9 @@ def main() -> int:
     blank = re.sub(r"<text[^>]*>[^<]*</text>", "", PICS["calendar"])
     write("huginn-calendar-blank", icon("calendar", *colours["calendar"], pic=blank), sizes=(256, 128))
     made.pop("huginn-calendar-blank", None)
-    # The two marks: Huginn OS itself, and the Huginn browser, in the same glass.
-    for name, (bright, deep, ink) in MARKS.items():
-        write(name, icon(name, bright, deep, pic=RAVEN, ink=ink, clip=True), sizes=(512, 256, 128, 64, 48, 32, 24, 16))
+    # The two marks: Sunna OS itself, and the Huginn browser, in the same glass.
+    for name, (bright, deep, ink, pic) in MARKS.items():
+        write(name, icon(name, bright, deep, pic=pic, ink=ink, clip=True), sizes=(512, 256, 128, 64, 48, 32, 24, 16))
     print(f"Drew {len(made)} icons into {OUT}")
     print(f"Drew {theme(colours)} icons for the Sunna theme (places, files, devices, status, actions) into {THEME}")
     if "--sheet" in sys.argv:

@@ -381,7 +381,8 @@ its job needs it.
   Redrawn: Maps (a folded map under its pin), Disks (a drive with its partitions), Video (a screen with its play
   button and scrubber), Shortcuts (a bolt on stacked cards), Phone (with its signal). Terminal and Reminders keep
   their own drawings.
-- **The two marks.** `branding/huginn-os.svg` is the system's logo (a white raven on a vivid aurora tile; shown in
+- **The two marks.** `branding/huginn-os.svg` is the system's logo (since 2026-12-11 Sunna's: a white sun half
+  risen over the water on an amber-to-coral tile; before that a white raven on a vivid aurora tile; shown in
   Welcome) and `branding/huginn-browser.svg` the browser's (the same raven in deep indigo on a pale aurora tile). The
   raven is a soft, rounded drawing made for these icons. The browser carries its icon itself (pull request #4).
 - **Layouts.** Apps no longer share one "list on the left, detail on the right" screen. Reminders is four counters

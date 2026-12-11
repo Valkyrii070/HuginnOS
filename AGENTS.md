@@ -45,7 +45,7 @@ The working branch is **`huginn-os`** (the GitHub default). `main` contains only
 | `qt/`, `gtk/` | Huginn's Qt platform theme/style/layer-shell (C++, CMake), GTK menu module (C) | ARCHITECT |
 | `shaders/` | Live wallpaper sources (`live/*.frag`, `common.glsl`), compiled by `scripts/make-live-wallpapers.py` | ARCHITECT |
 | `pointers/` | `make_pointers.py`, run by `scripts/build.sh:499-510` and by Software Update (`apps/huginn_osupdate.py:581-587`); tested by `scripts/tests/pointers_test.py` | ARCHITECT |
-| `branding/` | Huginn OS and browser logos (SVG), used by `scripts/make-icons.py` | ARCHITECT |
+| `branding/` | Sunna OS's logo (the sun) and the browser's (the raven), SVG, used by `scripts/make-icons.py` | ARCHITECT |
 | `prebuilt/` | Ready-built compositor / Qt / GTK parts + `.for` source-hash notes, handed out by Software Update | ARCHITECT |
 | `config/` | `build.conf`, `update.conf`, `package-lists/`, `hooks/`, `overlay/` (files copied into the image, incl. `.desktop` files, systemd units, polkit, PAM) | ARCHITECT |
 | `scripts/*.sh`, `scripts/*.py` | Host setup, build, QEMU, lint, CI smoke, icon/wallpaper generators | ARCHITECT |

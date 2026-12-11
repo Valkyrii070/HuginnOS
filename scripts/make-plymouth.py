@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draw the pictures Huginn OS's boot screen (the Plymouth theme in config/overlay/usr/share/plymouth/themes/huginn)
-uses: the backdrop (the realm's live wallpaper, as a soft dark still: run make-live-wallpapers.py first), the logo,
+"""Draw the pictures Sunna OS's boot screen (the Plymouth theme in config/overlay/usr/share/plymouth/themes/huginn)
+uses: the backdrop (Sunna's scene at night, as a soft dark still: run make-scene-wallpapers.py first), the logo,
 the progress line's track and its light, the glass pill the disk password is typed into, its bullets and a lock.
 Run again after changing the logo, the realm colours or the scenes."""
 import os
@@ -14,7 +14,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "config/overlay/usr/share/plymouth/themes/huginn"
-GLOW_A, GLOW_B = QColor("#3DD6B5"), QColor("#7B61FF")
+GLOW_A, GLOW_B = QColor("#FFB547"), QColor("#FF6F7D")        # Sunna's amber and coral
 
 
 def canvas(w, h):
@@ -32,12 +32,13 @@ def main() -> None:
     img, p = canvas(144, 144)
     QSvgRenderer(str(ROOT / "config/overlay/usr/share/icons/hicolor/scalable/apps/huginn-os.svg")).render(p, QRectF(0, 0, 144, 144))
     p.end(); img.save(str(OUT / "logo.png"))
-    # the backdrop: the realm's scene, blurred and darkened, so the logo sits in the same world as the sign-in screen
-    still = QImage(str(ROOT / "config/overlay/usr/share/huginn-os/live/stills/aurora.jpg"))
+    # the backdrop: Sunna's fjord at night, blurred and darkened, so the logo sits in the world the desktop wakes to
+    still = QImage(str(ROOT / "config/overlay/usr/share/huginn-os/live/scenes/stills/sunna.jpg"))
     if still.isNull():
-        sys.exit("make-plymouth: no stills/aurora.jpg (run scripts/make-live-wallpapers.py first)")
-    small = still.scaled(96, 60, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)          # a blur: down very small, then up
-    soft = small.scaled(480, 300, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).scaled(1280, 800, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        sys.exit("make-plymouth: no scenes/stills/sunna.jpg (run scripts/make-scene-wallpapers.py first)")
+    smooth = lambda img, w, h: img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    small = smooth(smooth(smooth(still, 640, 400), 240, 150), 120, 75)    # a blur: down very small, then up again, both
+    soft = smooth(smooth(smooth(smooth(small, 200, 125), 360, 225), 680, 425), 1280, 800)   # in steps (the moon stays round)
     img, p = canvas(1280, 800)
     p.drawImage(0, 0, soft)
     p.fillRect(0, 0, 1280, 800, QColor(0, 0, 0, 120))
