@@ -1677,6 +1677,10 @@ class Backup(QObject):
     said = Signal(str)
     _finished = Signal("QVariant")
     _moved = Signal()
+    encryptionChanged = Signal()
+    scheduleWorkingChanged = Signal()
+    _encryptionRead = Signal(str, str)
+    _scheduleDone = Signal(str)
 
     def __init__(self, demo: bool = False, source: Path = None):
         super().__init__()
@@ -1686,7 +1690,17 @@ class Backup(QObject):
         self._snap, self._rel = "", ""
         self._finished.connect(self._after)
         self._moved.connect(self.changed)
+        self._encrypted_word, self._checking_encryption, self._setting_schedule = ("yes" if demo else ""), False, False
+        self._encryptionRead.connect(self._after_encryption)
+        self._scheduleDone.connect(self._after_schedule)
         self._runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid() if hasattr(os, 'getuid') else 0}")
+
+        if not demo:
+            self._encryption_timer = QTimer(self)
+            self._encryption_timer.setInterval(30_000)
+            self._encryption_timer.timeout.connect(self._refresh_encryption)
+            self._encryption_timer.start()
+            self._refresh_encryption()
 
     def _sh(self, args, timeout: int = 30) -> tuple:
         try:
@@ -1734,20 +1748,39 @@ class Backup(QObject):
     destName = Property(str, lambda self: "Backup Drive" if self._demo else (Path(self._cfg["dest"]).name or self._cfg["dest"]), notify=changed)
     # "yes", "no" or "" (can't tell): whether the backup drive is encrypted (backups are plain copies of your files,
     # so on a drive that isn't, anyone who has it can read them)
-    def _encrypted(self) -> str:
-        if self._demo:
-            return "yes"
-        dest = self._cfg["dest"]
-        if not dest or not Path(dest).is_dir():
-            return ""
-        seen = getattr(self, "_enc_seen", None)
-        if seen and seen[0] == dest and time.monotonic() - seen[1] < 30:        # (lsblk once in a while, not per redraw)
-            return seen[2]
-        word = {True: "yes", False: "no", None: ""}[drive_encrypted(dest)]
-        self._enc_seen = (dest, time.monotonic(), word)
-        return word
+    encrypted = Property(str, lambda self: self._encrypted_word, notify=encryptionChanged)
+    checkingEncryption = Property(bool, lambda self: self._checking_encryption, notify=encryptionChanged)
+    settingSchedule = Property(bool, lambda self: self._setting_schedule, notify=scheduleWorkingChanged)
 
-    encrypted = Property(str, _encrypted, notify=changed)
+    @Slot()
+    def _refresh_encryption(self) -> None:
+        dest = self._cfg["dest"]
+        if self._demo or not dest or self._checking_encryption:
+            return
+        self._checking_encryption = True
+        self.encryptionChanged.emit()
+        emit = self._encryptionRead.emit
+
+        def work():
+            try:
+                word = {True: "yes", False: "no", None: ""}[drive_encrypted(dest)] if Path(dest).is_dir() else ""
+            except (OSError, ValueError):
+                word = ""
+            try:
+                emit(dest, word)
+            except RuntimeError:            # the backend was destroyed while checking
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot(str, str)
+    def _after_encryption(self, dest: str, word: str) -> None:
+        self._checking_encryption = False
+        if dest == self._cfg["dest"]:
+            self._encrypted_word = word
+            self.encryptionChanged.emit()
+        else:
+            self._refresh_encryption()
 
     @Slot(str)
     def check(self, path: str) -> None:
@@ -1779,7 +1812,12 @@ class Backup(QObject):
         real, src = os.path.realpath(path), os.path.realpath(self._source)
         if real == src:
             return "A backup can't be kept in the folder it is backing up."
-        self._cfg["dest"] = path
+        if path != self._cfg["dest"]:
+            self._cfg["dest"] = path
+            if not self._demo:
+                self._encrypted_word = ""
+                self.encryptionChanged.emit()
+                self._refresh_encryption()
         self._keep()
         self.changed.emit()
         if (real + "/").startswith(src + "/"):
@@ -2027,31 +2065,63 @@ class Backup(QObject):
     def setSchedule(self, how: str) -> None:
         """off, daily or weekly. Huginn asks the system to run the backup by itself, whether or not this app is open;
         if the drive isn't plugged in at the time, it waits for the next turn."""
-        if how not in ("off", "daily", "weekly"):
+        if self._setting_schedule or how not in ("off", "daily", "weekly"):
             return
         self._cfg["schedule"] = how
         self._keep()
-        if not self._demo:
-            units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-            try:
-                if how == "off":
-                    self._sh(["systemctl", "--user", "disable", "--now", "huginn-backup.timer"])
-                    for name in ("huginn-backup.timer", "huginn-backup.service"):
-                        (units / name).unlink(missing_ok=True)
-                else:
-                    units.mkdir(parents=True, exist_ok=True)
-                    script = Path(__file__).resolve()
-                    (units / "huginn-backup.service").write_text(
-                        f"[Unit]\nDescription=Huginn Backup\n\n[Service]\nType=oneshot\nExecStart={sys.executable or 'python3'} {script} backup-run\nNice=10\nIOSchedulingClass=idle\n", encoding="utf-8")
-                    (units / "huginn-backup.timer").write_text(
-                        f"[Unit]\nDescription=Huginn Backup, {how}\n\n[Timer]\nOnCalendar={how}\nPersistent=true\nRandomizedDelaySec=15min\n\n[Install]\nWantedBy=timers.target\n", encoding="utf-8")
-                    self._sh(["systemctl", "--user", "daemon-reload"])
-                    code, out = self._sh(["systemctl", "--user", "enable", "--now", "huginn-backup.timer"])
-                    if code != 0:
-                        self.failed.emit("The schedule is saved, but the system didn't take it. Back Up Now still works.")
-            except OSError as err:
-                self.failed.emit(f"Couldn't set the schedule: {err.strerror or err}")
         self.changed.emit()
+        if self._demo:
+            return
+        self._setting_schedule = True
+        self.scheduleWorkingChanged.emit()
+        sh, update, emit = self._sh, self._install_schedule, self._scheduleDone.emit
+
+        def work():
+            try:
+                error = update(how, sh)
+            except Exception as err:
+                error = f"Couldn't set the schedule: {err}"
+            try:
+                emit(error)
+            except RuntimeError:            # the backend was destroyed during the operation
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot(str)
+    def _after_schedule(self, error: str) -> None:
+        self._setting_schedule = False
+        self.scheduleWorkingChanged.emit()
+        if error:
+            self.failed.emit(error)
+        else:
+            self.said.emit("Backup schedule updated.")
+
+    @staticmethod
+    def _install_schedule(how: str, sh) -> str:
+        units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
+        try:
+            if how == "off":
+                code, _out = sh(["systemctl", "--user", "disable", "--now", "huginn-backup.timer"])
+                if code != 0 and (units / "huginn-backup.timer").exists():
+                    return "The system couldn't turn off the backup timer."
+                for name in ("huginn-backup.timer", "huginn-backup.service"):
+                    (units / name).unlink(missing_ok=True)
+            else:
+                units.mkdir(parents=True, exist_ok=True)
+                script = Path(__file__).resolve()
+                (units / "huginn-backup.service").write_text(
+                    f"[Unit]\nDescription=Huginn Backup\n\n[Service]\nType=oneshot\nExecStart={sys.executable or 'python3'} {script} backup-run\nNice=10\nIOSchedulingClass=idle\n", encoding="utf-8")
+                (units / "huginn-backup.timer").write_text(
+                    f"[Unit]\nDescription=Huginn Backup, {how}\n\n[Timer]\nOnCalendar={how}\nPersistent=true\nRandomizedDelaySec=15min\n\n[Install]\nWantedBy=timers.target\n", encoding="utf-8")
+                code, _out = sh(["systemctl", "--user", "daemon-reload"])
+                if code == 0:
+                    code, _out = sh(["systemctl", "--user", "enable", "--now", "huginn-backup.timer"])
+                if code != 0:
+                    return "The schedule is saved, but the system didn't take it. Back Up Now still works."
+        except OSError as err:
+            return f"Couldn't set the schedule: {err.strerror or err}"
+        return ""
 
 
 def backup_notice(summary: str, body: str) -> None:
@@ -2419,23 +2489,24 @@ class Disks(QObject):
             return
         if fs == "vfat":
             label = label.upper()
-        if not self._demo:
-            # looked at again, now: the list was the one from when the sheet opened, and a stick swapped meanwhile
-            # can take the same /dev name; the one it would erase must be the same drive (model, serial and size)
-            was = (d.get("name"), d.get("detail"), d.get("size"), p.get("size"), p.get("fs"), p.get("label"))
-            self._rows = self._read()
-            d2, p2 = self._find(dev)
-            if p2 is None or (d2.get("name"), d2.get("detail"), d2.get("size"), p2.get("size"), p2.get("fs"), p2.get("label")) != was or d2["system"] or p2["system"]:
-                self.changed.emit()
-                self.failed.emit("That drive changed since you chose it (another may be in its place), so nothing was erased. Choose it again.")
-                return
+        def identity(drive, part):
+            return (drive["name"], drive["detail"], drive["size"], part["size"], part["fs"], part["label"])
+
+        was = identity(d, p)
+        demo = self._demo
         tool = {"exfat": "mkfs.exfat", "ext4": "mkfs.ext4", "vfat": "mkfs.vfat"}[fs]
         if not shutil.which(tool) and not self._demo and not getattr(self, "_skip_tool_check", False):
             self.failed.emit("The part of the system that makes that format isn't installed.")
             return
 
         def work():
-            if p["mount"]:
+            current = p
+            if not demo:
+                # Recheck immediately before changing anything. A replacement drive can reuse the same /dev name.
+                d2, current = self._find(dev, self._read())
+                if current is None or identity(d2, current) != was or d2["system"] or current["system"]:
+                    return "", "That drive changed since you chose it (another may be in its place), so nothing was erased. Choose it again."
+            if current["mount"]:
                 code, out = self._sh(["udisksctl", "unmount", "-b", dev, "--no-user-interaction"], 120)
                 if code != 0:
                     return "", self._why(out, "Couldn't close it first, so nothing was erased.")

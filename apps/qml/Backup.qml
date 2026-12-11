@@ -18,9 +18,9 @@ GlassWindow {
         Island { anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
             Seg { icon: "disc"; text: Backend.dest === "" && !demo ? "Choose a drive" : Backend.destName; onClicked: win.sheet = { kind: "drive", why: "" } }
             IslandGap {}
-            Label { leftPadding: 6; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12; text: "By itself:" }
+            Label { leftPadding: 6; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12; text: Backend.settingSchedule ? "Updating schedule…" : "By itself:" }
             Repeater { model: [["off", "Never"], ["daily", "Daily"], ["weekly", "Weekly"]]
-                Seg { required property var modelData; text: modelData[1]; on: Backend.schedule === modelData[0]; onClicked: Backend.setSchedule(modelData[0]) } } },
+                Seg { required property var modelData; enabled: !Backend.settingSchedule; text: modelData[1]; on: Backend.schedule === modelData[0]; onClicked: Backend.setSchedule(modelData[0]) } } },
         Rectangle {   // the timeline
             id: line; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 } width: parent.width - 28; height: 86; radius: 16
             color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
@@ -72,6 +72,8 @@ GlassWindow {
         Label { anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(600, win.width - 80); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
             text: "Everything in Home is kept, except caches, the Trash and things that aren't files (sockets, devices); files that can't be read are counted. Only what changed is copied each time." }
         // backups are plain copies: on a drive that isn't encrypted anyone who has it can read them (it wasn't said)
+        Label { visible: Backend.checkingEncryption && Backend.encrypted === ""; anchors.horizontalCenter: parent.horizontalCenter
+            secondary: true; text: "Checking drive encryption…" }
         Label { visible: Backend.encrypted === "no"; anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(600, win.width - 80); horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap; font.pixelSize: 11; color: Theme.t.danger
             text: "“" + Backend.destName + "” isn't encrypted: anyone who has it can read your files. In Disks, Erase can make it an encrypted drive (with a password)." }
