@@ -795,6 +795,21 @@ def history_keep(path: str, text: str, now: float = None) -> bool:
         return False
 
 
+def history_kept(path: str, text: str) -> bool:
+    """Whether this version of a file is now among its earlier versions (kept just now, or it was the last one kept):
+    False when it couldn't be (over 2 MB, or the copy failed), so whatever is about to replace it may wait."""
+    if history_keep(path, text):
+        return True
+    data = text.encode("utf-8", "surrogatepass")
+    if len(data) > HISTORY_MAX or path.startswith("untitled:"):
+        return False
+    try:
+        have = sorted(f for f in _history_dir(path).iterdir() if f.suffix == ".txt" and f.stem.isdigit())
+        return bool(have) and have[-1].read_bytes() == data
+    except (OSError, ValueError):
+        return False
+
+
 def history_list(path: str, now: float = None) -> list:
     """A file's kept versions, newest first: [{id, when, lines, size}]."""
     folder, now, out = _history_dir(path), time.time() if now is None else now, []

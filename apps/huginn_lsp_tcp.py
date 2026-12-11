@@ -54,21 +54,37 @@ def _tree(pid: int) -> set:
     return out
 
 
-def listener_is(port: int, pid: int) -> bool:
-    """Whether what listens on 127.0.0.1:<port> is this process (or one it started), not another program that took
-    the port in the moment between picking it and the helper starting."""
-    inodes = set()
+def _listening(port: int) -> dict:
+    """The sockets listening on <port> on this computer, from /proc: {"socket:[inode]": owner's uid}."""
+    out = {}
     for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
             with open(table) as fh:
                 next(fh)
                 for line in fh:
                     f = line.split()
-                    local, state, inode = f[1], f[3], f[9]
+                    try:
+                        local, state, uid, inode = f[1], f[3], int(f[7]), f[9]
+                    except (IndexError, ValueError):
+                        continue
                     if state == "0A" and local.rsplit(":", 1)[1] == f"{port:04X}":
-                        inodes.add(f"socket:[{inode}]")
-        except (OSError, StopIteration, IndexError):
+                        out[f"socket:[{inode}]"] = uid
+        except (OSError, StopIteration):
             continue
+    return out
+
+
+def listener_mine(port: int) -> bool:
+    """Whether what listens on <port> belongs to you (every socket listening there is yours, as /proc says), not
+    another user's program that took the port first to be sent your code. False when /proc can't say."""
+    owners = _listening(port)
+    return bool(owners) and all(uid == os.getuid() for uid in owners.values())
+
+
+def listener_is(port: int, pid: int) -> bool:
+    """Whether what listens on 127.0.0.1:<port> is this process (or one it started), not another program that took
+    the port in the moment between picking it and the helper starting."""
+    inodes = set(_listening(port))
     if not inodes:
         return False
     for p in _tree(pid):
@@ -152,6 +168,12 @@ def main() -> int:
     if len(sys.argv) != 3 or not sys.argv[2].isdigit() or not 0 < int(sys.argv[2]) < 65536 or sys.argv[1] not in ("127.0.0.1", "localhost", "::1"):
         print("usage: huginn_lsp_tcp.py 127.0.0.1 <port>   (this computer only)", file=sys.stderr)
         return 2
+    if not _listening(int(sys.argv[2])):                     # (asked of /proc, not by connecting: nothing is sent to anyone)
+        print(f"nothing is listening on {sys.argv[1]}:{sys.argv[2]} (or this computer can't say whose it is), so it isn't sent your code", file=sys.stderr)
+        return 1
+    if not listener_mine(int(sys.argv[2])):
+        print(f"what listens on port {sys.argv[2]} isn't yours (another user's program), so it isn't sent your code", file=sys.stderr)
+        return 1
     return bridge(sys.argv[1], int(sys.argv[2]))
 
 

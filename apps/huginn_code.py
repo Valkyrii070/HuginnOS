@@ -824,6 +824,7 @@ class LspClient(QObject):
         self.proc.finished.connect(lambda *_: self._gone())
         self._buf, self._next, self._waiting, self._queue = b"", 1, {}, []
         self.up, self.caps, self.alive = False, {}, True
+        self.on_edit = None                                   # makes a server's workspace/applyEdit (True: all of it was made); none: refused
         self.proc.start(argv[0], argv[1:])
         self._request("initialize", {
             "processId": os.getpid(), "rootUri": root.as_uri(), "rootPath": str(root), "clientInfo": {"name": "Sunna Code"},
@@ -960,8 +961,18 @@ class LspClient(QObject):
             elif method == "workspace/workspaceFolders":
                 result = [{"uri": self.root.as_uri(), "name": self.root.name}]
             elif method == "workspace/applyEdit":
-                self.applyEdit.emit(msg.get("params", {}).get("edit") or {})
-                result = {"applied": True}
+                # Made only by Code's own check (inside the project, nothing changed on disk meanwhile, nothing written
+                # without asking), and answered truthfully: anything less than all of it is "not applied".
+                p = msg.get("params")
+                edit = p.get("edit") if isinstance(p, dict) else None
+                applied = False
+                if isinstance(edit, dict) and self.on_edit is not None:
+                    try:
+                        applied = bool(self.on_edit(edit))
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RuntimeError):
+                        applied = False
+                result = {"applied": True} if applied else {"applied": False, "failureReason": "Sunna Code didn't make this change: it reaches outside "
+                                                            "the project, a file changed on disk, or it couldn't be made safely."}
             self._send({"jsonrpc": "2.0", "id": msg["id"], "result": result})
 
     def stop(self) -> None:
@@ -5673,8 +5684,19 @@ def advice(sky: Sky) -> str:
             major = hb.godot_major(self._root) if self._root else 4
             if major == 3:
                 argv = argv[:-1] + ["6008"]                            # (where Godot 3's editor listens; Godot 4's is 6005)
-            if not huginn_lsp_tcp.port_open(argv[-2], int(argv[-1])):
+            # What listens on the editor's port is spoken to only if it's yours (/proc says who owns the socket): any
+            # other user's program could take the port first, to be sent your code and to answer with changes.
+            # Not yours: Godot is started on a port of its own instead, as when no editor is open.
+            editor = huginn_lsp_tcp.port_open(argv[-2], int(argv[-1]))
+            foreign = editor and not huginn_lsp_tcp.listener_mine(int(argv[-1]))
+            if foreign and argv[-1] not in getattr(self, "_foreign_said", set()):     # (said once a session, not on every file)
+                self._foreign_said = getattr(self, "_foreign_said", set()) | {argv[-1]}
+                self.said.emit(f"Something that isn't yours is listening on Godot's port ({argv[-1]}), so Forge won't send it your code.", True)
+            if not editor or foreign:
                 godot = hb.godot_command(self._root) if self._root and (self._root / "project.godot").is_file() and major == 4 else ""
+                if foreign and not godot:
+                    self._server_note[lang] = f"another user's program is on Godot's port {argv[-1]}, so it isn't trusted: no suggestions"
+                    return None
                 if godot and str(self._root) in getattr(self, "_quiet_failed", set()):    # (it didn't start once: not tried on every file)
                     self._server_note[lang] = "Godot didn't start in the background: open the project in Godot for suggestions"
                     return None
@@ -5700,7 +5722,7 @@ def advice(sky: Sky) -> str:
         else:
             client.stopped.connect(lambda l=lang, c=client: self._helper_stopped(l, c))
         client.diagnostics.connect(self._got_diagnostics)
-        client.applyEdit.connect(self._workspace_edit)
+        client.on_edit = self._workspace_edit
         client.failed.connect(lambda why, l=lang: (self._server_note.__setitem__(l, ""), self.said.emit(f"{l} helper: {why}", True)) if l != "GDScript" else None)
         client.ready.connect(lambda l=lang, name="Godot (in the background)" if quiet else "Godot" if lang == "GDScript" else os.path.basename(argv[0]):
                              (self._server_note.__setitem__(l, name), self._changed()))
@@ -7270,6 +7292,8 @@ def advice(sky: Sky) -> str:
             for uri, es in (result.get("changes") or {}).items():
                 edits.setdefault(QUrl(uri).toLocalFile(), []).extend(es)
             done = self.apply_edits(edits)
+            if not self._edits_all:                           # (apply_edits said what wasn't changed, and why)
+                return
             self.said.emit(f"Renamed “{old}” to “{new}” in {done} file{'s' if done != 1 else ''}. Open files are changed but not saved." + scenes_too(), False)
         c.request("textDocument/rename", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}, "newName": new}, got)
 
@@ -7292,51 +7316,127 @@ def advice(sky: Sky) -> str:
         client.ready.connect(on_ready)
         QTimer.singleShot(wait, lambda: go(otherwise))
 
-    def apply_edits(self, edits: dict) -> int:
-        """LSP text edits per file: open files change in their tabs (unsaved, one undo step); other files are written
-        whole (or not at all). Positions are the server's (lines, and UTF-16 units within a line); an edit that
-        doesn't have the shape LSP gives is refused before anything in that file changes. Returns files changed."""
-        done = 0
-        for path, es in edits.items():
-            if not isinstance(es, list) or not all(lsp_edit_ok(e) for e in es):
-                continue
-            doc = next((x for x in self._docs if x.path == path), None)
+    def _edit_target(self, path) -> str:
+        """The real path a language edit may change, "" when it may not: inside the open project's folders (every
+        workspace folder), links and ".." followed first so neither leads out; with no project open, only a file
+        already open in a tab."""
+        if not isinstance(path, str) or not path or "\0" in path:
+            return ""
+        try:
+            real = os.path.realpath(path)
+        except (OSError, ValueError):
+            return ""
+        roots = [os.path.realpath(str(r)) for r in (self._roots or ([self._root] if self._root else []))]
+        if not roots:
+            return real if any(os.path.realpath(x.path) == real for x in self._docs) else ""
+        for r in roots:
             try:
-                text = doc.text if doc else Path(path).read_text(encoding="utf-8", errors="surrogateescape")
-            except OSError:
+                if os.path.commonpath([real, r]) == r:
+                    return real
+            except ValueError:
                 continue
-            lines = text.split("\n")
-            offsets = [0]
-            for ln in lines:
-                offsets.append(offsets[-1] + len(ln) + 1)
+        return ""
 
-            def at(p, lines=lines, offsets=offsets, text=text):
-                row = min(max(0, int(p["line"])), len(lines))
-                if row >= len(lines):
-                    return len(text)
-                return offsets[row] + more.from16(lines[row], int(p["character"]))     # (UTF-16 units → Python characters)
-            spans = sorted(((at(e["range"]["start"]), at(e["range"]["end"]), e["newText"]) for e in es), key=lambda x: (x[0], x[1]), reverse=True)
-            new = text
-            for a, b, t in spans:
-                new = new[:a] + t + new[max(a, b):]
-            if doc:
-                if not self._doc_edit(doc, [[a, max(a, b), t] for a, b, t in spans]):
-                    doc.text = new
-                    doc.version += 1
-                    self._pending = getattr(self, "_pending", set()) | {self._docs.index(doc)}
-                    self._lint.start()
-                    self.textLoaded.emit(self._docs.index(doc))
+    @staticmethod
+    def _disk_moved(d: Doc) -> bool:
+        """The open file changed on disk since its tab read it (the same check a save makes before replacing it)."""
+        try:
+            return bool(d.mtime) and abs(os.stat(os.path.realpath(d.path)).st_mtime - d.mtime) > 0.001
+        except OSError:
+            return False                                      # (gone from disk: the tab is all there is)
+
+    def apply_edits(self, edits: dict, server: bool = False) -> int:
+        """LSP text edits per file: open files change in their tabs (unsaved, one undo step); other files are written
+        whole (or not at all), or with `server` (a helper asking on its own) opened as unsaved tabs instead, so nothing
+        it sends reaches the disk until you save. Every file must be inside the open project (links and ".." can't
+        lead out), have the shape LSP gives, and not have changed on disk since its tab read it; if any isn't, nothing
+        changes. A file written is first kept in its earlier versions (not written when it can't be: over 2 MB), and
+        not written if it changed on disk while it was read. Positions are the server's (lines, and UTF-16 units within
+        a line). Returns files changed; `self._edits_all` says whether that was every one asked for."""
+        done, plan, refused, why = 0, [], [], set()
+        self._edits_all = False
+        for path, es in (edits.items() if isinstance(edits, dict) else ()):
+            real = self._edit_target(path)
+            doc = next((x for x in self._docs if x.path in (path, real)), None) if real else None
+            name = Path(str(path)).name or str(path)
+            if not real:
+                refused.append(name)
+                why.add("it's outside the open project")
+            elif not isinstance(es, list) or not all(lsp_edit_ok(e) for e in es) or (doc is not None and doc.binary):
+                refused.append(name)
+                why.add("the change didn't make sense")
+            elif doc is not None and self._disk_moved(doc):
+                refused.append(name)
+                why.add("it changed on disk since it was read")
             else:
+                plan.append((real, es, doc))
+        if not refused:
+            for real, es, doc in plan:
+                name = Path(real).name
+                if doc is None and server:                    # a helper's own change to a closed file: an unsaved tab, never the disk
+                    self.openFile(real, False)
+                    doc = next((x for x in self._docs if x.path == real), None)
+                    if doc is None or doc.binary:
+                        refused.append(name)
+                        why.add("it couldn't be opened")
+                        continue
+                before = None
                 try:
-                    more.history_keep(path, text)
-                    import huginn_store
-                    if any("\udc80" <= ch <= "\udcff" for ch in new):      # (bytes that weren't UTF-8 go back as they were)
-                        huginn_store.write_bytes(path, new.encode("utf-8", "surrogateescape"), mode=None, preserve_mode=True)
+                    if doc is not None:
+                        text = doc.text
                     else:
-                        huginn_store.write_text(Path(path), new, mode=None, preserve_mode=True)
+                        before = os.stat(real)
+                        text = Path(real).read_text(encoding="utf-8", errors="surrogateescape")
                 except OSError:
+                    refused.append(name)
+                    why.add("it couldn't be read")
                     continue
-            done += 1
+                lines = text.split("\n")
+                offsets = [0]
+                for ln in lines:
+                    offsets.append(offsets[-1] + len(ln) + 1)
+
+                def at(p, lines=lines, offsets=offsets, text=text):
+                    row = min(max(0, int(p["line"])), len(lines))
+                    if row >= len(lines):
+                        return len(text)
+                    return offsets[row] + more.from16(lines[row], int(p["character"]))     # (UTF-16 units → Python characters)
+                spans = sorted(((at(e["range"]["start"]), at(e["range"]["end"]), e["newText"]) for e in es), key=lambda x: (x[0], x[1]), reverse=True)
+                new = text
+                for a, b, t in spans:
+                    new = new[:a] + t + new[max(a, b):]
+                if doc is not None:
+                    if not self._doc_edit(doc, [[a, max(a, b), t] for a, b, t in spans]):
+                        doc.text = new
+                        doc.version += 1
+                        self._pending = getattr(self, "_pending", set()) | {self._docs.index(doc)}
+                        self._lint.start()
+                        self.textLoaded.emit(self._docs.index(doc))
+                else:
+                    if not more.history_kept(real, text):     # (what it held must be kept first: over 2 MB it can't be)
+                        refused.append(name)
+                        why.add("its earlier version couldn't be kept")
+                        continue
+                    try:
+                        now = os.stat(real)
+                        if (now.st_mtime_ns, now.st_size, now.st_ino) != (before.st_mtime_ns, before.st_size, before.st_ino):
+                            refused.append(name)
+                            why.add("it changed on disk while it was read")
+                            continue
+                        import huginn_store
+                        if any("\udc80" <= ch <= "\udcff" for ch in new):      # (bytes that weren't UTF-8 go back as they were)
+                            huginn_store.write_bytes(real, new.encode("utf-8", "surrogateescape"), mode=None, preserve_mode=True)
+                        else:
+                            huginn_store.write_text(Path(real), new, mode=None, preserve_mode=True)
+                    except OSError:
+                        refused.append(name)
+                        why.add("it couldn't be written")
+                        continue
+                done += 1
+        if refused:
+            self.said.emit(f"A language helper's change {'was' if not done else 'was only partly'} made: "
+                           f"{', '.join(refused[:5])}{'…' if len(refused) > 5 else ''} not changed, because {'; or '.join(sorted(why))}.", True)
+        self._edits_all = not refused
         self._changed()
         return done
 
@@ -7521,14 +7621,29 @@ def advice(sky: Sky) -> str:
         c.request("textDocument/codeAction", {"textDocument": {"uri": d.uri}, "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": end}},
                                               "context": {"diagnostics": diags, "triggerKind": 1}}, got)
 
-    def _workspace_edit(self, edit: dict) -> int:
+    def _workspace_edit(self, edit: dict) -> bool:
+        """A WorkspaceEdit a language helper wants made (a fix's own, or one it sends unasked): made only as unsaved
+        changes in tabs inside the project (see apply_edits). Whether all of it was made: creating, renaming or
+        deleting files isn't, so such an edit isn't made at all."""
+        if not isinstance(edit, dict):
+            return False
         edits = {}
         for change in edit.get("documentChanges") or []:
-            if "textDocument" in change:
-                edits.setdefault(QUrl(change["textDocument"]["uri"]).toLocalFile(), []).extend(change.get("edits", []))
-        for uri, es in (edit.get("changes") or {}).items():
-            edits.setdefault(QUrl(uri).toLocalFile(), []).extend(es)
-        return self.apply_edits(edits)
+            if not isinstance(change, dict) or not isinstance(change.get("textDocument"), dict) or not isinstance(change.get("edits", []), list):
+                self.said.emit("A language helper's change wasn't made: it would create, rename or delete files.", True)
+                return False
+            edits.setdefault(QUrl(str(change["textDocument"].get("uri", ""))).toLocalFile(), []).extend(change.get("edits", []))
+        changes = edit.get("changes") or {}
+        if not isinstance(changes, dict):
+            return False
+        for uri, es in changes.items():
+            if not isinstance(es, list):
+                return False
+            edits.setdefault(QUrl(str(uri)).toLocalFile(), []).extend(es)
+        if not edits:
+            return True
+        self.apply_edits(edits, server=True)
+        return self._edits_all
 
     @Slot(int)
     def applyFix(self, k: int) -> None:
