@@ -1,5 +1,5 @@
 [Unit]
-Description=Huginn sign-in
+Description=Sunna sign-in
 Documentation=file:///usr/share/huginn-apps/huginn_signind.py
 Conflicts=getty@tty1.service plymouth-quit-wait.service
 After=systemd-user-sessions.service getty@tty1.service plymouth-start.service plymouth-quit-wait.service plymouth-quit.service systemd-logind.service

@@ -184,7 +184,7 @@ GlassWindow {
         Column { id: kitsCol; x: 12; y: 6; width: parent.width - 36; spacing: 20
             Column { spacing: 4; width: parent.width
                 Label { text: "Kits for your studio"; font.pixelSize: 32; font.weight: Font.Light }
-                Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: "Each kit starts from Huginn's own apps, already here, and adds only what they don't do. What it adds is free and installs for everyone on this computer: untick anything you don't want." } }
+                Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: "Each kit starts from Sunna's own apps, already here, and adds only what they don't do. What it adds is free and installs for everyone on this computer: untick anything you don't want." } }
             Grid { id: kitGrid; width: parent.width; columns: width > 760 ? 2 : 1; columnSpacing: 18; rowSpacing: 18
                 Repeater { model: Backend.kits
                     Rectangle { id: kc; required property var modelData; objectName: "kit-" + modelData.id

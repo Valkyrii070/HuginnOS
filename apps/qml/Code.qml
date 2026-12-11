@@ -339,7 +339,7 @@ GlassWindow {
         { name: "AI: Write Code…", key: "", ai: true, run: function () { win.ask("aiask", { mode: "write" }) } },
         { name: "AI: Suggest as I Type (On or Off)", key: "", ai: true, run: function () {
             var on = !AI.state.inline; AI.setInline(on)
-            toast.say(on ? "Huginn AI suggests code when you pause, in grey: Tab takes it, Escape drops it." + (AI.state.provider === "local" ? "" : " Each pause is a request to " + (AI.state.label || "your service") + ".")
+            toast.say(on ? "Sunna AI suggests code when you pause, in grey: Tab takes it, Escape drops it." + (AI.state.provider === "local" ? "" : " Each pause is a request to " + (AI.state.label || "your service") + ".")
                          : "Sunna AI no longer suggests as you type.", false) } },
         { name: "Languages: Add Support…", key: "", run: function () { win.ask("langs", { mode: "manage" }) } },
         { name: "New Folder", key: "", run: function () { win.ask("new", { folder: Backend.root, dir: true }) } },

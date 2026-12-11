@@ -62,10 +62,10 @@ case "${1:-}" in
             on)
                 # (the rules first, then on: the phone's link (KDE Connect's ports), Screen Sharing (Remote Desktop,
                 # which only listens while sharing and asks a one-time password), mDNS for printers and phones)
-                ufw allow 1714:1764/tcp comment "Huginn: phone link" >/dev/null
-                ufw allow 1714:1764/udp comment "Huginn: phone link" >/dev/null
-                ufw allow 3389/tcp comment "Huginn: Screen Sharing" >/dev/null
-                ufw allow 5353/udp comment "Huginn: finding printers and phones" >/dev/null
+                ufw allow 1714:1764/tcp comment "Sunna: phone link" >/dev/null
+                ufw allow 1714:1764/udp comment "Sunna: phone link" >/dev/null
+                ufw allow 3389/tcp comment "Sunna: Screen Sharing" >/dev/null
+                ufw allow 5353/udp comment "Sunna: finding printers and phones" >/dev/null
                 exec ufw --force enable ;;
             off) exec ufw disable ;;
             *) echo "huginn-system-settings: firewall on or firewall off" >&2; exit 2 ;;

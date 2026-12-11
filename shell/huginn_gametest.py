@@ -313,7 +313,7 @@ class GameTest(QObject):
         row = pick_row(data.get("windows") or [])
         if not row:
             self._notify("No game to record", "Start the game, then press Super+Alt+R, or Record a Test Run in the game bar (Super+G). "
-                         "Frame times come from Huginn's own desktop.", [])
+                         "Frame times come from Sunna's own desktop.", [])
             return
         app = str(row.get("app") or "Game")
         gpu = (data.get("gpu") or {}).get("kind", "")

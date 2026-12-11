@@ -11,7 +11,7 @@ The desktop, every Sunna app, the look and the system's own files arrive here to
 Check Now looks for updates; Update All puts everything in. Each group also has its own Update button. Updates marked Security fix a security problem: put those in soon. The system asks for your password before changing system packages.
 
 ## Automatic updates
-On by default. Every few hours Huginn looks for updates. Apps and Huginn update by themselves at once. System updates are downloaded and go in the next time you restart, so nothing changes under a program you're using.
+On by default. Every few hours Sunna OS looks for updates. Apps and Huginn update by themselves at once. System updates are downloaded and go in the next time you restart, so nothing changes under a program you're using.
 
 ## Restarting
 When something needs a restart to start being used (the kernel, firmware), a banner says so. Restart when it suits you.

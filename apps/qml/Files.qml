@@ -508,7 +508,7 @@ GlassWindow {
                     Column { id: sumCol; x: 38; y: 10; width: parent.width - 50 - (sumBtn.visible ? sumBtn.width + 10 : 0); spacing: 4
                         Label { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 13; visible: win.sumText !== ""; text: win.sumText }
                         Label { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; secondary: true; visible: win.sumText === ""
-                            text: win.summing ? "Summarizing…" : win.sumWhy !== "" ? win.sumWhy : "A few sentences on what this is and what matters in it, from Huginn AI." } }
+                            text: win.summing ? "Summarizing…" : win.sumWhy !== "" ? win.sumWhy : "A few sentences on what this is and what matters in it, from Sunna AI." } }
                     Btn { id: sumBtn; visible: win.sumText === "" && !win.summing; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: "Summarize"
                         onClicked: { win.summing = true; win.sumWhy = ""; Backend.summarize(looker.d.path) } } }
                 Item { x: 16; y: 50 + (sumBox.visible ? sumBox.height + 8 : 0); width: parent.width - 32; height: parent.height - 66 - (sumBox.visible ? sumBox.height + 8 : 0); clip: true

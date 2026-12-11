@@ -1,6 +1,6 @@
 # LHDC for Bluetooth headphones, built on the person's computer
 
-Huginn OS ships **no LHDC code**, neither source nor built. LHDC is Savitech's codec. Google publishes an encoder for
+Sunna OS ships **no LHDC code**, neither source nor built. LHDC is Savitech's codec. Google publishes an encoder for
 it in the Android source under Apache 2.0, but the terms around LHDC itself are vague. So it's opt-in, and each
 computer that wants it downloads the encoder from Google and builds it there:
 
@@ -17,7 +17,7 @@ Both run `huginn-lhdc` (`apps/huginn_lhdc.py`). Everyone else has Ubuntu's own B
   after 1.6.8, cherry-picked, and Ubuntu's Bluetooth fixes (`COMMITS.txt`). It's the same plugin Ubuntu ships, plus
   the glue that hands audio to the encoder. A small `meson.build` builds just this plugin. The glue has no encoder in
   it, and without `liblhdcv5` the LHDC part isn't built (`-Dlhdc=auto`).
-- `encoder/`: Huginn's own build shims for the encoder: `log/log.h` (Android's log macros), `lhdcv5.map` (what the
+- `encoder/`: Sunna's own build shims for the encoder: `log/log.h` (Android's log macros), `lhdcv5.map` (what the
   library exports) and `Cargo.lock` (the Rust crates it builds with, from crates.io, pinned).
 
 ## What a computer downloads

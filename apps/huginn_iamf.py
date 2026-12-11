@@ -212,7 +212,7 @@ class Eclipsa(QObject):
     changed = Signal()
     _back = Signal(object)
 
-    def __init__(self, app: str = "Huginn", parent=None):
+    def __init__(self, app: str = "Sunna", parent=None):
         super().__init__(parent)
         self._app = app
         self._active, self._status, self._file, self._cache = False, "", "", None

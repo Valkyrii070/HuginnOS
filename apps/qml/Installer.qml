@@ -451,7 +451,7 @@ Window {
                         Rectangle { width: appCol.width; height: 58; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: win.edge
                             Column { x: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 130; spacing: 2
                                 Label { text: "Essentials"; font.weight: Font.DemiBold }
-                                Label { width: parent.width; text: "Huginn itself: the browser, Files, Mail, Calendar, Notes, Photos, Music, Settings, the App Store and more."; color: win.ink2; font.pixelSize: 12; elide: Text.ElideRight } }
+                                Label { width: parent.width; text: "Sunna itself: the browser, Files, Mail, Calendar, Notes, Photos, Music, Settings, the App Store and more."; color: win.ink2; font.pixelSize: 12; elide: Text.ElideRight } }
                             Rectangle { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } width: alw.width + 18; height: 24; radius: 12; color: Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.15)
                                 Label { id: alw; anchors.centerIn: parent; text: "Always"; color: win.teal; font.pixelSize: 12; font.weight: Font.DemiBold } } }
                         // each group of included apps: its switch, and each of its apps to keep or leave out

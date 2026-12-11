@@ -314,7 +314,7 @@ def _paragraph(o: _Out, block, default_family: str, in_cell: bool = False) -> st
             info = o.review["changes"].get(ident, {})
             if kind == "del":
                 piece = piece.replace("<w:t ", "<w:delText ").replace("</w:t>", "</w:delText>")
-            piece = f'<w:{kind} w:id="{ident}" w:author="{_attr(info.get("by") or "Huginn Writer")}"{_word_date(info.get("when", 0))}>{piece}</w:{kind}>'
+            piece = f'<w:{kind} w:id="{ident}" w:author="{_attr(info.get("by") or "Sunna Writer")}"{_word_date(info.get("when", 0))}>{piece}</w:{kind}>'
         start, end = frag.position(), frag.position() + frag.length()
         piece = ("".join(f'<w:commentRangeStart w:id="{i}"/>' for i in o.note_starts.get(start, [])) + piece
                  + "".join(f'<w:commentRangeEnd w:id="{i}"/><w:r><w:commentReference w:id="{i}"/></w:r>' for i in o.note_ends.get(end, [])))
@@ -481,7 +481,7 @@ def _comments_xml(notes: dict, ids) -> str:
         n = notes.get(str(ident))
         if not n:
             continue
-        by = n.get("by") or "Huginn Writer"
+        by = n.get("by") or "Sunna Writer"
         lines = (n.get("text") or "").split("\n")
         for r in n.get("replies") or []:
             more = (r.get("text") or "").split("\n")
@@ -599,7 +599,7 @@ def document_to_docx(doc: QTextDocument, setup: dict, path, title: str = "", rev
         parts["docProps/thumbnail.jpeg"] = thumb
         parts["_rels/.rels"] = parts["_rels/.rels"].replace("</Relationships>", '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="docProps/thumbnail.jpeg"/></Relationships>')
     parts["docProps/core.xml"] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-                                  'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + escape(title) + '</dc:title><dc:creator>Huginn Writer</dc:creator></cp:coreProperties>')
+                                  'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + escape(title) + '</dc:title><dc:creator>Sunna Writer</dc:creator></cp:coreProperties>')
     tmp = Path(str(path) + ".part")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:

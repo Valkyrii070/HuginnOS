@@ -430,7 +430,7 @@ def timing_xml(slide: dict, ids: dict) -> str:
             '</p:childTnLst></p:cTn></p:par></p:tnLst>' + (f'<p:bldLst>{"".join(bld)}</p:bldLst>' if bld else "") + "</p:timing>")
 
 
-def theme_xml(look: dict, name: str = "Huginn") -> str:
+def theme_xml(look: dict, name: str = "Sunna") -> str:
     acc = (look["accents"] * 2)[:6]
     bg = look["bg"]
     back = bg.get("color") or bg.get("from") or "#FFFFFF"

@@ -803,7 +803,7 @@ def openrouter_signin(open_url, timeout: float = 300) -> str:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             self.wfile.write("<html><body style='font-family:sans-serif;background:#15181c;color:#eee;text-align:center;padding-top:20vh'>"
-                             "<h2>Huginn AI is connected to OpenRouter.</h2><p>You can close this tab.</p></body></html>".encode())
+                             "<h2>Sunna AI is connected to OpenRouter.</h2><p>You can close this tab.</p></body></html>".encode())
 
         def log_message(self, *_):
             pass

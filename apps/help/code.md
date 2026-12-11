@@ -1,5 +1,5 @@
 # Forge
-Huginn's code editor: your project's files, tabs, Git, a terminal and the language tools VS Code uses.
+Sunna's code editor: your project's files, tabs, Git, a terminal and the language tools VS Code uses.
 
 ## Open a project
 Press Open Folder… (Ctrl+O) and pick the folder. Forge remembers which files you had open and opens them again next time. Recent projects are on the start page.

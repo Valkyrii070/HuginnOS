@@ -2182,7 +2182,7 @@ class Writer(FileList):
         pdf.setPageMargins(QMarginsF(0, 0, 0, 0))
         pdf.setResolution(96)
         pdf.setTitle(self.title)
-        pdf.setCreator("Huginn Writer")
+        pdf.setCreator("Sunna Writer")
         painter = QPainter(pdf)
         n = max(1, copy.pageCount())
         lay = copy.documentLayout()

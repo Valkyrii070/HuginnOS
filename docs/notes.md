@@ -1,6 +1,6 @@
-# Huginn OS in detail
+# Sunna OS in detail
 
-Everything about how Huginn OS is made and what was tested, section by section, as the work went. The
+Everything about how Sunna OS is made (called Huginn OS in earlier entries below) and what was tested, section by section, as the work went. The
 [README](../README.md) is the short version.
 
 ## The build kit (Phase 1)
