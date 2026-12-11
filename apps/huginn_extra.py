@@ -839,7 +839,7 @@ class Maps(Worker):
             return
         try:                                  # whole, and yours alone: "Home" and the places you keep say where you live (M-2)
             from huginn_more import write_whole
-            write_whole(self._file, json.dumps({"places": self._saved, "miles": self._miles, "view": self._view}))
+            write_whole(self._file, json.dumps({"places": self._saved, "miles": self._miles, "view": self._view}).encode("utf-8"))
             os.chmod(self._file, 0o600)
         except OSError:
             pass
@@ -1424,7 +1424,7 @@ class Books(Worker):
             return
         try:                                            # whole or not at all (a cut-short books.json lost every book's place)
             from huginn_more import write_whole
-            write_whole(self._file, json.dumps(self._state))
+            write_whole(self._file, json.dumps(self._state).encode("utf-8"))
         except OSError as err:
             if not getattr(self, "_said_save", False):        # said once, not at every page turned
                 self._said_save = True

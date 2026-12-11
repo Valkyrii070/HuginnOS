@@ -129,7 +129,7 @@ check("a second address and site are kept for export (CT-1)", any("Kaia 2" in x 
 check("…and written back out", "Kaia 2" in hm.write_vcards(cards) and "two.example" in hm.write_vcards(cards))
 src_extra = (KIT / "apps/huginn_extra.py").read_text()
 check("an EPUB's parts are measured before they're unpacked (B-2)", "z.getinfo(name).file_size > most" in src_extra)
-check("Books keeps its place whole (B-1)", "write_whole(self._file, json.dumps(self._state))" in src_extra)
+check("Books keeps its place whole (B-1)", 'write_whole(self._file, json.dumps(self._state).encode("utf-8"))' in src_extra)
 check("a big calendar is imported whole or not at all (CAL-4)", "read_bytes()[:5_000_000]" not in src_app and "over 50 MB: nothing was added" in src_app)
 import huginn_monitor as mon
 check("Monitor never pauses the desktop's own parts (MO-1)", "huginn-compositor" in mon.Monitor.NEVER_PAUSED if hasattr(mon, "Monitor") else
