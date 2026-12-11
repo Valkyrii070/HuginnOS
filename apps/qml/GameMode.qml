@@ -51,7 +51,7 @@ GlassWindow {
                         text: (win.decky.on ? "On: it starts with Game Mode" : "Off") + (win.decky.version ? " · " + win.decky.version : "")
                               + (win.decky.plugins && win.decky.plugins.length ? " · " + win.decky.plugins.length + (win.decky.plugins.length === 1 ? " plugin" : " plugins") : "") }
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                        text: "It's made by SteamDeckHomebrew, not by Huginn or Valve. Here it runs as you rather than as the system, so the few plugins that need that don't work. "
+                        text: "It's made by SteamDeckHomebrew, not by Sunna or Valve. Here it runs as you rather than as the system, so the few plugins that need that don't work. "
                               + "While it's on, Steam lets programs on this computer talk to its interface (that's how Decky adds its menu)." }
                     Row { spacing: 8
                         Btn { objectName: "addDecky"; visible: !win.decky.installed; primary: true

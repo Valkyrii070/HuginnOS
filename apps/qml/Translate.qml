@@ -81,12 +81,12 @@ GlassWindow {
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
             text: Backend.ready ? "Translate works on this computer, so it needs a language pack for each pair you use. Get them once; after that no text ever leaves the machine."
                                 : Backend.adding ? "Fetching the translator. It's about a gigabyte, so this takes several minutes; you can leave the window open and do something else."
-                                : "Translate works on this computer, with a translator this copy of Huginn OS came without. Adding it fetches about a gigabyte, once; after that no text ever leaves the machine." }
+                                : "Translate works on this computer, with a translator this copy of Sunna OS came without. Adding it fetches about a gigabyte, once; after that no text ever leaves the machine." }
         Btn { visible: !Backend.ready; anchors.horizontalCenter: parent.horizontalCenter; primary: true; enabled: !Backend.adding; opacity: enabled ? 1 : 0.5
             text: Backend.adding ? "Adding…" : "Add the Translator"; onClicked: Backend.addTranslator() }
         Btn { visible: Backend.ready; anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "Get Languages"; onClicked: { win.sheet = "packs"; Backend.lookForPacks() } }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; font.pixelSize: 12; topPadding: 8
-            text: "Or turn on Huginn AI in Settings › AI, and Translate uses it for any language." } }
+            text: "Or turn on Sunna AI in Settings › AI, and Translate uses it for any language." } }
 
     Item { id: fold; visible: Backend.hasPacks || win.aiMode; anchors { fill: parent; topMargin: 64; leftMargin: 18; rightMargin: 18; bottomMargin: 18 }
         readonly property real half: (height - 30) / 2
@@ -111,7 +111,7 @@ GlassWindow {
             Flickable { anchors { fill: parent; margins: 20; topMargin: 30 } contentHeight: out.height; clip: true
                 TextEdit { id: out; objectName: "out"; width: parent.width; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; text: win.shownResult; color: Theme.t.text; font.pixelSize: 20; font.weight: Font.Medium; opacity: Backend.busy ? 0.5 : 1 } }
             Label { visible: win.shownResult === "" && !win.working && (win.aiMode || Backend.history.length === 0); x: 20; y: 30; secondary: true
-                text: win.aiMode ? "The translation appears here. Huginn AI translates it (" + (AI.state.provider === "local" ? "on this computer" : "with " + (AI.state.label || "your service")) + ")." : "The translation appears here" }
+                text: win.aiMode ? "The translation appears here. Sunna AI translates it (" + (AI.state.provider === "local" ? "on this computer" : "with " + (AI.state.label || "your service")) + ")." : "The translation appears here" }
             Column { visible: !win.aiMode && Backend.result === "" && !Backend.busy && Backend.history.length > 0; x: 14; y: 26; width: parent.width - 28; spacing: 4
                 Item { width: parent.width; height: 24
                     Label { x: 6; anchors.verticalCenter: parent.verticalCenter; text: "EARLIER"; secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -125,7 +125,7 @@ GlassWindow {
             Label { visible: win.working; x: 20; y: 30; secondary: true; text: "Translating…" }
             Btn { visible: win.shownResult !== ""; anchors { right: parent.right; bottom: parent.bottom; margins: 14 } height: 28; text: "Copy"; onClicked: { out.selectAll(); out.copy(); out.deselect(); toast.say("Copied.", false) } }
             // Huginn AI (Settings › AI): any language, also ones with no pack on this computer
-            Btn { visible: aiPanel.on("translate") && !win.aiMode && src.many.trim() !== ""; anchors { left: parent.left; bottom: parent.bottom; margins: 14 } height: 28; text: "With Huginn AI"
+            Btn { visible: aiPanel.on("translate") && !win.aiMode && src.many.trim() !== ""; anchors { left: parent.left; bottom: parent.bottom; margins: 14 } height: 28; text: "With Sunna AI"
                 onClicked: aiPanel.run({ task: "translate", text: src.many, extra: { target: win.nameOf(Backend.targets, Backend.target) || "English" },
                                          heading: "Into " + (win.nameOf(Backend.targets, Backend.target) || "English") }) } } }
     Shortcut { sequence: "Escape"; enabled: win.sheet !== null; onActivated: win.sheet = null }

@@ -98,7 +98,7 @@ GlassWindow {
             Seg { text: "Reply"; on: true; onClicked: win.compose(Backend.replyDraft(win.cur.id, false)) }
             Seg { text: "Reply All"; onClicked: win.compose(Backend.replyDraft(win.cur.id, true)) }
             Seg { text: "Forward"; onClicked: win.compose(Backend.forwardDraft(win.cur.id)) }
-            Seg { visible: aiPanel.on("mail"); icon: "sparkle"; tip: mailAi.visible ? "" : "Huginn AI"; tipAbove: true; on: mailAi.visible; onClicked: mailAi.visible = !mailAi.visible }
+            Seg { visible: aiPanel.on("mail"); icon: "sparkle"; tip: mailAi.visible ? "" : "Sunna AI"; tipAbove: true; on: mailAi.visible; onClicked: mailAi.visible = !mailAi.visible }
             IslandGap {}
             Seg { icon: "star"; on: !!win.cur.starred; tip: win.cur.starred ? "Remove the star" : "Star"; tipAbove: true; onClicked: Backend.toggleStar(win.cur.id) }
             Seg { icon: "mail"; tip: "Mark as unread"; tipAbove: true; onClicked: Backend.markUnread(win.cur.id) }

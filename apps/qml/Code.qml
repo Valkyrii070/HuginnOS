@@ -340,7 +340,7 @@ GlassWindow {
         { name: "AI: Suggest as I Type (On or Off)", key: "", ai: true, run: function () {
             var on = !AI.state.inline; AI.setInline(on)
             toast.say(on ? "Huginn AI suggests code when you pause, in grey: Tab takes it, Escape drops it." + (AI.state.provider === "local" ? "" : " Each pause is a request to " + (AI.state.label || "your service") + ".")
-                         : "Huginn AI no longer suggests as you type.", false) } },
+                         : "Sunna AI no longer suggests as you type.", false) } },
         { name: "Languages: Add Support…", key: "", run: function () { win.ask("langs", { mode: "manage" }) } },
         { name: "New Folder", key: "", run: function () { win.ask("new", { folder: Backend.root, dir: true }) } },
         { name: "Open Folder…", key: "Ctrl+O", run: function () { win.browseAt = Backend.root || Backend.home; win.ask("open") } },
@@ -440,7 +440,7 @@ GlassWindow {
         function onAskProgram(guess) { win.ask("debugprog", { now: guess }) }
         function onResultsShown() { win.showPanel("search") }
         function onAskNetcoredbg() { win.sure({ title: "Debugging C# needs netcoredbg", button: "Fetch It",
-            text: "netcoredbg is Samsung's open-source .NET debugger (MIT licence). Forge fetches it from its releases on GitHub, about 10 MB, into Huginn's tools folder. Then press F5 again.",
+            text: "netcoredbg is Samsung's open-source .NET debugger (MIT licence). Forge fetches it from its releases on GitHub, about 10 MB, into Sunna's tools folder. Then press F5 again.",
             act: function () { Backend.getNetcoredbg(); return "" } }) }
         function onAskAttach(config) { win.attachAsk(config) }
         function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) }
@@ -1111,7 +1111,7 @@ GlassWindow {
                     onAccepted: sheetOk.clicked() }
                 Label { visible: card.kind === "aiask"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                     text: (win.sheet && win.sheet.mode === "write" ? "Written in " + (win.tab && win.tab.lang ? win.tab.lang : "this file's language") + ", at the cursor"
-                           : "On what's selected, or the whole file") + ". Huginn AI shows it first; nothing changes until you say so." }
+                           : "On what's selected, or the whole file") + ". Sunna AI shows it first; nothing changes until you say so." }
                 Label { visible: card.kind === "run" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "renamesym" || card.kind === "unreal" || card.kind === "theme" || card.kind === "remote" || card.kind === "space"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                     text: card.kind === "space" ? "Where to write the .code-workspace file. It is VS Code's own format: opening it there, or here, opens these folders together."
                         : card.kind === "fnbreak" ? "The program stops as soon as a function by this name starts, wherever it's called from (where the debugger can: GDB, LLDB, debugpy, netcoredbg)."
@@ -1277,7 +1277,7 @@ GlassWindow {
     Rectangle { id: railBox; objectName: "rail"; visible: !win.zen; z: 3; x: 12; y: 64; width: 48; height: parent.height - y - win.foot; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine
         Grid { id: panes; columns: 1; x: 6; y: 6; spacing: 4
-            Repeater { model: [["files", "folder", "Files (Ctrl+Shift+E)"], ["search", "search", "Search (Ctrl+Shift+F)"], ["git", "route", "Changes (Ctrl+Shift+G)"], ["problems", "info", "Problems (Ctrl+Shift+M)"], ["tests", "check", "Tests (Ctrl+Shift+T)"], ["outline", "list", "Outline"], ["game", "gauge", "The Running Game"], ["bugs", "bug", "Bug Reports"], ["ai", "sparkle", "Huginn AI: Ask About the Project (Ctrl+Alt+I)"]]
+            Repeater { model: [["files", "folder", "Files (Ctrl+Shift+E)"], ["search", "search", "Search (Ctrl+Shift+F)"], ["git", "route", "Changes (Ctrl+Shift+G)"], ["problems", "info", "Problems (Ctrl+Shift+M)"], ["tests", "check", "Tests (Ctrl+Shift+T)"], ["outline", "list", "Outline"], ["game", "gauge", "The Running Game"], ["bugs", "bug", "Bug Reports"], ["ai", "sparkle", "Sunna AI: Ask About the Project (Ctrl+Alt+I)"]]
                 Seg { required property var modelData; objectName: "rail-" + modelData[0]; width: 36; height: 36; radius: 12; tipRight: true; visible: modelData[0] === "ai" ? win.aiOn : modelData[0] === "game" ? !!Backend.game.state.on : modelData[0] === "bugs" ? (!!Backend.game.state.on || Backend.bugs.reports.length > 0) : true
                     icon: modelData[1]; tip: modelData[2]; on: win.side && win.panel === modelData[0]
                     onClicked: if (on) win.side = false; else win.showPanel(modelData[0])
@@ -1759,7 +1759,7 @@ GlassWindow {
             readonly property int lastChanges: { var e = pa.entries; for (var k = e.length - 1; k >= 0; k--) if (e[k].kind === "changes") return k; return -1 }
             Row { id: askHead; spacing: 7; height: 28; width: parent.width - 34
                 Glyph { name: "sparkle"; size: 15; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: "Huginn AI"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: "Sunna AI"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: askPanel.pa.where; secondary: true; font.pixelSize: 11; elide: Text.ElideRight; width: Math.max(0, parent.width - x); anchors.verticalCenter: parent.verticalCenter } }
             Seg { anchors { right: parent.right; top: parent.top; verticalCenter: undefined } icon: "newfile"; tip: "A new conversation"; visible: askPanel.pa.entries.length > 0; onClicked: askPanel.pa.clear() }
             ListView { id: talk; objectName: "askTalk"; y: 34; width: parent.width; height: parent.height - y - composer.height - 12; clip: true; spacing: 8
@@ -1768,7 +1768,7 @@ GlassWindow {
                 Connections { target: askPanel.pa; function onChanged() { if (askPanel.pa.busy) talk.positionViewAtEnd() } }
                 header: Column { width: talk.width; visible: talk.count === 0 && !askPanel.pa.busy; height: visible ? implicitHeight + 6 : 0; spacing: 8
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                        text: "Ask about the whole project: how something works, where something is done, or for a change that touches several files. Huginn AI looks at the files it needs first; changes come here, a file at a time, for you to look over and put in." } }
+                        text: "Ask about the whole project: how something works, where something is done, or for a change that touches several files. Sunna AI looks at the files it needs first; changes come here, a file at a time, for you to look over and put in." } }
                 delegate: Item { id: entry; required property var modelData; required property int index; width: talk.width; height: body.height
                     readonly property string kind: modelData.kind
                     Rectangle { visible: entry.kind === "you"; anchors.right: parent.right; width: Math.min(parent.width - 30, youText.implicitWidth + 20); height: youText.height + 14; radius: 12

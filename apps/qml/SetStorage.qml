@@ -57,7 +57,7 @@ Column {
 
     // the apps
     SetCard { title: "Apps"
-        note: pg.d.flatpak === false ? "" : "Apps you installed from the App Store. What's shown is the app itself plus what it keeps in your home folder. Huginn's own apps are part of the system and stay."
+        note: pg.d.flatpak === false ? "" : "Apps you installed from the App Store. What's shown is the app itself plus what it keeps in your home folder. Sunna's own apps are part of the system and stay."
         SetRow { visible: pg.loading; title: "Looking at what each app takes…"; glyph: "apps" }
         SetRow { visible: !pg.loading && pg.apps.length === 0; glyph: "apps"; title: pg.d.flatpak === false ? "Flatpak isn't installed" : "No apps installed yet"
             sub: pg.d.flatpak === false ? "" : "Apps from the App Store show here with the space they take."

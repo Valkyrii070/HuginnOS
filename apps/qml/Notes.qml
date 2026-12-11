@@ -81,7 +81,7 @@ GlassWindow {
             Seg { text: "Checklist"; on: /^\s*- \[[ xX]\] /.test(win.here); onClicked: win.setMark("check") }
             Seg { text: "List"; on: /^\s*[-*] (?!\[[ xX]\] )/.test(win.here); onClicked: win.setMark("list") }
             Seg { visible: /^\s*- \[[ xX]\] /.test(win.here); icon: "check"; tip: "Tick it off (Ctrl+Enter)"; onClicked: { win.tick(editor.cursorPosition); editor.forceActiveFocus() } }
-            Seg { visible: aiPanel.on("notes"); icon: "sparkle"; tip: noteAi.visible || aiPanel.visible ? "" : "Huginn AI"; tipAbove: true; on: noteAi.visible; onClicked: noteAi.visible = !noteAi.visible }
+            Seg { visible: aiPanel.on("notes"); icon: "sparkle"; tip: noteAi.visible || aiPanel.visible ? "" : "Sunna AI"; tipAbove: true; on: noteAi.visible; onClicked: noteAi.visible = !noteAi.visible }
             IslandGap {}
             Label { leftPadding: 4; rightPadding: 10; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter
                 color: win.notice ? Theme.t.danger : Theme.t.text_secondary

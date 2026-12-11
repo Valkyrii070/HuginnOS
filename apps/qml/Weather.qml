@@ -30,7 +30,7 @@ GlassWindow {
                 Timer { id: look; interval: 450; onTriggered: Backend.search(finder.text) }
                 Column { x: 16; y: 100; width: parent.width - 32
                     Label { visible: Backend.matches.length === 0; x: 6; height: 38; verticalAlignment: Text.AlignVCenter; secondary: true; font.pixelSize: 12; width: parent.width - 12; wrapMode: Text.WordWrap
-                        text: Backend.searching ? "Looking…" : finder.text.length < 2 ? "Huginn never works out where you are. Only the place you pick is sent, to open-meteo.com." : "No place by that name." }
+                        text: Backend.searching ? "Looking…" : finder.text.length < 2 ? "Sunna never works out where you are. Only the place you pick is sent, to open-meteo.com." : "No place by that name." }
                     Repeater { model: Backend.matches
                         Pressable { required property var modelData; required property int index; width: parent.width; height: 38; radius: 9; onClicked: { Backend.add(index); win.adding = false }
                             Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.weight: Font.Medium }

@@ -356,7 +356,7 @@ GlassWindow {
             Pick { id: insertBtn; span: bar.room >= 520 ? 76 : 44; text: bar.room >= 520 ? "Insert" : "+"; onClicked: win.openPop("insert", insertBtn) }
             Tool { visible: bar.room >= 980; icon: "clear"; tip: "Clear formatting"; onClicked: win.apply("clear") }
             Gap { visible: aiPanel.on("writer") }
-            Tool { visible: aiPanel.on("writer"); icon: "sparkle"; tip: aiMenu.visible || aiPanel.visible ? "" : "Huginn AI"; on: aiMenu.visible || aiPanel.visible; onClicked: aiMenu.visible = !aiMenu.visible }
+            Tool { visible: aiPanel.on("writer"); icon: "sparkle"; tip: aiMenu.visible || aiPanel.visible ? "" : "Sunna AI"; on: aiMenu.visible || aiPanel.visible; onClicked: aiMenu.visible = !aiMenu.visible }
             Item { width: 2; height: 1 }
         },
         Island { id: zoomIsland; visible: Backend.current !== "" && win.width >= 1100; anchors { right: parent.right; rightMargin: 12; bottom: parent.bottom; bottomMargin: 14 }
@@ -577,7 +577,7 @@ GlassWindow {
             CtxItem { visible: !(win.ctx && win.ctx.footnote); label: "Footnote…"; onClicked: { win.ctx = null; win.addFootnote() } }
             CtxItem { visible: !!(win.ctx && win.ctx.change); label: "Accept the Change"; onClicked: { var c = win.ctx.change; win.ctx = null; Backend.settle(c, true) } }
             CtxItem { visible: !!(win.ctx && win.ctx.change); label: "Reject the Change"; onClicked: { var c = win.ctx.change; win.ctx = null; Backend.settle(c, false) } }
-            CtxItem { visible: aiPanel.on("writer") && editor.selectedText !== ""; label: "Huginn AI…"; onClicked: { win.ctx = null; aiMenu.visible = true } } } }
+            CtxItem { visible: aiPanel.on("writer") && editor.selectedText !== ""; label: "Sunna AI…"; onClicked: { win.ctx = null; aiMenu.visible = true } } } }
     component CtxItem: Pressable { property string label: ""; width: parent ? parent.width : 200; height: visible ? 30 : 0; radius: 9; color: hovered ? Theme.t.hover : "transparent"; opacity: enabled ? 1 : 0.45
         Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: parent.label; font.pixelSize: 13 } }
     MouseArea { anchors.fill: parent; z: 19; visible: win.pop !== "" || win.ctx !== null; acceptedButtons: Qt.AllButtons; onPressed: { win.pop = ""; win.ctx = null } }

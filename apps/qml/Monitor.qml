@@ -386,7 +386,7 @@ GlassWindow {
                     id: stCol
                     width: parent.width
                     Label { visible: win.stRows.length === 0; x: 12; topPadding: 18; width: parent.width - 24; wrapMode: Text.WordWrap; secondary: true
-                        text: win.st.error ? win.st.error : "Nothing starts when you sign in besides Huginn itself. Apps you set to start with the computer (Steam's and Discord's own setting, or Add an App) show here." }
+                        text: win.st.error ? win.st.error : "Nothing starts when you sign in besides Sunna itself. Apps you set to start with the computer (Steam's and Discord's own setting, or Add an App) show here." }
                     Repeater {
                         model: win.stRows
                         Pressable {

@@ -489,11 +489,11 @@ for (var i = 0; i < all.length; i++) {{ var w = all[i]; if (String(w.internalId)
 
     # ------------------------------------------------------------------ the app in front's menus
     def _huginn_menus(self) -> dict:
-        """With nothing in front, the name in the bar is Huginn: the desktop's own menu."""
+        """With nothing in front, the name in the bar is Sunna: the desktop's own menu."""
         def it(label, act, keys=""):
             return {"label": label, "id": act, "keys": keys, "enabled": True}
-        return {"app": "Huginn", "key": "huginn", "groups": [],
-                "top": [it("About Huginn OS", "shell:about"), it("Settings…", "shell:settings", "Ctrl+,")],
+        return {"app": "Sunna", "key": "huginn", "groups": [],
+                "top": [it("About Sunna OS", "shell:about"), it("Settings…", "shell:settings", "Ctrl+,")],
                 "middle": [it("Change wallpaper…", "shell:wallpaper"), it("Desktop & Dock settings…", "shell:desktop"), it("Show the desktop", "shell:showDesktop", "Super+D"),
                            {"sep": True}, it("Help", "shell:help", "F1"), it("Take the tour again", "shell:tour")],
                 "bottom": []}
@@ -1637,7 +1637,7 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
                 "org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked", "/org/freedesktop/Notifications", None,
                 Gio.DBusSignalFlags.NONE, self._arrange_action)
         self.sb.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
-                     GLib.Variant("(susssasa{sv}i)", ("Displays", 0, "preferences-desktop-display", f"Huginn OS found {words} screens",
+                     GLib.Variant("(susssasa{sv}i)", ("Displays", 0, "preferences-desktop-display", f"Sunna OS found {words} screens",
                                                        "They're side by side in the order they're plugged in. If the pointer leaves a screen "
                                                        "by the wrong edge, put them in the order they stand on your desk, and choose the main "
                                                        "one (it has the dock).",

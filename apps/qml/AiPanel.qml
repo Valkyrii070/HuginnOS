@@ -58,7 +58,7 @@ Rectangle {
 
     Row { x: 16; y: 14; spacing: 8; width: parent.width - 60
         Glyph { name: "sparkle"; size: 16; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
-        Label { text: ap.job.heading || "Huginn AI"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+        Label { text: ap.job.heading || "Sunna AI"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         Label { text: ap.who; secondary: true; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, parent.width - 160); elide: Text.ElideRight } }
     Seg { anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 8; verticalCenter: undefined } icon: "x"; tip: "Close"; onClicked: ap.close() }
 

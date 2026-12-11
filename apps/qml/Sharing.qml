@@ -87,7 +87,7 @@ GlassWindow {
             Btn { visible: win.on; danger: true; text: "Stop Sharing"; onClicked: Backend.stop() }
             Btn { visible: win.on; text: "New Password"; onClicked: Backend.start() } }
         Label { visible: !Backend.canShare; anchors { left: parent.left; leftMargin: 26; right: parent.right; rightMargin: 26; bottom: parent.bottom; bottomMargin: 70 } wrapMode: Text.WordWrap
-            font.pixelSize: 12; color: Theme.t.danger; text: "Sharing needs Huginn's own desktop session, which shares the screen itself." } }
+            font.pixelSize: 12; color: Theme.t.danger; text: "Sharing needs Sunna's own desktop session, which shares the screen itself." } }
 
     // ---------------- someone else's
     Rectangle { id: theirs; objectName: "theirs"; x: mine.x + mine.width + 12; y: 64; width: parent.width - x - 18; height: parent.height - 82; radius: 22
@@ -95,7 +95,7 @@ GlassWindow {
         Column { anchors { fill: parent; margins: 24 } spacing: 10
             Screen { other: true; anchors.horizontalCenter: parent.horizontalCenter; scale: 0.8; height: 96 }
             Label { anchors.horizontalCenter: parent.horizontalCenter; text: "See another screen"; font.pixelSize: 18; font.weight: Font.Bold }
-            Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; font.pixelSize: 12; text: "Another Huginn computer, or a Windows PC with Remote Desktop turned on." }
+            Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; font.pixelSize: 12; text: "Another Sunna computer, or a Windows PC with Remote Desktop turned on." }
             TextBox { id: addr; objectName: "addr"; width: parent.width; placeholder: "Address, like 192.168.1.20"; onAccepted: who.focusIn() }
             TextBox { id: who; width: parent.width; placeholder: "Name to sign in with"; text: "huginn"; onAccepted: pw.focusIn() }
             TextBox { id: pw; width: parent.width; secret: true; placeholder: "Password"; onAccepted: go.clicked() }

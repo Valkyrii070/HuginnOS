@@ -46,7 +46,7 @@ GlassWindow {
                 Label { required property string modelData; required property int index; width: parent.width; wrapMode: Text.Wrap
                     text: (index + 1) + ". " + modelData } } }
         Label { visible: !Backend.ready; width: parent.width; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
-            text: "Check Software Update for a Huginn OS update." }
+            text: "Check Software Update for a Sunna OS update." }
         Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
             Btn { objectName: "lookAgain"; visible: Backend.ready; primary: true; text: "Look again"; Accessible.name: text; onClicked: Backend.refresh() }
             Btn { text: "Bifrost Help"; Accessible.name: text; onClicked: Qt.openUrlExternally(Qt.resolvedUrl("../help/phone.md")) } } }

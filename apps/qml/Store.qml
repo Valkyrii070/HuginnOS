@@ -130,7 +130,7 @@ GlassWindow {
     Column { visible: !Backend.available; anchors.centerIn: parent; spacing: 8; width: 400
         Glyph { name: "apps"; size: 44; ink: Theme.t.text_secondary; anchors.horizontalCenter: parent.horizontalCenter }
         Label { text: "The app catalogue isn't available"; font.pixelSize: 17; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
-        Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; lineHeight: 1.3; text: "App Store installs apps with Flatpak, which isn't on this computer. On Huginn OS it is built in. Start with --demo to preview the store." } }
+        Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; lineHeight: 1.3; text: "App Store installs apps with Flatpak, which isn't on this computer. On Sunna OS it is built in. Start with --demo to preview the store." } }
     Label { visible: Backend.available && !Backend.ready; anchors.centerIn: parent; text: "Reading the app catalogue…"; secondary: true }
     Column { visible: Backend.available && Backend.ready && Backend.count === 0 && Backend.installedCount === 0 && win.view !== "kits"; anchors.centerIn: parent; spacing: 8; width: 400
         Label { text: "No catalogue yet"; font.pixelSize: 17; font.weight: Font.DemiBold; anchors.horizontalCenter: parent.horizontalCenter }
@@ -254,9 +254,9 @@ GlassWindow {
             Label { visible: lib.shown.length === 0; text: win.libFilter === "updates" ? "Your apps are up to date." : "Apps you get from the store, and web apps you install from Huginn, appear here."; secondary: true }
             // Huginn's own apps left out when it was installed: each one back with a click (its packages come from Ubuntu)
             Column { objectName: "leftOut"; visible: win.libFilter === "all" && Backend.leftOut.length > 0; width: parent.width; spacing: 10
-                Label { text: "Left out when Huginn was installed"; font.pixelSize: 17; font.weight: Font.DemiBold }
+                Label { text: "Left out when Sunna was installed"; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                    text: "Huginn's own apps you chose not to have. Add one back and it's in the launcher again; what it needs comes from Ubuntu (this asks for your password, and needs the internet)." }
+                    text: "Sunna's own apps you chose not to have. Add one back and it's in the launcher again; what it needs comes from Ubuntu (this asks for your password, and needs the internet)." }
                 Flow { width: parent.width; spacing: 8
                     Repeater { model: Backend.leftOut
                         Rectangle { required property var modelData; objectName: "addBack-" + modelData.key; width: abRow.width + 28; height: 40; radius: 20
@@ -305,7 +305,7 @@ GlassWindow {
                     Label { visible: !!win.app.deb && !win.app.web; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; lineHeight: 1.25; maximumLineCount: 3; elide: Text.ElideRight
                         text: (win.app.installed ? (win.app.from === "deb" ? "From Ubuntu. " : "From Flathub. ") : "")
                               + ((win.app.installed ? win.app.from === "deb" : win.source === "deb")
-                                 ? (win.app.qt ? "Ubuntu's own package fits in fully: Huginn's look, and menus in the top bar. Updates with Software Update; an administrator at this computer puts it in without a password." : "Ubuntu's own package, on the system's libraries. Updates with Software Update; an administrator at this computer puts it in without a password.")
+                                 ? (win.app.qt ? "Ubuntu's own package fits in fully: Sunna's look, and menus in the top bar. Updates with Software Update; an administrator at this computer puts it in without a password." : "Ubuntu's own package, on the system's libraries. Updates with Software Update; an administrator at this computer puts it in without a password.")
                                  : "From the developer: usually the newest, in its own sandbox. Updates come in the App Store.") } } }
             Row { visible: one.width <= 760; spacing: 10   // a narrow window: the button under the band
                 Get { item: win.app; strong: true; from: win.source; width: 140 }

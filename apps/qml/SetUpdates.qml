@@ -16,7 +16,7 @@ Column {
     readonly property var groups: [
         { kind: "system", title: "System", sub: "Ubuntu's packages: the kernel, drivers, the browser engine and every library", glyph: "cpu", tile: "#1E40AF" },
         { kind: "app", title: "Apps", sub: "From Flathub", glyph: "apps", tile: "#0A8071" },
-        { kind: "os", title: "Huginn OS", sub: "The desktop, every Huginn app and the system's own files", glyph: "desktop", tile: "#B4491F" },
+        { kind: "os", title: "Sunna OS", sub: "The desktop, every Sunna app and the system's own files", glyph: "desktop", tile: "#B4491F" },
         { kind: "huginn", title: "Huginn", sub: "The browser, from its own repository", glyph: "globe", tile: "#5A3FE0" },
         { kind: "firmware", title: "Firmware", sub: "This computer's own firmware and devices (needs a restart)", glyph: "bolt", tile: "#C46A00" } ]
     Rectangle { width: parent.width; height: 150; radius: Theme.t.radiusCard; color: Theme.t.group; border.width: 1; border.color: Theme.t.separator; clip: true
@@ -56,14 +56,14 @@ Column {
                             Label { id: sec; anchors.centerIn: parent; text: "Security"; color: Theme.t.danger; font.pixelSize: 10; font.weight: Font.DemiBold } }
                         Btn { Accessible.name: text; visible: modelData.kind === "app"; text: "Update"; enabled: !pg.working; onClicked: Updates.install(modelData.id) } } } }
             SetRow { visible: modelData.kind === "system" && mine.length > 5; title: pg.allSystem ? "Show fewer" : "Show all " + mine.length; chevron: true; onClicked: pg.allSystem = !pg.allSystem } } }
-    SetCard { title: "Automatic updates"; note: "Apps and Huginn update by themselves. System updates and Huginn OS itself are downloaded and go in the next time you restart, so nothing changes under a program you're using."
+    SetCard { title: "Automatic updates"; note: "Apps and Huginn update by themselves. System updates and Sunna OS itself are downloaded and go in the next time you restart, so nothing changes under a program you're using."
         SetRow { title: "Keep this computer up to date by itself"; glyph: "refresh"; tile: "#1E40AF"; Toggle { on: Settings.autoUpdate; onToggled: function (v) { Settings.set("autoUpdate", v ? "true" : "false"); if (pg.have) Updates.osSetAuto(v) } } } }
     // Huginn OS itself: which version this is, one fetched and waiting for the restart, what it changes, going back
-    SetCard { id: osCard; objectName: "osCard"; visible: pg.have; title: "Huginn OS"
+    SetCard { id: osCard; objectName: "osCard"; visible: pg.have; title: "Sunna OS"
         readonly property var os: pg.have ? Updates.os : ({})
-        note: !os.known ? "This system was installed before Huginn OS could update itself. Install the newest image once: after that the desktop, the apps and the system's own files arrive here, with no new installation."
-              : os.live ? "This is Huginn OS running from the installation drive. An installed system keeps itself up to date."
-              : "The desktop, every Huginn app, the look and the system's own files, from the same place the system was built from. A new version is fetched and checked in the background and put in place when the computer starts, before you sign in, so nothing changes under an app you're using."
+        note: !os.known ? "This system was installed before Sunna OS could update itself. Install the newest image once: after that the desktop, the apps and the system's own files arrive here, with no new installation."
+              : os.live ? "This is Sunna OS running from the installation drive. An installed system keeps itself up to date."
+              : "The desktop, every Sunna app, the look and the system's own files, from the same place the system was built from. A new version is fetched and checked in the background and put in place when the computer starts, before you sign in, so nothing changes under an app you're using."
         SetRow { visible: !!osCard.os.known; title: "Version"; sub: osCard.os.applied && osCard.os.applied.undone ? "You went back to this version" : osCard.os.applied && osCard.os.applied.date === osCard.os.date ? "Updated by Software Update" : "The version that came with the system"
             Label { text: (osCard.os.date || "") + (osCard.os.commit ? " · " + osCard.os.commit : ""); secondary: true; font.family: Theme.t.fontMono } }
         // fetched and set for the next start-up; or fetched, tried at a start-up and not put in (why is said, and a
@@ -93,7 +93,7 @@ Column {
                     Btn { Accessible.name: text; objectName: "osFinish"; primary: osCard.stuck; text: osCard.stuck ? "Try Again" : "Restart Later"; enabled: !pg.working
                         onClicked: {
                             if (osCard.stuck)
-                                win.confirm("Try installing Huginn OS again?", "You can keep using your computer. Reopen Huginn apps to use their updated versions, and sign out and back in to use the updated desktop.", "Try Again", function () { Updates.osTryAgain() })
+                                win.confirm("Try installing Sunna OS again?", "You can keep using your computer. Reopen Sunna apps to use their updated versions, and sign out and back in to use the updated desktop.", "Try Again", function () { Updates.osTryAgain() })
                             else
                                 Updates.osRestartLater()
                         } }
@@ -103,7 +103,7 @@ Column {
         SetRow { visible: !!(osCard.os.applied && osCard.os.applied.kept && osCard.os.applied.kept.length); title: "Left as you changed them"; sub: osCard.os.applied && osCard.os.applied.kept ? osCard.os.applied.kept.join(", ") : "" }
         SetRow { visible: !!osCard.os.problem && !osCard.stuck; title: "The last try didn't work"; sub: osCard.os.problem || "" }
         SetRow { objectName: "osBack"; visible: !!osCard.os.canGoBack; title: "Go back to the version before"; sub: "If the newest one gives you trouble. It isn't taken again by itself."
-            Btn { Accessible.name: text; text: "Go Back"; enabled: !pg.working; onClicked: win.confirm("Go back to the Huginn OS before this one?", "The desktop, the apps and the system's own files go back to how they were before the last update. Your files and settings aren't touched.", "Go Back", function () { Updates.osGoBack() }) } } }
+            Btn { Accessible.name: text; text: "Go Back"; enabled: !pg.working; onClicked: win.confirm("Go back to the Sunna OS before this one?", "The desktop, the apps and the system's own files go back to how they were before the last update. Your files and settings aren't touched.", "Go Back", function () { Updates.osGoBack() }) } } }
     // The Ubuntu under Huginn OS: it moves to the next release in place (huginn_release.py), once Huginn OS has been
     // checked on it. Fetched in the background; it goes in at a restart the person chooses, a restore point first.
     SetCard { id: ubCard; objectName: "ubuntuCard"; visible: pg.have && !!ub.known; title: "Ubuntu"
@@ -114,7 +114,7 @@ Column {
         readonly property var last: ub.last || ({})
         function gb(n) { return n > 0 ? (n / 1e9).toFixed(1) + " GB" : "" }
         function rel(r) { return r ? "Ubuntu " + (r.version || r.name) + (r.lts ? " LTS" : "") : "" }
-        note: "Huginn OS runs on Ubuntu and moves to each new release in place: your files, apps and settings stay. A release is offered once Huginn OS has been checked on it. It is fetched in the background and goes in when you choose, at a restart, with a restore point first so you can go back."
+        note: "Sunna OS runs on Ubuntu and moves to each new release in place: your files, apps and settings stay. A release is offered once Sunna OS has been checked on it. It is fetched in the background and goes in when you choose, at a restart, with a restore point first so you can go back."
         SetRow { title: "This computer"; sub: ubCard.now.lts ? "A long-term release" : ubCard.now.version ? "Each release is looked after for nine months" : ""
             Label { text: ubCard.rel(ubCard.now) || (ubCard.now.name || ""); secondary: true } }
         SetRow { objectName: "ubuntuTrack"; title: "Follow"
@@ -122,7 +122,7 @@ Column {
             SetChoice { each: 104; options: [["every", "Each release"], ["lts", "Long-term"], ["stay", "Stay"]]; value: ubCard.ub.track || "every"
                 onPicked: function (v) { if (v !== ubCard.ub.track) Updates.ubuntuTrack(v) } } }
         SetRow { objectName: "ubuntuOffer"; visible: !!ubCard.nxt && !ubCard.staged; title: ubCard.rel(ubCard.nxt) + " is available"
-            sub: "Huginn OS has been checked on it. It's fetched by itself when automatic updates are on, or now."
+            sub: "Sunna OS has been checked on it. It's fetched by itself when automatic updates are on, or now."
             Btn { Accessible.name: text; text: "Get It Ready"; enabled: !pg.working; onClicked: Updates.ubuntuGetReady() } }
         SetRow { objectName: "ubuntuReady"; visible: !!ubCard.staged && !ubCard.ub.set; title: "Ready: " + ubCard.rel(ubCard.staged)
             sub: ubCard.staged ? (ubCard.staged.upgrade || 0) + " packages updated, " + (ubCard.staged.new || 0) + " new, fetched (" + ubCard.gb(ubCard.staged.download) + "). Goes in at a restart, in about half an hour, with a restore point first." : ""
@@ -146,7 +146,7 @@ Column {
     // start-up menu (huginn-snapshot). Only on a computer Huginn OS was installed on, which puts the system on btrfs.
     readonly property var restore: have ? Updates.restore : ({})
     SetCard { visible: pg.have && !!pg.restore.available; title: "Restore points"
-        note: "Before every update, Huginn OS keeps a copy of the system as it was: the apps, drivers and settings, not your files. If an update gives you trouble, go back to one here, or pick \"Huginn OS restore points\" in the start-up menu if the computer won't start. Your files in your home folder stay as they are."
+        note: "Before every update, Sunna OS keeps a copy of the system as it was: the apps, drivers and settings, not your files. If an update gives you trouble, go back to one here, or pick \"Sunna OS restore points\" in the start-up menu if the computer won't start. Your files in your home folder stay as they are."
         SetRow { visible: (pg.restore.pending || 0) > 0; title: "Restart to finish going back"; sub: "The system will be as it was then. What you have now is kept, in case you want it back."; glyph: "refresh"; tile: "#C46A00"
             Btn { Accessible.name: text; primary: true; text: "Restart"; onClicked: win.confirm("Restart now?", "Save your work first: open apps close.", "Restart", function () { Updates.restartNow() }, false) } }
         SetRow { visible: (pg.restore.undone || 0) > 0 && !(pg.restore.pending > 0); title: "This computer went back to restore point " + (pg.restore.undone || ""); sub: "Updates you install from now on make new restore points as usual."; glyph: "check"; tile: "#0A8071" }

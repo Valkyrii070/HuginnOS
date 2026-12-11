@@ -51,9 +51,9 @@ Column {
                         onClicked: Dictation.choose(modelData.name) }
                     Seg { visible: modelData.here && !mrow.inUse; icon: "trash"; tip: "Remove"; anchors.verticalCenter: parent.verticalCenter
                         onClicked: Dictation.remove(modelData.name) } } } }
-        SetRow { title: "Tidy it up with Huginn AI"
+        SetRow { title: "Tidy it up with Sunna AI"
             sub: pg.d.aiReady ? "Punctuation and paragraphs, without the ums and false starts; lists where you list things. With a model on this computer it stays here too."
-                              : "Turn on Huginn AI in Settings › AI first"
+                              : "Turn on Sunna AI in Settings › AI first"
             Toggle { on: !!pg.d.tidy; enabled: !!pg.d.aiReady || !!pg.d.tidy; onToggled: function (v) { Dictation.set("tidy", v) } } }
         SetRow { title: "Stop when I pause"; sub: "Off: it listens until you press Super+H again (two minutes at most)"
             Toggle { on: pg.d.autoStop !== false; onToggled: function (v) { Dictation.set("autoStop", v) } } }
@@ -79,5 +79,5 @@ Column {
             SetRow { visible: modelData.touchpad && modelData.canDwt; title: "Ignore the touchpad while typing"; Toggle { on: modelData.dwt; onToggled: function (v) { Backend.setPointer(modelData.sys, "dwt", v) } } }
             SetRow { visible: !modelData.touchpad; title: "Left-handed"; sub: "Swaps the buttons"; Toggle { on: modelData.left; onToggled: function (v) { Backend.setPointer(modelData.sys, "left", v) } } } } }
     SetCard { visible: (pg.k.pointers || []).length === 0; title: "Touchpad and mouse"
-        SetRow { title: "No pointing devices found"; sub: "They show here when Huginn's session is running (its compositor tells Settings about them)." } }
+        SetRow { title: "No pointing devices found"; sub: "They show here when Sunna's session is running (its compositor tells Settings about them)." } }
 }

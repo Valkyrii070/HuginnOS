@@ -427,7 +427,7 @@ QtObject {
             LayerShell.Window.layer: LayerShell.Window.LayerTop
             LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
             LayerShell.Window.exclusionZone: shell.barH
-            TopBar { id: moreBar; width: parent.width; appName: Status.active.name || "Huginn"; solid: Status.active.maximized
+            TopBar { id: moreBar; width: parent.width; appName: Status.active.name || "Sunna"; solid: Status.active.maximized
                 function fit() { if (islands) Status.setInputRects(moreBar.Window.window, rects); else Status.setInputRegion(moreBar.Window.window, 0, 0, 0, 0) }
                 onRectsChanged: fit(); onIslandsChanged: fit(); Component.onCompleted: fit()
                 onWindowAction: function (action) { Status.windowAction(action) }
@@ -466,7 +466,7 @@ QtObject {
         LayerShell.Window.layer: LayerShell.Window.LayerTop
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: shell.barH
-        TopBar { id: topBar; width: parent.width; appName: Status.active.name || "Huginn"; solid: Status.active.maximized
+        TopBar { id: topBar; width: parent.width; appName: Status.active.name || "Sunna"; solid: Status.active.maximized
             onWindowAction: function (action) { Status.windowAction(action) }
             opacity: shell.settled ? 1 : 0; Behavior on opacity { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } } onControlCentre: shell.open = shell.open === "cc" ? "" : "cc"; onLauncher: shell.open = shell.open === "launcher" ? "" : "launcher"
             onSearch: shell.open = shell.open === "search" ? "" : "search"

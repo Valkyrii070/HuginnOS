@@ -56,11 +56,11 @@ Column {
     function size(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB" }
 
     SetCard { visible: !pg.have
-        SetRow { title: "Huginn AI isn't available here"; glyph: "sparkle" } }
+        SetRow { title: "Sunna AI isn't available here"; glyph: "sparkle" } }
 
     SetCard { visible: pg.have
         note: "Nothing is sent anywhere until it's on and you've chosen where it runs. Then only what you ask about goes, when you ask."
-        SetRow { title: "Huginn AI"; glyph: "sparkle"; tile: "#7C5CFF"
+        SetRow { title: "Sunna AI"; glyph: "sparkle"; tile: "#7C5CFF"
             sub: "Ask in Search. Rewrite, summarise and draft in Writer, Mail and Notes. Summarise and ask about documents and stories. Explain, fix and write code."
             Toggle { on: !!pg.st.enabled; onToggled: function (v) { AI.setEnabled(v) } } } }
 
@@ -112,7 +112,7 @@ Column {
     // ------------------------------------------------------------------ an account with a service
     SetCard { visible: pg.have && !!pg.st.enabled && pg.cur !== null; title: pg.cur ? pg.cur.label : ""
         note: pg.cur ? pg.cur.about : ""
-        SetRow { visible: pg.cur !== null && pg.cur.locked; title: "Passwords is locked"; sub: "The key is kept there. Unlocking Passwords in any Huginn app lets AI use it."; glyph: "lock"; tile: "#1479A8"
+        SetRow { visible: pg.cur !== null && pg.cur.locked; title: "Passwords is locked"; sub: "The key is kept there. Unlocking Passwords in any Sunna app lets AI use it."; glyph: "lock"; tile: "#1479A8"
             Btn { text: "Check Again"; onClicked: AI.refresh() } }
         SetRow { visible: pg.cur !== null && (pg.cur.id === "azure" || pg.cur.id === "custom"); title: "Address"; glyph: "globe"
             sub: pg.cur && pg.cur.address ? pg.cur.address : "Not set"
@@ -124,7 +124,7 @@ Column {
                 Btn { visible: pg.cur !== null && pg.cur.keysAt !== ""; text: "Get a Key"; onClicked: AI.keysPage(pg.cur.id) }
                 Btn { text: pg.cur && (pg.cur.keyEnds || pg.cur.locked) ? "Change…" : "Add…"; primary: !!pg.cur && !pg.cur.connected && !pg.cur.signin; onClicked: pg.connect(pg.cur) }
                 Seg { visible: !!pg.cur && (pg.cur.keyEnds !== "" || pg.cur.locked); icon: "trash"; tip: "Forget the key"
-                    onClicked: { var p = pg.cur; win.confirm("Forget the " + p.label + " key?", "Huginn AI can't use " + p.label + " until a key is added again. The key itself still works elsewhere until you revoke it in " + p.label + "'s console.", "Forget", function () { AI.setKey(p.id, "") }) } } } }
+                    onClicked: { var p = pg.cur; win.confirm("Forget the " + p.label + " key?", "Sunna AI can't use " + p.label + " until a key is added again. The key itself still works elsewhere until you revoke it in " + p.label + "'s console.", "Forget", function () { AI.setKey(p.id, "") }) } } } }
         SetRow { visible: pg.cur !== null && pg.cur.connected; title: "Model"; glyph: "sparkle"
             sub: pg.cur && pg.cur.loading ? "Looking at what the account offers…" : ""
             Row { spacing: 8

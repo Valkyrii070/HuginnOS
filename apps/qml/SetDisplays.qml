@@ -98,7 +98,7 @@ Column {
         SetRow { title: "Frame times"; sub: "How smoothly each screen draws, in its top-right corner (Super+Alt+F)."
             Toggle { on: Settings.frameTimes; onToggled: function (v) { Settings.set("frameTimes", v ? "true" : "false") } } } }
     SetCard { title: "Older apps"
-        SetRow { title: "Sharp older apps"; sub: "Apps made for X11 draw themselves at the size of things you chose, instead of being stretched (Huginn's own compositor; opening them again shows the change)."
+        SetRow { title: "Sharp older apps"; sub: "Apps made for X11 draw themselves at the size of things you chose, instead of being stretched (Sunna's own compositor; opening them again shows the change)."
             Toggle { on: Settings.sharpX11; onToggled: function (v) { Settings.set("sharpX11", v ? "true" : "false") } } } }
     SetCard { visible: pg.d.brightness >= 0 || (pg.d.monitors || []).length > 0; title: "Brightness"
         note: (pg.d.monitors || []).length ? "Monitors change their own brightness over the cable (DDC/CI). If one doesn't, turn DDC/CI on in the monitor's own menu." : ""

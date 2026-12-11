@@ -453,7 +453,7 @@ Item {
         ResultRow {
             x: 8; y: 6; width: parent.width - 16
             kind: "ask"; item: root.askItem; glyph: "sparkle"
-            title: (root.history.length ? "Ask a follow-up: “" : "Ask Huginn AI: “") + root.text.trim() + "”"
+            title: (root.history.length ? "Ask a follow-up: “" : "Ask Sunna AI: “") + root.text.trim() + "”"
             sub: "Answered " + root.aiWho + " · Ctrl+Enter"
         }
     }
@@ -471,7 +471,7 @@ Item {
     Isl {   // Huginn AI's answer
         id: answerIsl
         visible: root.answering
-        order: 0; title: "Huginn AI"
+        order: 0; title: "Sunna AI"
         x: root.lx; y: root.top0; width: root.w
         height: Math.min(root.height - y - 60, answerFlick.contentHeight + 104)
         Label { x: 18 + 90; y: 14; width: parent.width - 126; elide: Text.ElideRight; text: "Answered " + root.aiWho; color: Theme.t.text_tertiary; font.pixelSize: 11 }
@@ -502,7 +502,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: root.height - 140; spacing: 8; opacity: root.rise
         Glyph { anchors.verticalCenter: parent.verticalCenter; name: "shield"; size: 14; ink: Theme.t.accent }
-        Label { anchors.verticalCenter: parent.verticalCenter; text: "Searched on this computer. Nothing is sent anywhere until you choose a web result" + (root.aiOn && root.aiState.provider !== "local" ? " or ask Huginn AI." : "."); font.pixelSize: 12; color: Theme.t.text_secondary }
+        Label { anchors.verticalCenter: parent.verticalCenter; text: "Searched on this computer. Nothing is sent anywhere until you choose a web result" + (root.aiOn && root.aiState.provider !== "local" ? " or ask Sunna AI." : "."); font.pixelSize: 12; color: Theme.t.text_secondary }
     }
 
     AppIsland { id: island; visible: false; z: 50; onDone: { island.visible = false; input.forceActiveFocus() } }

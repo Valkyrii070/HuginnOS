@@ -57,7 +57,7 @@ Column {
     readonly property var usedLive: liveList.filter(function (w) { return w.path === Settings.wallpaper })[0] || null
     property string wallTab: madeOne ? "made" : Settings.wallpaper !== "" ? "picture" : "scene"
     SetCard { title: "Wallpaper"
-        note: pg.wallTab === "picture" ? "Your picture is kept in Huginn's own folder, so moving or deleting the original doesn't take it off the desktop. The sign-in screen keeps the realm's scene."
+        note: pg.wallTab === "picture" ? "Your picture is kept in Sunna's own folder, so moving or deleting the original doesn't take it off the desktop. The sign-in screen keeps the realm's scene."
             : pg.wallTab === "made" ? "Make one from a realm's scene in your own colours, a picture or a video, with snow, rain, stars and more moving over it. Share… in the maker saves one as a file to give someone; Add from a file puts one you were given here." : ""
         SetRow { glyph: "image"; tile: "#7C3AED"; title: "On the desktop"
             sub: pg.madeOne ? (pg.usedLive ? pg.usedLive.name : "A live wallpaper you made") : Settings.wallpaper !== "" ? Settings.wallpaper.split("/").pop() : "The realm's living scene"
@@ -95,7 +95,7 @@ Column {
                     Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: "plus"; size: 18 }
                     Label { anchors.horizontalCenter: parent.horizontalCenter; text: "Make one"; font.pixelSize: 12; font.weight: Font.DemiBold } } }
             Pressable { width: 136; height: 77; radius: 10; color: hovered ? Theme.t.hover : (Theme.t.dark ? "#14FFFFFF" : "#0C141E28")
-                onClicked: Picker.open("Add a live wallpaper you were given", [["Huginn wallpapers", "*.huginn-wallpaper"]], function (paths) { if (paths.length) Backend.addLiveWallpaper(paths[0]) })
+                onClicked: Picker.open("Add a live wallpaper you were given", [["Sunna wallpapers", "*.huginn-wallpaper"]], function (paths) { if (paths.length) Backend.addLiveWallpaper(paths[0]) })
                 Column { anchors.centerIn: parent; spacing: 3
                     Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: "download"; size: 16 }
                     Label { anchors.horizontalCenter: parent.horizontalCenter; text: "Add from a file…"; font.pixelSize: 11 } } } }
@@ -123,7 +123,7 @@ Column {
                 onPicked: function (v) { Settings.set("saverAfter", v) } } }
         SetRow { visible: Settings.saver !== "off"; title: "Preview"; sub: "Shows it now"
             Btn { text: "Preview"; onClicked: Backend.previewSaver() } } }
-    SetCard { title: "Icons"; note: "Huginn's own puts every app on smoked glass. Another set changes apps' and folders' icons everywhere; some apps show it after they're opened again. Get more from gnome-look.org (a .tar.gz or .tar.xz), then Add from a File."
+    SetCard { title: "Icons"; note: "Sunna's own puts every app on smoked glass. Another set changes apps' and folders' icons everywhere; some apps show it after they're opened again. Get more from gnome-look.org (a .tar.gz or .tar.xz), then Add from a File."
         Flow { x: 12; width: parent.width - 24; spacing: 10; topPadding: 12; bottomPadding: 6
             Repeater { model: pg.look.iconThemes || []
                 Pressable { required property var modelData; objectName: "icons-" + modelData.id; width: 220; height: 92; radius: 12
@@ -134,8 +134,8 @@ Column {
                     Row { x: 10; y: 10; spacing: 3
                         Repeater { model: modelData.samples.slice(0, 7)
                             Image { required property string modelData; width: 26; height: 26; source: modelData; sourceSize: Qt.size(52, 52); asynchronous: true; fillMode: Image.PreserveAspectFit; smooth: true } } }
-                    Label { x: 12; y: 50; width: parent.width - 50; text: modelData.id === "Huginn" ? "Huginn's own" : modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                    Label { x: 12; y: 68; width: parent.width - 50; text: modelData.user ? "Added by you" : modelData.id === "Huginn" ? "Every app on smoked glass" : "Came with Huginn OS"; secondary: true; font.pixelSize: 10; elide: Text.ElideRight }
+                    Label { x: 12; y: 50; width: parent.width - 50; text: modelData.id === "Huginn" ? "Sunna's own" : modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    Label { x: 12; y: 68; width: parent.width - 50; text: modelData.user ? "Added by you" : modelData.id === "Huginn" ? "Every app on smoked glass" : "Came with Sunna OS"; secondary: true; font.pixelSize: 10; elide: Text.ElideRight }
                     Glyph { visible: parent.chosen; anchors { right: parent.right; bottom: parent.bottom; margins: 10 } name: "check"; size: 16; ink: Theme.t.accent }
                     Seg { visible: modelData.user && !parent.chosen; anchors { right: parent.right; bottom: parent.bottom; margins: 6 } icon: "trash"; tip: "Remove"
                         onClicked: { var id = modelData.id, n = modelData.name; win.confirm("Remove “" + n + "”?", "These icons go from this computer. You can add them again from their file.", "Remove", function () { Backend.removeTheme(id) }) } } } } }
@@ -148,7 +148,7 @@ Column {
                 Row { spacing: 8
                     Btn { text: "Change"; onClicked: { pg.iconFor = modelData.id; pg.chooseIcon() } }
                     Btn { text: "Its Own Again"; onClicked: Backend.resetAppIcon(modelData.id) } } } }
-        SetRow { title: "Put your pictures on Huginn's glass"; sub: "Off: an app's new icon is your picture just as it is"
+        SetRow { title: "Put your pictures on Sunna's glass"; sub: "Off: an app's new icon is your picture just as it is"
             Toggle { on: pg.onGlass; onToggled: function (v) { pg.onGlass = v } } }
     }
     property string iconFor: ""
@@ -163,7 +163,7 @@ Column {
     }
 
     // ---------------------------------------------------------------- the pointer
-    SetCard { title: "Pointer"; note: "The new pointer shows at once over the desktop and Huginn's apps; some other apps show it after they're opened again."
+    SetCard { title: "Pointer"; note: "The new pointer shows at once over the desktop and Sunna's apps; some other apps show it after they're opened again."
         Flow { x: 12; width: parent.width - 24; spacing: 10; topPadding: 12; bottomPadding: 6
             Repeater { model: pg.look.pointerThemes || []
                 Pressable { required property var modelData; objectName: "pointer-" + modelData.id; width: 220; height: 84; radius: 12

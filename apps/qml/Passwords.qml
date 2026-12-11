@@ -52,7 +52,7 @@ GlassWindow {
                 Label { x: 22; y: 20; width: parent.width - 44; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight
                     text: card.kind === "delete" ? "Delete “" + (win.one.title || "this entry") + "”?" : card.kind === "import" ? "Import passwords" : card.kind === "export" ? "Export every password?" : "Change the master password" }
                 Label { visible: card.kind === "delete" || card.kind === "export"; x: 22; y: 52; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true
-                    text: card.kind === "delete" ? "This can't be undone." : "The file is written in the open, so anyone who gets it can read them all. Use it to move to another app, then delete it. It is saved as “Huginn passwords.csv” in Documents." }
+                    text: card.kind === "delete" ? "This can't be undone." : "The file is written in the open, so anyone who gets it can read them all. Use it to move to another app, then delete it. It is saved as “Sunna passwords.csv” in Documents." }
                 // every password out in the open asks for the master password again (an unlocked window was enough)
                 Column { visible: card.kind === "export"; x: 22; y: 140; spacing: 6
                     TextBox { id: eMaster; width: card.width - 44; secret: true; placeholder: "Master password"; onAccepted: exportBtn.clicked() }
@@ -169,7 +169,7 @@ GlassWindow {
             Row { spacing: 4
                 Repeater { model: 4; Rectangle { required property int index; width: 38; height: 4; radius: 2; readonly property int s: Backend.strength(fPass.text)
                     color: index < s ? (s < 2 ? Theme.t.danger : Theme.t.accent) : Theme.t.group } }
-                Label { leftPadding: 8; y: -6; font.pixelSize: 11; secondary: true; text: ["Type one, or let Huginn make it", "Weak: easy to guess", "Fair", "Good", "Strong"][Backend.strength(fPass.text)] } }
+                Label { leftPadding: 8; y: -6; font.pixelSize: 11; secondary: true; text: ["Type one, or let Sunna make it", "Weak: easy to guess", "Fair", "Good", "Strong"][Backend.strength(fPass.text)] } }
             TextBox { id: fSite; width: parent.width; placeholder: "Website, so the browser can fill it in (optional)" }
             TextBox { id: fNotes; width: parent.width; lines: 4; placeholder: "Notes (optional)" }
             Row { spacing: 8; Btn { primary: true; text: "Save"; onClicked: win.keep() } Btn { text: "Cancel"; onClicked: win.open(win.at) } }

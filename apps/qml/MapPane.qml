@@ -22,7 +22,7 @@ Item {
         anchors.fill: parent
         minimumZoomLevel: 2; maximumZoomLevel: 19; zoomLevel: 4
         plugin: Plugin { name: "osm"
-            PluginParameter { name: "osm.useragent"; value: "Huginn Maps" }
+            PluginParameter { name: "osm.useragent"; value: "Sunna Maps" }
             PluginParameter { name: "osm.mapping.providersrepository.disabled"; value: true }
             PluginParameter { name: "osm.mapping.custom.host"; value: pane.tiles }
             PluginParameter { name: "osm.mapping.highdpi_tiles"; value: false } }

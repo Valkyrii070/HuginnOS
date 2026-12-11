@@ -66,7 +66,7 @@ Window {
         Row { anchors.centerIn: parent; spacing: 10
             Glyph { name: "search"; size: 17; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
             Label { id: hintText; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 14
-                text: Backend.have ? "Circle or drag over anything  ·  click on words  ·  Esc to close" : "Look Up needs Huginn's own session to see the screen.  Esc to close" } } }
+                text: Backend.have ? "Circle or drag over anything  ·  click on words  ·  Esc to close" : "Look Up needs Sunna's own session to see the screen.  Esc to close" } } }
 
     Rectangle {
         id: card; visible: win.marked
@@ -103,7 +103,7 @@ Window {
                     TextInput { id: question; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter; clip: true
                         color: Theme.t.text; font.family: Theme.t.font; font.pixelSize: 13; selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent
                         onAccepted: Backend.ask(Backend.text, text); Keys.onEscapePressed: keys.forceActiveFocus()
-                        Label { visible: !question.text; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 13; text: "Ask Huginn AI about this…" } } }
+                        Label { visible: !question.text; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 13; text: "Ask Sunna AI about this…" } } }
                 Btn { id: askBtn; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: Backend.asking ? "Asking…" : "Ask"
                     enabled: !Backend.asking && !Backend.reading; onClicked: Backend.ask(Backend.text, question.text) } }
             Label { visible: !!Backend.answer; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 13; text: Backend.answer }

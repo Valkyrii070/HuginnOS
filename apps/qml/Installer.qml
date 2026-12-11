@@ -8,7 +8,7 @@ import QtQuick.Window
 // screen becomes the installation: what's done, what's being done, the line of light, and what's waiting.
 Window {
     id: win
-    title: "Install Huginn OS"; visible: true; color: "#0B0D10"
+    title: "Install Sunna OS"; visible: true; color: "#0B0D10"
     width: 1280; height: 800; minimumWidth: 1000; minimumHeight: 680
     visibility: demo ? Window.Windowed : Window.FullScreen
     readonly property string stepId: Backend.steps[Backend.step].id
@@ -82,7 +82,7 @@ Window {
         Row { id: nameRow; x: 9; anchors.verticalCenter: parent.verticalCenter; spacing: 9
             Rectangle { width: 20; height: 20; radius: 10; anchors.verticalCenter: parent.verticalCenter
                 gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#7BF0D6" } GradientStop { position: 1; color: "#7B61FF" } } }
-            Label { text: "Install Huginn OS"; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter } } }
+            Label { text: "Install Sunna OS"; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter } } }
     Pill { id: statusPill; anchors { right: parent.right; rightMargin: 12 } y: 12; height: 34; width: statusRow.width + 28
         Row { id: statusRow; x: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 14
             Item { width: netRow.width; height: 26; anchors.verticalCenter: parent.verticalCenter
@@ -109,7 +109,7 @@ Window {
             Switch { title: "Less motion"; on: win.acc.motion; onFlipped: function (v) { Backend.setAccess("motion", v) } }
             Switch { visible: win.acc.hasOsk; title: "On-screen keyboard"; on: win.acc.osk; onFlipped: function (v) { Backend.setAccess("osk", v) } }
             Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: win.ink2; topPadding: 6
-                text: "What's turned on here stays on in Huginn once it's installed. Super + Alt + S reads the screen at any point." } } }
+                text: "What's turned on here stays on in Sunna once it's installed. Super + Alt + S reads the screen at any point." } } }
 
     // ================================================================ the step, in its glass card
     Rectangle {
@@ -124,18 +124,18 @@ Window {
             id: page
             x: 34; y: 26; width: parent.width - 68; height: parent.height - 26 - 70
             readonly property var headings: ({
-                welcome: ["Welcome to Huginn OS", "Velkommen · Bienvenue · Willkommen · Bienvenido · ようこそ"],
+                welcome: ["Welcome to Sunna OS", "Velkommen · Bienvenue · Willkommen · Bienvenido · ようこそ"],
                 keyboard: ["Keyboard", "Pick the layout printed on your keys, then try it below."],
-                network: ["Connect to the internet", "Join a Wi‑Fi network or plug in a cable. No internet here? Skip this step: Huginn installs without it."],
-                check: ["Is this computer ready?", "Huginn looked it over before asking you anything else."],
-                disk: ["Where should Huginn live?", "Nothing changes until you press Install."],
-                extras: ["Make it play, open and run everything", "Some of this can't ship inside Huginn, but you can add it now in one go."],
+                network: ["Connect to the internet", "Join a Wi‑Fi network or plug in a cable. No internet here? Skip this step: Sunna installs without it."],
+                check: ["Is this computer ready?", "Sunna looked it over before asking you anything else."],
+                disk: ["Where should Sunna live?", "Nothing changes until you press Install."],
+                extras: ["Make it play, open and run everything", "Some of this can't ship inside Sunna, but you can add it now in one go."],
                 apps: ["What should come with it?", "Everything is included. Turn off what you won't use: the App Store can add it back later."],
-                windows: ["Bring your things from Windows", "Windows keeps everything; Huginn gets a copy."],
+                windows: ["Bring your things from Windows", "Windows keeps everything; Sunna gets a copy."],
                 you: ["Who will use this computer?", "You can add more people later in Settings › Users."],
                 time: ["Time zone", "The clock and calendar follow it. It changes by itself when you travel, if you like, later."],
                 safety: ["Keep it safe", "If this computer is lost or stolen, nobody can read what's on it."],
-                ready: ["Ready to install", "Look this over. Installing takes about ten minutes; you can keep trying Huginn meanwhile."] })
+                ready: ["Ready to install", "Look this over. Installing takes about ten minutes; you can keep trying Sunna meanwhile."] })
             Label { id: stepNo; visible: win.stepId !== "welcome"; text: win.stepId === "ready" ? "Last look" : "Step " + Backend.step + " of " + (Backend.steps.length - 2)
                 font.pixelSize: 12; font.weight: Font.DemiBold; font.letterSpacing: 1; font.capitalization: Font.AllUppercase; color: win.teal }
             Label { id: heading; objectName: "heading"; anchors { top: stepNo.visible ? stepNo.bottom : parent.top; topMargin: 6 } text: page.headings[win.stepId][0]; font.pixelSize: 30; font.weight: Font.Light }
@@ -159,8 +159,8 @@ Window {
                                     Label { x: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; font.weight: modelData.id === Backend.language ? Font.DemiBold : Font.Normal }
                                     MouseArea { id: lh; anchors.fill: parent; hoverEnabled: true; onClicked: Backend.setLanguage(modelData.id) } } } } }
                     Column { x: langBox.width + 22; width: parent.width - x; spacing: welcomePage.tight ? 8 : 12
-                        Repeater { model: [{ id: "try", glyph: "eye", title: "Try it first", line: "Use Huginn from this drive. Nothing on the computer changes. Install whenever you like, from the dock." },
-                                           { id: "install", glyph: "download", title: "Install Huginn OS", line: "About nine short questions, then it puts itself in place while you wait or keep trying it." }]
+                        Repeater { model: [{ id: "try", glyph: "eye", title: "Try it first", line: "Use Sunna from this drive. Nothing on the computer changes. Install whenever you like, from the dock." },
+                                           { id: "install", glyph: "download", title: "Install Sunna OS", line: "About nine short questions, then it puts itself in place while you wait or keep trying it." }]
                             Rectangle { required property var modelData
                                 objectName: "choose-" + modelData.id
                                 width: parent.width; height: welcomePage.tight ? 74 : 92; radius: 18
@@ -178,7 +178,7 @@ Window {
                         Rectangle { width: parent.width; height: helpCol.height + 24; radius: 16; color: Qt.rgba(0, 0, 0, 0.2); border.width: 1; border.color: win.edge
                             Column { id: helpCol; x: 14; y: 12; width: parent.width - 28; spacing: 6
                                 Label { text: "Help seeing, hearing and typing, before anything else"; font.weight: Font.DemiBold }
-                                Label { visible: !welcomePage.tight; text: "Stays on in Huginn once it's installed"; color: win.ink2; font.pixelSize: 12 }
+                                Label { visible: !welcomePage.tight; text: "Stays on in Sunna once it's installed"; color: win.ink2; font.pixelSize: 12 }
                                 Flow { objectName: "helpChips"; width: parent.width; spacing: 6; topPadding: 4
                                     Repeater { model: [["reader", "Read the screen aloud"], ["bigger", "Everything bigger"], ["contrast", "Stronger contrast"], ["motion", "Less motion"], ["osk", "On-screen keyboard"]]
                                         Rectangle { required property var modelData
@@ -224,7 +224,7 @@ Window {
                         Column { anchors.verticalCenter: parent.verticalCenter; spacing: 2; width: parent.width - 40
                             Label { objectName: "netTitle"; text: Backend.wifi.wired ? "Connected by cable" : (Backend.wifi.connected ? "Connected to " + Backend.wifi.connected : "Not connected"); font.weight: Font.DemiBold }
                             Label { width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
-                                text: Backend.online ? (Backend.wifi.connected ? "The installed Huginn joins this network too. " : "") + "What you pick in Extras and Apps comes in the background after the first start."
+                                text: Backend.online ? (Backend.wifi.connected ? "The installed Sunna joins this network too. " : "") + "What you pick in Extras and Apps comes in the background after the first start."
                                     : Backend.wifi.available === false ? "This computer has no Wi‑Fi. Plug in a network cable, or skip this step."
                                     : "Pick a Wi‑Fi network below, or plug in a cable." } } } }
                 Item { id: wifiPanel; anchors { top: netState.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: netFoot.top; bottomMargin: 8 }
@@ -257,7 +257,7 @@ Window {
                         Row { spacing: 8
                             Btn { text: "Look again"; onClicked: Backend.refreshWifi() } } } }
                 Label { id: netFoot; anchors.bottom: parent.bottom; width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 11
-                    text: "Without the internet, Huginn still installs completely. Media formats, drivers and apps you pick come the first time it's online." }
+                    text: "Without the internet, Sunna still installs completely. Media formats, drivers and apps you pick come the first time it's online." }
                 }
 
                 // ---------------------------------------------------- is this computer ready?
@@ -299,7 +299,7 @@ Window {
                             Choice { objectName: "codecs-download"; title: "Download them from Ubuntu · recommended"; on: Backend.extras.codecs === "download"
                                 line: "Ubuntu's ready-made packages (the restricted extras, and AAC for Bluetooth headphones), kept up to date with Software Update."; onPicked: Backend.setExtra("codecs", "download") }
                             Choice { objectName: "codecs-build"; title: "Build them on this computer"; on: Backend.extras.codecs === "build"
-                                line: "Huginn fetches FFmpeg's source and builds it with every format, in the background after the first start. Slower, and you see exactly what goes in."
+                                line: "Sunna fetches FFmpeg's source and builds it with every format, in the background after the first start. Slower, and you see exactly what goes in."
                                 onPicked: Backend.setExtra("codecs", "build") }
                             Choice { objectName: "codecs-none"; title: "Not now"; on: Backend.extras.codecs === "none"
                                 line: "Open formats (WebM, AV1, Opus, FLAC) still play. Add the rest later in Settings."; onPicked: Backend.setExtra("codecs", "none") }
@@ -316,17 +316,17 @@ Window {
                             Switch { visible: !!Backend.extras.hasNvidia; title: "NVIDIA's own driver"; line: "Faster for games. Ubuntu's signed build, so Secure Boot stays on."
                                 on: !!Backend.extras.nvidia; onFlipped: function (v) { Backend.setExtra("nvidia", v) } }
                             Label { visible: !Backend.extras.hasNvidia; width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
-                                text: Backend.works.length ? Backend.works[0].title + ": built into Huginn. Nothing to add." : "This computer's graphics are built into Huginn." }
+                                text: Backend.works.length ? Backend.works[0].title + ": built into Sunna. Nothing to add." : "This computer's graphics are built into Sunna." }
                             Switch { title: "Printers and scanners"; line: "The makers' drivers, for when one is plugged in."
                                 on: !!Backend.extras.printers; onFlipped: function (v) { Backend.setExtra("printers", v) } }
                             Item { width: 1; height: 8 }
                             Label { text: "Bluetooth headphones"; font.pixelSize: 16; font.weight: Font.DemiBold }
                             Switch { objectName: "lhdc"; title: "LHDC, built on this computer"
-                                line: "For headphones that have it. Huginn doesn't include it: this computer downloads it from Google's Android source and builds it. LDAC and aptX are already in."
+                                line: "For headphones that have it. Sunna doesn't include it: this computer downloads it from Google's Android source and builds it. LDAC and aptX are already in."
                                 on: !!Backend.extras.lhdc; onFlipped: function (v) { Backend.setExtra("lhdc", v) } }
                             Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; topPadding: 6; color: Backend.extras.online ? win.ink2 : win.amber
                                 text: Backend.extras.online ? "These come in the background after the first start, so installing isn't any slower."
-                                                            : "Not online now: these come the first time Huginn is online, in the background." } } }
+                                                            : "Not online now: these come the first time Sunna is online, in the background." } } }
                 }
 
                 // ---------------------------------------------------- disk
@@ -351,7 +351,7 @@ Window {
                                         Label { text: modelData.model; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                                         Label { text: modelData.sizeText; secondary: true; anchors.verticalCenter: parent.verticalCenter } }
                                     MouseArea { id: dh; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setDisk(modelData.path) } } } }
-                        Label { visible: Backend.disks.length === 0; text: "No disk was found to put Huginn OS on."; color: Theme.t.danger }
+                        Label { visible: Backend.disks.length === 0; text: "No disk was found to put Sunna OS on."; color: Theme.t.danger }
                         // the disk as it will be: a bar of what's on it, with Huginn OS where it would go
                         Column { visible: !!Backend.chosenDisk.path; width: parent.width; spacing: 6
                             Row { spacing: 8
@@ -359,11 +359,11 @@ Window {
                                 Label { text: (Backend.chosenDisk.sizeText || "") + " · " + (Backend.chosenDisk.kind || "") + (Backend.chosenDisk.systems && Backend.chosenDisk.systems.length ? " · has " + Backend.chosenDisk.systems.join(" and ") : ""); secondary: true } }
                             Rectangle { objectName: "diskBar"; width: parent.width; height: 34; radius: 10; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine; clip: true
                                 Row { anchors.fill: parent; anchors.margins: 3; spacing: 2
-                                    Repeater { model: Backend.mode === "erase" ? [{ label: "Huginn OS", holds: "Huginn", share: 1, sizeText: Backend.chosenDisk.sizeText }]
+                                    Repeater { model: Backend.mode === "erase" ? [{ label: "Sunna OS", holds: "Huginn", share: 1, sizeText: Backend.chosenDisk.sizeText }]
                                                     : Backend.mode === "shrink" && Backend.shrink.state === "ok" ? (Backend.chosenDisk.bar || []).reduce(function (out, b) {
                                                           if (b.holds === "Windows" && Math.abs(b.share - Backend.chosenDisk.shrinkSize / Backend.chosenDisk.size) < 0.001) {
                                                               out.push({ label: b.label, holds: "Windows", share: b.share - Backend.shrink.huginnFraction, sizeText: Backend.shrink.windowsText })
-                                                              out.push({ label: "Huginn OS", holds: "Huginn", share: Backend.shrink.huginnFraction, sizeText: Backend.shrink.huginnText })
+                                                              out.push({ label: "Sunna OS", holds: "Huginn", share: Backend.shrink.huginnFraction, sizeText: Backend.shrink.huginnText })
                                                           } else out.push(b)
                                                           return out }, [])
                                                     : (Backend.chosenDisk.bar || [])
@@ -372,15 +372,15 @@ Window {
                                             width: Math.max(6, (parent.width - 2 * ((Backend.chosenDisk.bar || []).length)) * modelData.share); height: parent.height; radius: 7
                                             color: ours ? Theme.t.accent : modelData.free ? "transparent" : ({ Windows: "#2F6FDB", Linux: "#E8833A", EFI: "#6B7280", macOS: "#A3A3A3" }[modelData.holds] || "#4B5563")
                                             border.width: modelData.free && !ours ? 1 : 0; border.color: Theme.t.separator
-                                            Label { anchors.centerIn: parent; visible: parent.width > 90; text: (parent.ours ? "Huginn OS" : modelData.label) + "  " + modelData.sizeText; font.pixelSize: 11
+                                            Label { anchors.centerIn: parent; visible: parent.width > 90; text: (parent.ours ? "Sunna OS" : modelData.label) + "  " + modelData.sizeText; font.pixelSize: 11
                                                 color: parent.ours ? Theme.t.onAccent : "#FFFFFF"; font.weight: Font.DemiBold } } } } } }
                         // how to use it
                         Repeater {
                             model: [{ id: "shrink", glyph: "split", title: "Install beside " + (Backend.chosenDisk.shrinkLabel || "Windows"),
                                       line: Backend.chosenDisk.bitlocker && !Backend.chosenDisk.shrinkPart ? "Windows is locked with BitLocker here. Turn BitLocker off in Windows first, or shrink it there (Disk Management)."
-                                          : "Windows gives Huginn OS some of its room. Its files stay; you'll choose which to start each time.",
+                                          : "Windows gives Sunna OS some of its room. Its files stay; you'll choose which to start each time.",
                                       ok: !!Backend.chosenDisk.shrinkPart, show: !!Backend.chosenDisk.shrinkPart || !!Backend.chosenDisk.bitlocker },
-                                    { id: "erase", glyph: "trash", title: "Erase the disk and install Huginn OS",
+                                    { id: "erase", glyph: "trash", title: "Erase the disk and install Sunna OS",
                                       line: "Everything on " + (Backend.chosenDisk.model || "the disk") + " is deleted" + (Backend.chosenDisk.systems && Backend.chosenDisk.systems.length ? ", " + Backend.chosenDisk.systems.join(" and ") + " too." : ".")
                                             + (Backend.chosenDisk.mounted ? " (It's open in Files now; it will be closed first.)" : ""), ok: true },
                                     { id: "free", glyph: "split", title: Backend.chosenDisk.systems && Backend.chosenDisk.systems.length ? "Use the free space beside " + Backend.chosenDisk.systems.join(" and ") : "Use the free space",
@@ -388,7 +388,7 @@ Window {
                                           : Backend.chosenDisk.systems && Backend.chosenDisk.systems.length ? Backend.chosenDisk.freeText + " of free space. You'll choose which system to start each time the computer starts."
                                           : Backend.chosenDisk.freeText + " of free space. What's already on the disk stays as it is.",
                                       ok: (Backend.chosenDisk.freeBytes || 0) >= 20e9 },
-                                    { id: "manual", glyph: "sliders", title: "Choose partitions myself", line: "For people who've already made room: pick the partition for Huginn OS.", ok: true }]
+                                    { id: "manual", glyph: "sliders", title: "Choose partitions myself", line: "For people who've already made room: pick the partition for Sunna OS.", ok: true }]
                             Rectangle { required property var modelData
                                 objectName: "mode-" + modelData.id
                                 readonly property bool on: Backend.mode === modelData.id
@@ -412,7 +412,7 @@ Window {
                                     text: Backend.shrink.state === "probing" ? "Looking at how much room Windows can give\u2026 (this can take a minute)" : Backend.shrink.why; secondary: Backend.shrink.state === "probing" }
                                 Row { visible: Backend.shrink.state === "ok"; width: parent.width
                                     Label { width: parent.width / 2; text: (Backend.chosenDisk.shrinkLabel || "Windows") + " keeps " + Backend.shrink.windowsText; font.weight: Font.DemiBold }
-                                    Label { width: parent.width / 2; horizontalAlignment: Text.AlignRight; text: "Huginn OS gets " + Backend.shrink.huginnText; font.weight: Font.DemiBold; color: Theme.t.accent } }
+                                    Label { width: parent.width / 2; horizontalAlignment: Text.AlignRight; text: "Sunna OS gets " + Backend.shrink.huginnText; font.weight: Font.DemiBold; color: Theme.t.accent } }
                                 Item { objectName: "shrinkSlider"; visible: Backend.shrink.state === "ok"; width: parent.width; height: 28
                                     Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 8; radius: 4; color: "#2F6FDB" }
                                     Rectangle { anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; width: parent.width * Backend.shrink.share; height: 8; radius: 4; color: Theme.t.accent }
@@ -431,9 +431,9 @@ Window {
                                         Label { text: modelData.holds + (modelData.label ? " · " + modelData.label : ""); width: 220; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                                         Label { text: modelData.sizeText; secondary: true; width: 70; anchors.verticalCenter: parent.verticalCenter } }
                                     Row { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 6
-                                        Btn { pill: true; primary: Backend.root === modelData.path; text: "Huginn OS"; enabled: modelData.size >= 20e9; onClicked: Backend.setRoot(modelData.path) }
+                                        Btn { pill: true; primary: Backend.root === modelData.path; text: "Sunna OS"; enabled: modelData.size >= 20e9; onClicked: Backend.setRoot(modelData.path) }
                                         Btn { visible: Backend.firmware === "uefi" && modelData.holds === "EFI"; pill: true; primary: Backend.efi === modelData.path; text: "EFI"; onClicked: Backend.setEfi(modelData.path) } } } }
-                            Label { text: "The partition for Huginn OS is formatted. The EFI partition is shared, not formatted."; secondary: true; font.pixelSize: 12 } }
+                            Label { text: "The partition for Sunna OS is formatted. The EFI partition is shared, not formatted."; secondary: true; font.pixelSize: 12 } }
                     }
                 }
 
@@ -489,7 +489,7 @@ Window {
                                     Column { width: parent.width - 130; spacing: 2
                                         Label { text: "Bring the apps you use on Windows?"; font.weight: Font.DemiBold }
                                         Label { width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
-                                            text: "Found in Windows. Huginn adds their Linux versions from Flathub after the first start." } }
+                                            text: "Found in Windows. Sunna adds their Linux versions from Flathub after the first start." } }
                                     Btn { text: "Add all " + (Backend.apps.windowsApps || []).length; onClicked: Backend.setApp("allWindowsApps", true) } }
                                 Flow { width: parent.width; spacing: 6
                                     Repeater { model: Backend.apps.windowsApps || []
@@ -521,7 +521,7 @@ Window {
                                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setBring("folder", modelData.key) } } } }
                         Small { visible: Backend.windows.state === "ok" && !Backend.windows.skip; text: "How"; topPadding: 4 }
                         Row { visible: Backend.windows.state === "ok" && !Backend.windows.skip; width: parent.width; spacing: 10
-                            Choice { width: (parent.width - 10) / 2; title: "Copy"; line: "After Huginn's first start, in the background, so installing isn't any slower. Nothing is overwritten."
+                            Choice { width: (parent.width - 10) / 2; title: "Copy"; line: "After Sunna's first start, in the background, so installing isn't any slower. Nothing is overwritten."
                                 on: Backend.windows.how === "copy"; onPicked: Backend.setBring("how", "copy") }
                             Choice { width: (parent.width - 10) / 2; title: "Use them where they are"; line: "Windows' folders show in Files, read-only, and stay in Windows."
                                 on: Backend.windows.how === "link"; onPicked: Backend.setBring("how", "link") } }
@@ -531,7 +531,7 @@ Window {
                             on: !!(Backend.windows.bookmarks || {}).on; onFlipped: function (v) { Backend.setBring("bookmarks", v) } }
                         Switch { visible: Backend.windows.state === "ok"; title: "Don't bring anything"; on: !!Backend.windows.skip; onFlipped: function (v) { Backend.setBring("skip", v) } }
                         Label { visible: !!Backend.windows.fastStartup; width: parent.width; wrapMode: Text.WordWrap; color: win.amber; font.pixelSize: 12
-                            text: "Windows' Fast Startup is on: shut Windows down fully before the first start of Huginn, or your things can't be read then." } }
+                            text: "Windows' Fast Startup is on: shut Windows down fully before the first start of Sunna, or your things can't be read then." } }
                 }
 
                 // ---------------------------------------------------- you
@@ -620,7 +620,7 @@ Window {
                 // ---------------------------------------------------- keep it safe
                 Flickable { visible: win.stepId === "safety"; anchors.fill: parent; contentHeight: Math.max(sfL.height, sfR.height) + 10; clip: true; boundsBehavior: Flickable.StopAtBounds
                     Column { id: sfL; width: parent.width * 0.56; spacing: 8
-                        Label { text: "Encrypt Huginn"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        Label { text: "Encrypt Sunna"; font.pixelSize: 16; font.weight: Font.DemiBold }
                         Choice { objectName: "encryptOn"; title: "With a password · suggested"; on: Backend.encrypt; visible: Backend.safety.canEncrypt
                             line: "Asked for on the start screen. Moving the drive to another computer won't open it."
                             onPicked: Backend.setEncrypt(true, win.encOne === win.encTwo ? win.encOne : "") }
@@ -647,14 +647,14 @@ Window {
                                         Rectangle { required property var modelData; required property int index; width: rkW.width + 18; height: 28; radius: 8; color: Qt.rgba(1, 1, 1, 0.07)
                                             Label { id: rkW; anchors.centerIn: parent; text: (index + 1) + " " + modelData; font.family: Theme.t.fontMono; font.pixelSize: 13 } } } }
                                 Label { width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
-                                    text: "Write these down, or take a photo of them. They open Huginn if the password is forgotten; nobody, Huginn included, can open it otherwise." } } } }
+                                    text: "Write these down, or take a photo of them. They open Sunna if the password is forgotten; nobody, Sunna included, can open it otherwise." } } } }
                     Column { id: sfR; x: sfL.width + 22; width: parent.width - x; spacing: 4
                         Label { text: "Privacy and protection"; font.pixelSize: 16; font.weight: Font.DemiBold; bottomPadding: 4 }
                         Switch { title: "A restore point before every update"; line: "Undo an update from the start screen."; on: Backend.safety.restorePoints; onFlipped: function (v) { Backend.setSafety("restorePoints", v) } }
                         Switch { title: "Firewall"; line: "Nothing comes in unless an app asks."; on: Backend.safety.firewall; onFlipped: function (v) { Backend.setSafety("firewall", v) } }
                         Switch { title: "Security fixes by themselves"; line: "Bigger updates still ask first."; on: Backend.safety.autoUpdates; onFlipped: function (v) { Backend.setSafety("autoUpdates", v) } }
                         Label { width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12; topPadding: 8
-                            text: "Huginn never sends crash reports or anything else without asking. All of these can be changed in Settings › Privacy & Security." } }
+                            text: "Sunna never sends crash reports or anything else without asking. All of these can be changed in Settings › Privacy & Security." } }
                 }
 
                 // ---------------------------------------------------- the last look
@@ -747,7 +747,7 @@ Window {
         Column {
             id: runCol; x: 34; y: 30; width: parent.width - 68; spacing: 16
             Label { objectName: "runTitle"; font.pixelSize: 30; font.weight: Font.Light
-                text: Backend.state === "done" ? "Huginn OS is ready" : Backend.state === "error" ? "The installation stopped" : "Huginn is settling in" }
+                text: Backend.state === "done" ? "Sunna OS is ready" : Backend.state === "error" ? "The installation stopped" : "Sunna is settling in" }
             Label { width: parent.width; wrapMode: Text.WordWrap; color: Backend.state === "error" ? Theme.t.danger : win.ink2
                 text: Backend.state === "done" ? "Restart the computer, and take out the installation drive when the screen goes dark."
                     : Backend.state === "error" ? Backend.error
@@ -795,7 +795,7 @@ Window {
             Label { visible: Backend.state === "done" && Backend.later !== ""; width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; text: Backend.later }
             Row { spacing: 10
                 Btn { visible: Backend.state === "installing"; text: win.showLog ? "Hide Details" : "Show Details"; onClicked: win.showLog = !win.showLog }
-                Btn { visible: Backend.state === "installing"; text: "Keep Trying Huginn Meanwhile"; onClicked: win.visibility = Window.Minimized }
+                Btn { visible: Backend.state === "installing"; text: "Keep Trying Sunna Meanwhile"; onClicked: win.visibility = Window.Minimized }
                 Btn { visible: Backend.state === "done"; text: "Keep Trying It"; onClicked: Qt.quit() }
                 Btn { visible: Backend.state === "done"; objectName: "restart"; primary: true; text: "Restart Now"; onClicked: Backend.restart() }
                 Btn { visible: Backend.state === "error"; text: "Save the Log"; onClicked: { var f = Backend.saveLog(); toast.say(f ? "Saved to " + f : "Couldn't save it.", !f) } }

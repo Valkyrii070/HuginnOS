@@ -12,7 +12,7 @@ Column {
         Rectangle { visible: osLogo === ""; x: 34; width: 92; height: 92; radius: 46; anchors.verticalCenter: parent.verticalCenter
             gradient: Gradient { GradientStop { position: 0; color: Theme.t.glowA } GradientStop { position: 1; color: Theme.t.glowB } } }
         Column { x: 150; anchors.verticalCenter: parent.verticalCenter; spacing: 4
-            Label { text: "Huginn OS"; font.pixelSize: 30; font.weight: Font.Light }
+            Label { text: "Sunna OS"; font.pixelSize: 30; font.weight: Font.Light }
             Label { text: "Version 0.1 · built on Ubuntu 26.04 LTS"; secondary: true }
             Btn { text: "Check for Updates"; pill: true; onClicked: win.go("updates") } } }
     SetCard { title: "This computer"

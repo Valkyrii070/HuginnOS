@@ -15,7 +15,7 @@ Column {
                 gradient: Gradient { GradientStop { position: 0; color: "#5EC8FF" } GradientStop { position: 1; color: "#1A73E8" } }
                 Text { anchors.centerIn: parent; text: "Aa"; color: "#FFFFFF"; font.pixelSize: 26 * Number(Settings.uiScale); font.weight: Font.DemiBold } }
             Column { anchors.verticalCenter: parent.verticalCenter; spacing: 6; width: pg.width - 190
-                Label { text: "Make Huginn work the way you do"; font.pixelSize: 17; font.weight: Font.DemiBold }
+                Label { text: "Make Sunna work the way you do"; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true
                     text: [Settings.contrast ? "High contrast" : "", Settings.reduceTransparency ? "solid surfaces" : "", Settings.reduceMotion ? "no motion" : "",
                            Number(Settings.uiScale) > 1 ? "everything " + Math.round(Number(Settings.uiScale) * 100) + "%" : "", pg.a.reader ? "screen reader on" : "",
@@ -30,7 +30,7 @@ Column {
             SetChoice { each: 64; options: [["1.2", "A little"], ["1.5", "More"], ["2", "Double"]]; value: String(pg.a.zoomStep || 1.2); onPicked: function (v) { Backend.setA11y("zoomStep", v) } } }
         SetRow { visible: !!pg.a.zoom; title: "When the pointer moves"
             SetChoice { each: 104; options: [["0", "Follow it"], ["1", "Keep it centred"], ["2", "Push at edges"]]; value: pg.a.zoomFollow || "0"; onPicked: function (v) { Backend.setA11y("zoomFollow", v) } } }
-        SetRow { glyph: "expand"; tile: "#6366F1"; title: "Make everything bigger"; sub: "Text, controls and pictures in Huginn's apps and the top bar. Apps change when they're next opened."
+        SetRow { glyph: "expand"; tile: "#6366F1"; title: "Make everything bigger"; sub: "Text, controls and pictures in Sunna's apps and the top bar. Apps change when they're next opened."
             SetChoice { each: 54; options: [["1", "100%"], ["1.25", "125%"], ["1.5", "150%"], ["1.75", "175%"], ["2", "200%"]]; value: Settings.uiScale; onPicked: function (v) { Settings.set("uiScale", v) } } }
         SetRow { glyph: "contrast"; tile: "#111827"; title: "High contrast"; sub: "Solid backgrounds, stronger text and clear outlines on every control."
             Toggle { on: Settings.contrast; onToggled: function (v) { Settings.set("contrast", v ? "true" : "false") } } }

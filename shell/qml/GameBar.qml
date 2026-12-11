@@ -66,7 +66,7 @@ Item {
                 FrameGraph { x: 14; y: 32; width: parent.width - 28; height: 48; values: parent.graph; visible: parent.graph.length > 4
                     ink: Theme.t.accent; hitchInk: "#E0A33A"; guideInk: Qt.rgba(Theme.t.text.r, Theme.t.text.g, Theme.t.text.b, 0.25) }
                 Label { visible: parent.graph.length <= 4; x: 14; y: 40; width: parent.width - 28; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.text_secondary
-                    text: root.win && root.win.app ? "Waiting for " + root.win.app + " to draw…" : "Frame times show for the game in front, on Huginn's own desktop." }
+                    text: root.win && root.win.app ? "Waiting for " + root.win.app + " to draw…" : "Frame times show for the game in front, on Sunna's own desktop." }
             }
             // testing a game: for those who make them (Settings › Desktop › Game testing tools)
             Row {

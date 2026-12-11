@@ -37,7 +37,7 @@ Item {
         if (liveIsl.visible && liveIsl.width > 1) r.push([liveIsl.x, 0, liveIsl.width, height])
         return r
     }
-    property string appName: "Huginn"
+    property string appName: "Sunna"
     // The app's name opens its one menu (AppMenuIsland.qml, in a surface of its own); "A row of menus" (Settings ›
     // Desktop & Dock) puts the app's groups along the bar instead, each opening its own list.
     signal appMenu(string group)

@@ -341,7 +341,7 @@ GlassWindow {
                 Rectangle { visible: !pane.mine; width: parent.width; height: steamNote.height + 20; radius: 12; color: win.pick
                     Label { id: steamNote; x: 12; y: 10; width: parent.width - 24; wrapMode: Text.WordWrap; font.pixelSize: 11
                         text: pane.heroic ? "Heroic starts this " + (pane.g.shop || "") + " game and keeps its settings: which Wine or Proton, the overlay, arguments, cloud saves. Change them in Heroic; Games shows it and plays it."
-                                          : "Steam starts this game. Huginn hands it these settings through the game's Launch Options in Steam, so they apply every time, even when you start it from Steam." } }
+                                          : "Steam starts this game. Sunna hands it these settings through the game's Launch Options in Steam, so they apply every time, even when you start it from Steam." } }
                 Btn { visible: pane.heroic; text: "Open Heroic"; onClicked: Backend.openHeroic() }
                 Column { visible: !pane.heroic; width: parent.width; spacing: 6
 
@@ -413,7 +413,7 @@ GlassWindow {
                             text: pane.g.needsHook || pane.g.needsProton
                                   ? (Backend.busy === "steam-setup" ? "Closing Steam and setting this up…"
                                      : "Steam is open, and would put back its own copy of this game's settings when it closes. Close it once to set this up; it starts again by itself.")
-                                  : pane.g.hooked ? "Its Launch Options start it through Huginn, so the settings above apply each time it starts, from here or from Steam."
+                                  : pane.g.hooked ? "Its Launch Options start it through Sunna, so the settings above apply each time it starts, from here or from Steam."
                                   : "Nothing to hand Steam: everything above is at its usual setting." }
                         Row { spacing: 6
                             Btn { primary: true; visible: !!(pane.g.needsHook || pane.g.needsProton); text: "Close Steam and Set Up"; opacity: Backend.busy ? 0.5 : 1

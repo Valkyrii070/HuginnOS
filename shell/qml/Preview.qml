@@ -4,7 +4,7 @@ import QtQuick.Window
 // Design preview: the whole shell in one ordinary window. Runs anywhere Qt runs.
 Window {
     id: win
-    width: 1600; height: 1000; visible: true; title: "Huginn Shell preview"
+    width: 1600; height: 1000; visible: true; title: "Sunna Shell preview"
     color: Theme.t.window
     property string open: startMenus ? "menu" : startOpen === "tabs" || startOpen === "live" ? "" : startOpen
     onOpenChanged: if (open === "menu") Status.loadMenus()

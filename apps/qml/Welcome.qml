@@ -6,11 +6,11 @@ GlassWindow {
     title: "Welcome"; width: 780; height: 620; glow: "bottom"; padTop: 40
     property int step: Math.max(0, Math.min(steps.length - 1, parseInt(startPage) || 0))
     readonly property var steps: [
-        ["Welcome to Huginn OS", "A calm desktop built around the Huginn browser. This short tour shows where things are. It takes about a minute, and you can skip it."],
+        ["Welcome to Sunna OS", "A calm desktop built around the Huginn browser. This short tour shows where things are. It takes about a minute, and you can skip it."],
         ["The dock is home base", "The first button opens the launcher with all your apps and a search box. Next to it are your pinned apps; web apps you install from Huginn are round. A dot means an app is running."],
         ["The top bar tells you what's happening", "Time and date on the left, then the app you're using: click its name for its menus. On the right, Wi‑Fi, battery and the control center for quick settings and notifications."],
         ["Make it yours", "A realm sets the accent colour, the window tint and the wallpaper glow everywhere at once. Pick one, and choose light or dark. You can change both later in Settings."],
-        ["Some apps have names", "Huginn's bigger apps have names of their own, like Forge and Valhalla. Wherever you meet one, what it does is said beside it, and searching for the job (“backup”, “games”) finds it."],
+        ["Some apps have names", "Sunna's bigger apps have names of their own, like Forge and Valhalla. Wherever you meet one, what it does is said beside it, and searching for the job (“backup”, “games”) finds it."],
         ["You're ready", "Find more apps in the App Store. Your files are in Files, and Settings has everything else. Nothing here needs a terminal."]]
     Item { anchors.fill: parent
         Rectangle { id: art; x: 24; y: 24; width: parent.width - 48; height: 250; radius: Theme.t.radiusTile; clip: true

@@ -91,7 +91,7 @@ GlassWindow {
 
             SetCard { visible: !!hpage.hs.supported; title: "Lighting"
                 note: hpage.v.effect === "own" ? "The headset runs its own lighting, as it does without software."
-                      : "While Huginn has its lights, Huginn also answers its mute button: the headset leaves that to whoever has them."
+                      : "While Sunna has its lights, Sunna also answers its mute button: the headset leaves that to whoever has them."
                 SetRow { title: "Colour"
                     Row { spacing: 8
                         Seg { objectName: "hl_own"; text: "Its own"; on: hpage.v.effect === "own"; anchors.verticalCenter: parent.verticalCenter; onClicked: Backend.setHeadsetLight("own", "") }
@@ -127,9 +127,9 @@ GlassWindow {
                         Repeater { model: [["device", "Their own effects"], ["keys", "Keys"], ["sound", "Follow the sound"]]
                             Seg { required property var modelData; objectName: "desk_" + modelData[0]; text: modelData[1]; on: lpage.lt.mode === modelData[0]; onClicked: Backend.setLightingMode("", modelData[0]) } } } } }
             SetCard { title: "While you play"
-                SetRow { title: "Games' own Razer Chroma lighting"; sub: "Games that light Razer devices on Windows do it here too: Huginn answers at Chroma's own address"
+                SetRow { title: "Games' own Razer Chroma lighting"; sub: "Games that light Razer devices on Windows do it here too: Sunna answers at Chroma's own address"
                     Toggle { objectName: "chroma"; on: !!lpage.lt.chroma; onToggled: function (v) { Backend.setChroma(v) } } }
-                SetRow { title: "Game events"; sub: "Counter-Strike 2 and Dota 2 tell Huginn your health, flashes, the bomb and mana. Adds a small file to each game's own settings folder."
+                SetRow { title: "Game events"; sub: "Counter-Strike 2 and Dota 2 tell Sunna your health, flashes, the bomb and mana. Adds a small file to each game's own settings folder."
                     Toggle { objectName: "gsi"; on: !!lpage.lt.gsi; onToggled: function (v) { Backend.setGameEvents(v) } } } }
             SetCard { visible: (lpage.lt.games || []).length > 0; title: "Each game"
                 note: "\u201CLike the desktop\u201D follows the choice above. A game's own Chroma lighting, when it has some and that's on, comes first."

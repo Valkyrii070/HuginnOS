@@ -1717,7 +1717,7 @@ def main() -> int:
     name_process("huginn-shell")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--preview", action="store_true")
-    ap.add_argument("--compositor", action="store_true", help="be the compositor too (Huginn's own; the preview session)")
+    ap.add_argument("--compositor", action="store_true", help="be the compositor too (Sunna's own; the preview session)")
     ap.add_argument("--windowed", action="store_true", help="--compositor in an ordinary window (tests)")
     ap.add_argument("--socket", default="huginn-0", help="--compositor: the Wayland socket apps connect to")
     ap.add_argument("--no-services", action="store_true", help="--compositor: don't start the session's services in it")
@@ -1815,7 +1815,7 @@ def main() -> int:
         import huginn_ai
         ai = huginn_ai.make(bool(args.preview), "search")
     except Exception as err:                                          # noqa: BLE001  (Search works without it)
-        print("Huginn AI isn't available:", err, file=sys.stderr)
+        print("Sunna AI isn't available:", err, file=sys.stderr)
     ctx.setContextProperty("AI", ai)
     clips = None
     try:                                                              # clipboard history (Super+V)

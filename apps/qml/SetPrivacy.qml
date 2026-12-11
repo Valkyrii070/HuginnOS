@@ -9,7 +9,7 @@ Column {
     Rectangle { width: parent.width; height: 84; radius: Theme.t.radiusCard; color: Qt.rgba(0.15, 0.64, 0.35, Theme.t.dark ? 0.16 : 0.10); border.width: 1; border.color: Qt.rgba(0.15, 0.64, 0.35, 0.4)
         Glyph { x: 20; anchors.verticalCenter: parent.verticalCenter; name: "shield"; size: 34; ink: "#27A35A" }
         Column { x: 72; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 200; spacing: 2
-            Label { text: "Huginn OS sends nothing about you anywhere"; font.weight: Font.DemiBold }
+            Label { text: "Sunna OS sends nothing about you anywhere"; font.weight: Font.DemiBold }
             Label { width: parent.width; text: "No usage data, no crash reports, no advertising ID. Apps from Flathub run in their own sandbox."; secondary: true; font.pixelSize: 12; wrapMode: Text.WordWrap } }
         Btn { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } text: "Privacy Report"; onClicked: Backend.openApp("privacy") } }
     SetCard { title: "Network"

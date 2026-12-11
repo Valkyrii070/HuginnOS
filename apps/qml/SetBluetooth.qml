@@ -45,10 +45,10 @@ Column {
             tile: pg.lh.state === "ready" ? "#3B6CF0" : pg.lh.state === "failed" ? "#E8A10C" : "#7D8CA3"
             sub: pg.lhBusy ? (pg.lh.step || "Starting") + "…"
                 : pg.lh.state === "ready" ? "Built on this computer from " + (pg.lh.source || "Google's Android source")
-                    + (pg.lh.needsRestart ? ". Restart sound to start using it." : pg.lh.outdated ? ". A Huginn update has a newer Bluetooth plugin: build it again." : ".")
+                    + (pg.lh.needsRestart ? ". Restart sound to start using it." : pg.lh.outdated ? ". A Sunna update has a newer Bluetooth plugin: build it again." : ".")
                 : pg.lh.state === "failed" ? "It didn't build: " + (pg.lh.error || "no reason given")
                 : pg.lh.state === "waiting" ? "Waiting for the internet: " + (pg.lh.error || "it couldn't download")
-                : "For headphones that have it. Huginn doesn't include it: this computer downloads it from Google's Android source and builds it, in a few minutes."
+                : "For headphones that have it. Sunna doesn't include it: this computer downloads it from Google's Android source and builds it, in a few minutes."
             Row { spacing: 8
                 Btn { visible: pg.lh.state === "ready" && !!pg.lh.needsRestart; text: "Restart sound"; primary: true; onClicked: Backend.restartSound() }
                 Btn { visible: !pg.lhBusy && !!pg.lh.canChange && (pg.lh.state !== "ready" || !!pg.lh.outdated)

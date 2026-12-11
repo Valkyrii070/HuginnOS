@@ -78,7 +78,7 @@ GlassWindow {
             Label { visible: win.isText; leftPadding: 10; rightPadding: 6; secondary: true; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter
                 text: "Line " + editor.line + ", column " + editor.column + "  ·  " + Backend.language + "  ·  " + Backend.encoding }
             Seg { visible: Backend.current !== ""; icon: "mail"; tip: Backend.edited ? "Save, then send by Mail" : "Send by Mail"; onClicked: { if (Backend.edited) win.save(); Backend.sendByMail() } }
-            Seg { visible: Backend.current !== "" && (win.isPdf || win.isText) && aiPanel.on("documents"); icon: "sparkle"; tip: docAi.visible || aiPanel.visible ? "" : "Huginn AI"; tipAbove: true; on: docAi.visible
+            Seg { visible: Backend.current !== "" && (win.isPdf || win.isText) && aiPanel.on("documents"); icon: "sparkle"; tip: docAi.visible || aiPanel.visible ? "" : "Sunna AI"; tipAbove: true; on: docAi.visible
                 onClicked: docAi.visible = !docAi.visible }
             Seg { visible: win.isText; text: "Wrap"; tip: "Wrap long lines"; on: win.wrap; onClicked: win.wrap = !win.wrap }
             IslandGap {}

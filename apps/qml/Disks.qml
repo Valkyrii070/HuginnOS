@@ -72,7 +72,7 @@ GlassWindow {
                 Rectangle { id: slab; required property var modelData; width: shelf.width; height: 96 + modelData.parts.length * 44; radius: 16; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
                     Rectangle { x: 16; y: 14; width: 42; height: 42; radius: 12; color: Theme.t.group; Glyph { anchors.centerIn: parent; name: slab.modelData.removable ? "disc" : "memory"; size: 22; ink: Theme.t.accent } }
                     Label { x: 70; y: 14; text: slab.modelData.name; font.pixelSize: 16; font.weight: Font.DemiBold }
-                    Label { x: 70; y: 36; text: slab.modelData.detail + (slab.modelData.system ? "  ·  Huginn runs from this drive" : ""); secondary: true; font.pixelSize: 12 }
+                    Label { x: 70; y: 36; text: slab.modelData.detail + (slab.modelData.system ? "  ·  Sunna runs from this drive" : ""); secondary: true; font.pixelSize: 12 }
                     Btn { visible: slab.modelData.canEject; anchors { right: parent.right; rightMargin: 14 } y: 18; text: "Eject"; enabled: !Backend.busy && !Backend.loading; opacity: enabled ? 1 : 0.5; onClicked: Backend.eject(slab.modelData.dev) }
                     Row { x: 16; y: 68; width: parent.width - 32; height: 12; spacing: 3     // how the drive is divided, and how full each part is
                         Repeater { model: slab.modelData.parts

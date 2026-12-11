@@ -139,7 +139,7 @@ WaylandCompositor {
             // Never asks its host to make it full screen: cage fills the screen with it anyway, and cage 0.2 aborts if
             // a window asks before its first frame. Frameless: no title bar of Qt's own.
             flags: Comp.windowed ? Qt.Window : (Qt.Window | Qt.FramelessWindowHint)
-            title: "Huginn OS"
+            title: "Sunna OS"
             color: "black"
             property alias windowsLayer: windowLayer
             // frosted glass (Glass.qml): what the bar, dock and panels frost, and what desktop cards frost
@@ -174,7 +174,7 @@ WaylandCompositor {
                 x: comp.ms.x; y: comp.ms.y; width: comp.ms.width; z: 2000
                 visible: !comp.fullscreenWindow
                 solid: comp.anyMaximised
-                appName: comp.focused ? (comp.focused.app.name || comp.focused.title) : "Huginn"
+                appName: comp.focused ? (comp.focused.app.name || comp.focused.title) : "Sunna"
                 opacity: screen.settled ? 1 : 0; Behavior on opacity { NumberAnimation { duration: 500 } }
                 onControlCentre: screen.open = screen.open === "cc" ? "" : "cc"
                 onLauncher: screen.open = screen.open === "launcher" ? "" : "launcher"

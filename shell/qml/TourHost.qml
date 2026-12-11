@@ -13,7 +13,7 @@ Item {
     property bool running: false
     property string kind: "first"                     // "first" or "whatsnew"
     property var target: function (name) { return Qt.rect(width / 2 - 40, height / 2 - 40, 80, 80) }
-    property string appName: "Huginn"
+    property string appName: "Sunna"
     property bool todayOpen: false
     property bool menuOpen: false
     property int windowCount: 0
@@ -187,7 +187,7 @@ Item {
             transform: Translate { x: tour.page === 0 ? 0 : -50; Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } } }
             Behavior on opacity { NumberAnimation { duration: 260 } }
             Label { anchors.horizontalCenter: parent.horizontalCenter; text: ("Hello" + (Me.name ? ", " + Me.name.split(" ")[0] : "")).toUpperCase(); secondary: true; font.pixelSize: 13; font.letterSpacing: 1.2; height: 30 }
-            Label { anchors.horizontalCenter: parent.horizontalCenter; text: "Welcome to Huginn OS"; font.pixelSize: 46; font.weight: Font.Light; color: "#F5F7FA"; height: 66 }
+            Label { anchors.horizontalCenter: parent.horizontalCenter; text: "Welcome to Sunna OS"; font.pixelSize: 46; font.weight: Font.Light; color: "#F5F7FA"; height: 66 }
             Label { anchors.horizontalCenter: parent.horizontalCenter; text: "Let's make it yours, then take a quick look around. About a minute."; font.pixelSize: 16; color: "#B9C2CC"; height: 96 }
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter; width: gs.width + 44; height: 42; radius: 14; color: Theme.t.accent
@@ -313,7 +313,7 @@ Item {
                 spacing: 6
                 Btn { visible: tour.step > 0 && !(tour.lastStep && tour.live); text: "Back"; onClicked: tour.back() }
                 Btn { visible: tour.lastStep && tour.live; text: "Keep trying"; onClicked: tour.finish() }
-                Btn { visible: tour.lastStep && tour.live; text: "Install Huginn OS"; primary: true; onClicked: { tour.finish(); tour.installWanted() } }
+                Btn { visible: tour.lastStep && tour.live; text: "Install Sunna OS"; primary: true; onClicked: { tour.finish(); tour.installWanted() } }
                 Btn { visible: !(tour.lastStep && tour.live); text: tour.lastStep ? "Done" : "Next"; primary: true; onClicked: tour.next() }
             }
         }

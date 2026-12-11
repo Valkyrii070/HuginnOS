@@ -14,7 +14,7 @@ Rectangle {
         id: col; x: 6; y: 6; width: parent.width - 12
         Row { x: 8; height: 30; spacing: 8
             Glyph { name: "sparkle"; size: 14; ink: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
-            Label { text: "Huginn AI"; font.pixelSize: 12; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter } }
+            Label { text: "Sunna AI"; font.pixelSize: 12; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter } }
         Repeater { model: m.items
             Item { required property var modelData; width: col.width; height: modelData[0] === "" ? 9 : 32
                 Rectangle { visible: parent.modelData[0] === ""; anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.t.islandLine }
