@@ -313,11 +313,11 @@ GlassWindow {
                 on: win.trash; onClicked: Backend.open("trash:")
                 DropSpot { dest: "trash:" } }
         },
-        Island {   // what is going on: a job, drives, the selection, something to paste
+        Island {   // what is going on: a job, the selection, something to paste (the drives are in the sidebar)
             id: doing
             objectName: "doing"
             readonly property bool pasting: Backend.clipCount > 0 && !win.trash && !win.deep
-            visible: Backend.busy || Backend.drives.length > 0 || win.sel.length > 0 || pasting
+            visible: Backend.busy || win.sel.length > 0 || pasting
             x: win.paneX + (win.paneW - width) / 2; y: win.paneBottom - 38 - 10 - height
             Label { visible: Backend.busy; text: Backend.jobText; font.pixelSize: 12; leftPadding: 8; anchors.verticalCenter: parent.verticalCenter }
             Rectangle { visible: Backend.busy; width: 140; height: 6; radius: 3; color: Theme.t.group; anchors.verticalCenter: parent.verticalCenter

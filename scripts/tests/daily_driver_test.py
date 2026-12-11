@@ -313,7 +313,7 @@ if not UI:
 # ------------------------------------------------------------------------------------ the window (a second process)
 ok_n = bad_n = 0
 import huginn_app as ha  # noqa: E402
-from PySide6.QtCore import QTimer, qInstallMessageHandler  # noqa: E402
+from PySide6.QtCore import QPointF, QTimer, qInstallMessageHandler  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 qml_bad = []
 qInstallMessageHandler(lambda kind, ctx, msg: qml_bad.append(msg) if ("Error" in msg or "TypeError" in msg or "ReferenceError" in msg) and "qml" in msg.lower() else None)
@@ -335,9 +335,10 @@ def ui(engine):
         QGuiApplication.processEvents()
         rows = [k for k in items(root.contentItem()) if k.objectName() == "inside"]
         ok("the window: three drives inside the computer beside the places", len(rows) == 3 and all(r.isVisible() for r in rows), len(rows))
-        island = rows[0].parentItem().parentItem()
-        ok("…in a narrow window, the places go to their icons so the island still fits", root.property("placesTight") is True
-           and island.x() >= 0 and island.x() + island.width() <= root.width(), (island.x(), island.width(), root.width()))
+        island = next(k for k in items(root.contentItem()) if k.objectName() == "places")    # the places sidebar
+        ok("…down the sidebar, names and all, beside the folder", fits(root, island) and root.property("railSlim") is False, where(root, island))
+        doing = next(k for k in items(root.contentItem()) if k.objectName() == "doing")
+        ok("…and no empty island under the folder for them (nothing selected, copied or running)", not doing.isVisible())
         QTimer.singleShot(600, lambda: wide(root, island))
     except Exception:
         import traceback
@@ -346,10 +347,20 @@ def ui(engine):
         QGuiApplication.instance().quit()
 
 
+def fits(root, island) -> bool:
+    """The sidebar inside the window, left of the folder's pane."""
+    at = island.mapToScene(QPointF(0, 0))
+    return at.x() >= 0 and at.x() + island.width() <= root.property("paneX") <= root.width()
+
+
+def where(root, island) -> tuple:
+    return (island.mapToScene(QPointF(0, 0)).x(), island.width(), root.property("paneX"), root.width())
+
+
 def wide(root, island):
     try:
         root.grabWindow().save(str(home / "files-drives.png"))
-        root.setWidth(1700)
+        root.setWidth(620)
         QTimer.singleShot(600, lambda: done(root, island))
     except Exception:
         import traceback
@@ -360,8 +371,9 @@ def wide(root, island):
 
 def done(root, island):
     try:
-        ok("…in a wide one, names and all", root.property("placesTight") is False and island.x() >= 0 and island.x() + island.width() <= root.width(),
-           (island.x(), island.width(), root.width()))
+        rows = [k for k in items(root.contentItem()) if k.objectName() == "inside"]
+        ok("…in a narrow window, the sidebar goes to icons and still fits, drives and all", fits(root, island) and root.property("railSlim") is True
+           and len(rows) == 3 and all(r.isVisible() for r in rows), where(root, island))
         root.grabWindow().save(str(home / "files-drives-wide.png"))
         ok("…drawn (pictures for a look)", (home / "files-drives.png").stat().st_size > 1000 and (home / "files-drives-wide.png").stat().st_size > 1000)
         ok("…with no QML errors", not qml_bad, qml_bad[:3])
