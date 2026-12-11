@@ -34,6 +34,12 @@ GlassWindow {
     Connections { target: Backend
         function onFailed(msg) { win.say(msg, true) }
         function onSaid(msg) { win.say(msg, false) }
+        function onUnlockFinished(dev, why) {
+            if (win.sheet && win.sheet.kind === "unlock" && win.sheet.dev === dev) {
+                if (why === "") card.close()
+                else { card.again(why); nameIn.forceActiveFocus() }
+            } else if (why !== "") win.say(why, true)
+        }
         function onNetAsk(what) { passIn.text = ""; win.sheet = { kind: what.kind, address: what.address, needUser: !!what.needUser, name: what.user || "", again: !!what.again,
                                                                    why: what.again ? "That wasn't accepted. Try again." : "", message: what.message || "", choices: what.choices || [] } }
         function onChanged() {
@@ -354,6 +360,9 @@ GlassWindow {
                 : win.deep ? (Backend.foundTooMany ? "First " : "") + win.shown.length + " found" + (Backend.stillFinding ? "…" : "")
                 : win.filter !== "" && !win.trash ? win.shown.length + " here · Enter: subfolders"
                 : win.shown.length + (win.shown.length === 1 ? " item" : " items") + (Backend.free !== "" && placesIsland.x > 190 ? " · " + Backend.free : "") },
+        Label { visible: Backend.unlocking && (!win.sheet || win.sheet.kind !== "unlock"); z: 15
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: placesIsland.top; bottomMargin: 8 }
+            text: "Unlocking drive…"; secondary: true },
         Rectangle {   // a line about what just happened (with Undo when it can be taken back), or what went wrong
             visible: win.notice !== ""; z: 15; anchors { horizontalCenter: parent.horizontalCenter; bottom: doing.visible ? doing.top : placesIsland.top; bottomMargin: 8 } height: 32; radius: 12
             width: Math.min(said.implicitWidth + 28 + (undoBtn.visible ? undoBtn.width + 6 : 0), parent.width - 60)
@@ -400,7 +409,11 @@ GlassWindow {
                         if (why === "") { var dir = win.sheet.path.slice(0, win.sheet.path.lastIndexOf("/") + 1), now = dir + nameIn.text.trim(); close(); var i = win.place(now); if (i >= 0) win.pick(i, false, false) } else again(why) }
                     else if (kind === "renames") { why = Backend.renameMany(win.ordered(), nameIn.text); if (why === "") done(); else again(why) }
                     else if (kind === "goto") { why = Backend.goTo(nameIn.text); if (why === "") close(); else again(why) }
-                    else if (kind === "unlock") { why = Backend.unlock(win.sheet.dev, nameIn.text); if (why === "") close(); else again(why) }
+                    else if (kind === "unlock" && !Backend.unlocking) {
+                        why = Backend.startUnlock(win.sheet.dev, nameIn.text)
+                        nameIn.clear()
+                        if (why !== "") again(why)
+                    }
                     else if (kind === "server") { var a = nameIn.text; if (a.trim() === "") return; done(); Backend.connectTo(a) }
                     else if (kind === "login") { var r = { user: both ? nameIn.text : "", password: both ? passIn.text : nameIn.text }; done(); Backend.netAnswer(r) }
                 }
@@ -413,7 +426,7 @@ GlassWindow {
                     text: card.kind === "clash" ? "Keep both and the new one gets a number. Replace swaps files for the new ones; folders are joined together."
                                                 : "This can't be undone." + (card.kind === "sure" && win.sheet.what === "empty" ? " Everything in the Trash, " + Backend.trashCount + (Backend.trashCount === 1 ? " item" : " items") + ", is deleted." : "") }
                 Rectangle { visible: card.typing; x: 22; y: 56; width: parent.width - 44; height: 36; radius: 10; color: Theme.t.group; border.width: 1; border.color: nameIn.activeFocus ? Theme.t.accent : Theme.t.islandLine
-                    TextInput { id: nameIn; objectName: "nameIn"; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter; clip: true
+                    TextInput { id: nameIn; objectName: "nameIn"; readOnly: card.kind === "unlock" && Backend.unlocking; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter; clip: true
                         echoMode: card.kind === "unlock" || (card.kind === "login" && !card.both) ? TextInput.Password : TextInput.Normal
                         KeyNavigation.tab: passIn
                         color: Theme.t.text; font.family: Theme.t.font; font.pixelSize: 14; selectionColor: Theme.t.accent; selectedTextColor: Theme.t.onAccent
@@ -433,7 +446,7 @@ GlassWindow {
                             Label { x: 32; width: parent.width - 70; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData; font.pixelSize: 12 }
                             Seg { anchors { right: parent.right; verticalCenter: parent.verticalCenter } icon: "x"; tip: "Forget this address"; onClicked: Backend.forgetServer(modelData) } } } }
                 Label { visible: card.typing; x: 22; y: card.both ? 142 : 98; width: parent.width - 44; elide: Text.ElideRight; font.pixelSize: 12
-                    text: card.typing ? (win.sheet.why || (card.kind === "unlock" && win.sheet.bitlocker ? "Its password, or the 48-digit recovery key. Neither is kept anywhere." : card.kind === "unlock" || card.kind === "login" ? "The password isn't kept anywhere." : card.kind === "renames" ? "Each gets a number and keeps its ending: " + (nameIn.text.trim() || "Name") + " 1, " + (nameIn.text.trim() || "Name") + " 2…" : "")) : ""; color: card.typing && win.sheet.why && !win.sheet.hint ? Theme.t.danger : Theme.t.text_secondary }
+                    text: card.kind === "unlock" && Backend.unlocking ? "Unlocking drive…" : card.typing ? (win.sheet.why || (card.kind === "unlock" && win.sheet.bitlocker ? "Its password, or the 48-digit recovery key. Neither is kept anywhere." : card.kind === "unlock" || card.kind === "login" ? "The password isn't kept anywhere." : card.kind === "renames" ? "Each gets a number and keeps its ending: " + (nameIn.text.trim() || "Name") + " 1, " + (nameIn.text.trim() || "Name") + " 2…" : "")) : ""; color: card.typing && !(card.kind === "unlock" && Backend.unlocking) && win.sheet.why && !win.sheet.hint ? Theme.t.danger : Theme.t.text_secondary }
                 Column { id: detailCol; visible: card.kind === "details"; x: 22; y: 54; width: parent.width - 44; spacing: 0
                     Repeater { model: card.kind === "details" ? win.sheet.data.rows : []
                         Item { required property var modelData; width: detailCol.width; height: Math.max(26, val.height + 8)
@@ -498,9 +511,10 @@ GlassWindow {
                     Btn { visible: card.kind === "clash"; text: "Replace"; danger: true; onClicked: win.finishClash("replace") }
                     Repeater { model: card.kind === "choice" ? win.sheet.choices : []
                         Btn { required property var modelData; required property int index; text: modelData; primary: index === 0; onClicked: { card.done(); Backend.netAnswer({ choice: index }) } } }
-                    Btn { visible: card.kind !== "details" && card.kind !== "choice" && card.kind !== "versions"; text: "Cancel"; onClicked: card.close() }
+                    Btn { visible: card.kind !== "details" && card.kind !== "choice" && card.kind !== "versions"
+                        text: card.kind === "unlock" && Backend.unlocking ? "Close" : "Cancel"; onClicked: card.close() }
                     Btn { visible: card.kind === "clash"; primary: true; text: "Keep Both"; onClicked: win.finishClash("keep") }
-                    Btn { visible: card.typing; primary: true; text: card.kind === "rename" || card.kind === "renames" ? "Rename" : card.kind === "goto" ? "Go" : card.kind === "server" ? "Connect" : card.kind === "login" ? "Sign In" : "Unlock"; onClicked: card.accept() }
+                    Btn { visible: card.typing; enabled: card.kind !== "unlock" || !Backend.unlocking; primary: true; text: card.kind === "rename" || card.kind === "renames" ? "Rename" : card.kind === "goto" ? "Go" : card.kind === "server" ? "Connect" : card.kind === "login" ? "Sign In" : "Unlock"; onClicked: card.accept() }
                     Btn { visible: card.kind === "apps" && appList.count > 0; primary: true; text: "Open"
                         onClicked: { var s = win.sheet, a = s.apps[win.appAt]; card.close(); Backend.openWith(s.path, a.id, win.appAlways) } }
                     Btn { visible: card.kind === "details" || card.kind === "versions"; primary: true; text: "Done"; onClicked: card.close() }

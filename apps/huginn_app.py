@@ -284,6 +284,9 @@ class Files(QObject):
     clipChanged = Signal()
     jobChanged = Signal()
     drivesChanged = Signal()
+    unlockingChanged = Signal()
+    unlockFinished = Signal(str, str)
+    _unlockResult = Signal(str, object, str, str, str)
     undoChanged = Signal()
     _finished = Signal(str, str, bool)
     _found = Signal(int)
@@ -294,6 +297,8 @@ class Files(QObject):
 
     def __init__(self, start: Path, persist: bool = True):
         super().__init__()
+        self._unlocking = False
+        self._unlockResult.connect(self._after_unlock, Qt.ConnectionType.QueuedConnection)
         self._start_pick = ""
         if start.is_file():                                      # opened on a file: show its folder with it selected
             self._start_pick, start = str(start), start.parent
@@ -2452,6 +2457,7 @@ class Files(QObject):
         return hdrives.read(hdrives.lsblk(self._sh), LIVE_MOUNTS)
 
     drives = Property("QVariantList", lambda self: self._drives, notify=drivesChanged)
+    unlocking = Property(bool, lambda self: self._unlocking, notify=unlockingChanged)
     internalDrives = Property("QVariantList", lambda self: self._internal, notify=drivesChanged)    # Windows' drive, a second SSD
 
     def _drive(self, dev: str, **want):
@@ -2459,7 +2465,10 @@ class Files(QObject):
 
     @Slot()
     def refreshDrives(self) -> None:
-        plugged, inside = self._read_drives()
+        if not self._unlocking:
+            self._apply_drives(*self._read_drives())
+
+    def _apply_drives(self, plugged, inside) -> None:
         rows = plugged + self._net_mounts()
         if rows != self._drives or inside != self._internal:
             pulled = [d["path"] for d in self._drives + self._internal if d["mounted"] and d["path"] and not Path(d["path"]).is_dir()]
@@ -2489,31 +2498,92 @@ class Files(QObject):
             self.said.emit(note)
 
     @Slot(str, str, result=str)
+    def startUnlock(self, dev: str, phrase: str) -> str:
+        if self._unlocking:
+            return "A drive is already being unlocked."
+        args, key, bitlocker, error = self._unlock_request(dev, phrase)
+        if error:
+            return error
+        unlock, run, read, emit = self._unlock_work, self._sh, self._read_drives, self._unlockResult.emit
+        self._unlocking = True
+        self.unlockingChanged.emit()
+
+        def work():
+            try:
+                rows, inner, note, why = unlock(dev, args, key, bitlocker, run, read)
+            except Exception:
+                rows, inner, note, why = None, "", "", "Couldn't unlock the drive."
+            try:
+                emit(dev, rows, inner, note, why)
+            except RuntimeError:            # the backend was destroyed during the operation
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+        return ""
+
     def unlock(self, dev: str, phrase: str) -> str:
-        """Open a locked (encrypted) drive with its password, or a BitLocker drive with its password or recovery key.
-        It goes straight to the system's disk service and is not kept or written anywhere. Returns "" when the drive
-        is open, or why not."""
+        """Open an encrypted drive synchronously for Python callers."""
+        if self._unlocking:
+            return "A drive is already being unlocked."
+        args, key, bitlocker, error = self._unlock_request(dev, phrase)
+        if error:
+            return error
+        rows, inner, note, error = self._unlock_work(dev, args, key, bitlocker, self._sh, self._read_drives)
+        self._show_unlocked(rows, inner, note)
+        return error
+
+    def _unlock_request(self, dev: str, phrase: str) -> tuple:
         drive = self._drive(dev, locked=True)
         if not drive:
-            return "That drive is no longer there." if drive is None and not self._drive(dev) else "That drive is already open."
+            why = "That drive is no longer there." if not self._drive(dev) else "That drive is already open."
+            return [], "", False, why
+        bitlocker = drive["bitlocker"]
         if not phrase:
-            return "Type the drive's " + ("password or recovery key." if drive["bitlocker"] else "password.")
-        key = phrase.strip() if drive["bitlocker"] and re.fullmatch(r"[\d\s-]{48,}", phrase.strip()) else phrase
+            return [], "", bitlocker, "Type the drive's " + ("password or recovery key." if bitlocker else "password.")
+        key = phrase.strip() if bitlocker and re.fullmatch(r"[\d\s-]{48,}", phrase.strip()) else phrase
         args = ["udisksctl", "unlock", "-b", dev, "--key-file", "/dev/stdin"] + ([] if drive["internal"] else ["--no-user-interaction"])
-        code, out = self._sh(args, 60, feed=key)
-        self.refreshDrives()
-        inner = next((d for d in self._drives + self._internal if d["lock"] == dev), None)
+        return args, key, bitlocker, ""
+
+    @staticmethod
+    def _unlock_work(dev, args, key, bitlocker, run, read) -> tuple:
+        import huginn_drives as hdrives
+        code, out = run(args, 60, feed=key)
+        rows = read()
+        inner = next((d for group in rows for d in group if d["lock"] == dev), None)
         if code != 0 or not inner:
             low = out.lower()
             if "not authorized" in low:
-                return "Unlocking that drive needs an administrator's password."
-            if drive["bitlocker"] and ("not supported" in low or "unknown" in low):
-                return "This BitLocker drive uses a kind of lock Huginn OS can't open. Unlock it in Windows, or turn BitLocker off there."
-            wrong = "passphrase" in low or "no key available" in low or "failed to activate" in low or "bad" in low
-            return ("That password or recovery key didn't open it." if drive["bitlocker"] else "That password didn't open it.") if wrong \
-                else "Couldn't unlock the drive."
-        self.openDrive(inner["dev"])
-        return ""
+                why = "Unlocking that drive needs an administrator's password."
+            elif bitlocker and ("not supported" in low or "unknown" in low):
+                why = "This BitLocker drive uses a kind of lock Huginn OS can't open. Unlock it in Windows, or turn BitLocker off there."
+            elif any(word in low for word in ("passphrase", "no key available", "failed to activate", "bad")):
+                why = "That password or recovery key didn't open it." if bitlocker else "That password didn't open it."
+            else:
+                why = "Couldn't unlock the drive."
+            return rows, "", "", why
+
+        device, note = inner["dev"], ""
+        if not inner["mounted"]:
+            _path, note = hdrives.mount(device, inner["fs"], inner["internal"], run=run)
+            rows = read()
+            if not any(d["dev"] == device and d["lock"] == dev and d["mounted"] for group in rows for d in group):
+                return rows, "", "", note or "Couldn't open that drive."
+        return rows, device, note, ""
+
+    def _show_unlocked(self, rows, inner: str, note: str) -> None:
+        if rows is not None:
+            self._apply_drives(*rows)
+        if inner:
+            self.openDrive(inner)
+            if note:
+                self.said.emit(note)
+
+    @Slot(str, object, str, str, str)
+    def _after_unlock(self, dev: str, rows, inner: str, note: str, error: str) -> None:
+        self._show_unlocked(rows, inner, note)
+        self._unlocking = False
+        self.unlockingChanged.emit()
+        self.unlockFinished.emit(dev, error)
 
     @Slot(str)
     def closeDrive(self, dev: str) -> None:
