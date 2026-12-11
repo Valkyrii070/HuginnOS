@@ -55,14 +55,14 @@ GlassWindow {
     Timer { id: hide; interval: 4500; onTriggered: win.notice = "" }
     Timer { id: typing; interval: 900; onTriggered: win.typed = "" }
     Timer { interval: 3000; running: true; repeat: true; onTriggered: Backend.refreshDrives() }
-    // The places island fits the window: with drives inside the computer beside the places (Windows', a games SSD)
-    // it can be wider than a narrow window, so the places go to their icons first (names in their tips), then the drives.
-    FontMetrics { id: segFont; font.family: Theme.t.font; font.pixelSize: 12; font.weight: Font.Medium }
-    function segsWidth(names, labelled) { var w = 0; for (var i = 0; i < names.length; i++) w += (labelled ? segFont.advanceWidth(names[i]) + 15 + 6 + 22 : 30) + 4; return w }
-    readonly property real placesRoom: width - 40 - segsWidth(["Trash · 999"], true) - 24
-    readonly property bool placesTight: segsWidth(Backend.places.map(function (p) { return p.name }), true)
-                                        + segsWidth(Backend.internalDrives.map(function (d) { return d.name }), true) > placesRoom
-    readonly property bool drivesTight: segsWidth(Backend.places, false) + segsWidth(Backend.internalDrives.map(function (d) { return d.name }), true) > placesRoom
+    // The sidebar (places, drives, the Trash) runs down the left, as wide as the window allows: in a narrow one it keeps
+    // its icons (names in their tips). The folder is in a pane beside it, with where you are along its top.
+    readonly property real railW: width >= 900 ? 214 : width >= 680 ? 176 : 46
+    readonly property bool railSlim: railW < 100
+    readonly property real paneX: 12 + railW + 12
+    readonly property real paneY: topY + barIh + 12
+    readonly property real paneW: width - paneX - 12
+    readonly property real paneBottom: height - 12
     Component.onCompleted: { lastPath = Backend.tab + "|" + Backend.path; pickStart() }
     function pickStart() { if (Backend.startPick !== "") { var i = place(Backend.startPick); if (i >= 0) pick(i, false, false) } }
 
@@ -268,61 +268,49 @@ GlassWindow {
     }
 
     islands: [
-        Island {   // where you are: back, forward, up, then the path
-            anchors.horizontalCenter: parent.horizontalCenter; y: win.topY
-            Seg { icon: "back"; tip: "Back"; opacity: Backend.canBack ? 1 : 0.4; onClicked: Backend.back() }
-            Seg { icon: "forward"; tip: "Forward"; opacity: Backend.canForward ? 1 : 0.4; onClicked: Backend.forward() }
-            Seg { icon: "up"; tip: "Up one folder"; opacity: Backend.canUp ? 1 : 0.4; onClicked: Backend.up() }
-            IslandGap {}
-            Repeater { model: Backend.crumbs.slice(win.deep ? -1 : -3)
-                Row { required property var modelData; required property int index; height: parent.height; spacing: 2
-                    Label { visible: index > 0; text: "›"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
-                    Seg { text: modelData.name.length > 20 ? modelData.name.slice(0, 19) + "…" : modelData.name; onClicked: { var p = modelData.path; search.text = ""; Backend.open(p) }
-                        DropSpot { dest: modelData.path; on: !win.trash && (win.deep || modelData.path !== Backend.path) } } } }
-            Label { visible: win.deep; text: "›"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
-            Seg { visible: win.deep; text: "Results"; on: true; tip: "Back to the folder"; onClicked: search.text = "" }
-            Seg { visible: win.deep; text: "Inside files"; on: win.inside; tip: win.inside ? "Also reading inside text files" : "Also look inside text files"
-                onClicked: { win.inside = !win.inside; Backend.find(search.text, win.inside) } }
-        },
         Island {
             anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
-            IslandField { id: search; width: 160; onTextChanged: { win.filter = text; if (win.deep && text !== Backend.finding) Backend.find("", false) }
+            IslandField { id: search; width: 190; onTextChanged: { win.filter = text; if (win.deep && text !== Backend.finding) Backend.find("", false) }
                 placeholder: win.trash ? "Search the Trash" : "Search this folder"
                 onAccepted: { if (text !== "" && !win.trash) Backend.find(text, win.inside); keys.forceActiveFocus() } Keys.onEscapePressed: { text = ""; keys.forceActiveFocus() } }
             Seg { icon: Backend.grid ? "list" : "grid"; tip: Backend.grid ? "Show as list" : "Show as grid"; onClicked: { win.scrollY = 0; Backend.toggleGrid() } }
             Seg { id: sortSeg; text: (win.trash && Backend.sortBy === "date" ? "Deleted" : win.sortNames[Backend.sortBy]) + (Backend.sortDown ? " ↓" : " ↑")
                 onClicked: win.menu ? win.menu = null : win.popup(sortSeg, sortSeg.width - 200, sortSeg.height + 12, win.sortMenu()) }
-            Seg { visible: !win.trash; icon: "plus"; tip: "New folder"; opacity: Backend.canWrite ? 1 : 0.4; onClicked: win.run("folder") }
+            Seg { visible: !win.trash; icon: "plus"; text: "New Folder"; primary: true; opacity: Backend.canWrite ? 1 : 0.4; onClicked: win.run("folder") }
             Seg { visible: win.trash; text: "Empty"; icon: "trash"; danger: true; opacity: Backend.trashCount ? 1 : 0.4; onClicked: if (Backend.trashCount) win.run("empty") }
         },
-        Island {   // tabs: only once there is more than one
-            visible: win.tabbed; objectName: "tabs"
-            anchors.horizontalCenter: parent.horizontalCenter; y: 58
-            Repeater { model: win.tabbed ? Backend.tabs : []
-                Row { required property var modelData; required property int index; height: parent.height; spacing: 0
-                    Seg { text: modelData.name.length > 16 ? modelData.name.slice(0, 15) + "…" : modelData.name; icon: modelData.path === "trash:" ? "trash" : "folder"; on: index === Backend.tab; onClicked: Backend.selectTab(index)
-                        DropSpot { dest: modelData.path; on: index !== Backend.tab } }
-                    Seg { visible: index === Backend.tab; icon: "x"; tip: "Close this tab"; onClicked: Backend.closeTab(index) } } }
-            Seg { icon: "plus"; tip: "New tab"; onClicked: Backend.newTab("") }
-        },
-        Island {   // places: the app's main island, and where its light comes from
-            id: placesIsland
-            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+        Rail {   // places, the drives and the Trash: the app's main island, down the left
+            id: placesRail
+            objectName: "places"
+            x: 12; y: win.paneY; width: win.railW; height: win.paneBottom - y; maxHeight: height
+            Label { visible: !win.railSlim; text: "PLACES"; leftPadding: 10; topPadding: 6; bottomPadding: 4; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4; secondary: true }
             Repeater { model: Backend.places
-                Seg { required property var modelData; icon: modelData.icon; text: win.placesTight ? "" : modelData.name; tip: modelData.name; tipAbove: true
+                Seg { required property var modelData; fill: true; icon: modelData.icon; text: win.railSlim ? "" : modelData.name; tip: modelData.name; tipRight: true
                     on: Backend.path === modelData.path && !win.deep; onClicked: Backend.open(modelData.path)
                     DropSpot { dest: modelData.path } } }
-            IslandGap { visible: Backend.internalDrives.length > 0 }
-            Repeater { model: Backend.internalDrives       // drives inside the computer: Windows' drive, a second SSD for games
-                Row { required property var modelData; objectName: "inside"; height: parent.height; spacing: 0
-                    Seg { icon: modelData.locked ? "lock" : "drive"; text: win.drivesTight ? "" : modelData.name; on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
-                        tip: (win.drivesTight ? modelData.name + " · " : "") + (modelData.locked ? (modelData.bitlocker ? "Locked with BitLocker" : "Locked") + " · " + modelData.size
-                             : modelData.mounted ? (win.drivesTight ? modelData.size : "") : "Inside this computer · " + modelData.size); tipAbove: true
+            Label { visible: !win.railSlim && Backend.drives.length + Backend.internalDrives.length > 0; text: "DRIVES"; leftPadding: 10; topPadding: 12; bottomPadding: 4
+                font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.4; secondary: true }
+            Repeater { model: Backend.drives          // plugged in: sticks, cards, phones, network places
+                Item { required property var modelData; objectName: "plugged"; width: parent.width; height: 30
+                    Seg { fill: true; width: parent.width - (eject.visible ? 32 : 0); icon: modelData.locked ? "lock" : modelData.net ? "wifi" : "disc"; text: win.railSlim ? "" : modelData.name
+                        tip: modelData.name; tipRight: true; on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
                         onClicked: modelData.locked ? win.sheet = { kind: "unlock", dev: modelData.dev, name: "", title: modelData.name, why: "", bitlocker: modelData.bitlocker } : Backend.openDrive(modelData.dev)
                         DropSpot { dest: modelData.path; on: modelData.mounted } }
-                    Seg { visible: modelData.mounted; icon: "x"; tip: "Close it, and stop opening it at sign-in"; tipAbove: true; onClicked: Backend.closeDrive(modelData.dev) } } }
-            IslandGap {}
-            Seg { icon: "trash"; text: Backend.trashCount ? "Trash · " + Backend.trashCount : "Trash"; on: win.trash; onClicked: Backend.open("trash:")
+                    Seg { id: eject; visible: modelData.mounted && !win.railSlim; x: parent.width - 30; icon: modelData.net ? "x" : "up"; tipRight: true
+                        tip: modelData.net ? "Disconnect" : "Eject, so it is safe to unplug"; onClicked: Backend.eject(modelData.dev) } } }
+            Repeater { model: Backend.internalDrives       // inside the computer: Windows' drive, a second SSD for games
+                Item { required property var modelData; objectName: "inside"; width: parent.width; height: 30
+                    Seg { fill: true; width: parent.width - (shut.visible ? 32 : 0); icon: modelData.locked ? "lock" : "drive"; text: win.railSlim ? "" : modelData.name; tipRight: true
+                        on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
+                        tip: modelData.name + " · " + (modelData.locked ? (modelData.bitlocker ? "Locked with BitLocker" : "Locked") + " · " + modelData.size
+                             : modelData.mounted ? modelData.size : "Inside this computer · " + modelData.size)
+                        onClicked: modelData.locked ? win.sheet = { kind: "unlock", dev: modelData.dev, name: "", title: modelData.name, why: "", bitlocker: modelData.bitlocker } : Backend.openDrive(modelData.dev)
+                        DropSpot { dest: modelData.path; on: modelData.mounted } }
+                    Seg { id: shut; visible: modelData.mounted && !win.railSlim; x: parent.width - 30; icon: "x"; tip: "Close it, and stop opening it at sign-in"; tipRight: true
+                        onClicked: Backend.closeDrive(modelData.dev) } } }
+            Item { width: 1; height: 10 }
+            Seg { fill: true; icon: "trash"; text: win.railSlim ? "" : Backend.trashCount ? "Trash · " + Backend.trashCount : "Trash"; tip: "Trash"; tipRight: true
+                on: win.trash; onClicked: Backend.open("trash:")
                 DropSpot { dest: "trash:" } }
         },
         Island {   // what is going on: a job, drives, the selection, something to paste
@@ -330,18 +318,11 @@ GlassWindow {
             objectName: "doing"
             readonly property bool pasting: Backend.clipCount > 0 && !win.trash && !win.deep
             visible: Backend.busy || Backend.drives.length > 0 || win.sel.length > 0 || pasting
-            anchors { horizontalCenter: parent.horizontalCenter; bottom: placesIsland.top; bottomMargin: 8 }
+            x: win.paneX + (win.paneW - width) / 2; y: win.paneBottom - 38 - 10 - height
             Label { visible: Backend.busy; text: Backend.jobText; font.pixelSize: 12; leftPadding: 8; anchors.verticalCenter: parent.verticalCenter }
             Rectangle { visible: Backend.busy; width: 140; height: 6; radius: 3; color: Theme.t.group; anchors.verticalCenter: parent.verticalCenter
                 Rectangle { width: parent.width * Backend.progress; height: parent.height; radius: 3; color: Theme.t.accent } }
             Seg { visible: Backend.busy; text: "Stop"; onClicked: Backend.stop() }
-            Repeater { model: Backend.busy ? [] : Backend.drives
-                Row { required property var modelData; height: parent.height; spacing: 0
-                    Seg { icon: modelData.locked ? "lock" : modelData.net ? "wifi" : "disc"; text: modelData.name; on: modelData.mounted && !win.trash && (Backend.path + "/").indexOf(modelData.path + "/") === 0
-                        onClicked: modelData.locked ? win.sheet = { kind: "unlock", dev: modelData.dev, name: "", title: modelData.name, why: "", bitlocker: modelData.bitlocker } : Backend.openDrive(modelData.dev)
-                        DropSpot { dest: modelData.path; on: modelData.mounted } }
-                    Seg { visible: modelData.mounted; icon: modelData.net ? "x" : "up"; tip: modelData.net ? "Disconnect" : "Eject, so it is safe to unplug"; tipAbove: true; onClicked: Backend.eject(modelData.dev) } } }
-            IslandGap { visible: !Backend.busy && Backend.drives.length > 0 && (win.sel.length > 0 || doing.pasting) }
             Seg { visible: !Backend.busy && win.sel.length > 0 && !win.trash; text: "Cut"; onClicked: win.run("cut") }
             Seg { visible: !Backend.busy && win.sel.length > 0 && !win.trash; text: "Copy"; onClicked: win.run("copy") }
             Seg { visible: !Backend.busy && win.sel.length > 0 && !win.trash; text: "Rename"; onClicked: win.run("rename") }
@@ -353,19 +334,12 @@ GlassWindow {
                 text: (Backend.clipCut ? "Move " : "Paste ") + Backend.clipCount + (Backend.clipCount === 1 ? " item here" : " items here"); onClicked: win.paste() }
             Seg { visible: !Backend.busy && doing.pasting; icon: "x"; tip: "Forget what was copied"; tipAbove: true; onClicked: Backend.forget() }
         },
-        Label {   // how many, how many of them are chosen, and the room left on the drive
-            anchors { left: parent.left; leftMargin: 18; bottom: parent.bottom; bottomMargin: 26 } font.pixelSize: 12; secondary: true
-            width: Math.max(60, placesIsland.x - 30); elide: Text.ElideRight
-            text: win.sel.length ? win.sel.length + " of " + win.shown.length + " selected" + (win.selBytes() >= 0 ? " · " + win.human(win.selBytes()) : "")
-                : win.deep ? (Backend.foundTooMany ? "First " : "") + win.shown.length + " found" + (Backend.stillFinding ? "…" : "")
-                : win.filter !== "" && !win.trash ? win.shown.length + " here · Enter: subfolders"
-                : win.shown.length + (win.shown.length === 1 ? " item" : " items") + (Backend.free !== "" && placesIsland.x > 190 ? " · " + Backend.free : "") },
         Label { visible: Backend.unlocking && (!win.sheet || win.sheet.kind !== "unlock"); z: 15
-            anchors { horizontalCenter: parent.horizontalCenter; bottom: placesIsland.top; bottomMargin: 8 }
+            x: win.paneX + (win.paneW - width) / 2; y: win.paneBottom - 38 - 10 - height
             text: "Unlocking drive…"; secondary: true },
         Rectangle {   // a line about what just happened (with Undo when it can be taken back), or what went wrong
-            visible: win.notice !== ""; z: 15; anchors { horizontalCenter: parent.horizontalCenter; bottom: doing.visible ? doing.top : placesIsland.top; bottomMargin: 8 } height: 32; radius: 12
-            width: Math.min(said.implicitWidth + 28 + (undoBtn.visible ? undoBtn.width + 6 : 0), parent.width - 60)
+            visible: win.notice !== ""; z: 15; x: win.paneX + (win.paneW - width) / 2; y: (doing.visible ? doing.y : win.paneBottom - 38) - 8 - height; height: 32; radius: 12
+            width: Math.min(said.implicitWidth + 28 + (undoBtn.visible ? undoBtn.width + 6 : 0), win.paneW - 40)
             color: Theme.t.menu_bg; border.width: 1; border.color: win.bad ? Theme.t.danger : Theme.t.menu_border
             Label { id: said; x: 14; width: parent.width - 28 - (undoBtn.visible ? undoBtn.width + 6 : 0); height: parent.height; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; text: win.notice; font.pixelSize: 12; color: win.bad ? Theme.t.danger : Theme.t.text }
             Pressable { id: undoBtn; visible: !win.bad && Backend.canUndo && win.notice === Backend.undoNote; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } width: ul.width + 18; height: 24; radius: 9
@@ -639,8 +613,60 @@ GlassWindow {
         onDoubleClicked: function (m) { if (m.button === Qt.LeftButton && !(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) { if (win.deep && entry.dir) search.text = ""; Backend.open(entry.path) } }
     }
 
+    Rectangle {   // the folder's pane, beside the sidebar
+        id: pane
+        x: win.paneX; y: win.paneY; width: win.paneW; height: win.paneBottom - y; radius: 14
+        color: Qt.rgba(0.5, 0.5, 0.5, Theme.t.dark ? 0.06 : 0.07); border.width: 1; border.color: Theme.t.islandLine
+        Item {   // where you are: back, forward, up, then the path (or a search's results)
+            id: head
+            width: parent.width; height: 50
+            Row { x: 10; height: parent.height; spacing: 4
+                Repeater { model: [["back", "Back", Backend.canBack], ["forward", "Forward", Backend.canForward], ["up", "Up one folder", Backend.canUp]]
+                    Seg { required property var modelData; icon: modelData[0]; tip: modelData[1]; radius: 15; opacity: modelData[2] ? 1 : 0.4
+                        color: hovered ? Theme.t.hover : Qt.rgba(0.5, 0.5, 0.5, 0.10)
+                        onClicked: modelData[0] === "back" ? Backend.back() : modelData[0] === "forward" ? Backend.forward() : Backend.up() } }
+                Item { width: 10; height: 1 }
+                Repeater { model: Backend.crumbs.slice(win.deep ? -1 : -4)
+                    Row { required property var modelData; required property int index; height: parent.height; spacing: 2
+                        Label { visible: index > 0; text: "›"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
+                        Seg { text: modelData.name.length > 24 ? modelData.name.slice(0, 23) + "…" : modelData.name
+                            onClicked: { var p = modelData.path; search.text = ""; Backend.open(p) }
+                            DropSpot { dest: modelData.path; on: !win.trash && (win.deep || modelData.path !== Backend.path) } } } }
+                Label { visible: win.deep; text: "›"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
+                Seg { visible: win.deep; text: "Results"; on: true; tip: "Back to the folder"; onClicked: search.text = "" }
+                Seg { visible: win.deep; text: "Inside files"; on: win.inside; tip: win.inside ? "Also reading inside text files" : "Also look inside text files"
+                    onClicked: { win.inside = !win.inside; Backend.find(search.text, win.inside) } } }
+            Rectangle { y: parent.height - 1; x: 1; width: parent.width - 2; height: 1; color: Theme.t.islandLine }
+        }
+        Item {   // tabs: only once there is more than one
+            id: tabRow
+            objectName: "tabs"
+            visible: win.tabbed; y: head.height; width: parent.width; height: win.tabbed ? 42 : 0
+            Row { x: 10; height: parent.height; spacing: 2
+                Repeater { model: win.tabbed ? Backend.tabs : []
+                    Row { required property var modelData; required property int index; height: parent.height; spacing: 0
+                        Seg { text: modelData.name.length > 16 ? modelData.name.slice(0, 15) + "…" : modelData.name; icon: modelData.path === "trash:" ? "trash" : "folder"; on: index === Backend.tab; onClicked: Backend.selectTab(index)
+                            DropSpot { dest: modelData.path; on: index !== Backend.tab } }
+                        Seg { visible: index === Backend.tab; icon: "x"; tip: "Close this tab"; onClicked: Backend.closeTab(index) } } }
+                Seg { icon: "plus"; tip: "New tab"; onClicked: Backend.newTab("") } }
+            Rectangle { y: parent.height - 1; x: 1; width: parent.width - 2; height: 1; color: Theme.t.islandLine }
+        }
+        Item {   // the foot: how many, how many of them are chosen, the room left; and the hidden files
+            id: foot
+            y: parent.height - height; width: parent.width; height: 38
+            Rectangle { x: 1; width: parent.width - 2; height: 1; color: Theme.t.islandLine }
+            Label { objectName: "count"; x: 14; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; secondary: true
+                width: parent.width - 28 - hiddenSeg.width - 10; elide: Text.ElideRight
+                text: win.sel.length ? win.sel.length + " of " + win.shown.length + " selected" + (win.selBytes() >= 0 ? " · " + win.human(win.selBytes()) : "")
+                    : win.deep ? (Backend.foundTooMany ? "First " : "") + win.shown.length + " found" + (Backend.stillFinding ? "…" : "")
+                    : win.filter !== "" && !win.trash ? win.shown.length + " here · Enter: subfolders"
+                    : win.shown.length + (win.shown.length === 1 ? " item" : " items") + (Backend.free !== "" ? " · " + Backend.free : "") }
+            Seg { id: hiddenSeg; x: parent.width - width - 6; anchors.verticalCenter: parent.verticalCenter; text: "Show Hidden Files"; on: Backend.showHidden
+                onClicked: Backend.toggleHidden() }
+        }
+    }
     Item {
-        id: area; x: 0; y: win.tabbed ? 104 : 62; width: parent.width; height: parent.height - y - 2; clip: true
+        id: area; x: pane.x; y: pane.y + head.height + tabRow.height; width: pane.width; height: pane.height - head.height - tabRow.height - foot.height; clip: true
         WheelHandler { onWheel: function (w) { win.scrollTo(win.scrollY - (w.pixelDelta.y !== 0 ? w.pixelDelta.y : w.angleDelta.y * 0.9)) } }
         MouseArea { id: space; anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
             property point from
@@ -655,7 +681,7 @@ GlassWindow {
                 if (m.button === Qt.RightButton) win.popup(space, m.x, m.y, win.spaceMenu()); else win.menu = null } }
         DropSpot { dest: win.trash || win.deep ? "" : Backend.path; on: Backend.canWrite; z: -1 }
         GridView {
-            id: gridView; visible: Backend.grid; x: 22; y: 0; width: parent.width - 36; height: parent.height - 104; topMargin: 10
+            id: gridView; visible: Backend.grid; x: 14; y: 0; width: parent.width - 28; height: parent.height - (doing.visible ? 60 : 4); topMargin: 10
             cellWidth: 124; cellHeight: 124; interactive: false; cacheBuffer: 520; model: Backend.grid ? win.shown : []
             delegate: Item {
                 required property var modelData
@@ -681,7 +707,7 @@ GlassWindow {
         }
         Rectangle {   // list view: one sheet of glass
             id: listSheet
-            visible: !Backend.grid && win.shown.length > 0; x: 14; y: 6; width: parent.width - 28; height: Math.min(listView.contentHeight + 38, parent.height - 110); radius: 12; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
+            visible: !Backend.grid && win.shown.length > 0; x: 10; y: 8; width: parent.width - 20; height: Math.min(listView.contentHeight + 38, parent.height - (doing.visible ? 68 : 16)); radius: 12; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
             Row { x: 4; y: 4; height: 28
                 Repeater { model: [["name", "Name", listView.width - 300, 44], ["date", win.trash ? "Deleted" : "Changed", 160, 0], ["size", "Size", 140, 0]]
                     Item { required property var modelData; width: modelData[2]; height: 28
@@ -713,7 +739,7 @@ GlassWindow {
         Rectangle { visible: win.band !== null; x: win.band ? win.band.x : 0; y: win.band ? win.band.y : 0; width: win.band ? win.band.width : 0; height: win.band ? win.band.height : 0
             radius: 6; color: Qt.rgba(win.tintColor.r, win.tintColor.g, win.tintColor.b, 0.16); border.width: 1; border.color: Theme.t.accent }
     }
-    Column { visible: win.shown.length === 0; anchors.centerIn: parent; spacing: 8
+    Column { visible: win.shown.length === 0; anchors.centerIn: area; spacing: 8
         Glyph { name: win.trash ? "trash" : win.deep || win.filter ? "search" : "folder"; size: 40; ink: Theme.t.text_secondary; anchors.horizontalCenter: parent.horizontalCenter }
         Label { anchors.horizontalCenter: parent.horizontalCenter; secondary: true
             text: win.deep ? (Backend.stillFinding ? "Looking through the folders in here…" : "Nothing in here or its folders matches “" + Backend.finding + "”")
