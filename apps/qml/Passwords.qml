@@ -19,10 +19,17 @@ GlassWindow {
     function startNew() { at = ""; one = ({ title: "", user: "", password: Backend.generate(18, true, true), site: "", notes: "" }); editing = true; shown = true; fill() }
     function fill() { fTitle.text = one.title || ""; fUser.text = one.user || ""; fPass.text = at === "" ? (one.password || "") : Backend.secret(at); fSite.text = one.site || ""; fNotes.many = one.notes || "" }
     function keep() { var id = Backend.save(at, { title: fTitle.text, user: fUser.text, password: fPass.text, site: fSite.text, notes: fNotes.many }); if (id !== "") open(id) }
-    function tryDoor() { doorWhy = Backend.exists ? Backend.unlock(door.text) : Backend.create(door.text, door2.text); door.text = ""; door2.text = "" }
+    function tryDoor() {
+        if (Backend.unlocking) return
+        doorWhy = ""
+        if (Backend.exists) Backend.unlock(door.text)
+        else doorWhy = Backend.create(door.text, door2.text)
+        door.text = ""; door2.text = ""
+    }
     Connections { target: Backend
         function onFailed(msg) { toast.say(msg, true) }
         function onSaid(msg) { toast.say(msg, false) }
+        function onUnlockFinished(why) { win.doorWhy = why; if (Backend.locked) door.focusIn() }
         function onChanged() { if (Backend.locked) { win.at = ""; win.one = ({}); win.editing = false; win.sheet = null; win.query = ""; door.focusIn() }
                                else if (win.at !== "" && !win.editing) win.one = Backend.entry(win.at) } }
     Component.onCompleted: if (Backend.locked) door.focusIn()
@@ -87,13 +94,14 @@ GlassWindow {
         Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 22; font.weight: Font.DemiBold; text: Backend.exists ? "Your vault is locked" : "Make your vault" }
         Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true
             text: Backend.exists ? "Type the master password to open it. It is the same vault the Huginn browser fills from." : "One master password locks everything in it, here and in the Huginn browser. It is never saved anywhere, so there is no way to reset it: choose a few unrelated words you will remember." }
-        TextBox { id: door; objectName: "door"; width: parent.width; secret: true; placeholder: "Master password"; onAccepted: Backend.exists ? win.tryDoor() : door2.focusIn() }
-        TextBox { id: door2; objectName: "door2"; visible: !Backend.exists; width: parent.width; secret: true; placeholder: "Master password again"; onAccepted: win.tryDoor() }
+        TextBox { id: door; objectName: "door"; enabled: !Backend.unlocking; width: parent.width; secret: true; placeholder: "Master password"; onAccepted: Backend.exists ? win.tryDoor() : door2.focusIn() }
+        TextBox { id: door2; objectName: "door2"; enabled: !Backend.unlocking; visible: !Backend.exists; width: parent.width; secret: true; placeholder: "Master password again"; onAccepted: win.tryDoor() }
         Label { visible: win.doorWhy !== ""; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.doorWhy }
         // a damaged vault: the copy kept from the save before can be put back from here (it was only told of)
         Btn { visible: Backend.hasSpare && win.doorWhy.indexOf("Spare Copy") >= 0; anchors.horizontalCenter: parent.horizontalCenter; text: "Use the Spare Copy"
             onClicked: { var why = Backend.useSpare(); win.doorWhy = why === "" ? "The spare copy is back: unlock it with its master password." : why } }
-        Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: Backend.exists ? "Unlock" : "Create Vault"; onClicked: win.tryDoor() }
+        Btn { anchors.horizontalCenter: parent.horizontalCenter; enabled: !Backend.unlocking; primary: true
+            text: Backend.unlocking ? "Unlocking…" : Backend.exists ? "Unlock" : "Create Vault"; onClicked: win.tryDoor() }
     }
 
     // ---------------- open: the cabinet. Every login is a tile; choosing one opens its card and the rest step aside.

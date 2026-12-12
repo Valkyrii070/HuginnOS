@@ -97,18 +97,27 @@ class Vault(QObject):
     changed = Signal()
     failed = Signal(str)
     said = Signal(str)
+    unlockFinished = Signal(str)
+    unlockingChanged = Signal()
+    _unlockReady = Signal(object)
+    _checkReady = Signal(object)
     IDLE_MS = 5 * 60 * 1000                                       # this app alone; with sharing on, the session's hour applies
     CLEAR_MS = 30 * 1000
 
     def __init__(self, file: Path = None, demo: bool = False):
         super().__init__()
         import huginn_vault as hv
+        from PySide6.QtCore import Qt
         self._hv = hv
         self._file = hv.VaultFile(file)
         self._session = hv.Session(self._file)
         self._old = DATA_HOME / "passwords.vault"                 # the first Passwords kept its own file: brought across on unlock
         self._demo = demo
         self._misses, self._wait_until = 0, 0.0
+        self._unlock_cancel = None
+        self._check_token = None
+        self._unlockReady.connect(self._finish_unlock, Qt.ConnectionType.QueuedConnection)
+        self._checkReady.connect(self._finish_check, Qt.ConnectionType.QueuedConnection)
         self._copied = ""
         self._demo_rows = []
         if demo:                                                   # for previews: open, with made-up entries, never written
@@ -132,7 +141,7 @@ class Vault(QObject):
         self._step.timeout.connect(self.inStep)
         if not demo:
             self._step.start()
-            self._session.try_unlock()
+            self.inStep()
 
     # ------------------------------------------------------------------ state
     def _rows(self) -> list:
@@ -147,26 +156,71 @@ class Vault(QObject):
     locked = Property(bool, lambda self: not self._demo and self._file.locked(), notify=changed)
     shared = Property(bool, lambda self: self._hv.sharing_on(), notify=changed)
     mailCount = Property(int, lambda self: 0 if self._demo else len(self._file.extras.get("mail") or {}), notify=changed)
+    unlocking = Property(bool, lambda self: self._unlock_cancel is not None, notify=unlockingChanged)
+
+    def _session_copy(self):
+        from copy import copy
+        session = copy(self._session)
+        session.vault = copy(self._file)
+        return session
 
     @Slot()
     def inStep(self) -> None:
         """Every couple of seconds: join a session another app opened, lock if another app locked, pick up changes."""
-        if self._demo:
+        if self._demo or self.unlocking or self._check_token is not None:
             return
-        if self._file.locked():
-            if self._session.try_unlock():
-                self._idle.start()
-                self.changed.emit()
+        token = self._check_token = object()
+        original = self._session
+        session = self._session_copy()
+        base, key, gen = self._file._base, self._file.key(), original.gen
+        emit = self._checkReady.emit
+
+        def run():
+            file = session.vault
+            outcome = ""
+            try:
+                if key is None:
+                    outcome = "joined" if session.try_unlock() else ""
+                elif session.locked_elsewhere():
+                    outcome = "locked"
+                else:
+                    # Refresh replaces the contents. Give it independent containers so it
+                    # never reads a row the GUI could be editing at the same time.
+                    file.entries, file.never, file.extras = [], set(), {}
+                    file.refresh()
+                    if file._base is not base:
+                        outcome = "refreshed" if file._base != base else "current"
+            finally:
+                try:
+                    emit((token, original, base, key, gen, session, outcome))
+                except RuntimeError:                              # window closed during the check
+                    pass
+
+        threading.Thread(target=run, daemon=True, name="passwords-check").start()
+
+    @Slot(object)
+    def _finish_check(self, result) -> None:
+        token, original, base, key, gen, session, outcome = result
+        if token is not self._check_token:
             return
-        if self._session.locked_elsewhere():
+        self._check_token = None
+        if self.unlocking or original is not self._session or key != self._file.key() or gen != original.gen:
+            return
+        if outcome == "locked":
             self._forget()
             self.changed.emit()
             return
-        if self._file.refresh():
-            self.changed.emit()
+        original.gen = session.gen
+        if base is self._file._base and outcome:
+            self._session, self._file = session, session.vault
+            if outcome == "joined":
+                self._idle.start()
+            if outcome != "current":
+                self.changed.emit()
 
     @Slot(bool)
     def setShared(self, on: bool) -> None:
+        self._check_token = None
         self._hv.set_sharing(on)
         if on and not self._file.locked():
             self._session.gen = None
@@ -182,6 +236,7 @@ class Vault(QObject):
         self.changed.emit()
 
     def _forget(self) -> None:
+        self._check_token = None
         self._file.lock()
         self._session.gen = None
         self._idle.stop()
@@ -191,6 +246,8 @@ class Vault(QObject):
     @Slot(str, str, result=str)
     def create(self, master: str, again: str) -> str:
         """Make a new, empty vault. Returns "" or why not."""
+        if self.unlocking:
+            return "Wait for the vault to finish unlocking."
         if self._file.exists() or self._old.exists():
             return "There is already a vault here."
         if master != again:
@@ -206,14 +263,15 @@ class Vault(QObject):
         self.changed.emit()
         return ""
 
-    def _bring_old_across(self, master: str) -> str:
+    @staticmethod
+    def _bring_old_across(hv, file, old, master: str) -> str:
         """The first Passwords had a file of its own. Open it with the same master password and move everything
         into the shared vault."""
         from cryptography.exceptions import InvalidTag
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
         try:
-            doc = json.loads(self._old.read_text(encoding="utf-8"))
+            doc = json.loads(old.read_text(encoding="utf-8"))
             salt, nonce, sealed = (base64.b64decode(doc[k]) for k in ("salt", "nonce", "data"))
             key = Scrypt(salt=salt, length=32, n=int(doc["n"]), r=int(doc.get("r", 8)), p=int(doc.get("p", 1))).derive(master.encode("utf-8"))
             rows = json.loads(AESGCM(key).decrypt(nonce, sealed, b"huginn-vault-1").decode("utf-8"))
@@ -222,49 +280,101 @@ class Vault(QObject):
         except (OSError, ValueError, KeyError, TypeError):
             return "The old vault file is damaged."
         try:
-            if self._file.exists():
-                self._file.unlock(master)
+            if file.exists():
+                file.unlock(master)
             else:
-                self._file.create(master)
+                file.create(master)
             for r in rows:
-                self._file.put("", r.get("site", ""), r.get("user", ""), r.get("password", ""), r.get("title", ""), r.get("notes", ""))
-            os.replace(self._old, self._old.with_suffix(".vault.moved"))
-        except self._hv.WrongPassword:
+                file.put("", r.get("site", ""), r.get("user", ""), r.get("password", ""), r.get("title", ""), r.get("notes", ""))
+            os.replace(old, old.with_suffix(".vault.moved"))
+        except hv.WrongPassword:
             return "The browser's vault has a different master password. Unlock with that one; the old file is left as it is."
-        except (self._hv.VaultError, OSError) as err:
-            return f"Couldn't move the old vault across: {getattr(err, 'strerror', None) or err}"
+        except (hv.VaultError, OSError):
+            return "Couldn't move the old vault across."
         return ""
 
-    @Slot(str, result=str)
-    def unlock(self, master: str) -> str:
-        wait = max(self._wait_until - time.monotonic(), self._hv.misses_wait())
+    @Slot(str)
+    def unlock(self, master: str) -> None:
+        if self._demo or self.unlocking or not self._file.locked():
+            return
+        cancel = self._unlock_cancel = threading.Event()
+        self._check_token = None
+        hv, old, session, wait_until = self._hv, self._old, self._session_copy(), self._wait_until
+        open_file = self._open_file
+        emit = self._unlockReady.emit
+        self.unlockingChanged.emit()
+
+        def run():
+            nonlocal master
+            try:
+                why, wrong = open_file(hv, session.vault, old, master, wait_until)
+            except Exception:                                     # never report exception text from password handling
+                why, wrong = "Couldn't read the vault.", False
+            finally:
+                master = ""
+            if not why and not cancel.is_set():
+                try:
+                    session.unlocked()
+                except OSError:
+                    pass                                         # the local vault can still open
+            locked = cancel.is_set()
+            if locked:
+                session.lock_everywhere()
+            try:
+                emit((cancel, session, why, wrong, locked))
+            except RuntimeError:                                  # window closed while unlocking
+                pass
+
+        threading.Thread(target=run, daemon=True, name="passwords-unlock").start()
+
+    @staticmethod
+    def _open_file(hv, file, old, master, wait_until):
+        wait = max(wait_until - time.monotonic(), hv.misses_wait())
         if wait > 0:
-            return f"Too many tries. Wait {int(wait) + 1} seconds."
+            return f"Too many tries. Wait {int(wait) + 1} seconds.", False
         try:
-            if self._old.exists() and not self._file.exists():
-                why = self._bring_old_across(master)
+            if old.exists() and not file.exists():
+                why = Vault._bring_old_across(hv, file, old, master)
                 if why:
-                    raise self._hv.WrongPassword(why) if "master password" in why else self._hv.VaultError(why)
+                    wrong = "master password" in why
+                    if wrong:
+                        hv.misses_note(True)
+                    return why, wrong
             else:
-                self._file.unlock(master)
-        except self._hv.WrongPassword as err:
+                file.unlock(master)
+        except hv.WrongPassword:
+            hv.misses_note(True)                                  # also for Authenticator and the next start
+            return "That isn't the master password.", True
+        except OSError:
+            return "Couldn't read the vault.", False
+        except (hv.VaultError, ValueError, KeyError):
+            spare = Path(str(file.path) + ".bak")
+            return "The vault file is damaged." + (
+                " A spare copy from the save before is kept: Use the Spare Copy puts it back." if spare.is_file() else ""), False
+        hv.misses_note(False)
+        return "", False
+
+    @Slot(object)
+    def _finish_unlock(self, result) -> None:
+        cancel, session, why, wrong, locked = result
+        if wrong:
             self._misses += 1
             if self._misses >= 5:                                  # slow down someone trying one after another
                 self._wait_until = time.monotonic() + min(300, 5 * 2 ** (self._misses - 5))
-            self._hv.misses_note(True)                             # (and for Authenticator and the next start too)
-            return str(err)
-        except OSError as err:
-            return f"Couldn't read the vault: {err.strerror or err}"
-        except (self._hv.VaultError, ValueError, KeyError) as err:
-            spare = Path(str(self._file.path) + ".bak")
-            return (str(err) if isinstance(err, self._hv.VaultError) else "The vault file is damaged.") + (
-                " A spare copy from the save before is kept: Use the Spare Copy puts it back." if spare.is_file() else "")
-        self._misses = 0
-        self._hv.misses_note(False)
-        self._session.unlocked()
-        self._touch()
-        self.changed.emit()
-        return ""
+        elif not why:
+            self._misses = 0
+        if cancel.is_set():
+            if not locked:                                        # Lock arrived after the worker's last check
+                session.lock_everywhere()
+            session.vault.lock()
+        elif not why:
+            self._session, self._file = session, session.vault
+            self._idle.start()
+            self.changed.emit()
+        self._unlock_cancel = None
+        self.unlockingChanged.emit()
+        if not cancel.is_set():
+            self.unlockFinished.emit(why)
 
     hasSpare = Property(bool, lambda self: Path(str(self._file.path) + ".bak").is_file() and not self._demo, notify=changed)
 
@@ -273,6 +383,8 @@ class Vault(QObject):
         """The vault damaged: the copy kept from the save before goes in its place (the damaged one is kept beside it,
         as passwords.vault.damaged). It was only told of, never offered: getting it back meant renaming files by hand
         in a hidden folder."""
+        if self.unlocking:
+            return "Wait for the vault to finish unlocking."
         if self._demo or not self._file.locked():
             return "The vault is open: nothing to put back."
         spare, live = Path(str(self._file.path) + ".bak"), self._file.path
@@ -284,6 +396,7 @@ class Vault(QObject):
             shutil.copy2(spare, live)
         except OSError as err:
             return f"Couldn't put it back: {err.strerror or err}"
+        self._check_token = None
         self._file._header = {}
         self.changed.emit()
         return ""
@@ -291,7 +404,12 @@ class Vault(QObject):
     @Slot()
     def lock(self) -> None:
         """Lock here, and in the browser and Mail too."""
-        if self._demo or self._file.locked():
+        if self._demo:
+            return
+        if self.unlocking:
+            self._unlock_cancel.set()
+            return
+        if self._file.locked() and self._check_token is None:
             return
         self._session.lock_everywhere()
         self._forget()
