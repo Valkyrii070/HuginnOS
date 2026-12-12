@@ -218,7 +218,8 @@ TILE, INNER = squircle(14, 14, 228, 228), squircle(16.5, 16.5, 223, 223)
 
 
 # The two marks, in the same glass: Sunna OS's sun (below) and the browser's raven, glowing in violet.
-# Their bright original artwork stays in branding/ for Welcome, the boot screen and the browser's own project.
+# Their bright original artwork stays in branding/: Sunna OS's in branding/sunna-os (copied below for Welcome, Settings
+# and the installer; the boot screen draws it in make-plymouth.py), the raven for the browser's own project.
 RAVEN = (f'<path {W} d="M14 200 C36 164 66 132 104 110 C108 80 126 56 152 56 C168 56 181 64 188 77 C206 78 226 88 238 104 '
          f'C222 106 205 111 190 116 C192 124 186 131 182 136 C174 166 174 206 182 242 H70 A56 56 0 0 1 14 186 Z"/>'
          f'<path fill="none" stroke="{{c}}" stroke-width="9" stroke-linecap="round" opacity=".55" d="M52 204 C84 168 122 160 150 178"/>'
@@ -228,22 +229,22 @@ RAVEN = (f'<path {W} d="M14 200 C36 164 66 132 104 110 C108 80 126 56 152 56 C16
 
 
 def _sun() -> str:
-    """Sunna OS's mark: the sun half risen over a fjord, its light on the water below."""
-    import math
-    rays = []
-    for deg in (180, 207, 234, 270, 306, 333, 360):          # round the top of the sun, a gap where it meets the water
-        a = math.radians(deg)
-        x1, y1, x2, y2 = 128 + 84 * math.cos(a), 156 + 84 * math.sin(a), 128 + 104 * math.cos(a), 156 + 104 * math.sin(a)
-        rays.append(f'<path fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" d="M{x1:.1f} {y1:.1f} L{x2:.1f} {y2:.1f}"/>')
-    return (f'<path {W} d="M60 160 A68 68 0 0 1 196 160 Z"/>' + "".join(rays)
-            + f'<rect {W} x="34" y="172" width="188" height="12" rx="6"/>'
-            + f'<rect {W} x="80" y="196" width="96" height="11" rx="5.5" opacity=".75"/>'
-            + f'<rect {W} x="106" y="218" width="44" height="10" rx="5" opacity=".5"/>')
+    """Sunna OS's mark: the logo's medium version (branding/sunna-os), drawn in its 100-unit box and scaled onto the
+    tile: the arc with the spike rising through it, the sun half risen with a snow-white peak, two stripes of water.
+    The arc and the stripes are a little bolder than the logo's, to sit with the other tiles' solid pictures."""
+    arc = 'fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round"'
+    return ('<g transform="translate(30.5 34.5) scale(1.95) translate(0 5)">'
+            f'<path {arc} d="M14.3 53 A38 38 0 0 1 43.4 28.6"/><path {arc} d="M56.6 28.6 A38 38 0 0 1 85.7 53"/>'
+            f'<path {W} d="M50 8.5 L52 16.5 L48 16.5 Z"/><path {W} d="M50 16 L55 21 L50 26 L45 21 Z"/>'
+            f'<path {W} d="M48.3 25 L51.7 25 L50 40.5 Z"/>'
+            f'<path {W} d="M26 66 A24 24 0 0 1 74 66 Z"/><path fill="{{c}}" d="M38 66 L50 55 L62 66 Z"/>'
+            f'<path {W} d="M2 69 L98 69 L90.5 74 L9.5 74 Z"/>'
+            f'<path {W} opacity=".75" d="M14 78 L86 78 L77.5 83 L22.5 83 Z"/></g>')
 
 
 SUN = _sun()
-# Sunna OS's sun in Sunna's amber and coral; the browser keeps Huginn's raven, in violet
-MARKS = {"huginn-os": ("#FFB547", "#FF6F7D", ("#FFE3A8", "#FF8A5C"), SUN), "huginn-browser": ("#8E7BFF", "#5B3FD6", ("#D9D2FF", "#7B61FF"), RAVEN)}
+# Sunna OS's sun in the logo's gold and orange; the browser keeps Huginn's raven, in violet
+MARKS = {"huginn-os": ("#FFB21E", "#E8641A", ("#FFE08A", "#FF9A1F"), SUN), "huginn-browser": ("#8E7BFF", "#5B3FD6", ("#D9D2FF", "#7B61FF"), RAVEN)}
 
 
 STYLE = "lit"         # what the pictures inside the glass look like (picture()): solid, as macOS and iOS draw them
@@ -793,6 +794,11 @@ def main() -> int:
     # The two marks: Sunna OS itself, and the Huginn browser, in the same glass.
     for name, (bright, deep, ink, pic) in MARKS.items():
         write(name, icon(name, bright, deep, pic=pic, ink=ink, clip=True), sizes=(512, 256, 128, 64, 48, 32, 24, 16))
+    # Sunna OS's logo itself, for the running system (Welcome, Settings › About and the installer read it from here)
+    share = ROOT / "config" / "overlay" / "usr" / "share" / "huginn-os" / "branding"
+    share.mkdir(parents=True, exist_ok=True)
+    for logo in sorted((ROOT / "branding" / "sunna-os").glob("sunna-logo-*.svg")):
+        (share / logo.name).write_bytes(logo.read_bytes())
     print(f"Drew {len(made)} icons into {OUT}")
     print(f"Drew {theme(colours)} icons for the Sunna theme (places, files, devices, status, actions) into {THEME}")
     if "--sheet" in sys.argv:

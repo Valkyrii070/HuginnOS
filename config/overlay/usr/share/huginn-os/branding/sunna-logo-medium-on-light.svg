@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Sunna OS logo, medium version, for light backgrounds"><title>Sunna OS logo, medium version, for light backgrounds</title>
+<defs><linearGradient id="ml-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD94A"/><stop offset="0.55" stop-color="#FFAE22"/><stop offset="1" stop-color="#F27417"/></linearGradient>
+<radialGradient id="ml-glow"><stop offset="0" stop-color="#FFB21E" stop-opacity="0.55"/><stop offset="1" stop-color="#FFB21E" stop-opacity="0"/></radialGradient>
+<mask id="ml-cut" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120">
+<rect x="-10" y="-10" width="120" height="120" fill="#fff"/>
+<path d="M38 66 L50 55 L62 66 Z" fill="#000"/>
+<path d="M40.5 69 L50 59.5 L59.5 69" fill="none" stroke="#000" stroke-width="6.5"/>
+</mask></defs>
+<g transform="translate(0 5)">
+<g mask="url(#ml-cut)">
+<circle cx="50" cy="58" r="34" fill="url(#ml-glow)" opacity="0.22"/>
+<path d="M26 66 A24 24 0 0 1 74 66 Z" fill="url(#ml-sun)"/>
+</g>
+<path d="M14.3 53 A38 38 0 0 1 45.4 28.3" fill="none" stroke="#D9701A" stroke-width="4.2"/>
+<path d="M54.6 28.3 A38 38 0 0 1 85.7 53" fill="none" stroke="#D9701A" stroke-width="4.2"/>
+<g fill="#D98A14">
+<path d="M50 8.5 L52 16.5 L48 16.5 Z"/>
+<path d="M50 16 L55 21 L50 26 L45 21 Z"/>
+<path d="M48.3 25 L51.7 25 L50 40.5 Z"/>
+</g>
+<path d="M2 68.6 L98 68.6 L91 72.6 L9 72.6 Z" fill="#E88A17"/>
+<path d="M40.5 69 L50 59.5 L59.5 69" fill="none" stroke="#D9701A" stroke-width="3.4"/>
+<path d="M14 77 L86 77 L78 81.4 L22 81.4 Z" fill="#DC6418"/>
+</g>
+</svg>

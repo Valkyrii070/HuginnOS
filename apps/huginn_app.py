@@ -7124,7 +7124,12 @@ def main() -> int:
     ctx.setContextProperty("demo", args.demo)
     ctx.setContextProperty("startPage", args.page)
     ctx.setContextProperty("startHidden", bool(args.background))
-    logo = next((str(f) for f in (Path("/usr/share/icons/hicolor/256x256/apps/huginn-os.png"), HERE.parent / "config/overlay/usr/share/icons/hicolor/256x256/apps/huginn-os.png") if f.is_file()), "")
+    # Sunna OS's logo: the large version, in its colours for dark backgrounds (branding/sunna-os). A page wanting another
+    # swaps the name's parts: "-large-" for "-medium-" or "-small-", "-on-dark" for "-on-light". The app icon before it.
+    brand = "huginn-os/branding/sunna-logo-large-on-dark.svg"
+    logo = next((str(f) for f in (Path("/usr/share") / brand, HERE.parent / "config/overlay/usr/share" / brand,
+                                  Path("/usr/share/icons/hicolor/256x256/apps/huginn-os.png"),
+                                  HERE.parent / "config/overlay/usr/share/icons/hicolor/256x256/apps/huginn-os.png") if f.is_file()), "")
     ctx.setContextProperty("osLogo", QUrl.fromLocalFile(logo).toString() if logo else "")
     if args.app == "welcome":                                     # the apps with names of their own, met once on the tour
         def pic(key):

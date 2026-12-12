@@ -28,9 +28,9 @@ def canvas(w, h):
 def main() -> None:
     app = QGuiApplication(sys.argv)                            # noqa: F841  (QPainter text needs it)
     OUT.mkdir(parents=True, exist_ok=True)
-    # the logo, as on the login screen and the launcher
+    # the logo: the large version of Sunna OS's own, in its colours for dark backgrounds (branding/sunna-os)
     img, p = canvas(144, 144)
-    QSvgRenderer(str(ROOT / "config/overlay/usr/share/icons/hicolor/scalable/apps/huginn-os.svg")).render(p, QRectF(0, 0, 144, 144))
+    QSvgRenderer(str(ROOT / "branding/sunna-os/sunna-logo-large-on-dark.svg")).render(p, QRectF(0, 0, 144, 144))
     p.end(); img.save(str(OUT / "logo.png"))
     # the backdrop: Sunna's fjord at night, blurred and darkened, so the logo sits in the world the desktop wakes to
     still = QImage(str(ROOT / "config/overlay/usr/share/huginn-os/live/scenes/stills/sunna.jpg"))

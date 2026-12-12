@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="branding/huginn-os.svg" width="112" alt="The Sunna OS logo: a white sun rising over the water, on an amber and coral tile">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/sunna-os/sunna-logo-large-on-dark.svg">
+    <img src="branding/sunna-os/sunna-logo-large-on-light.svg" width="150" alt="The Sunna OS logo: a golden sun half risen over the water, under an arc of light with a spike rising through it">
+  </picture>
 </p>
 
 <h1 align="center">Sunna OS</h1>
@@ -19,8 +22,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/built_on-Ubuntu_26.04_LTS-E95420?logo=ubuntu&logoColor=white" alt="Built on Ubuntu 26.04 LTS">
-  <img src="https://img.shields.io/badge/desktop-Wayland-FFB547" alt="Wayland desktop">
-  <img src="https://img.shields.io/badge/status-in_development-FF6F7D" alt="Status: in development">
+  <img src="https://img.shields.io/badge/desktop-Wayland-FFAE22" alt="Wayland desktop">
+  <img src="https://img.shields.io/badge/status-in_development-EE5A1A" alt="Status: in development">
 </p>
 
 ![The Sunna OS desktop at sunset: the fjord scene behind the weather, privacy and up-next widgets, with the dock at the bottom](docs/screenshots/desktop.jpg)
@@ -153,7 +156,7 @@ people see says Sunna.
     apps/                        the apps (a Python host and QML for each), the shared kit, the portal backends
     qt/, gtk/                    Sunna's look for Qt and GTK apps
     tokens/                      design tokens, the one source for colours and shapes
-    shaders/, pointers/, branding/   live wallpapers and painted scenes, pointers, logos
+    shaders/, pointers/, branding/   live wallpapers and painted scenes, pointers, the logos (branding/sunna-os)
     prebuilt/                    the compositor and Qt look built ahead, for Software Update to hand out
     native/, patches/            a small C helper; patches to outside code built from source
     config/                      build settings, package lists, files copied into the image, hooks

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Sunna OS logo, small version, for dark backgrounds"><title>Sunna OS logo, small version, for dark backgrounds</title>
+<g transform="translate(0 3.5)">
+<path d="M10.5 47.6 A42 42 0 0 1 43.4 20.5" fill="none" stroke="#FFB52A" stroke-width="7" stroke-linecap="round"/>
+<path d="M56.6 20.5 A42 42 0 0 1 89.5 47.6" fill="none" stroke="#FFB52A" stroke-width="7" stroke-linecap="round"/>
+<path d="M50 3 L54.5 16 L50 34 L45.5 16 Z" fill="#FFC83A"/>
+<path d="M26 62 A24 24 0 0 1 74 62 Z" fill="#FFAE22"/>
+<rect x="4" y="66" width="92" height="8" rx="4" fill="#FFA21F"/>
+<rect x="22" y="79" width="56" height="8" rx="4" fill="#FF8420"/>
+</g>
+</svg>

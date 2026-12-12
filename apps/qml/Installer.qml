@@ -136,9 +136,13 @@ Window {
                 time: ["Time zone", "The clock and calendar follow it. It changes by itself when you travel, if you like, later."],
                 safety: ["Keep it safe", "If this computer is lost or stolen, nobody can read what's on it."],
                 ready: ["Ready to install", "Look this over. Installing takes about ten minutes; you can keep trying Sunna meanwhile."] })
+            // Sunna OS's logo above the welcome, its medium version (branding/sunna-os): left out on a short screen, where the step needs the room
+            Image { id: brandLogo; objectName: "installerLogo"; visible: win.stepId === "welcome" && osLogo !== "" && page.height >= 470
+                width: 76; height: 76; source: osLogo.replace("-large-", "-medium-"); sourceSize: Qt.size(152, 152); smooth: true; mipmap: true }
             Label { id: stepNo; visible: win.stepId !== "welcome"; text: win.stepId === "ready" ? "Last look" : "Step " + Backend.step + " of " + (Backend.steps.length - 2)
                 font.pixelSize: 12; font.weight: Font.DemiBold; font.letterSpacing: 1; font.capitalization: Font.AllUppercase; color: win.teal }
-            Label { id: heading; objectName: "heading"; anchors { top: stepNo.visible ? stepNo.bottom : parent.top; topMargin: 6 } text: page.headings[win.stepId][0]; font.pixelSize: 30; font.weight: Font.Light }
+            Label { id: heading; objectName: "heading"; anchors { top: stepNo.visible ? stepNo.bottom : (brandLogo.visible ? brandLogo.bottom : parent.top); topMargin: brandLogo.visible ? 12 : 6 }
+                text: page.headings[win.stepId][0]; font.pixelSize: 30; font.weight: Font.Light }
             Label { id: subheading; anchors { top: heading.bottom; topMargin: 4 } width: parent.width; text: page.headings[win.stepId][1]; color: win.ink2; font.pixelSize: 14; wrapMode: Text.WordWrap }
             Item { id: body; anchors { top: subheading.bottom; topMargin: 20; left: parent.left; right: parent.right; bottom: parent.bottom }
 

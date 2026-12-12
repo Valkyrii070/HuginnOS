@@ -8,7 +8,8 @@ Column {
     Rectangle { width: parent.width; height: 160; radius: Theme.t.radiusCard; color: Theme.t.group; border.width: 1; border.color: Theme.t.separator; clip: true
         Rectangle { x: -60; y: -80; width: 320; height: 320; radius: 160; opacity: 0.35
             gradient: Gradient { GradientStop { position: 0; color: Theme.t.glowA } GradientStop { position: 1; color: "transparent" } } }
-        Image { visible: osLogo !== ""; x: 34; width: 92; height: 92; anchors.verticalCenter: parent.verticalCenter; source: osLogo; sourceSize: Qt.size(184, 184) }
+        Image { visible: osLogo !== ""; x: 34; width: 92; height: 92; anchors.verticalCenter: parent.verticalCenter; sourceSize: Qt.size(184, 184)
+            source: (Theme.t.dark ? osLogo : osLogo.replace("-on-dark", "-on-light")).replace("-large-", "-medium-") }
         Rectangle { visible: osLogo === ""; x: 34; width: 92; height: 92; radius: 46; anchors.verticalCenter: parent.verticalCenter
             gradient: Gradient { GradientStop { position: 0; color: Theme.t.glowA } GradientStop { position: 1; color: Theme.t.glowB } } }
         Column { x: 150; anchors.verticalCenter: parent.verticalCenter; spacing: 4

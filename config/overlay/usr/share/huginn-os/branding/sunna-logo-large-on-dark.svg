@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Sunna OS logo, large version, for dark backgrounds"><title>Sunna OS logo, large version, for dark backgrounds</title>
+<defs><linearGradient id="ld-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD94A"/><stop offset="0.55" stop-color="#FFAE22"/><stop offset="1" stop-color="#F27417"/></linearGradient>
+<radialGradient id="ld-glow"><stop offset="0" stop-color="#FFB21E" stop-opacity="0.55"/><stop offset="1" stop-color="#FFB21E" stop-opacity="0"/></radialGradient>
+<mask id="ld-cut" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120">
+<rect x="-10" y="-10" width="120" height="120" fill="#fff"/>
+<path d="M31 66 L38 62 L41 63.5 L50 55 L59 63.5 L62 62 L69 66 Z" fill="#000"/>
+<path d="M41 68.8 L50 59.5 L59 68.8" fill="none" stroke="#000" stroke-width="6"/>
+</mask></defs>
+<g transform="translate(0 2.5)">
+<g mask="url(#ld-cut)">
+<circle cx="50" cy="58" r="34" fill="url(#ld-glow)" opacity="0.5"/>
+<path d="M26 66 A24 24 0 0 1 74 66 Z" fill="url(#ld-sun)"/>
+</g>
+<path d="M14.3 53 A38 38 0 0 1 45.4 28.3" fill="none" stroke="#FFB52A" stroke-width="3.2"/>
+<path d="M54.6 28.3 A38 38 0 0 1 85.7 53" fill="none" stroke="#FFB52A" stroke-width="3.2"/>
+<path d="M13.3 55.2 L15.9 57.8 L13.3 60.4 L10.7 57.8 Z" fill="#FFB52A"/>
+<path d="M86.7 55.2 L89.3 57.8 L86.7 60.4 L84.1 57.8 Z" fill="#FFB52A"/>
+<path d="M26 40.5 L33.8 46 L30.6 48.2 Z" fill="#FFB52A"/>
+<path d="M74 40.5 L66.2 46 L69.4 48.2 Z" fill="#FFB52A"/>
+<g fill="#FFC83A">
+<path d="M50 8 L51.3 15.5 L48.7 15.5 Z"/>
+<path d="M50 15.5 L55.5 21 L50 26.5 L44.5 21 Z M50 18.4 L52.6 21 L50 23.6 L47.4 21 Z" fill-rule="evenodd"/>
+<path d="M48.7 26.5 L51.3 26.5 L50 41 Z"/>
+</g>
+<path d="M1 68.8 L99 68.8 L92 72 L8 72 Z" fill="#FFA21F"/>
+<path d="M41 68.8 L50 59.5 L59 68.8" fill="none" stroke="#FFB52A" stroke-width="2.8"/>
+<path d="M12 76 L88 76 L80 79.4 L20 79.4 Z" fill="#FF8420"/>
+<path d="M28 83.4 L72 83.4 L64 87 L36 87 Z" fill="#EE5A1A"/>
+</g>
+</svg>

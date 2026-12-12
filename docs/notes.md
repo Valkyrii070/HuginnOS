@@ -6238,3 +6238,28 @@ aren't signed, and what they bring runs as root.
 
 Checked here on Ubuntu 24.04 in WSL: the updater's tests, and the workflow's checks run by hand against this repository.
 Not checked: `promote.yml` has never run on GitHub, and no installed computer or VM has updated this way.
+
+## Sunna OS's logo: the sunrise arc (2026-12-12)
+
+Sunna OS has its own logo, chosen on the design canvas: the sun half risen over the water, under an arc of light, with
+a spike rising through the arc. It comes in three versions for three ranges of size (large from 128 px, medium from 56
+to 128, small up to 48), each in colours for dark and for light backgrounds. All of it is in `branding/sunna-os`, with
+its README (sizes, colours, the Saira wordmark). `branding/huginn-os.svg` and `huginn-os-small.svg` are now copies of
+the large and small `on-light` logos.
+- **Where it shows:** the boot screen (`make-plymouth.py` draws `logo.png` from the large `on-dark` file), Welcome's
+  first step (large, 168 px, in the colours of the light or dark look), Settings › About (medium) and the installer's
+  first page (medium, above "Welcome to Sunna OS"; left out when the page is under 470 px tall, as on 1366 × 768, where
+  the step needs the room). They read it through `osLogo`, which is now the large `on-dark` SVG in
+  `/usr/share/huginn-os/branding/` (falling back to the app icon), and swap `-large-`/`-on-dark` in its name for the
+  version they want. `make-icons.py` copies the six logo files there.
+- **The app icon** (`huginn-os`, and `start-here`/`distributor-logo` in the Sunna theme) is the medium logo on the
+  smoked-glass tile, its peak in white, in the logo's gold and orange. As last time, only the mark's icons were drawn
+  again; a full `make-icons.py` run still rewrites ~195 others whose committed copies are older than the script.
+- SDDM's fallback theme shows the small `on-dark` logo. Sunna's own sign-in screen shows no logo, as designed.
+- README: the logo at the top (dark or light, following GitHub's look), badges in its colours.
+
+Checked here (Ubuntu container, Python 3.12, PySide6 6.12.1, offscreen): smoke 59 of 59; boot_pointer, capstone_round1,
+daily_driver, everyday_round1, gamemode_app, included, installer_dock, installer_gaps, lhdc, named_apps, osupdate, signin
+and a11y give the same results as the untouched tree (all pass); icon_coverage fails its GTK check on both (no GTK here).
+Welcome and About were looked at in light and dark, the installer at 1280 × 800, the boot screen as its pictures laid
+together, not on a real boot. Not on real hardware.

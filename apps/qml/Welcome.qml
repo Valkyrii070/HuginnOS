@@ -15,7 +15,8 @@ GlassWindow {
     Item { anchors.fill: parent
         Rectangle { id: art; x: 24; y: 24; width: parent.width - 48; height: 250; radius: Theme.t.radiusTile; clip: true
             gradient: Gradient { GradientStop { position: 0; color: Theme.t.tintA } GradientStop { position: 1; color: Theme.t.tintB } }
-            Image { visible: win.step === 0 && osLogo !== ""; anchors.centerIn: parent; width: 132; height: 132; source: osLogo; sourceSize: Qt.size(264, 264); smooth: true; mipmap: true }
+            Image { visible: win.step === 0 && osLogo !== ""; anchors.centerIn: parent; width: 168; height: 168; smooth: true; mipmap: true
+                source: Theme.t.dark ? osLogo : osLogo.replace("-on-dark", "-on-light"); sourceSize: Qt.size(336, 336) }
             Rectangle { visible: (win.step === 0 && osLogo === "") || win.step === 5; width: 110; height: 110; radius: 55; anchors.centerIn: parent
                 gradient: Gradient { GradientStop { position: 0; color: Theme.t.glowA } GradientStop { position: 1; color: Theme.t.glowB } }
                 Glyph { visible: win.step === 5; anchors.centerIn: parent; name: "star"; size: 48; ink: "#FFFFFF" } }
