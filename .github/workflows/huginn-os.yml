@@ -4,8 +4,15 @@
 #   smoke     every app and the shell open headless in their demo mode and draw themselves, with no QML or
 #             Python errors; the theme generator and the settings portal run (scripts/ci-smoke.py)
 #   tests     the quick suites in scripts/tests (each needs only Python, Qt and the kit)
-#   packages  by hand (Actions › Sunna OS › Run workflow): every package in config/package-lists resolves in
-#             Ubuntu 26.04's archive and installs together (a dry run)
+#   packages  on stable, and by hand (Actions › Sunna OS › Run workflow): every package in config/package-lists
+#             resolves in Ubuntu 26.04's archive and installs together (a dry run)
+#
+# The branches:
+#   dev        where agents push. lint, compositor, smoke and tests here are what a commit needs to be promoted.
+#   hotfix/*   an urgent fix made from stable while dev holds unchecked work: checked like dev.
+#   stable     what installed computers update from. Only promote.yml moves it, after a person starts it, and then
+#              starts this file here by hand-start (GitHub starts nothing for a workflow's own push).
+#   huginn-os  the update branch's old name, for computers that haven't moved to stable: always the same commit as it.
 name: Sunna OS
 
 on:
@@ -162,7 +169,8 @@ jobs:
           exit $status
 
   packages:
-    if: github.event_name == 'workflow_dispatch' && inputs.packages
+    # stable is where the lists reach computers; elsewhere only when asked for
+    if: (github.event_name == 'workflow_dispatch' && inputs.packages) || (github.event_name == 'push' && github.ref == 'refs/heads/stable')
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     steps:
