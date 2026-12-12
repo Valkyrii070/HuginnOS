@@ -7,21 +7,24 @@
 - **ARCHITECT** = the primary Claude Code session plus the human. Owns every path marked ARCHITECT.
 - **WORKER** = Codex, Antigravity (Gemini, via Kepler; used for big read-heavy or multi-file sweeps), or a delegated Claude
   session. Works on one app, inside the paths its task assigns.
-- **Agents push their own finished work to `huginn-os`** once it passes the completion gate in §8. No agent merges
-  another agent's branch. Anything beyond that, such as merging other branches or closing PRs, is the human's.
+- **Agents push their own finished work to `dev`** once it passes the completion gate in §8. No agent merges
+  another agent's branch. Anything beyond that, such as merging other branches, closing PRs or promoting `dev` to
+  `stable`, is the human's.
 
 ## 1. Project overview
 
 Sunna OS (called Huginn OS until December 2026) is an Ubuntu 26.04-based Linux distribution with its own desktop: a Wayland compositor written in Rust on
 Smithay (`compositor/`), a Python + QML shell (`shell/`), and 50+ apps that run from one Python program plus one QML
 page each (`apps/`). `scripts/build.sh` builds a bootable ISO. **The name people see is Sunna OS; the code's own names stay
-`huginn`** (`huginn_*` files, `org.huginn.*` D-Bus names, `/usr/share/huginn-*`, the `huginn-os` branch), and the browser is still
+`huginn`** (`huginn_*` files, `org.huginn.*` D-Bus names, `/usr/share/huginn-*`, the old `huginn-os` branch), and the browser is still
 called Huginn. Write "Sunna" in anything shown to people, and keep the internal names as they are. Installed systems **update themselves from this
-repository's `huginn-os` branch**, so whatever lands on that branch ships to every installed machine.
+repository's `stable` branch**, which only the human moves, by promoting a checked commit from `dev` (§7). Whatever lands on `stable` ships
+to every installed machine. (Machines that haven't moved yet still follow `huginn-os`, which is kept as an exact copy of `stable`.)
 
 ## 2. Repository map
 
-The working branch is **`huginn-os`** (the GitHub default). `main` contains only a README.
+The working branch is **`dev`** (to be the GitHub default). `stable` is what installed machines run, and `huginn-os` is a copy of it (§7).
+`main` contains only a README.
 
 | Path | Contents | Owner |
 |---|---|---|
@@ -211,9 +214,12 @@ security-sensitive.
     `compositor/` + `third_party/smithay/`. If the sources change, Software Update stops shipping the compositor
     until the ARCHITECT rebuilds the prebuilt copy. The same holds for `huginn-qt.for` (qt/) and `huginn-gtk.for` (gtk/).
     *apps/huginn_osupdate.py:451-466, 903-962*
-12. **`huginn-os` is the update channel.** Installed systems fetch from `config/update.conf` (`branch: huginn-os`).
+12. **`stable` is the update channel, and `huginn-os` is its copy.** Only `.github/workflows/promote.yml`, started by the human, moves them,
+    both at once and only forwards. A system follows the repository and branch in its own `/usr/share/huginn-os/SOURCE`. An update
+    can't change the repository, and can change the branch only as `ALLOWED_MOVES` says (`huginn-os` to `stable`).
+    `config/update.conf` still says `branch: huginn-os`: the human decides when that changes (docs/notes.md, "Releases"). Don't edit it.
     Updates are not signed: "this trusts GitHub and whoever can push to that branch". Every Python file must compile
-    or the update is refused. *config/update.conf; apps/huginn_osupdate.py:1-23*
+    or the update is refused. *config/update.conf; apps/huginn_osupdate.py (`keep_origin`, `hold_origin`)*
 13. **Python lint rules are deliberate.** `ruff.toml` selects F, E9, B, S, PLE. Each ignored rule has a written reason.
     Don't add a rule ignore or a bare `# noqa` without a comment saying why. Lines may be up to 160 characters. *ruff.toml*
 14. **Tests are plain scripts.** They take the repo root as the first argument (`scripts/tests/<t>.py .`), use `assert`,
@@ -246,8 +252,14 @@ security-sensitive.
 
 ## 7. Branches, commits and PRs
 
-- Integration branch: `huginn-os`. `main` is unused and nothing pulls from it.
-- Agents may push completed work directly to `huginn-os`. PRs are optional, not required.
+- Integration branch: `dev`. `main` is unused and nothing pulls from it.
+- Agents may push completed work directly to `dev`. PRs are optional, not required.
+- **Agents never push to `stable` or `huginn-os`, and never start `promote.yml`.** The human promotes a commit, once its checks
+  have passed, with `gh workflow run promote.yml -f sha=<full commit id>` (or Actions › Promote to stable on GitHub).
+- Promotion is refused when `prebuilt/` doesn't match its sources (§5, invariant 11), so say in your final message when it's stale.
+- Urgent fixes go to `dev` like everything else. Only when `dev` holds unchecked work, and the task says so: branch `hotfix/<name>`
+  from `stable`, push that branch, and the human promotes it. Afterwards `stable` is merged back into `dev` (a merge, not a rebase).
+- A new deeper test that must not break again goes in `.github/promote-suites.txt`: propose the line in your final message.
 - This repo is a personal-use OS: the human accepts update-channel risk. The rule that matters is the completion gate in §8.
 - Kepler names the branch; it must contain the app key. Do not rename branches Kepler created.
 - Commit subject, as the history does it: `<Area>: <what changed, in plain words>`, e.g.
@@ -261,7 +273,7 @@ security-sensitive.
 2. **One worktree per agent**, on its own branch. Never share a worktree; never `cd` into another agent's.
 3. **Never edit outside your assigned paths.** That includes "small" fixes to shared QML, `huginn_app.py`,
    `tokens/`, or CI. If you need one, stop and report: the file, the change, and why.
-4. **Push to `huginn-os` only when the task is complete.** Never push mid-task, never push checkpoint commits, never
+4. **Push to `dev` only when the task is complete.** Never push mid-task, never push checkpoint commits, never
    push a branch you are still editing. If the task is unfinished, commit to your branch and stop.
    Before pushing, read your inbox and act on any pending messages. If the inbox contains an instruction to wait, or
    to add something to the commit body first, do not push until that is done.
@@ -282,9 +294,9 @@ security-sensitive.
    `apps/shots/` or `docs/screenshots/`, icon or wallpaper regenerations.
 8. **Don't run `scripts/build.sh`, `00-host-setup.sh` or anything with `sudo`** unless the task says so. They need root
    and change the host.
-9. **Rebase onto the latest `huginn-os` immediately before pushing**, then run the gate (item 5) again on the rebased
+9. **Rebase onto the latest `dev` immediately before pushing**, then run the gate (item 5) again on the rebased
    tree. If the rebase conflicts in a file you don't own, stop and report it. If the push is rejected because
-   someone pushed first, rebase and run the gate again. Never force-push `huginn-os`.
+   someone pushed first, rebase and run the gate again. Never force-push `dev`, `stable` or `huginn-os`.
 10. If two tasks seem to need the same file, the second agent stops and reports. Don't coordinate edits yourselves.
 11. When a test is known to fail on the baseline, the baseline comparison result must be recorded in the commit body
     before pushing. Do not push based on the failure count alone.
@@ -347,5 +359,5 @@ Say exactly where something was run. Never write "tested" for a case below unles
 13. **The commit-subject convention** comes from the latest 10 commits only.
 14. **The "no `sudo`" rule in §8** is added policy, not stated in the repo.
 15. **The ARCHITECT completion gates (§8 item 5), "rebase and re-run the gate before pushing" and "never force-push
-    `huginn-os`" (§8 item 9)** are added policy. The compositor gate depends on a Rust toolchain being present (see item 9 above).
+    `dev`, `stable` or `huginn-os`" (§8 item 9)** are added policy. The compositor gate depends on a Rust toolchain being present (see item 9 above).
 16. **Line numbers are from `huginn-os` at commit `4aea306`** (2026-12-06, "Forge round 5") and will drift.

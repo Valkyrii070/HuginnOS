@@ -163,6 +163,23 @@ people see says Sunna.
 
 [AGENTS.md](AGENTS.md) has the rules for the AI coding agents that work on it.
 
+### Releases
+
+- **`dev`** is where work lands. Nothing on it reaches an installed computer by itself.
+- **`stable`** is what installed computers update from. **`huginn-os`**, the older name, is always the same commit, for
+  computers that still follow it.
+- A commit moves from `dev` to `stable` when its checks have passed and the maintainer runs one command (or uses
+  Actions › Promote to stable on GitHub):
+
+      gh workflow run promote.yml -f sha=<the whole commit id>
+
+  It checks that commit again, more deeply, and stops if anything that worked on `stable` no longer does.
+- Nothing is ever taken back off `stable`: a bad release is followed by one that undoes it. On a computer, Go Back in
+  Settings › Software Update returns to the version before.
+- Updates aren't signed yet: they trust GitHub and whoever can push to `stable`.
+
+[docs/notes.md](docs/notes.md), "Releases", has the details.
+
 ### Tests
 
 - Every push is checked by GitHub Actions: Python and shell syntax, and `scripts/ci-smoke.py`, which opens every app

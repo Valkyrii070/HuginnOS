@@ -165,8 +165,9 @@ An installed Huginn OS brings its own parts up to date without a new image: the 
 the system's own files (helpers, services, rules, the sign-in and start-up screens' files) and the compositor
 (`apps/huginn_osupdate.py`, 59 checks in `scripts/tests/osupdate_test.py`).
 
-- **Where from.** The branch the image was built from. The build records it in `/usr/share/huginn-os/SOURCE`
-  (repository, branch, commit, date; `config/update.conf` names the first two), and what each of the system's own
+- **Where from.** The branch the image was built from (see "Releases" for which branch is which). The build records it in
+  `/usr/share/huginn-os/SOURCE` (repository, branch, commit, date; `config/update.conf` names the first two, and no later
+  update can change them, except from `huginn-os` to `stable`), and what each of the system's own
   files was when it was put there in `/usr/share/huginn-os/files.json`.
 - **Look.** A timer (a few minutes after start-up, then every six hours) and Software Update ask GitHub for the
   branch's newest commit. Nothing else is sent.
@@ -6179,3 +6180,61 @@ CI had failed on every push since 3 December (last green: 5f9daab, 30 November).
   and the test says "skip" for that part where pyte is missing instead of stopping (42 checks without pyte, 46 with).
 - Checked here on Ubuntu 24.04 with python3-pyte: the 16 CI suites all pass (the compositor and update suites too,
   since today's ready-built compositor) and smoke is 59 of 59. AGENTS.md's list of CI suites now has all 16.
+
+## Releases: dev, stable and promoting (2026-12-11)
+
+Installed computers used to update from `huginn-os`, the branch every agent pushed to, so one bad push reached
+everyone. Now there are two steps.
+
+| Branch | What it is | Who moves it |
+|---|---|---|
+| `dev` | Where finished work lands | Agents, after their checks (AGENTS.md §8) |
+| `stable` | What installed computers update from | You, with the promote command |
+| `huginn-os` | The old name of the update branch, kept as an exact copy of `stable` for computers that still follow it | The same command, in the same push |
+| `hotfix/<name>` | An urgent fix made from `stable`, only when `dev` holds work that isn't checked yet | Whoever makes the fix |
+
+**Promoting.** Wait until the commit at the tip of `dev` is green on GitHub, then:
+
+    gh workflow run promote.yml -f sha=<the whole commit id>
+
+or, without GitHub's `gh` program: on GitHub, Actions › Promote to stable › Run workflow, and paste the commit id.
+`.github/workflows/promote.yml` then stops unless all of this holds for exactly that commit:
+1. CI's lint, compositor, smoke and tests jobs passed for it, on `dev` or a `hotfix/` branch. (GitHub checks only the
+   last commit of each push, so promote one of those.)
+2. The update suites pass, and so do the deeper suites in `.github/promote-suites.txt`. A suite that fails is run on
+   today's `stable` too: if it fails there as well it's reported but doesn't stop the promotion, since this commit didn't
+   break it. The update suites (marked `always`) must pass whatever happens.
+3. Everything in `prebuilt/` is for that commit's sources. Otherwise computers would quietly keep their old compositor,
+   Qt look or GTK menus. Rebuild the ready-built part on `dev` first.
+4. `stable` and `huginn-os` can move forward to it. They are never rewound.
+
+Then both branches move to it in one push, and CI runs on `stable` with the package lists checked against Ubuntu 26.04.
+That last run comes after the move: if the package lists fail there, put it right on `dev` and promote again.
+
+**If it passes everything and GitHub refuses the push.** A workflow's own token may be refused when the commits change
+files in `.github/workflows`, or when the branch rules don't let the workflow push. The run prints the one
+`git push --atomic` line to run yourself; the checks have passed by then.
+
+**An urgent fix.** Normally through `dev`. If `dev` holds unchecked work: make `hotfix/<name>` from `stable`, commit the
+fix, push, wait for CI, promote that commit, then merge `stable` back into `dev` (a merge, not a rebase), or the next
+promotion from `dev` is refused.
+
+**A bad release.** Never rewind `stable`. Undo the commit with a new one (`git revert`) and promote that. Computers that
+took the bad one get the undoing at their next look. On one computer, Software Update's Go Back undoes the last update.
+
+**Where a computer gets its updates is its own.** An update can't change the repository, and can change the branch only
+from `huginn-os` to `stable` (`ALLOWED_MOVES` in `apps/huginn_osupdate.py`; `scripts/tests/osupdate_origin_test.py`, 40
+checks). Anything else is ignored, logged, and shown in Software Update. The version being installed runs its own copy of
+the updater, so the installed copy checks again when that has finished. Computers noting the repository's old name
+(HuginnOS) keep it; GitHub answers to both. This stops a wrong or careless edit, not a hostile commit: updates still
+aren't signed, and what they bring runs as root.
+
+**Still to do, in this order:**
+1. On GitHub: protect the branches and make `dev` the default one.
+2. Let computers take one update that has the pinned updater above, while `config/update.conf` still says `huginn-os`.
+3. Change `config/update.conf` to `branch: stable` on `dev` and promote it. In a VM, install from an old image, update
+   twice, and check `/usr/share/huginn-os/SOURCE` says `stable`.
+4. Signing, at public release.
+
+Checked here on Ubuntu 24.04 in WSL: the updater's tests, and the workflow's checks run by hand against this repository.
+Not checked: `promote.yml` has never run on GitHub, and no installed computer or VM has updated this way.
