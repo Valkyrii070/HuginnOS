@@ -347,9 +347,9 @@ class Vault(QObject):
             return "That isn't the master password.", True
         except OSError:
             return "Couldn't read the vault.", False
-        except (hv.VaultError, ValueError, KeyError):
+        except (hv.VaultError, ValueError, KeyError) as err:
             spare = Path(str(file.path) + ".bak")
-            return "The vault file is damaged." + (
+            return (str(err) if isinstance(err, hv.VaultError) else "The vault file is damaged.") + (
                 " A spare copy from the save before is kept: Use the Spare Copy puts it back." if spare.is_file() else ""), False
         hv.misses_note(False)
         return "", False

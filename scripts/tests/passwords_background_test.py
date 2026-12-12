@@ -1,4 +1,5 @@
 """Password vault work leaves the Qt event loop free and only publishes current results."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -92,6 +93,11 @@ with TemporaryDirectory() as home, patch.object(hm, "DATA_HOME", Path(home)), pa
 
     errors = []
     vault.unlockFinished.connect(errors.append)
+    vault._file.path.write_text(json.dumps({"format": hv.VAULT_FORMAT, "kdf": {"salt": "", "n": 3, "r": 8, "p": 1}}), encoding="utf-8")
+    vault.unlock("test-only")
+    spin(lambda: not vault.unlocking)
+    assert errors.pop() == "The password file asks for key settings Sunna won't use; it may have been tampered with."
+
     with patch.object(hv.VaultFile, "unlock", side_effect=hv.WrongPassword("test-only")) as wrong:
         for _ in range(5):
             vault.unlock("test-only")
