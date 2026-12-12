@@ -33,13 +33,13 @@ GlassWindow {
     ]
 
     // ---------------- the shelf
-    Label { visible: !win.open && Backend.loading; anchors.centerIn: parent; text: "Reading your books…" }
+    Label { visible: !win.open && Backend.loading && Backend.books.length === 0; anchors.centerIn: parent; text: "Reading your books…" }
     Column { visible: !win.open && !Backend.loading && Backend.books.length === 0; anchors.centerIn: parent; spacing: 10; width: 440
         Glyph { name: "book"; size: 56; ink: Theme.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
         Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 20; font.weight: Font.DemiBold; text: "No books yet" }
         Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
             text: "Put ebooks (.epub files) in the Books folder in your home, or just leave them in Downloads; they show up here. Books locked by a shop (DRM) can't be opened." } }
-    Flickable { visible: !win.open && !Backend.loading && Backend.books.length > 0; anchors { fill: parent; topMargin: 70; leftMargin: 26; rightMargin: 26; bottomMargin: 16 } contentHeight: shelf.height; clip: true; boundsBehavior: Flickable.StopAtBounds
+    Flickable { visible: !win.open && Backend.books.length > 0; anchors { fill: parent; topMargin: 70; leftMargin: 26; rightMargin: 26; bottomMargin: 16 } contentHeight: shelf.height; clip: true; boundsBehavior: Flickable.StopAtBounds
         Flow { id: shelf; width: parent.width; spacing: 22
             Repeater { model: Backend.books
                 Item { required property var modelData; required property int index; width: 150; height: 268

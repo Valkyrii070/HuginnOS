@@ -8,14 +8,19 @@ import time
 from unittest.mock import patch
 import zipfile
 
-from PySide6.QtCore import QCoreApplication, QTimer, QUrl
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
 from shiboken6 import delete
 
 if os.geteuid() == 0:
     sys.exit("not as root")
 
-sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "apps"))
-app = QCoreApplication([])
+root = Path(sys.argv[1]).resolve()
+sys.path[:0] = [str(root / "apps"), str(root / "shell")]
+app = QGuiApplication([])
 gui = threading.get_ident()
 
 
@@ -66,6 +71,50 @@ with TemporaryDirectory() as home, patch.dict(os.environ, {
         assert "old" not in published
         cover = Path(QUrl(books.books[0]["cover"]).toLocalFile())
         assert cover.read_bytes() == b"sample cover bytes"
+
+        if "shelf" in sys.argv[2:] or len(sys.argv) == 2:
+            from huginn_shell import make_theme
+
+            engine = QQmlApplicationEngine()
+            _, settings, theme = make_theme(False, False, "", False, "books")
+            engine.rootContext().setContextProperty("Settings", settings)
+            engine.rootContext().setContextProperty("Theme", theme)
+            engine.rootContext().setContextProperty("Backend", books)
+            engine.load(QUrl.fromLocalFile(str(root / "apps/qml/Books.qml")))
+            window, = engine.rootObjects()
+            flow = next(item for item in window.findChildren(QQuickItem)
+                        if engine.contextForObject(item) and engine.contextForObject(item).nameForObject(item) == "shelf")
+            shelf = flow.parentItem().parentItem()
+            assert shelf.isVisible(), "the loaded shelf should be visible"
+            started.clear()
+            release.clear()
+            books.rescan()
+            try:
+                spin(started.is_set)
+                assert books.loading and shelf.isVisible(), "a rescan hid the populated shelf"
+            finally:
+                release.set()
+                delete(engine)
+            spin(lambda: not books.loading)
+
+        if "home" in sys.argv[2:] or len(sys.argv) == 2:
+            count = len(calls)
+            (Path(home) / "unrelated.txt").touch()
+            QTest.qWait(400)
+            assert len(calls) == count, "an unrelated home-folder change started a scan"
+
+        if len(sys.argv) == 2:
+            downloads = Path(home) / "Downloads"
+            downloads.mkdir()
+            for i in range(5):
+                (downloads / f"download-{i}.tmp").touch()
+                QTest.qWait(25)
+            assert len(calls) == count, "a folder change started a scan before the burst ended"
+            spin(lambda: len(calls) > count and not books.loading)
+            assert len(calls) == count + 1, "the download burst started more than one scan"
+            downloads.rename(Path(home) / "Moved downloads")
+            spin(lambda: len(calls) > count + 1 and not books.loading)
+            assert len(calls) == count + 2, "removing a library folder should start one scan"
 
         started.clear()
         release.clear()

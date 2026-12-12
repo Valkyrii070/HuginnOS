@@ -1416,8 +1416,14 @@ class Books(Worker):
         from PySide6.QtCore import QFileSystemWatcher
 
         self._folders = (self._folder, Path.home() / "Downloads", Path.home() / "Documents")
-        self._watch = QFileSystemWatcher([str(Path.home())], self)
-        self._watch.directoryChanged.connect(self.rescan)
+        self._home = str(Path.home())
+        self._watch = QFileSystemWatcher([self._home], self)
+        self._watched_folders = set()
+        self._watch.directoryChanged.connect(self._folder_changed)
+        self._rescan_timer = QTimer(self)
+        self._rescan_timer.setSingleShot(True)
+        self._rescan_timer.setInterval(150)
+        self._rescan_timer.timeout.connect(self.rescan)
         self._scan_timer = QTimer(self)
         self._scan_timer.setInterval(30)
         self._scan_timer.timeout.connect(self._finish_scan)
@@ -1482,20 +1488,33 @@ class Books(Worker):
             books.append((row, max(1, len(info["chapters"]))))
         return books if before == [cls._folder_stamp(folder) for folder in folders] else None
 
+    def _watch_folders(self) -> bool:
+        present = {str(folder) for folder in self._folders if folder.is_dir()}
+        missing_watches = present.difference(self._watch.directories())
+        if missing_watches:
+            self._watch.addPaths(sorted(missing_watches))
+        changed = present != self._watched_folders
+        self._watched_folders = present
+        return changed
+
+    @Slot(str)
+    def _folder_changed(self, folder: str) -> None:
+        folders_changed = self._watch_folders()
+        if folder != self._home or folders_changed:
+            self._rescan_timer.start()
+
     @Slot()
     def rescan(self) -> None:
         if self._demo:
             return
+        self._rescan_timer.stop()
+        self._watch_folders()
         if self._scan_result is not None:
             self._scan_again = True
             return
         from queue import SimpleQueue
 
         folders, read, result = self._folders, type(self)._read_shelf, SimpleQueue()
-        watched = set(self._watch.directories())
-        for folder in folders:
-            if str(folder) not in watched and folder.is_dir():
-                self._watch.addPath(str(folder))
 
         def scan():
             try:
@@ -1511,7 +1530,7 @@ class Books(Worker):
 
     @Slot()
     def _finish_scan(self) -> None:
-        if self._scan_result.empty():
+        if self._rescan_timer.isActive() or self._scan_result.empty():
             return
         books = self._scan_result.get_nowait()
         self._scan_result = None
