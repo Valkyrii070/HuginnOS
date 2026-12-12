@@ -19,7 +19,9 @@ compositor sources (prebuilt/), else it is left as it is and that is said. Hugin
 theme and widget style other apps' Qt loads) is the same, and also only for the Qt this system has.
 
 Trust: the tree is fetched over HTTPS from the one repository and branch named in a root-owned file, by commit, and
-nothing else is asked. It is not signed: this trusts GitHub and whoever can push to that branch.
+nothing else is asked. It is not signed: this trusts GitHub and whoever can push to that branch. An update can't point
+the system at another repository, and at another branch only as ALLOWED_MOVES says (keep_origin, audit F08). That stops
+a wrong or careless config/update.conf, not a hostile commit: the version being installed runs its own code as root.
 
 Run as root by /usr/libexec/huginn-os-update (Software Update asks through pkexec; a timer stages on its own).
 Every function takes the root folder it works in, so the tests run it on a made-up system as an ordinary user.
@@ -51,6 +53,9 @@ MAX_FILE = 200 * 1024 * 1024                  # one file in it
 # Settings files that are yours once you (or Settings) change them: replaced only while unchanged.
 YOURS = ("etc/xdg/", "etc/sddm.conf.d/", "etc/huginn/signin.conf", "etc/default/", "etc/netplan/", "etc/NetworkManager/", "etc/sysctl.d/", "etc/skel/", "etc/gtk-3.0/", "etc/gtk-4.0/",
          "var/lib/flatpak/overrides/")
+# Where a system gets its updates is its own, not the update's: the repository never changes, and the branch only like this.
+ALLOWED_MOVES = {"huginn-os": "stable"}
+RENAMED = {"Valkyrii070/HuginnOS": "Valkyrii070/SunnaOS"}          # one repository under its old and new name (GitHub answers to both)
 NEEDED = ("apps/huginn_app.py", "apps/qml", "shell/qml", "tokens/tokens.json", "tokens/gen_theme.py", "config/overlay/usr/bin/huginn-session", "config/package-lists")
 
 
@@ -278,9 +283,48 @@ def check_kit(kit: Path) -> list:
 
 
 def channel(kit: Path) -> dict:
-    """config/update.conf in a tree: where the system it becomes should look next ({} to stay where it is)."""
+    """config/update.conf in a tree, as written: {repo (an address), branch}, "" where it doesn't say. Only a request:
+    keep_origin() decides."""
     got = read_pairs(Path(kit) / "config/update.conf")
-    return {"repo": repo_of(got.get("repo", "")), "branch": got.get("branch", "") if re.fullmatch(r"[\w./-]{1,100}", got.get("branch", "")) else ""}
+    return {"repo": got.get("repo", ""), "branch": got.get("branch", "")}
+
+
+def keep_origin(have: dict, asked: dict) -> tuple:
+    """Where a system that gets its updates from `have` (source()) gets them after a version whose tree asks for
+    `asked` (channel()): (branch, what to tell the person, or ""). The repository is always `have`'s. A branch is only
+    taken when ALLOWED_MOVES has that move, and never along with another repository."""
+    if not have["repo"] or not have["branch"]:                     # (it doesn't say where it's from: an update doesn't settle that)
+        return have["branch"], ""
+    repo, branch = repo_of(asked["repo"]), asked["branch"]
+    same = not asked["repo"] or (repo and RENAMED.get(repo, repo) == RENAMED.get(have["repo"], have["repo"]))
+    if same and branch in ("", have["branch"]):
+        return have["branch"], ""
+    if same and ALLOWED_MOVES.get(have["branch"]) == branch:
+        return branch, ""
+    to = re.sub(r"[^\x20-\x7e]", "?", (branch or have["branch"]) if same else f"{repo or asked['repo']} ({branch or 'no branch named'})")[:160]
+    return have["branch"], f"This update asked to move to {to} for later updates; it wasn't moved. This computer still gets its updates from {have['repo']} ({have['branch']})."
+
+
+def hold_origin(root, before: dict) -> str:
+    """After a version's own copy of this program installed it: put back the repository and branch it found (`before`)
+    unless the change is one this copy allows. Returns what to tell the person, or ""."""
+    now = source(root)
+    if not before["repo"] or not before["branch"]:
+        return ""
+    branch, refused = keep_origin(before, {"repo": f"https://github.com/{now['repo']}" if now["repo"] else "nowhere", "branch": now["branch"]})
+    if (now["repo"], now["branch"]) != (before["repo"], branch):
+        write_source(root, before["repo"], branch, now["commit"], now["date"])
+    if refused:
+        st = load_state(root)
+        applied = st.get("applied")
+        save_state(root, problem=refused, **({"applied": dict(applied, refused=refused)} if isinstance(applied, dict) else {}))
+    return refused
+
+
+def not_moved(st: dict) -> str:
+    """What to keep telling the person about the version in place: that it asked for updates from elsewhere ("" if not)."""
+    applied = st.get("applied")
+    return str(applied.get("refused") or "") if isinstance(applied, dict) and not applied.get("undone") else ""
 
 
 FOREIGN_ARCHES = ("i386",)                    # second architectures a tree may ask for (config/multiarch.list)
@@ -791,7 +835,7 @@ def stage(root, get=fetch, runner=run, sha: str = "", log=print, force: bool = F
     if sha and sha != new["sha"]:
         raise Problem("A newer version arrived while this one was being looked at: look again.")
     if not found["waiting"] or (found["skipped"] and not force):
-        save_state(root, checked=int(time.time()), problem="")
+        save_state(root, checked=int(time.time()), problem=not_moved(load_state(root)))
         return {}
     st = load_state(root)
     if isinstance(st.get("staged"), dict) and st["staged"].get("sha") == new["sha"] and Path(st["staged"].get("kit", "/nonexistent")).is_dir():
@@ -838,7 +882,7 @@ def finish_apply(root, st: dict) -> dict:
                 shutil.rmtree(previous)
             pending.rename(previous)
         changes = {"applied": result, "previous": st["before_apply"], "skip": ""}
-    save_state(root, staged=None, applying=None, completed=None, before_apply=None, problem="", **changes)
+    save_state(root, staged=None, applying=None, completed=None, before_apply=None, problem=(result or {}).get("refused", ""), **changes)
     mark_ready(root, False)
     shutil.rmtree(folder / "staged", ignore_errors=True)
     return result or {}
@@ -872,15 +916,17 @@ def apply(root, runner=run, log=print) -> dict:
             log("Sunna's pointers couldn't be drawn from this version: the pointers stay as they are.")
         p = plan(kit, root, theme)
         done = apply_plan(p, root, pending)
-    nxt = channel(kit)
+    branch, refused = keep_origin(have, channel(kit))
+    if refused:
+        log(refused)
     failed = after(root, done["written"], done["removed"], kit, runner)
     result = {"sha": staged["sha"], "date": staged["date"], "written": len(done["written"]), "removed": len(done["removed"]), "kept": p["kept"],
               "compositor": "replaced" if p["compositor"] is not None else (p["note"] or "already this version's"),
               "qt": "replaced" if p.get("qt") else (p.get("qt_note") or "already this version's"),
-              "gtk": "replaced" if p.get("gtk") else (p.get("gtk_note") or "already this version's"), "failed": failed, "from": have["commit"], "when": int(time.time())}
+              "gtk": "replaced" if p.get("gtk") else (p.get("gtk_note") or "already this version's"), "failed": failed, "from": have["commit"], "when": int(time.time()), "refused": refused}
     save_state(root, completed=result)
     stamp_release(root, staged["date"])
-    write_source(root, nxt["repo"] or have["repo"], nxt["branch"] or have["branch"], staged["sha"], staged["date"])
+    write_source(root, have["repo"], branch, staged["sha"], staged["date"])
     return finish_apply(root, load_state(root))
 
 
@@ -913,11 +959,18 @@ def mark_ready(root, on: bool = True) -> None:
 
 def record(kit, root, commit: str = "", date: str = "", theme: Path = None) -> int:
     """For the image's build: note which version this system is and what each of its own files was when it was put
-    there, so a later update can tell your changes from its own. Returns how many files it noted."""
+    there, so a later update can tell your changes from its own. Returns how many files it noted. Where it gets its
+    updates comes from the tree being built only when the system doesn't say yet; after that it is kept, as in apply()."""
     kit, root = Path(kit), Path(root)
-    where = channel(kit)
-    if where["repo"] and where["branch"]:
-        write_source(root, where["repo"], where["branch"], commit if re.fullmatch(r"[0-9a-f]{40}", commit or "") else "", date[:10])
+    have, asked = source(root), channel(kit)
+    if have["repo"] and have["branch"]:
+        have["branch"], refused = keep_origin(have, asked)
+        if refused:
+            print(refused, file=sys.stderr)
+    else:
+        have = {"repo": repo_of(asked["repo"]), "branch": asked["branch"] if re.fullmatch(r"[\w./-]{1,100}", asked["branch"]) else ""}
+    if have["repo"] and have["branch"]:
+        write_source(root, have["repo"], have["branch"], commit if re.fullmatch(r"[0-9a-f]{40}", commit or "") else "", date[:10])
     want = wanted_files(kit, theme)
     manifest = {rel: sha256(root / rel) for rel in want if (root / rel).is_file() and not (root / rel).is_symlink()}
     _put(json.dumps(manifest, indent=0, sort_keys=True).encode(), root / MANIFEST, 0o644)
@@ -1099,15 +1152,21 @@ def run_command(argv: list, what: str, root: Path, lock_fd: int = None) -> int:
             newer = kit / "apps/huginn_osupdate.py" if kit else None
             if newer is not None and newer.is_file() and newer.resolve() != mine and os.environ.get("HUGINN_OSUPDATE_HANDED") != "1":
                 # the version being installed knows best how it is installed: hand over to its own copy of this
-                return subprocess.call([sys.executable, str(newer), what], env={**os.environ, "HUGINN_OSUPDATE_HANDED": "1"},
+                before = source(root)
+                code = subprocess.call([sys.executable, str(newer), what], env={**os.environ, "HUGINN_OSUPDATE_HANDED": "1"},
                                        pass_fds=(lock_fd,) if lock_fd is not None else ())
+                refused = hold_origin(root, before)                # (where updates come from is this copy's to say, not the new one's)
+                if refused:
+                    print(refused)
+                return code
             done = apply(root, log=lambda t: print(t, flush=True))
             print(f"Sunna OS is now {done['date']} ({done['sha'][:7]}): {done['written']} file{'' if done['written'] == 1 else 's'} put in place, {done['removed']} taken away."
                   + (f" Left alone because you changed them: {', '.join(done['kept'][:6])}." if done["kept"] else "")
                   + ("" if done["compositor"] == "replaced" else f" The compositor: {done['compositor']}.")
                   + ("" if done.get("qt", "replaced") in ("replaced", "already this version's") else f" Qt apps' look: {done['qt']}.")
                   + ("" if done.get("gtk", "replaced") in ("replaced", "already this version's") else f" Old GTK apps' menus: {done['gtk']}.")
-                  + (f" Not everything afterwards worked: {'; '.join(done['failed'][:3])}." if done["failed"] else ""))
+                  + (f" Not everything afterwards worked: {'; '.join(done['failed'][:3])}." if done["failed"] else "")
+                  + (f" {done['refused']}" if done.get("refused") else ""))
             return 0
         if what == "back":
             done = back(root)
